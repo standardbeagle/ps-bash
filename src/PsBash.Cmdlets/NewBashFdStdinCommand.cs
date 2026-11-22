@@ -50,7 +50,7 @@ public sealed class NewBashFdStdinCommand : BashCmdlet
     }
 
     /// <summary>The descriptor's lines from <paramref name="first"/> on, each read when a reader asks for it.</summary>
-    private static IEnumerable<object> Lines(BashFdTable table, int fd, string? first)
+    private static IEnumerable<object> Lines(BashFdTable.Table table, int fd, string? first)
     {
         for (var line = first; line is not null;)
         {

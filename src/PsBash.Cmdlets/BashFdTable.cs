@@ -1,53 +1,155 @@
 using System.Management.Automation.Runspaces;
 using System.Runtime.CompilerServices;
 using System.Text;
+using PsBash.Core.Stdio;
 
 namespace PsBash.Cmdlets;
 
 /// <summary>
-/// The shell's numbered file descriptors above 2, opened by <c>exec 7&lt;file</c> / <c>exec 8&gt;file</c> and used
-/// by <c>read -u 7</c>, <c>cmd &gt;&amp;8</c> and <c>cmd &lt;&amp;7</c>.
-/// Descriptors 0-2 are the host's real stdio and are not managed here.
-/// <para>
-/// One table per shell: a session's runspace has its own (<see cref="Current"/>), so <c>exec 3&gt;f</c> in one session never
-/// closes or takes over another's 3. A job, a nested shell and a producer run in a runspace of their own and use the table
-/// of the shell that started them (<see cref="ShareWith"/>), as a child inherits its parent's descriptors. The files are
-/// closed when the last runspace using the table lets go of it, or by <see cref="CloseAll"/> (the per-invocation reset),
-/// so a host never accumulates open files.
-/// </para>
+/// The shell's ONE descriptor table, fds 0 to N, as bash has one per shell process. Spec:
+/// docs/specs/shell-fds-and-bash-source.md section The descriptor table.
+/// <list type="bullet">
+/// <item><c>n&gt;&amp;m</c> COPIES what m names at that moment (dup2): a later change to m does not move n
+/// (<see cref="Dup"/>). Redirections apply left to right.</item>
+/// <item>No entry for 0, 1 or 2 means the shell's ORIGINAL descriptor: the host's stdin / stdout / stderr. A copy of one
+/// (<c>exec 3&gt;&amp;1</c>) is a <see cref="Kind.Terminal"/> entry that writes there (<see cref="ShellStdio.Terminal"/>),
+/// past whatever the writing command is under (<c>x=$(echo hi &gt;&amp;3)</c> prints hi).</item>
+/// <item><c>exec</c> changes the table for the rest of the shell, in any context (function, loop, if, group, sourced
+/// file, eval). An exec-set fd 1 / 2 takes what reaches the shell's original stdout / stderr through
+/// <see cref="ShellStdio.Divert"/>.</item>
+/// <item>A redirection stage (<c>Invoke-BashRedirect</c>) and a command substitution (<c>ConvertTo-BashCapture</c>) are
+/// fd 1 / 2 of the command under them: they <see cref="Register"/> their target for its duration, so an
+/// <c>exec 3&gt;&amp;1</c> inside copies THEM and an <c>exec &gt;f</c> inside moves what they would have received.</item>
+/// <item>A subshell or command substitution gets a COPY of the table (<see cref="Save"/> / <see cref="Restore"/>, through
+/// BashShellState): what it opens or closes is gone when it ends.</item>
+/// </list>
+/// One table per shell: per runspace (<see cref="Runspace.DefaultRunspace"/> of the running code), so an in-process
+/// background job works on its own copy taken at the <c>&amp;</c> (<see cref="AttachCopy"/>), as a forked job does, and
+/// two runspaces running at once (a job and the shell, parallel tests) never see each other's redirections. A nested
+/// shell or producer shares its starter's table (<see cref="ShareWith"/>) until <see cref="Release"/> or runspace close;
+/// files close when the last user lets go, or on <see cref="CloseAll"/> (the per-invocation reset).
 /// </summary>
-internal sealed class BashFdTable
+internal static class BashFdTable
 {
-    private static readonly object UsersGate = new();
-    private static readonly ConditionalWeakTable<Runspace, BashFdTable> ByRunspace = new();
-    private static readonly BashFdTable NoRunspace = new();
-    private int _users;
+    internal enum Kind
+    {
+        /// <summary>A file opened by exec (read and / or write).</summary>
+        File,
+        /// <summary>A copy of the shell's original stdout (<see cref="Handle.Term"/> 1) or stderr (2).</summary>
+        Terminal,
+        /// <summary>The target of a redirection stage (a shared <see cref="RedirectFileWriter"/>).</summary>
+        Stage,
+        /// <summary>The null device of a redirection stage.</summary>
+        Null,
+        /// <summary>A closed fd 0, 1 or 2 (<c>exec &gt;&amp;-</c>): a write fails "Bad file descriptor".</summary>
+        Closed,
+        /// <summary>A name for the shell's own stdin (<c>exec 5&lt;&amp;0</c>).</summary>
+        ShellStdin,
+        /// <summary>The output of a command substitution.</summary>
+        Capture,
+    }
+
+    internal sealed class Handle
+    {
+        public Kind Kind { get; init; }
+        public int Term { get; init; }
+        public Stream? Stream { get; init; }
+        public StreamReader? Reader { get; set; }
+        public StreamWriter? Writer { get; set; }
+        public RedirectFileWriter? Out { get; init; }
+        public Action<string>? Sink { get; init; }
+        public int Refs { get; set; } = 1;
+    }
+
+    /// <summary>One shell's descriptors. <see cref="Job"/>: a background job's, whose output does not reach the host's
+    /// streams through <see cref="ShellStdio"/> (its fd 1 / 2 never divert the shell's).</summary>
+    internal sealed class Table
+    {
+        internal readonly Handle?[] Low = new Handle?[3];
+        internal readonly Dictionary<int, Handle> Fds = new();
+        internal bool Job;
+        internal int Users;
+        internal Func<int, string, bool>? Divert;
+
+        public string? Open(int fd, string path, string op) => OpenOn(this, fd, path, op);
+        public string? OpenText(int fd, string text) => OpenTextOn(this, fd, text);
+        public string? Dup(int fd, int from) => DupOn(this, fd, from);
+        public string? Move(int fd, int from) => MoveOn(this, fd, from);
+        public bool Close(int fd) => CloseOn(this, fd);
+        public void CloseAll() { lock (Gate) CloseAllLocked(this); }
+        public bool IsOpen(int fd) => IsOpenOn(this, fd);
+        public bool ReadsShellStdin(int fd) => ReadsShellStdinOn(this, fd);
+        public int LowestFree(int min) => LowestFreeOn(this, min);
+        public string? ReadLine(int fd) => ReadLineOn(this, fd);
+        public string ReadToEnd(int fd) => ReadToEndOn(this, fd);
+        public string? ReadRecord(int fd, char? delim, int limit, out bool terminated)
+            => ReadRecordOn(this, fd, delim, limit, out terminated);
+        public int Write(int fd, string text) => WriteOn(this, fd, text);
+        public void Flush(int fd) => FlushOn(this, fd);
+    }
+
+    /// <summary>A copy of the table (<see cref="Save"/>): one reference to each entry.</summary>
+    internal sealed class Snapshot
+    {
+        internal Handle?[] Low = new Handle?[3];
+        internal Dictionary<int, Handle> High = new();
+        /// <summary><see cref="SaveFds"/>: the descriptors saved (the rest of the table is not part of this copy).</summary>
+        internal int[]? Only;
+    }
+
+    /// <summary>A redirection stage's or capture's hold on fd 1 / 2 (<see cref="Register"/>): the table it is in (the stage
+    /// may be stopped from another thread), the descriptor, and what it displaced.</summary>
+    internal sealed class Registration
+    {
+        internal required Table Table { get; init; }
+        internal required int Fd { get; init; }
+        internal required Handle Handle { get; init; }
+        internal Handle? Prior { get; init; }
+        /// <summary>The descriptor's entry now (null = the original), without the lock: a stage checks it per record.</summary>
+        internal Handle? Current => Volatile.Read(ref Table.Low[Fd]);
+        internal bool Done;
+    }
+
+    private static readonly object Gate = new();
+    // Code with no runspace on its thread (a test calling in directly).
+    private static readonly Table Fallback = new();
+    private static readonly ConditionalWeakTable<Runspace, Table> ByRunspace = new();
+    // Every shell table that is not a job's, for CloseAllShells (weak: a discarded runspace's table goes with it).
+    private static readonly List<WeakReference<Table>> Shells = new();
+
+    private const string StdUnsupported = "0: redirecting the shell's own stdin with exec is not supported";
 
     /// <summary>The table of the shell this thread runs. A stream written from another thread keeps the one it was opened with.</summary>
-    public static BashFdTable Current
+    public static Table Current
     {
         get
         {
-            if (Runspace.DefaultRunspace is not { } rs) return NoRunspace;
-            return ByRunspace.TryGetValue(rs, out var table) ? table : Attach(rs, null);
+            if (Runspace.DefaultRunspace is not { } rs) return Fallback;
+            if (ByRunspace.TryGetValue(rs, out var t)) return t;
+            return Attach(rs, null);
         }
     }
 
-    /// <summary><paramref name="child"/> (a job's, a nested shell's or a producer's runspace) uses the calling shell's table
+    /// <summary><paramref name="child"/> (a nested shell's or a producer's runspace) uses the calling shell's table
     /// until <see cref="Release"/>, or until it closes.</summary>
     public static void ShareWith(Runspace child) => Attach(child, Current);
 
-    private static BashFdTable Attach(Runspace rs, BashFdTable? table)
+    private static Table Attach(Runspace rs, Table? table)
     {
-        lock (UsersGate)
+        lock (Gate)
         {
             if (ByRunspace.TryGetValue(rs, out var held))
             {
                 if (table is null || ReferenceEquals(held, table)) return held;
-                Release(rs);
+                ReleaseLocked(rs);
             }
-            table ??= new BashFdTable();
-            table._users++;
+            if (table is null)
+            {
+                table = new Table();
+                Shells.RemoveAll(w => !w.TryGetTarget(out _));
+                Shells.Add(new WeakReference<Table>(table));
+            }
+            table.Users++;
             ByRunspace.Add(rs, table);
             rs.StateChanged += ReleaseWhenClosed;
             return table;
@@ -57,15 +159,15 @@ internal sealed class BashFdTable
     /// <summary><paramref name="rs"/> no longer uses its table; the last one to let go closes what is open.</summary>
     public static void Release(Runspace rs)
     {
-        BashFdTable? unused = null;
-        lock (UsersGate)
-        {
-            if (!ByRunspace.TryGetValue(rs, out var table)) return;
-            ByRunspace.Remove(rs);
-            rs.StateChanged -= ReleaseWhenClosed;
-            if (--table._users == 0) unused = table;
-        }
-        unused?.CloseAll();
+        lock (Gate) ReleaseLocked(rs);
+    }
+
+    private static void ReleaseLocked(Runspace rs)
+    {
+        if (!ByRunspace.TryGetValue(rs, out var table)) return;
+        ByRunspace.Remove(rs);
+        rs.StateChanged -= ReleaseWhenClosed;
+        if (table.Job || --table.Users <= 0) CloseAllLocked(table);
     }
 
     private static void ReleaseWhenClosed(object? sender, RunspaceStateEventArgs e)
@@ -73,26 +175,13 @@ internal sealed class BashFdTable
         if (e.RunspaceStateInfo.State is RunspaceState.Closed or RunspaceState.Broken && sender is Runspace rs) Release(rs);
     }
 
-    private sealed class Handle
-    {
-        /// <summary>Null for a duplicate of the shell's own stdout (<see cref="Std"/> 1) or stderr (2).</summary>
-        public Stream? Stream { get; init; }
-        public int Std { get; init; }
-        /// <summary>A name for the shell's own stdin (<c>exec 5&lt;&amp;0</c>): read through the shell's stdin, never a stream here.</summary>
-        public bool ShellStdin { get; init; }
-        public StreamReader? Reader { get; set; }
-        public StreamWriter? Writer { get; set; }
-        public int Refs { get; set; } = 1;
-    }
-
-    private readonly object _gate = new();
-    private readonly Dictionary<int, Handle> _fds = new();
-
     /// <summary>Open <paramref name="path"/> as <paramref name="fd"/> for <paramref name="op"/> (<c>&lt;</c>, <c>&gt;</c>,
     /// <c>&gt;|</c>, <c>&gt;&gt;</c>, <c>&lt;&gt;</c>). Any descriptor already there is closed first. Null on success, else the error text.</summary>
-    public string? Open(int fd, string path, string op)
+    public static string? Open(int fd, string path, string op) => OpenOn(Current, fd, path, op);
+
+    private static string? OpenOn(Table t, int fd, string path, string op)
     {
-        if (fd < 3) return $"{fd}: redirecting the shell's own stdin/stdout/stderr with exec is not supported";
+        if (fd == 0) return StdUnsupported;
         FileMode mode;
         FileAccess access;
         switch (op)
@@ -112,10 +201,10 @@ internal sealed class BashFdTable
         if (PsBash.Core.DevicePath.IsStream(kind))
         {
             // `exec 5</dev/stdin` is `exec 5<&0`. Reading the shell's stdout or stderr (`exec 5</dev/fd/1`) is not modelled.
-            if (kind == PsBash.Core.DeviceKind.Stdin) return Dup(fd, 0);
+            if (kind == PsBash.Core.DeviceKind.Stdin) return DupOn(t, fd, 0);
             if (access == FileAccess.Read && deviceFd is 1 or 2)
                 return $"{PsBash.Core.BashPath.ToShell(path)}: the shell's own stdout/stderr cannot be opened for reading as a numbered descriptor";
-            return Dup(fd, deviceFd);
+            return DupOn(t, fd, deviceFd);
         }
 
         Stream? fs = null;
@@ -143,118 +232,142 @@ internal sealed class BashFdTable
         catch (UnauthorizedAccessException) { return $"{path}: Permission denied"; }
         catch (IOException ex) { return $"{path}: {ex.Message}"; }
 
-        var handle = new Handle { Stream = fs, Writer = writer };
+        var handle = new Handle { Kind = Kind.File, Stream = fs, Writer = writer };
         if (fs is not null)
             handle.Reader = new StreamReader(fs, PsBash.Core.RawBytes.Encoding, false, 4096, leaveOpen: true);
 
-        lock (_gate)
-        {
-            CloseLocked(fd);
-            _fds[fd] = handle;
-        }
+        lock (Gate) PutLocked(t, fd, handle);
         return null;
     }
 
     /// <summary><c>{name}&lt;&lt;&lt; word</c>: <paramref name="fd"/> reads <paramref name="text"/> (the here-string, its newline included).</summary>
-    public string? OpenText(int fd, string text)
+    public static string? OpenText(int fd, string text) => OpenTextOn(Current, fd, text);
+
+    private static string? OpenTextOn(Table t, int fd, string text)
     {
-        if (fd < 3) return $"{fd}: redirecting the shell's own stdin/stdout/stderr with exec is not supported";
+        if (fd == 0) return StdUnsupported;
         var stream = new MemoryStream(PsBash.Core.RawBytes.GetBytes(text), writable: false);
-        var handle = new Handle { Stream = stream, Reader = new StreamReader(stream, PsBash.Core.RawBytes.Encoding, false, 4096, leaveOpen: true) };
-        lock (_gate)
+        var handle = new Handle { Kind = Kind.File, Stream = stream, Reader = new StreamReader(stream, PsBash.Core.RawBytes.Encoding, false, 4096, leaveOpen: true) };
+        lock (Gate) PutLocked(t, fd, handle);
+        return null;
+    }
+
+    /// <summary><c>N&gt;&amp;M</c> / <c>N&lt;&amp;M</c>: <paramref name="fd"/> becomes a COPY of what <paramref name="from"/> names now.</summary>
+    public static string? Dup(int fd, int from) => DupOn(Current, fd, from);
+
+    private static string? DupOn(Table t, int fd, int from)
+    {
+        if (fd == 0 && from != 0) return StdUnsupported;
+        lock (Gate)
         {
-            CloseLocked(fd);
-            _fds[fd] = handle;
+            if (CopyLocked(t, from) is not { } copy) return $"{from}: Bad file descriptor";
+            if (fd == from) { ReleaseLocked(copy); return null; }
+            PutLocked(t, fd, copy);
         }
         return null;
     }
 
-    /// <summary><c>N&gt;&amp;M</c> / <c>N&lt;&amp;M</c>: make <paramref name="fd"/> another name for the open <paramref name="from"/>.</summary>
-    public string? Dup(int fd, int from)
+    /// <summary><c>N&gt;&amp;M-</c>: <paramref name="from"/> moves to <paramref name="fd"/> (a dup, then <paramref name="from"/> is closed).</summary>
+    public static string? Move(int fd, int from) => MoveOn(Current, fd, from);
+
+    private static string? MoveOn(Table t, int fd, int from)
     {
-        if (fd < 3) return $"{fd}: redirecting the shell's own stdin/stdout/stderr with exec is not supported";
-        lock (_gate)
-        {
-            if (from is 1 or 2)
-            {
-                // `exec 3>&1`: a name for the shell's own stdout/stderr, so `cmd >&3` still reaches the terminal.
-                CloseLocked(fd);
-                _fds[fd] = new Handle { Std = from };
-                return null;
-            }
-            if (from == 0)
-            {
-                // `exec 5<&0`: the shell's stdin is always open (bash's dup(0) cannot fail then), so this is a name for it.
-                // It held no table entry, and the dup failed "0: Bad file descriptor" wherever it ran.
-                CloseLocked(fd);
-                _fds[fd] = new Handle { ShellStdin = true };
-                return null;
-            }
-            if (!_fds.TryGetValue(from, out var handle)) return $"{from}: Bad file descriptor";
-            if (fd == from) return null;
-            CloseLocked(fd);
-            handle.Refs++;
-            _fds[fd] = handle;
-        }
-        return null;
+        string? error = DupOn(t, fd, from);
+        if (error is null && fd != from) CloseOn(t, from);
+        return error;
     }
 
-    public bool Close(int fd)
-    {
-        lock (_gate) return CloseLocked(fd);
-    }
+    public static bool Close(int fd) => CloseOn(Current, fd);
 
-    public void CloseAll()
+    private static bool CloseOn(Table t, int fd)
     {
-        lock (_gate)
+        lock (Gate)
         {
-            foreach (var fd in _fds.Keys.ToArray()) CloseLocked(fd);
+            bool open = GetLocked(t, fd) is { Kind: not Kind.Closed } || fd < 3;
+            PutLocked(t, fd, fd < 3 ? new Handle { Kind = Kind.Closed } : null);
+            return open;
         }
     }
 
-    public bool IsOpen(int fd)
+    /// <summary>Close every descriptor of the running shell's table.</summary>
+    public static void CloseAll()
     {
-        lock (_gate) return _fds.ContainsKey(fd);
+        var t = Current;
+        lock (Gate) CloseAllLocked(t);
+    }
+
+    /// <summary>Close every non-job shell table (for process teardown or global reset).</summary>
+    public static void CloseAllShells()
+    {
+        lock (Gate)
+        {
+            CloseAllLocked(Fallback);
+            foreach (var w in Shells)
+                if (w.TryGetTarget(out var t)) CloseAllLocked(t);
+            Shells.RemoveAll(w => !w.TryGetTarget(out _));
+            ShellStdio.Divert = null;
+        }
+    }
+
+    private static void CloseAllLocked(Table t)
+    {
+        for (int fd = 0; fd < 3; fd++) PutLocked(t, fd, null);
+        foreach (var fd in t.Fds.Keys.ToArray()) PutLocked(t, fd, null);
+    }
+
+    public static bool IsOpen(int fd) => IsOpenOn(Current, fd);
+
+    private static bool IsOpenOn(Table t, int fd)
+    {
+        lock (Gate) return fd < 3 ? GetLocked(t, fd) is not { Kind: Kind.Closed } : t.Fds.ContainsKey(fd);
     }
 
     /// <summary>True when <paramref name="fd"/> is a name for the shell's own stdin (<see cref="Dup"/> of 0): its reader
     /// reads the shell's stdin (<c>read -u 5</c> as <c>read</c>, <c>cmd &lt;&amp;5</c> as <c>cmd</c>), not this table.</summary>
-    public bool ReadsShellStdin(int fd)
+    public static bool ReadsShellStdin(int fd) => ReadsShellStdinOn(Current, fd);
+
+    private static bool ReadsShellStdinOn(Table t, int fd)
     {
-        lock (_gate) return _fds.TryGetValue(fd, out var h) && h.ShellStdin;
+        lock (Gate) return GetLocked(t, fd) is { Kind: Kind.ShellStdin };
     }
 
     /// <summary>The lowest descriptor at or above <paramref name="min"/> that is not open (bash gives <c>{var}</c> redirections
     /// the lowest free one from 10 up).</summary>
-    public int LowestFree(int min)
+    public static int LowestFree(int min) => LowestFreeOn(Current, min);
+
+    private static int LowestFreeOn(Table t, int min)
     {
-        lock (_gate)
+        lock (Gate)
         {
-            int fd = min;
-            while (_fds.ContainsKey(fd)) fd++;
+            int fd = Math.Max(min, 3);
+            while (t.Fds.ContainsKey(fd)) fd++;
             return fd;
         }
     }
 
     /// <summary>The next line of a descriptor opened for reading: null at end of file, throws when it is not open for reading.</summary>
-    public string? ReadLine(int fd)
+    public static string? ReadLine(int fd) => ReadLineOn(Current, fd);
+
+    private static string? ReadLineOn(Table t, int fd)
     {
         StreamReader reader;
-        lock (_gate)
+        lock (Gate)
         {
-            if (!_fds.TryGetValue(fd, out var h)) throw new InvalidOperationException($"{fd}: invalid file descriptor: Bad file descriptor");
+            if (GetLocked(t, fd) is not { Kind: not Kind.Closed } h) throw new InvalidOperationException($"{fd}: invalid file descriptor: Bad file descriptor");
             reader = h.Reader ?? throw new InvalidOperationException($"{fd}: Bad file descriptor");
         }
         return reader.ReadLine();
     }
 
     /// <summary>Everything left on a descriptor opened for reading (<c>cat /dev/fd/N</c>); throws when it is not open for reading.</summary>
-    public string ReadToEnd(int fd)
+    public static string ReadToEnd(int fd) => ReadToEndOn(Current, fd);
+
+    private static string ReadToEndOn(Table t, int fd)
     {
         StreamReader reader;
-        lock (_gate)
+        lock (Gate)
         {
-            if (!_fds.TryGetValue(fd, out var h)) throw new IOException("No such file or directory");
+            if (GetLocked(t, fd) is not { Kind: not Kind.Closed } h) throw new IOException("No such file or directory");
             reader = h.Reader ?? throw new IOException("Bad file descriptor");
         }
         return reader.ReadToEnd();
@@ -265,12 +378,15 @@ internal sealed class BashFdTable
     /// returned) or at most <paramref name="limit"/> characters (-1 = unbounded). Null at end of file with nothing read;
     /// <paramref name="terminated"/> is false when the data ran out before the delimiter or count was reached.
     /// </summary>
-    public string? ReadRecord(int fd, char? delim, int limit, out bool terminated)
+    public static string? ReadRecord(int fd, char? delim, int limit, out bool terminated)
+        => ReadRecordOn(Current, fd, delim, limit, out terminated);
+
+    private static string? ReadRecordOn(Table t, int fd, char? delim, int limit, out bool terminated)
     {
         StreamReader reader;
-        lock (_gate)
+        lock (Gate)
         {
-            if (!_fds.TryGetValue(fd, out var h)) throw new InvalidOperationException($"{fd}: invalid file descriptor: Bad file descriptor");
+            if (GetLocked(t, fd) is not { Kind: not Kind.Closed } h) throw new InvalidOperationException($"{fd}: invalid file descriptor: Bad file descriptor");
             reader = h.Reader ?? throw new InvalidOperationException($"{fd}: Bad file descriptor");
         }
         var sb = new StringBuilder();
@@ -287,21 +403,27 @@ internal sealed class BashFdTable
     }
 
     /// <summary>
-    /// Write text to a descriptor opened for writing. Returns 0 once written to a file; 1 or 2 when the descriptor
-    /// is a duplicate of the shell's stdout/stderr (the caller sends it down that stream). Throws when the descriptor
-    /// is not open for writing.
+    /// Write text to a descriptor. Returns 0 once written (to a file, a redirection stage, a capture, or the shell's
+    /// original stdout / stderr through the host); 1 or 2 when the descriptor copies the original stdout / stderr but no
+    /// host sink is attached (the caller sends it down that stream). Throws when the descriptor is not open for writing.
     /// </summary>
-    public int Write(int fd, string text)
+    public static int Write(int fd, string text) => WriteOn(Current, fd, text);
+
+    private static int WriteOn(Table t, int fd, string text)
     {
-        StreamWriter writer;
-        lock (_gate)
+        Handle h;
+        lock (Gate)
         {
-            if (!_fds.TryGetValue(fd, out var h)) throw new InvalidOperationException($"{fd}: Bad file descriptor");
-            if (h.Std != 0) return h.Std;
-            writer = h.Writer ?? throw new InvalidOperationException($"{fd}: Bad file descriptor");
+            if (GetLocked(t, fd) is not { } found)
+            {
+                if (fd is 1 or 2) return fd;
+                throw new InvalidOperationException($"{fd}: Bad file descriptor");
+            }
+            h = found;
+            if (h.Kind is Kind.Closed or Kind.ShellStdin || (h.Kind == Kind.File && h.Writer is null))
+                throw new InvalidOperationException($"{fd}: Bad file descriptor");
         }
-        writer.Write(text);
-        return 0;
+        return WriteHandle(h, text);
     }
 
     /// <summary>
@@ -309,31 +431,274 @@ internal sealed class BashFdTable
     /// table descriptor (<c>&gt;&amp;N</c>, <c>/dev/fd/N</c>) calls this when its command ends. In bash each write is a
     /// write(2), so the file is whole once the command is done; here a burst (<c>seq 1 1000 &gt;&amp;3</c>) sat in the
     /// writer's buffer until the idle timer, and a program run next (<c>stat -c %s f</c>, <c>wc -c &lt; f</c> through a
-    /// native) saw a short file. Nothing for a descriptor that is not open or duplicates stdout/stderr.
+    /// native) saw a short file. Nothing for a descriptor that is not open or copies stdout/stderr.
     /// Spec: paths.md section Device names (fd flush per command).
     /// </summary>
-    public void Flush(int fd)
+    public static void Flush(int fd) => FlushOn(Current, fd);
+
+    private static void FlushOn(Table t, int fd)
     {
-        StreamWriter? writer;
-        lock (_gate)
+        Handle? h;
+        lock (Gate) h = GetLocked(t, fd);
+        try
         {
-            if (!_fds.TryGetValue(fd, out var h) || h.Std != 0) return;
-            writer = h.Writer;
+            if (h?.Writer is { } writer) RedirectFileWriter.FlushText(writer);
+            else h?.Out?.Flush();
         }
-        if (writer is null) return;
-        try { RedirectFileWriter.FlushText(writer); }
         catch (IOException) { }
         catch (ObjectDisposedException) { }
     }
 
-    private bool CloseLocked(int fd)
+    // ---- The context of a running command: redirection stages, captures, subshells, jobs --------------------------
+
+    /// <summary>A table entry for a redirection stage's target (null: the null device). The stage keeps one reference.</summary>
+    internal static Handle ForStage(RedirectFileWriter? writer)
+        => writer is null ? new Handle { Kind = Kind.Null } : new Handle { Kind = Kind.Stage, Out = writer };
+
+    /// <summary>A table entry for a command substitution's output: what is written to it is captured.</summary>
+    internal static Handle ForCapture(Action<string> sink) => new() { Kind = Kind.Capture, Sink = sink };
+
+    /// <summary>
+    /// Make <paramref name="handle"/> the running shell's <paramref name="fd"/> (1 or 2) while the caller's command runs,
+    /// until <see cref="Unregister"/>; the caller keeps its own reference to <paramref name="handle"/>.
+    /// </summary>
+    internal static Registration Register(int fd, Handle handle)
     {
-        if (!_fds.Remove(fd, out var h)) return false;
-        if (--h.Refs > 0) return true;
-        try { h.Writer?.Flush(); } catch (IOException) { }
-        h.Reader?.Dispose();
-        h.Writer?.Dispose();
-        h.Stream?.Dispose();
+        var t = Current;
+        lock (Gate)
+        {
+            var prior = t.Low[fd];
+            handle.Refs++;
+            Volatile.Write(ref t.Low[fd], handle);
+            UpdateDivertLocked(t);
+            return new Registration { Table = t, Fd = fd, Handle = handle, Prior = prior };
+        }
+    }
+
+    /// <summary>Put back the entry <see cref="Register"/> displaced (whatever the command left in the descriptor is released),
+    /// then let go of the caller's own reference: the target closes once no descriptor names it
+    /// (<c>{ exec 3&gt;&amp;1; } &gt;f</c> keeps f open as fd 3). Once only.</summary>
+    internal static void Unregister(Registration reg)
+    {
+        lock (Gate)
+        {
+            if (reg.Done) return;
+            reg.Done = true;
+            var t = reg.Table;
+            var current = t.Low[reg.Fd];
+            Volatile.Write(ref t.Low[reg.Fd], reg.Prior);
+            if (current is not null) ReleaseLocked(current);
+            UpdateDivertLocked(t);
+            ReleaseLocked(reg.Handle);
+        }
+    }
+
+    /// <summary>A copy of the whole table, for a subshell (<see cref="Restore"/> puts it back).</summary>
+    internal static Snapshot Save()
+    {
+        var t = Current;
+        lock (Gate) return CopyTableLocked(t);
+    }
+
+    private static Snapshot CopyTableLocked(Table t)
+    {
+        var s = new Snapshot();
+        for (int fd = 0; fd < 3; fd++)
+            if (t.Low[fd] is { } h) { h.Refs++; s.Low[fd] = h; }
+        foreach (var (fd, h) in t.Fds) { h.Refs++; s.High[fd] = h; }
+        return s;
+    }
+
+    /// <summary>The table as <see cref="Save"/> copied it: what the subshell opened or moved is closed.</summary>
+    internal static void Restore(Snapshot snapshot)
+    {
+        var t = Current;
+        lock (Gate) RestoreLocked(t, snapshot);
+    }
+
+    private static void RestoreLocked(Table t, Snapshot snapshot)
+    {
+        for (int fd = 0; fd < 3; fd++)
+        {
+            var current = t.Low[fd];
+            Volatile.Write(ref t.Low[fd], snapshot.Low[fd]);
+            if (current is not null) ReleaseLocked(current);
+        }
+        foreach (var fd in t.Fds.Keys.ToArray())
+        {
+            t.Fds.Remove(fd, out var h);
+            ReleaseLocked(h!);
+        }
+        foreach (var (fd, h) in snapshot.High) t.Fds[fd] = h;
+        snapshot.Low = new Handle?[3];
+        snapshot.High = new();
+        UpdateDivertLocked(t);
+    }
+
+    /// <summary>What <paramref name="fds"/> (3 and up) name now, for a command that opens them for itself only.</summary>
+    internal static Snapshot SaveFds(IEnumerable<int> fds)
+    {
+        var t = Current;
+        lock (Gate)
+        {
+            var s = new Snapshot { Only = [.. fds.Where(fd => fd >= 3)] };
+            foreach (int fd in s.Only)
+                if (t.Fds.TryGetValue(fd, out var h)) { h.Refs++; s.High[fd] = h; }
+            return s;
+        }
+    }
+
+    /// <summary>Put back the descriptors <see cref="SaveFds"/> saved (one it found closed is closed again).</summary>
+    internal static void RestoreFds(Snapshot snapshot)
+    {
+        var t = Current;
+        lock (Gate)
+        {
+            foreach (int fd in snapshot.Only ?? [])
+                PutLocked(t, fd, snapshot.High.Remove(fd, out var h) ? h : null);
+            snapshot.Only = null;
+        }
+    }
+
+    /// <summary>A copy <see cref="Save"/> made that is not put back: its references are let go.</summary>
+    internal static void Discard(Snapshot snapshot)
+    {
+        lock (Gate)
+        {
+            foreach (var h in snapshot.Low) if (h is not null) ReleaseLocked(h);
+            foreach (var h in snapshot.High.Values) ReleaseLocked(h);
+            snapshot.Low = new Handle?[3];
+            snapshot.High = new();
+        }
+    }
+
+    /// <summary>
+    /// A background job starts in <paramref name="job"/> (bound, not started): it gets a copy of the launching shell's
+    /// table, as a forked job inherits the descriptors; nothing it opens or closes reaches the shell (or another job).
+    /// </summary>
+    internal static void AttachCopy(Runspace job)
+    {
+        var from = Current;
+        lock (Gate)
+        {
+            ReleaseLocked(job);
+            var copy = CopyTableLocked(from);
+            var t = new Table { Job = true, Users = 1 };
+            RestoreLocked(t, copy);
+            ByRunspace.Add(job, t);
+            job.StateChanged += ReleaseWhenClosed;
+        }
+    }
+
+    /// <summary>The job in <paramref name="job"/> ended: its descriptors are let go and the runspace has no table.</summary>
+    internal static void Detach(Runspace job) => Release(job);
+
+    /// <summary>
+    /// Write <paramref name="text"/> where <paramref name="h"/> points. 0 once written; 1 / 2 for a copy of the original
+    /// stdout / stderr when no host sink is attached (the caller writes it down that stream). Throws for a closed fd.
+    /// </summary>
+    internal static int WriteHandle(Handle h, string text)
+    {
+        switch (h.Kind)
+        {
+            case Kind.Terminal:
+                return ShellStdio.WriteTerminal(h.Term, text) ? 0 : h.Term;
+            case Kind.Stage:
+                if (text.Length > 0) h.Out!.Write(PsBash.Core.RawBytes.GetBytes(text));
+                return 0;
+            case Kind.Null:
+                return 0;
+            case Kind.Capture:
+                h.Sink!(text);
+                return 0;
+            case Kind.File when h.Writer is { } writer:
+                writer.Write(text);
+                return 0;
+            default:
+                throw new InvalidOperationException("Bad file descriptor");
+        }
+    }
+
+    // The host offers what reaches the shell's original fd 1 / 2 (ShellStdio.Divert, set while 1 or 2 has an entry).
+    private static bool DivertCore(Table t, int fd, string text)
+    {
+        if (fd is not (1 or 2) || Volatile.Read(ref t.Low[fd]) is not { } h) return false;
+        if (h.Kind == Kind.Terminal && h.Term == fd) return false;
+        if (h.Kind == Kind.Closed) return true;
+        try
+        {
+            if (WriteHandle(h, text) != 0) return false;
+            if (h.Writer is { } writer) RedirectFileWriter.FlushText(writer);
+        }
+        catch (Exception ex) when (ex is IOException or ObjectDisposedException or InvalidOperationException) { }
         return true;
+    }
+
+    private static Handle? GetLocked(Table t, int fd)
+        => fd < 3 ? (fd < 0 ? null : t.Low[fd]) : t.Fds.TryGetValue(fd, out var h) ? h : null;
+
+    // A new reference to what `from` names now, or null when it is not open. No entry for 0-2: the original.
+    private static Handle? CopyLocked(Table t, int from)
+    {
+        if (from < 0) return null;
+        var h = GetLocked(t, from);
+        if (h is null)
+        {
+            if (from >= 3) return null;
+            return from == 0 ? new Handle { Kind = Kind.ShellStdin } : new Handle { Kind = Kind.Terminal, Term = from };
+        }
+        if (h.Kind == Kind.Closed) return null;
+        h.Refs++;
+        return h;
+    }
+
+    // Install `h` (an owned reference, or null for the original / closed) as `fd`, releasing what was there.
+    private static void PutLocked(Table t, int fd, Handle? h)
+    {
+        // A copy of the original fd 1 / 2 put back on that fd IS the original (`exec 5>&1 >f; exec >&5`).
+        if (h is not null && fd < 3
+            && ((h.Kind == Kind.Terminal && h.Term == fd) || (fd == 0 && h.Kind == Kind.ShellStdin)))
+        {
+            ReleaseLocked(h);
+            h = null;
+        }
+        Handle? prior;
+        if (fd < 3)
+        {
+            prior = t.Low[fd];
+            Volatile.Write(ref t.Low[fd], h);
+            UpdateDivertLocked(t);
+        }
+        else
+        {
+            t.Fds.Remove(fd, out prior);
+            if (h is not null) t.Fds[fd] = h;
+        }
+        if (prior is not null) ReleaseLocked(prior);
+    }
+
+    // Only a shell's table (not a job's) takes the host's streams; the shell running now is the one that sets it.
+    private static void UpdateDivertLocked(Table t)
+    {
+        if (t.Job) return;
+        if (t.Low[1] is not null || t.Low[2] is not null)
+            ShellStdio.Divert = t.Divert ??= (fd, text) => DivertCore(t, fd, text);
+        else if (t.Divert is not null && ReferenceEquals(ShellStdio.Divert, t.Divert))
+            ShellStdio.Divert = null;
+    }
+
+    private static void ReleaseLocked(Handle h)
+    {
+        if (--h.Refs > 0) return;
+        try { h.Writer?.Flush(); } catch (IOException) { } catch (ObjectDisposedException) { }
+        try
+        {
+            h.Reader?.Dispose();
+            h.Writer?.Dispose();
+            h.Stream?.Dispose();
+            h.Out?.Dispose();
+        }
+        catch (IOException) { }
+        catch (ObjectDisposedException) { }
     }
 }
