@@ -266,15 +266,15 @@ public sealed class InvokeBashNativeCommand : BashCmdlet
     {
         // In a background job always: PowerShell would start it with the process environment, not the job's scalars.
         if (string.IsNullOrEmpty(name)) return null;
-        bool ours = StderrMerge.Redirected(cmdlet) || OwnsLaunch(cmdlet.SessionState) || ProgramArguments.Rewritten(cmdlet, args);
+        bool ours = StderrMerge.Redirected(cmdlet) || OwnsLaunch(cmdlet.SessionState)
+            || ProgramArguments.Rewritten(cmdlet, args)
+            || PsBash.Core.ProcessScalars.ChildNeedsExactBytes(args);
         // Off Windows there is no batch file: no lookup unless the program is ours to start anyway.
         if (!ours && !OperatingSystem.IsWindows()) return null;
         try
         {
             if (ProgramPaths.Own(cmdlet.SessionState, name) is { } own) return ProgramPaths.StandIn(own, name) is null ? own : null;
-            return PsBash.Core.CommandLookupRaw.Run(() => cmdlet.InvokeCommand.GetCommand(name, CommandTypes.All)) is ApplicationInfo app
-                   && PsBash.Core.ProgramFile.Plan(app.Path) is null
-                   && (ours || IsBatchFile(app.Path))
+            return ProgramLookup.Find(cmdlet, name) is { } app && (ours || IsBatchFile(app.Path))
                 ? app.Path
                 : null;
         }

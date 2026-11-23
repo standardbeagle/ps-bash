@@ -42,10 +42,9 @@ public class ProcessEnvironmentWriteGuardTests
         ("PsBash.Host/TerminalCommand.cs", 1,
             "startup of a one-command terminal host, before anything runs: consuming the command variable so nothing "
             + "the command starts inherits it (TerminalCommandProtocol)"),
-        ("PsBash.Host/Runtime/SdkWorker.cs", 2,
-            "the launcher's PSBASH_* control variables, and the sweep that unsets what the launcher's block does not have, "
-            + "while the command holds the host's execution lease (docs/specs/environment-model.md); the block's own values "
-            + "go in through ProcessScalars"),
+        ("PsBash.Host/Runtime/SdkWorker.cs", 1,
+            "the sweep that unsets what the launcher's block does not have, while the command holds the host's execution "
+            + "lease (docs/specs/environment-model.md); the block's own values go in through ProcessScalars"),
         ("PsBash.Transpiler/ProcessScalars.cs", 3,
             "the shell's scalar store (environment-model.md section 8): an assignment, and the one-time probe of whether "
             + "the environment gives back every string, which sets and removes its own variable"),
