@@ -571,12 +571,15 @@ public sealed partial class BashParser
                 }
             }
 
+            // ${!p@} / ${!p*}: the names that start with p. Quoted, `@` is one word per name and `*` one word joined with the
+            // first IFS character, so the two stay apart ("!names" / "!names*").
             if (pos < len && (raw[pos] == '*' || raw[pos] == '@'))
             {
+                bool star = raw[pos] == '*';
                 pos++; // skip * or @
                 if (pos < len && raw[pos] == '}')
                     pos++; // skip }
-                parts.Add(new WordPart.BracedVarSub(name, "!names"));
+                parts.Add(new WordPart.BracedVarSub(name, star ? "!names*" : "!names"));
                 return pos;
             }
 
@@ -588,12 +591,12 @@ public sealed partial class BashParser
                 return pos;
             }
 
+            // ${!a[@]} / ${!a[*]}: the keys; `*` joins them in quotes, as above.
             string keysSuffix = "![@]";
             if (pos < len && raw[pos] == '[')
             {
-                pos++; // skip [
-                while (pos < len && raw[pos] != ']')
-                    pos++;
+                if (pos + 2 < len && raw[pos + 1] == '*' && raw[pos + 2] == ']') keysSuffix = "![*]";
+                pos = FindSubscriptClose(raw, pos) is var sc and > 0 && sc < len ? sc : len;
                 if (pos < len)
                     pos++; // skip ]
             }
