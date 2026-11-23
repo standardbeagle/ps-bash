@@ -54,6 +54,11 @@ internal static class GetVerbFallbackGuard
             // ran `b`. ps-bash starts it with the command line BatchFile builds (program-files.md §Batch files).
             if (PsBash.Core.Runtime.Processes.BatchFile.Is(app.Path))
                 e.CommandScriptBlock = ScriptBlock.Create(PsBash.Core.Parser.PsBuild.NativeProgramStandIn(app.Path));
+            // A scalar holds a value the process environment cannot (Linux: an invalid byte): PowerShell's launcher would
+            // give the program U+FFFD for it, in its environment and its argv. Invoke-BashNative starts it with the exact
+            // bytes (NativeRunner). Only then: every other program keeps PowerShell's launcher.
+            else if (ProcessScalars.KeepsAny)
+                e.CommandScriptBlock = ScriptBlock.Create(NativeRunner.StandIn(app.Path));
         };
     }
 

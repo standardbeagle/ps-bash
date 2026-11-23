@@ -84,13 +84,16 @@ public sealed class InvokeBashNativeCommand : BashCmdlet
                 : null;
         string? program = own ?? (info as ApplicationInfo)?.Path;
         // In a background job a program is always started here: PowerShell would give it the process environment,
-        // the foreground's scalars, not the job's (ScalarOverlay, background-jobs.md section 3).
+        // the foreground's scalars, not the job's (ScalarOverlay, background-jobs.md section 3). Likewise where its
+        // environment or argv has a value PowerShell's launcher would turn into U+FFFD (Linux: an invalid byte,
+        // NativeRunner).
         bool merge = StderrMerge.JoinsStdout(this);
         if (standIn is null && program is not null && TryRunOnHostTerminal(program, args, merge))
             return;
         // A batch file always: PowerShell's launcher passes its arguments to cmd.exe unescaped (PsBash.Core.Runtime.Processes.BatchFile).
         if (standIn is null && program is not null
-            && (own is not null || merge || OwnsLaunch(SessionState) || IsBatchFile(program) || ProgramArguments.Rewritten(this, args)))
+            && (own is not null || merge || OwnsLaunch(SessionState) || IsBatchFile(program)
+                || ProgramArguments.Rewritten(this, args) || PsBash.Core.ProcessScalars.ChildNeedsExactBytes(args)))
         {
             StartProgram(program, args, merge);
             return;
