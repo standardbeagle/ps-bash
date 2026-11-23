@@ -68,7 +68,6 @@ public class ProgramFileGuardTests
         ["InvokeBashHashCommand.cs"] = "`hash NAME` records where NAME is; it runs nothing",
         ["InvokeBashTypeCommand.cs"] = "`type`/`which` report where a name is; they run nothing",
         ["InvokeBashTestCommand.cs"] = "`test -x` reports a mode; it runs nothing",
-        ["NativeStdinBridge.cs"] = "classifies a name as a program to pick a stdin mode; the run goes through Invoke-BashNative",
         ["TabCompleter.cs"] = "lists command names to complete; it runs nothing",
         ["BashPathCompletion.cs"] = "offers executable files to complete in the command position; it runs nothing",
         ["InvokeBashWhichCommand.cs"] = "`which` reports where a program is on the shell's PATH; it runs nothing",
