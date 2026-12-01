@@ -61,6 +61,8 @@ public sealed class InvokeBashFindCommand : BashCmdlet
     private readonly List<Action> _finalizers = new();
     private readonly Dictionary<string, FindSink> _sinks = new(StringComparer.Ordinal);
     private readonly List<(string Real, string Display)> _ancestors = new();
+    /// <summary>Windows: each directory's inode and ctime facts in one listing (<see cref="WindowsDirCache"/>).</summary>
+    private readonly WindowsDirCache _dirListings = new();
     private StdinLineSource? _answers;
 
     protected override void EndProcessing()
@@ -717,7 +719,7 @@ public sealed class InvokeBashFindCommand : BashCmdlet
         {
             Item = item, Eff = eff, Resolved = resolved, IsDir = isDir, LinkLeaf = linkLeaf, Display = display, Start = start, Depth = depth,
         };
-        ctx.StatFn = () => FindStat.Read(item, eff, resolved);
+        ctx.StatFn = () => FindStat.Read(item, eff, resolved, _dirListings);
 
         bool evaluate = depth >= _minDepth;
         if (evaluate && !_depthFirst)

@@ -615,6 +615,8 @@ public sealed class InvokeBashLsCommand : BashCmdlet
         };
 
         // The change time is not part of .NET's FileSystemInfo: read it (stat) only when it is displayed or sorted on.
+        // Windows: each directory's change times in one listing, not an open per entry.
+        var dirListings = IsWindows() ? new WindowsDirCache() : null;
         void PrepareTimes(List<PSObject> entries)
         {
             if (timeType != LsTimeType.Change) return;
@@ -623,10 +625,15 @@ public sealed class InvokeBashLsCommand : BashCmdlet
                 if (e.Properties["ChangeTime"] is not null) continue;
                 var full = GetString(e, "FullPath");
                 if (full.Length == 0) continue;
-                FileSystemInfo fsi = GetBool(e, "IsDirectory") ? new DirectoryInfo(full) : new FileInfo(full);
                 DateTime ctime;
-                try { ctime = FindStat.Read(fsi, fsi, following: false).Ctime; }
-                catch { ctime = GetDate(e, "LastModified"); }
+                if (dirListings?.Lookup(full) is { ChangeTime: var listed } && listed != default)
+                    ctime = listed.ToLocalTime();
+                else
+                {
+                    FileSystemInfo fsi = GetBool(e, "IsDirectory") ? new DirectoryInfo(full) : new FileInfo(full);
+                    try { ctime = FindStat.Read(fsi, fsi, following: false).Ctime; }
+                    catch { ctime = GetDate(e, "LastModified"); }
+                }
                 e.Properties.Add(new PSNoteProperty("ChangeTime", ctime));
             }
         }
@@ -1260,7 +1267,8 @@ public sealed class InvokeBashLsCommand : BashCmdlet
     /// <summary>
     /// The <c>-l</c> columns of one entry as text. The size is the plain byte count (or the <c>-h</c> form);
     /// padding is NOT done here — <see cref="LsLongFormat.Align"/> pads to the widest entry of the block.
-    /// On Windows the NTFS hard-link count is read here (only <c>-l</c> pays for the handle open).
+    /// On Windows the NTFS hard-link count is read here (only <c>-l</c> pays for the handle open), and with <c>-n</c>
+    /// the owner through the same handle.
     /// </summary>
     private static LsLongRow LongRow(PSObject entry, bool humanReadable, bool numericIds, string timeProp,
         LsTimeStyle timeStyle, DateTime now)
@@ -1270,15 +1278,31 @@ public sealed class InvokeBashLsCommand : BashCmdlet
             ? FormatBashSize(sizeBytes)
             : sizeBytes.ToString(CultureInfo.InvariantCulture);
         int links = GetInt(entry, "LinkCount");
-        if (IsWindows() && !GetBool(entry, "IsSymlink")
-            && FileIdentity.TryGetLinkCount(GetString(entry, "FullPath"), out uint ntfsLinks))
-            {
-                links = (int)ntfsLinks;
-                if (entry.Properties["LinkCount"] is { } lp) lp.Value = links;
-            }
-
         string owner = GetString(entry, "Owner"), group = GetString(entry, "Group");
-        if (numericIds) (owner, group) = NumericIds(entry);
+        bool idsRead = false;
+        if (IsWindows())
+        {
+            bool isLink = GetBool(entry, "IsSymlink");
+            // One handle for what this row shows and no listing carries: the link count, and for -n the owner. A
+            // link's own count is not read (as before); its owner is its target's, as GetAccessControl gave it.
+            if ((numericIds || !isLink)
+                && PsBash.Core.Platform.WindowsFileFacts.TryReadHandleFacts(GetString(entry, "FullPath"),
+                    wantOwner: numericIds, followLink: true, out uint ntfsLinks, out var ownerSid, out var groupSid))
+            {
+                if (!isLink && ntfsLinks > 0)
+                {
+                    links = (int)ntfsLinks;
+                    if (entry.Properties["LinkCount"] is { } lp) lp.Value = links;
+                }
+                if (numericIds && ownerSid is not null)
+                {
+                    owner = FindStat.LastSubAuthority(ownerSid).ToString(CultureInfo.InvariantCulture);
+                    group = groupSid is null ? "0" : FindStat.LastSubAuthority(groupSid).ToString(CultureInfo.InvariantCulture);
+                    idsRead = true;
+                }
+            }
+        }
+        if (numericIds && !idsRead) (owner, group) = NumericIds(entry);
 
         return new LsLongRow(
             GetString(entry, "Permissions"),
