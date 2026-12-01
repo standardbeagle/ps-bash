@@ -1021,6 +1021,12 @@ public sealed class InvokeBashLsCommand : BashCmdlet
         int mode;
         try { mode = Convert.ToInt32(rawMode, radix); }
         catch (Exception e) when (e is FormatException or OverflowException or ArgumentException) { return fallback; }
+        return UnixTypeChar(mode, fallback);
+    }
+
+    /// <summary>The <c>ls -l</c> type letter of a raw st_mode; see <see cref="UnixTypeChar(string, int, char)"/>.</summary>
+    internal static char UnixTypeChar(int mode, char fallback)
+    {
         return (mode & 0xF000) switch
         {
             0x2000 => 'c',
@@ -1029,6 +1035,31 @@ public sealed class InvokeBashLsCommand : BashCmdlet
             0xC000 => 's',
             _ => fallback,
         };
+    }
+
+    /// <summary>
+    /// Owner, group, link count, numeric ids and the device/fifo/socket type letter of one entry from
+    /// <see cref="PsBash.Core.Platform.PosixStat.TryLStat"/> and <see cref="PsBash.Core.Platform.AccountNames"/> — the
+    /// same facts the <c>stat -c "%h %u %g %f %U %G"</c> child gave, without a process per entry. False (nothing
+    /// written that the caller keeps) when lstat or the name lookup is unavailable on this platform: the caller then
+    /// asks the <c>stat</c> tool as before. An id with no passwd/group entry is shown as the number, as GNU ls does.
+    /// </summary>
+    private static bool TryNativeOwner(FileSystemInfo item, bool isDir, bool isLink, char typeChar, ref string perm,
+        ref int linkCount, out string? uid, out string? gid, out string owner, out string group)
+    {
+        uid = gid = null;
+        owner = group = string.Empty;
+        if (!PsBash.Core.Platform.PosixStat.TryLStat(item.FullName, out var st)) return false;
+        bool userKnown = PsBash.Core.Platform.AccountNames.TryUserName(st.Uid, out var userName);
+        bool groupKnown = PsBash.Core.Platform.AccountNames.TryGroupName(st.Gid, out var groupName);
+        if (!PsBash.Core.Platform.AccountNames.Supported) return false;
+        uid = st.Uid.ToString(CultureInfo.InvariantCulture);
+        gid = st.Gid.ToString(CultureInfo.InvariantCulture);
+        linkCount = (int)Math.Min(st.LinkCount, int.MaxValue);
+        if (!isDir && !isLink) perm = UnixTypeChar((int)st.Mode, typeChar) + perm[1..];
+        owner = userKnown ? userName! : uid;
+        group = groupKnown ? groupName! : gid;
+        return true;
     }
 
     /// <summary>
@@ -1070,6 +1101,10 @@ public sealed class InvokeBashLsCommand : BashCmdlet
             perm = $"{typeChar}{ConvertToPermissionString(mode)}";
             owner = string.Empty;
             group = string.Empty;
+            // lstat(2) in-process, names from a per-id cache: a `stat` child per entry made a 2,162-entry /tmp take
+            // 26.7 s (WSL; ~12 ms a spawn). lstat, as `stat -c` without -L: a link is described by itself.
+            if (!TryNativeOwner(item, isDir, isLink, typeChar, ref perm, ref linkCount, out uid, out gid,
+                    out owner, out group))
             try
             {
                 bool isMac = OperatingSystem.IsMacOS();

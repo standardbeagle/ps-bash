@@ -1,0 +1,120 @@
+using System.Diagnostics;
+using System.Management.Automation;
+using PsBash.Core.Platform;
+using Xunit;
+
+namespace PsBash.Cmdlets.Tests;
+
+/// <summary>
+/// <c>ls</c> reads each entry's owner, group, link count, numeric ids and device/fifo/socket type in-process
+/// (<see cref="PosixStat"/> + <see cref="AccountNames"/>) instead of spawning <c>stat -c</c> once per entry.
+/// Oracle: GNU <c>stat -c '%h %u %g %U %G %F'</c> on the same entries — the facts the per-entry child used to print.
+/// REGRESSION (BeagleTerm, WSL): a 2,162-entry <c>/tmp</c> took 26.7 s to list, ~12 ms of process spawn per entry.
+/// </summary>
+public class LsNativeOwnerTests : IDisposable, IClassFixture<SharedPwshFixture>
+{
+    private readonly string _dir;
+    private readonly SharedPwshFixture _fixture;
+
+    public LsNativeOwnerTests(SharedPwshFixture fixture)
+    {
+        _fixture = fixture;
+        _dir = Path.Combine(Path.GetTempPath(), "psbash-lsown-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(_dir);
+    }
+
+    public void Dispose()
+    {
+        try { Directory.Delete(_dir, recursive: true); } catch { /* best effort */ }
+    }
+
+    private List<PSObject> Ls(string args)
+    {
+        var pwsh = _fixture.AcquireFresh();
+        var result = pwsh.AddScript($"Invoke-BashLs {args} '{_dir.Replace("'", "''")}'").Invoke();
+        pwsh.Commands.Clear();
+        return result.Where(o => o?.TypeNames.Contains("PsBash.LsEntry") == true).ToList();
+    }
+
+    private static string Run(string file, params string[] args)
+    {
+        var psi = new ProcessStartInfo(file) { RedirectStandardOutput = true, UseShellExecute = false };
+        foreach (var a in args) psi.ArgumentList.Add(a);
+        using var p = Process.Start(psi)!;
+        var o = p.StandardOutput.ReadToEnd();
+        p.WaitForExit(10_000);
+        return o.Trim();
+    }
+
+    [Fact]
+    public void AccountNames_MatchId_ForTheCurrentUser()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        var uid = uint.Parse(Run("id", "-u"));
+        var gid = uint.Parse(Run("id", "-g"));
+        Assert.True(AccountNames.TryUserName(uid, out var user));
+        Assert.Equal(Run("id", "-un"), user);
+        Assert.True(AccountNames.TryGroupName(gid, out var group));
+        Assert.Equal(Run("id", "-gn"), group);
+    }
+
+    [Fact]
+    public void AccountNames_UnknownId_IsAMiss_NotAThrow()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        Assert.False(AccountNames.TryUserName(3_999_999_917u, out var user));
+        Assert.Null(user);
+        Assert.False(AccountNames.TryGroupName(3_999_999_917u, out var group));
+        Assert.Null(group);
+    }
+
+    [Fact]
+    public void Entries_CarryTheSameOwnerFactsAsStat()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        File.WriteAllText(Path.Combine(_dir, "plain.txt"), "x");
+        Directory.CreateDirectory(Path.Combine(_dir, "sub"));
+        File.CreateSymbolicLink(Path.Combine(_dir, "link"), "plain.txt");
+        // A hard link: the link count must be the real one, not 1.
+        Run("ln", Path.Combine(_dir, "plain.txt"), Path.Combine(_dir, "hard.txt"));
+        Run("mkfifo", Path.Combine(_dir, "fifo"));
+
+        var entries = Ls("-a").Where(e => (string)e.Properties["Name"].Value is not ("." or "..")).ToList();
+        Assert.Equal(5, entries.Count);
+        foreach (var e in entries)
+        {
+            var name = (string)e.Properties["Name"].Value;
+            var oracle = Run("stat", "-c", "%h %u %g %U %G %F", Path.Combine(_dir, name)).Split(' ', 6);
+            Assert.Equal(oracle[0], e.Properties["LinkCount"].Value.ToString());
+            Assert.Equal(oracle[1], e.Properties["Uid"].Value.ToString());
+            Assert.Equal(oracle[2], e.Properties["Gid"].Value.ToString());
+            Assert.Equal(oracle[3], e.Properties["Owner"].Value);
+            Assert.Equal(oracle[4], e.Properties["Group"].Value);
+            var type = ((string)e.Properties["Permissions"].Value)[0];
+            Assert.Equal(oracle[5] switch
+            {
+                "directory" => 'd',
+                "symbolic link" => 'l',
+                "fifo" => 'p',
+                _ => '-',
+            }, type);
+        }
+    }
+
+    [Fact]
+    public void ListingAThousandEntries_DoesNotSpawnAProcessPerEntry()
+    {
+        // A process spawn costs >= ~1 ms on every OS this runs on (2-15 ms measured), so 1,000 of them cannot fit in
+        // the bound; 1,000 lstat calls and name-cache hits take a few ms. The bound is generous on purpose: it is a
+        // guard against the per-entry child coming back, not a benchmark.
+        if (OperatingSystem.IsWindows()) return;
+        for (int i = 0; i < 1000; i++) File.WriteAllText(Path.Combine(_dir, $"f{i:D4}"), "");
+        Ls(string.Empty); // warm the cmdlet and the name cache
+        var sw = Stopwatch.StartNew();
+        var entries = Ls(string.Empty);
+        sw.Stop();
+        Assert.Equal(1000, entries.Count);
+        Assert.True(sw.Elapsed < TimeSpan.FromMilliseconds(900),
+            $"ls of 1,000 entries took {sw.Elapsed.TotalMilliseconds:F0} ms — a per-entry process is back?");
+    }
+}
