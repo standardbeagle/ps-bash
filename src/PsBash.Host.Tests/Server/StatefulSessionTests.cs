@@ -2,6 +2,7 @@ using PsBash.Core.Runtime.Ipc;
 using PsBash.Host.Runtime;
 using PsBash.Host.Server;
 using Xunit;
+using PsBash.Testing;
 
 namespace PsBash.Host.Tests.Server;
 
@@ -16,7 +17,7 @@ public sealed class StatefulSessionTests
     private static async Task<(string Output, int Exit)> SendAsync(string socket, string command)
     {
         await using var client = new UnixSocketTransport(socket);
-        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        using var cts = new CancellationTokenSource(HangGuard.Limit);
         using var stream = await client.ConnectAsync(cts.Token);
         await HostProtocol.WriteRequestAsync(stream, new Mode.Command(command), cts.Token);
         var lines = new List<string>();

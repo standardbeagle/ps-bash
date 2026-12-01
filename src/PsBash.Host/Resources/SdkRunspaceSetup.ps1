@@ -96,6 +96,8 @@ function Get-BashAutoloadIndexCached {
     $fp = Get-BashAutoloadFingerprint
     $shared = [System.AppContext]::GetData('PsBash.AutoloadIndex')
     if ($shared -and $shared.Fingerprint -eq $fp) { return $shared.Index }
+    # Counted (not timed) by CommandNotFoundIndexTests: the index is made once per host, not once per runspace.
+    [System.AppContext]::SetData('PsBash.AutoloadIndexLoads', [int]([System.AppContext]::GetData('PsBash.AutoloadIndexLoads')) + 1)
 
     # The host's temp dir, not the live TMP: a script's `tmp=x` is TMP on Windows (PsBash.Core.HostTempPath).
     $hostTemp = [System.AppContext]::GetData('PsBash.HostTempPath')

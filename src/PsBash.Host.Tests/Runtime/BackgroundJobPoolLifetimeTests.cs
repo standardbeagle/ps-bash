@@ -54,14 +54,13 @@ public class BackgroundJobPoolLifetimeTests : IAsyncLifetime
     {
         int before = SdkRunspace.BackgroundJobStatesReleased;
         var worker = _fixture.CreateWorker();
-        await HostWorkerFixture.CaptureAsync(worker, "Invoke-BashBackground { Start-Sleep -Seconds 60 }");
+        // The job sleeps an hour, far past the hang guard: the release finishing at all proves it stopped the job
+        // rather than waiting for it (no elapsed-time check).
+        await HostWorkerFixture.CaptureAsync(worker, "Invoke-BashBackground { Start-Sleep -Seconds 3600 }");
 
-        var sw = Stopwatch.StartNew();
-        await worker.DisposeAsync();
-        sw.Stop();
+        Assert.True(worker.DisposeAsync().AsTask().Wait(HangGuard.Limit), "the release waited for a running job");
 
         Assert.True(SdkRunspace.BackgroundJobStatesReleased >= before + 1);
-        Assert.True(sw.Elapsed < TimeSpan.FromSeconds(20), $"release took {sw.Elapsed}");
     }
 
     [Fact]

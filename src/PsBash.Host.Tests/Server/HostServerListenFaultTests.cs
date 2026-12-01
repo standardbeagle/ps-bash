@@ -2,6 +2,7 @@ using PsBash.Core.Runtime.Ipc;
 using PsBash.Host.Runtime;
 using PsBash.Host.Server;
 using Xunit;
+using PsBash.Testing;
 
 namespace PsBash.Host.Tests.Server;
 
@@ -71,7 +72,7 @@ public sealed class HostServerListenFaultTests
         // Must NOT hang: the fault propagates out within the timeout. Before the
         // fix, this awaited WhenListening (never completed) and hung forever.
         var thrown = await Assert.ThrowsAsync<InvalidOperationException>(
-            () => server.WaitUntilListeningAsync(runTask).WaitAsync(TimeSpan.FromSeconds(5)));
+            () => server.WaitUntilListeningAsync(runTask).WaitAsync(HangGuard.Limit));
         Assert.Equal(fault.Message, thrown.Message);
     }
 
@@ -89,7 +90,7 @@ public sealed class HostServerListenFaultTests
         // Cancelled pre-bind: RunAsync unwinds via OperationCanceledException, which
         // WaitUntilListeningAsync observes as "not listening" (false) — the caller
         // exits cleanly rather than deadlocking on readiness.
-        var wait = server.WaitUntilListeningAsync(runTask).WaitAsync(TimeSpan.FromSeconds(5));
+        var wait = server.WaitUntilListeningAsync(runTask).WaitAsync(HangGuard.Limit);
         try
         {
             var listened = await wait;

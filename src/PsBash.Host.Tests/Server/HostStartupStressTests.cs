@@ -68,7 +68,7 @@ public sealed class HostStartupStressTests
         string? hostPid = null;
         try
         {
-            using var startCts = new CancellationTokenSource(TimeSpan.FromSeconds(40));
+            using var startCts = new CancellationTokenSource(HangGuard.Limit);
 
             // Launch N concurrent cold starts against the SAME shared endpoint.
             var startTasks = Enumerable.Range(0, N)
@@ -153,7 +153,7 @@ public sealed class HostStartupStressTests
             orphan = Process.Start(psi)!;
             PendingHostSpawn.Record(endpoint, orphan);
 
-            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(40));
+            using var cts = new CancellationTokenSource(HangGuard.Limit);
             worker = await IpcWorker.StartAsync(hostBinary!, startupTimeout: TimeSpan.FromSeconds(20),
                 lifetime: Lifetime.Daemon, ct: cts.Token);
 

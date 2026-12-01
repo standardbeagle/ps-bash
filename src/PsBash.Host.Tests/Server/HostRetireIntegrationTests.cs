@@ -50,7 +50,7 @@ public sealed class HostRetireIntegrationTests
 
         public async Task WaitUntilWarmAsync()
         {
-            var deadline = DateTime.UtcNow + TimeSpan.FromMinutes(2);
+            var deadline = DateTime.UtcNow + HangGuard.Limit;
             while (DateTime.UtcNow < deadline)
             {
                 await using var stream = await new UnixSocketTransport(Endpoint).ConnectAsync();
@@ -66,7 +66,7 @@ public sealed class HostRetireIntegrationTests
         /// <summary>The host answers a shutdown before it starts acting on it (Connection), so wait for the flag.</summary>
         public async Task ShutdownRequestedAsync()
         {
-            var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(30);
+            var deadline = DateTime.UtcNow + HangGuard.Limit;
             while (!Server.ShutdownRequested && DateTime.UtcNow < deadline) await Task.Delay(20);
             Assert.True(Server.ShutdownRequested, "the host was never told to shut down");
         }
@@ -155,8 +155,8 @@ public sealed class HostRetireIntegrationTests
         Assert.NotNull(HostMetadata.TryRead(host.Scheme, host.Endpoint));
 
         var bogusBinary = Path.Combine(Path.GetTempPath(), $"does-not-exist-{Guid.NewGuid():N}");
-        using var startCts = new CancellationTokenSource(TimeSpan.FromSeconds(60));
-        await using (var launcher = await IpcWorker.StartAsync(bogusBinary, startupTimeout: TimeSpan.FromSeconds(10),
+        using var startCts = new CancellationTokenSource(HangGuard.Limit);
+        await using (var launcher = await IpcWorker.StartAsync(bogusBinary, startupTimeout: HangGuard.Limit,
                          lifetime: Lifetime.Daemon, ct: startCts.Token))
         {
             Assert.False(host.Server.ShutdownRequested);
@@ -181,10 +181,10 @@ public sealed class HostRetireIntegrationTests
         using var env = ProcessEnv.Set(IpcTransportFactory.EndpointEnvVar, host.Spec);
 
         var bogusBinary = Path.Combine(Path.GetTempPath(), $"does-not-exist-{Guid.NewGuid():N}");
-        using var startCts = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        using var startCts = new CancellationTokenSource(HangGuard.Limit);
         await Assert.ThrowsAsync<HostUnavailableException>(async () =>
         {
-            await using var launcher = await IpcWorker.StartAsync(bogusBinary, startupTimeout: TimeSpan.FromSeconds(10),
+            await using var launcher = await IpcWorker.StartAsync(bogusBinary, startupTimeout: HangGuard.Limit,
                 lifetime: Lifetime.Daemon, ct: startCts.Token);
         });
         await host.ShutdownRequestedAsync();

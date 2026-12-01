@@ -2,6 +2,7 @@ using PsBash.Core.Runtime.Ipc;
 using PsBash.Host.Runtime;
 using PsBash.Host.Server;
 using Xunit;
+using PsBash.Testing;
 
 namespace PsBash.Host.Tests.Server;
 
@@ -97,7 +98,7 @@ public sealed class HostServerTests : IAsyncLifetime
     [Fact]
     public async Task ExecutionLease_SecondFramedCommandWhileFirstRuns_IsToldBusyAndNothingRuns()
     {
-        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        using var cts = new CancellationTokenSource(HangGuard.Limit);
         var firstRunning = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var first = SendFramedAsync("Start-Sleep -Milliseconds 1500; Invoke-BashEcho first",
             () => firstRunning.TrySetResult(), cts.Token);
@@ -116,7 +117,7 @@ public sealed class HostServerTests : IAsyncLifetime
     [Fact]
     public async Task ExecutionLease_IsReleasedWhenTheCommandFinishes_AndWhenItFails()
     {
-        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        using var cts = new CancellationTokenSource(HangGuard.Limit);
 
         var failing = await SendFramedAsync("exit 3", ct: cts.Token);
         var after = await SendFramedAsync("Invoke-BashEcho again", ct: cts.Token);
@@ -129,7 +130,7 @@ public sealed class HostServerTests : IAsyncLifetime
     [Fact]
     public async Task ExecutionLease_QueryWithoutEnvironmentBlock_WaitsInsteadOfBeingRefused()
     {
-        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        using var cts = new CancellationTokenSource(HangGuard.Limit);
         var firstRunning = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var first = SendFramedAsync("Start-Sleep -Milliseconds 800; Invoke-BashEcho first",
             () => firstRunning.TrySetResult(), cts.Token);
@@ -153,7 +154,7 @@ public sealed class HostServerTests : IAsyncLifetime
     public async Task HealthConnection_DoesNotWaitForWorkerInitialization()
     {
         var socketPath = TestSockets.New("health");
-        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        using var cts = new CancellationTokenSource(HangGuard.Limit);
         // A pool whose factory blocks (until the test cancels) models a host whose
         // first runspace is still warming: IsReady stays false, so health must
         // report "starting" without waiting for a runspace. No real SdkWorker is

@@ -11,20 +11,17 @@ namespace PsBash.Host.Tests.Runtime;
 /// opened a runspace (psm1 import) for every job that found the others busy: jobs started 45-370 ms late and out of
 /// order, and <c>for i in 3 2 1; do { sleep 0.0$i; echo $i; } &amp; done</c> printed 3 2 1.
 /// <para>
-/// Runs alone (a time bound beside parallel classes measures their AMSI-lock holds, testing.md). The bound is 150 ms:
-/// far below the 300-900 ms a runspace open takes, far above the 10-50 ms a ready one takes under load. The structural
-/// check (no runspace opened on the launch path) does not depend on load, and neither does the order
-/// (<c>Enter-BashJobTurn</c>).
+/// Asserted on the mechanism, not on milliseconds: no runspace is opened on the launch path (the 300-900 ms that made
+/// jobs late), counted by <c>ColdOpens</c>, and the jobs start in launch order (<c>Enter-BashJobTurn</c>). Neither
+/// depends on how loaded the box is. (A 150 ms latency bound used to sit beside them; a loaded box crossed it.)
 /// </para>
 /// <para>Oracle note (qa-rubric Directive 1): job start latency is ps-bash plumbing; the bash-visible order is pinned
 /// by the oils spec cases "wait for N parallel jobs and check failure" and "wait -n".</para>
 /// </summary>
-[Collection(nameof(BackgroundJobStartLatencyTests))]
-[CollectionDefinition(nameof(BackgroundJobStartLatencyTests), DisableParallelization = true)]
+// It sets PSBASH_BG_MODE (process environment), so it runs alone; nothing in it is timed.
+[Collection(PsBash.Host.Tests.ProcessEnvironmentCollection.Name)]
 public class BackgroundJobStartLatencyTests : IAsyncLifetime
 {
-    private static readonly TimeSpan StartBound = TimeSpan.FromMilliseconds(150);
-
     private readonly HostWorkerFixture _fixture = new();
     private ProcessEnv? _env;
 
@@ -51,7 +48,7 @@ public class BackgroundJobStartLatencyTests : IAsyncLifetime
         $R::WarmAhead((Get-Variable PsBashModulePsm1Path -ValueOnly))
         Invoke-BashBackground { 'warm' }; Invoke-BashWait | Out-Null
         "firstcold $($R::ColdOpens - $first)"
-        $ready = [Threading.SpinWait]::SpinUntil([Func[bool]]{ $R::IdleCount -ge $R::Spares }, 120000)
+        $ready = [Threading.SpinWait]::SpinUntil([Func[bool]]{ $R::IdleCount -ge $R::Spares }, HANGGUARD_MS)
         "ready $ready"
         $cold = $R::ColdOpens
         $n = $R::Spares
@@ -66,10 +63,11 @@ public class BackgroundJobStartLatencyTests : IAsyncLifetime
         """;
 
     [Fact]
-    public async Task JobsLaunchedBackToBack_StartInLaunchOrder_EachWithinTheBoundOfItsAmpersand()
+    public async Task JobsLaunchedBackToBack_StartInLaunchOrder_WithNoRunspaceOpenedOnTheLaunchPath()
     {
         var worker = _fixture.CreateWorker();
-        var run = await HostWorkerFixture.CaptureAsync(worker, Script);
+        var run = await HostWorkerFixture.CaptureAsync(worker,
+            Script.Replace("HANGGUARD_MS", HangGuard.LimitMs.ToString(CultureInfo.InvariantCulture), StringComparison.Ordinal));
         var text = string.Join("\n", run.Lines);
         Assert.True(run.ExitCode == 0, text);
         Assert.Contains("ready True", text);
@@ -96,8 +94,7 @@ public class BackgroundJobStartLatencyTests : IAsyncLifetime
         foreach (var (i, l) in launch)
         {
             var s = start[i];
-            var latency = TimeSpan.FromTicks(s - l);
-            Assert.True(s >= l && latency < StartBound, $"job {i} started {latency.TotalMilliseconds:F1} ms after its launch\n{text}");
+            Assert.True(s >= l, $"job {i} started before its launch\n{text}");
             Assert.True(previous is null || s >= previous, $"job {i} started before job {i - 1}\n{text}");
             previous = s;
         }

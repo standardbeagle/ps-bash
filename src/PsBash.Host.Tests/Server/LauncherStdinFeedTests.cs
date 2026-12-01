@@ -1,6 +1,7 @@
 using PsBash.Core.Runtime.Ipc;
 using PsBash.Host.Server;
 using Xunit;
+using PsBash.Testing;
 
 namespace PsBash.Host.Tests.Server;
 
@@ -23,7 +24,7 @@ public sealed class LauncherStdinFeedTests
         wire.Position = 0; // no EOF marker: the peer simply closes
 
         using var feed = new LauncherStdinFeed(CancellationToken.None);
-        bool peerGone = await feed.PumpAsync(wire, CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(30));
+        bool peerGone = await feed.PumpAsync(wire, CancellationToken.None).WaitAsync(HangGuard.Limit);
         Assert.True(peerGone);
 
         var cursor = feed.CreateCursor();

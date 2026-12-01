@@ -1,5 +1,6 @@
 using PsBash.Host.Server;
 using Xunit;
+using PsBash.Testing;
 
 namespace PsBash.Host.Tests.Server;
 
@@ -20,7 +21,7 @@ public sealed class ShutdownBackstopTests
 
         cts.Cancel();
 
-        Assert.True(ended.Wait(TimeSpan.FromSeconds(5)), "a host that began shutting down must end");
+        Assert.True(ended.Wait(HangGuard.Limit), "a host that began shutting down must end");
         Assert.Contains("did not finish", reason);
     }
 

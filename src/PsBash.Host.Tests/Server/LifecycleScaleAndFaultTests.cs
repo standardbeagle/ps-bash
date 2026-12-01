@@ -38,7 +38,7 @@ public sealed class LifecycleScaleAndFaultTests
     /// speed assertion: starved runners start slowly, and the failure signal is the server task
     /// ending, not elapsed time.
     /// </summary>
-    private static readonly TimeSpan SetupBackstop = TimeSpan.FromMinutes(5);
+    private static readonly TimeSpan SetupBackstop = HangGuard.Limit;
 
     /// <summary>Completes when the server is listening; throws the server's own failure if it dies first.</summary>
     private static async Task WaitUntilListeningAsync(HostServer server, Task? serverTask)
@@ -128,7 +128,7 @@ public sealed class LifecycleScaleAndFaultTests
             using var startCts = new CancellationTokenSource(SetupBackstop);
             await using var ipc = await IpcWorker.StartAsync(
                 bogusBinary,
-                startupTimeout: TimeSpan.FromSeconds(5),
+                startupTimeout: HangGuard.Limit,
                 lifetime: Lifetime.Daemon,
                 ct: startCts.Token);
 
@@ -171,10 +171,10 @@ public sealed class LifecycleScaleAndFaultTests
             await WaitUntilListeningAsync(server, serverTask);
 
             var bogusBinary = Path.Combine(Path.GetTempPath(), $"does-not-exist-{Guid.NewGuid():N}");
-            using var startCts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            using var startCts = new CancellationTokenSource(HangGuard.Limit);
             await using var ipc = await IpcWorker.StartAsync(
                 bogusBinary,
-                startupTimeout: TimeSpan.FromSeconds(10),
+                startupTimeout: HangGuard.Limit,
                 lifetime: Lifetime.Daemon,
                 ct: startCts.Token);
 
@@ -294,9 +294,11 @@ public sealed class LifecycleScaleAndFaultTests
             }, wedgedCts.Token);
 
             var bogusBinary = Path.Combine(Path.GetTempPath(), $"does-not-exist-{Guid.NewGuid():N}");
-            var sw = Stopwatch.StartNew();
-            using var startCts = new CancellationTokenSource(TimeSpan.FromSeconds(15));
-            var ex = await Assert.ThrowsAsync<HostUnavailableException>(async () =>
+            // The peer never answers, so the 2 s startup window always runs out, however loaded the box. The hang guard
+            // cancels with OperationCanceledException, which fails ThrowsAsync<HostUnavailableException>: returning the
+            // host-unavailable error at all is the proof StartAsync is bounded (no elapsed-time check).
+            using var startCts = new CancellationTokenSource(HangGuard.Limit);
+            await Assert.ThrowsAsync<HostUnavailableException>(async () =>
             {
                 await using var ipc = await IpcWorker.StartAsync(
                     bogusBinary,
@@ -305,13 +307,6 @@ public sealed class LifecycleScaleAndFaultTests
                     lifetime: Lifetime.Daemon,
                     ct: startCts.Token);
             });
-            sw.Stop();
-
-            // Must complete within a small multiple of startup timeout — proves
-            // bounded behavior. 10s is the CI-safe ceiling (well above the 2s
-            // timeout + a few probe iterations + overhead).
-            Assert.True(sw.Elapsed < TimeSpan.FromSeconds(10),
-                $"StartAsync must not hang on a wedged host; took {sw.ElapsedMilliseconds}ms. ex={ex.Message}");
         }
         finally
         {
@@ -369,23 +364,20 @@ public sealed class LifecycleScaleAndFaultTests
             using var startCts = new CancellationTokenSource(SetupBackstop);
             await using var ipc = await IpcWorker.StartAsync(
                 bogusBinary,
-                startupTimeout: TimeSpan.FromSeconds(5),
+                startupTimeout: HangGuard.Limit,
                 lifetime: Lifetime.Daemon,
                 ct: startCts.Token);
 
-            var sw = Stopwatch.StartNew();
-            // Start-Sleep produces NO output, so the 1s IDLE window elapses with no
-            // activity and the call is aborted.
-            var ex = await Assert.ThrowsAsync<TimeoutException>(
-                async () => await ipc.QueryAsync("Start-Sleep -Seconds 30"));
-            sw.Stop();
+            // Start-Sleep produces NO output, so the 1s IDLE window elapses with no activity and the call is aborted.
+            // The command is silent for an hour, far past the hang guard: the idle-timeout error arriving at all is
+            // the proof the call was bounded (no elapsed-time check).
+            var query = ipc.QueryAsync("Start-Sleep -Seconds 3600");
+            Assert.True(await Task.WhenAny(query, Task.Delay(HangGuard.Limit)) == query,
+                "the idle timeout did not end a silent call (hang guard)");
+            var ex = await Assert.ThrowsAsync<TimeoutException>(async () => await query);
 
             Assert.Contains("no output", ex.Message);
             Assert.Contains("idle timeout", ex.Message);
-            // Bounded: ~1s idle window + ~750ms recovery probe + overhead. 8s is a
-            // CI-safe ceiling that still proves we did not wait the full 30s.
-            Assert.True(sw.Elapsed < TimeSpan.FromSeconds(8),
-                $"idle timeout must be bounded; took {sw.ElapsedMilliseconds}ms");
         }
         finally
         {
@@ -409,7 +401,9 @@ public sealed class LifecycleScaleAndFaultTests
     {
         var (spec, scheme, endpoint) = NewIsolatedEndpoint("idlestream");
         using var env = ProcessEnv.Set(IpcTransportFactory.EndpointEnvVar, spec);
-        using var timeout = ProcessEnv.Set("PSBASH_TIMEOUT", "2"); // 2s IDLE window (1s tripped on a cold, loaded CI runner before the first frame)
+        // An idle window the hang guard's size: no gap between frames on a loaded box comes near it, so the verdict
+        // never rides on scheduling. What is asserted is the mechanism: every frame re-armed the deadline.
+        using var timeout = ProcessEnv.Set("PSBASH_TIMEOUT", ((int)HangGuard.Limit.TotalSeconds).ToString());
 
         await using var transport = NewTransport(scheme, endpoint);
         await using var pool = new WorkerPool<SdkWorker>(1, 2, SdkWorker.Create);
@@ -424,25 +418,18 @@ public sealed class LifecycleScaleAndFaultTests
             var bogusBinary = Path.Combine(Path.GetTempPath(), $"does-not-exist-{Guid.NewGuid():N}");
             using var startCts = new CancellationTokenSource(SetupBackstop);
             await using var ipc = await IpcWorker.StartAsync(
-                bogusBinary, startupTimeout: TimeSpan.FromSeconds(5),
+                bogusBinary, startupTimeout: HangGuard.Limit,
                 lifetime: Lifetime.Daemon, ct: startCts.Token);
 
-            // Emit 8 host frames ~300ms apart -> ~2.4s total (well past the 1s
-            // idle window) with no single gap near 1s. Write-Host streams a frame
-            // per call (it bypasses the success-stream format buffer that holds
-            // raw objects), and SendRequestAsync re-arms the idle deadline on every
-            // frame regardless of stream tag — so the call must complete without a
-            // TimeoutException even though the TOTAL runtime far exceeds 1s. (A
-            // one-shot total timeout of 1s would have killed it mid-stream.)
-            var sw = Stopwatch.StartNew();
-            await ipc.QueryAsync(
-                "1..12 | ForEach-Object { Write-Host 'tick'; Start-Sleep -Milliseconds 300 }");
-            sw.Stop();
+            // SendRequestAsync re-arms the idle deadline on every response frame regardless of stream tag. A one-shot
+            // total timeout arms once, at the start, and never on a frame; the idle timeout re-arms per frame. HOW MANY
+            // frames the 12 writes become is the host's batching (2 on a fleet run), a scheduling fact, so the
+            // property asserted is the mechanism: frames re-armed the deadline (not a frame count, not elapsed time).
+            var output = await ipc.QueryAsync("1..12 | ForEach-Object { Write-Host 'tick' }");
 
-            // No TimeoutException means the per-frame re-arm kept the call alive.
-            // Assert the run outlasted the idle window so the result is meaningful.
-            Assert.True(sw.Elapsed > TimeSpan.FromSeconds(2.4),
-                $"streaming run should outlast the 2s idle window; took {sw.ElapsedMilliseconds}ms");
+            Assert.True(ipc.IdleRearmsOnFrame >= 1,
+                $"an output frame must re-arm the idle deadline; {ipc.IdleRearmsOnFrame} did");
+            Assert.Equal(12, System.Text.RegularExpressions.Regex.Matches(output, "tick").Count);
         }
         finally
         {
@@ -481,7 +468,7 @@ public sealed class LifecycleScaleAndFaultTests
             var bogusBinary = Path.Combine(Path.GetTempPath(), $"does-not-exist-{Guid.NewGuid():N}");
             using var startCts = new CancellationTokenSource(SetupBackstop);
             await using var ipc = await IpcWorker.StartAsync(
-                bogusBinary, startupTimeout: TimeSpan.FromSeconds(5),
+                bogusBinary, startupTimeout: HangGuard.Limit,
                 lifetime: Lifetime.Daemon, ct: startCts.Token);
 
             // 2s of silence — would trip a short idle window, but "none" disables it.
@@ -564,7 +551,7 @@ public sealed class LifecycleScaleAndFaultTests
             }, fakeCts.Token);
 
             var bogusBinary = Path.Combine(Path.GetTempPath(), $"does-not-exist-{Guid.NewGuid():N}");
-            using var startCts = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+            using var startCts = new CancellationTokenSource(HangGuard.Limit);
             var ex = await Assert.ThrowsAsync<HostUnavailableException>(async () =>
             {
                 await using var ipc = await IpcWorker.StartAsync(
@@ -618,14 +605,14 @@ public sealed class LifecycleScaleAndFaultTests
 
             const int N = 8;
             var bogusBinary = Path.Combine(Path.GetTempPath(), $"does-not-exist-{Guid.NewGuid():N}");
-            using var startCts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            using var startCts = new CancellationTokenSource(HangGuard.Limit);
 
             // Launch N parallel StartAsync calls. All should succeed because
             // the in-process HostServer is healthy on the canonical endpoint.
             var startTasks = Enumerable.Range(0, N)
                 .Select(i => IpcWorker.StartAsync(
                     bogusBinary,
-                    startupTimeout: TimeSpan.FromSeconds(10),
+                    startupTimeout: HangGuard.Limit,
                     lifetime: Lifetime.Daemon,
                     ct: startCts.Token))
                 .ToArray();
@@ -698,7 +685,7 @@ public sealed class LifecycleScaleAndFaultTests
             // Wait for the host to exit on idle. Cold runspace init takes a
             // few seconds; with 1s idle timer firing right after listen-ready,
             // total time should be well under 15s.
-            using var waitCts = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+            using var waitCts = new CancellationTokenSource(HangGuard.Limit); // hang guard only
             try
             {
                 await proc.WaitForExitAsync(waitCts.Token);
@@ -761,12 +748,12 @@ public sealed class LifecycleScaleAndFaultTests
         var hostBinary = TryLocateHostBinary();
         Skip.If(hostBinary is null, "ps-bash-host binary not found — build src/PsBash.Host first");
 
-        using var startCts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        using var startCts = new CancellationTokenSource(HangGuard.Limit);
         int hostPid;
 
         var worker = await IpcWorker.StartAsync(
             hostBinary!,
-            startupTimeout: TimeSpan.FromSeconds(20),
+            startupTimeout: HangGuard.Limit,
             lifetime: Lifetime.PerInvocation,
             ct: startCts.Token);
         try
@@ -785,9 +772,7 @@ public sealed class LifecycleScaleAndFaultTests
 
         // DisposeAsync kills the host tree. Poll briefly for the process to go
         // away — Kill is synchronous but OS process teardown is not instant.
-        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(10);
-        while (DateTime.UtcNow < deadline && IsProcessAlive(hostPid))
-            await Task.Delay(100);
+        HangGuard.SpinUntil(() => !IsProcessAlive(hostPid));
 
         Assert.False(IsProcessAlive(hostPid),
             $"PerInvocation host PID {hostPid} must be killed when the worker is disposed");
@@ -830,9 +815,9 @@ public sealed class LifecycleScaleAndFaultTests
         int hostPid = 0;
         try
         {
-            using var startCts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            using var startCts = new CancellationTokenSource(HangGuard.Limit);
             await using (var worker = await IpcWorker.StartAsync(
-                hostBinary!, startupTimeout: TimeSpan.FromSeconds(20),
+                hostBinary!, startupTimeout: HangGuard.Limit,
                 lifetime: Lifetime.Daemon, ct: startCts.Token))
             {
                 var pidText = await worker.QueryAsync("$PID", startCts.Token);
@@ -846,7 +831,7 @@ public sealed class LifecycleScaleAndFaultTests
             stray.DisposeLocalCopyOfClientHandle();
             var buffer = new byte[1];
             var read = stray.ReadAsync(buffer).AsTask();
-            var finished = await Task.WhenAny(read, Task.Delay(TimeSpan.FromSeconds(10)));
+            var finished = await Task.WhenAny(read, Task.Delay(HangGuard.Limit));
 
             Assert.True(finished == read,
                 $"stray launcher pipe never reached EOF: daemon host PID {hostPid} inherited it");
@@ -877,13 +862,13 @@ public sealed class LifecycleScaleAndFaultTests
         var hostBinary = TryLocateHostBinary();
         Skip.If(hostBinary is null, "ps-bash-host binary not found — build src/PsBash.Host first");
 
-        using var startCts = new CancellationTokenSource(TimeSpan.FromSeconds(40));
+        using var startCts = new CancellationTokenSource(HangGuard.Limit);
 
         var workerA = await IpcWorker.StartAsync(
-            hostBinary!, startupTimeout: TimeSpan.FromSeconds(20),
+            hostBinary!, startupTimeout: HangGuard.Limit,
             lifetime: Lifetime.PerInvocation, ct: startCts.Token);
         var workerB = await IpcWorker.StartAsync(
-            hostBinary!, startupTimeout: TimeSpan.FromSeconds(20),
+            hostBinary!, startupTimeout: HangGuard.Limit,
             lifetime: Lifetime.PerInvocation, ct: startCts.Token);
         try
         {

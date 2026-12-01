@@ -49,6 +49,11 @@ public sealed class OutputMux
     /// <summary>Characters queued while detached, all channels together.</summary>
     public long PendingChars { get { lock (_gate) return _pendingChars; } }
 
+    private long _outOfCreditWaits;
+
+    /// <summary>How many times a producer waited because its channel was out of credit (tests count a blocked writer).</summary>
+    internal long OutOfCreditWaits { get { lock (_gate) return _outOfCreditWaits; } }
+
     public bool IsAttached { get { lock (_gate) return _sink is not null; } }
 
     /// <summary>
@@ -156,6 +161,7 @@ public sealed class OutputMux
                     return true;
                 }
                 if (abandoned?.Invoke() == true) return false;
+                _outOfCreditWaits++;
                 Monitor.Wait(_gate, AbandonPollMs);
             }
         }

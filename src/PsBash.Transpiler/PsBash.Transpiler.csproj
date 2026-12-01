@@ -53,6 +53,8 @@
     <InternalsVisibleTo Include="PsBash.Core.Tests" />
     <!-- ScalarOverlay.Of: which store a runspace has while a command runs (InvokeBashEnvCommandTests). -->
     <InternalsVisibleTo Include="PsBash.Cmdlets.Tests" />
+    <!-- OutputMux.OutOfCreditWaits: a blocked job counted, not timed (BackgroundJobLiveOutputTests). -->
+    <InternalsVisibleTo Include="PsBash.Host.Tests" />
   </ItemGroup>
 
 </Project>

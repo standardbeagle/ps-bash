@@ -2,6 +2,7 @@ using PsBash.Core.Runtime.Ipc;
 using PsBash.Host.Runtime;
 using PsBash.Host.Server;
 using Xunit;
+using PsBash.Testing;
 
 namespace PsBash.Host.Tests.Server;
 
@@ -48,7 +49,7 @@ public sealed class ConnectionWorkerFailureTests
         // A faulted lease must still be released/discarded. With max:1 this
         // second acquisition would hang if Connection failed to release its
         // slot; it must receive a fresh worker and execute normally.
-        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        using var cts = new CancellationTokenSource(HangGuard.Limit);
         var healthy = await RunConnectionAsync(pool, cts.Token);
         Assert.Equal(0, healthy.ExitCode);
         Assert.Contains(healthy.Frames, f =>

@@ -16,8 +16,13 @@ namespace PsBash.Host.Tests.Server;
 [Collection(ProcessEnvironmentCollection.Name)]
 public sealed class HostIdleCpuTests
 {
-    /// <summary>CPU an idle host may use over <see cref="Window"/>: 2% of one core.</summary>
-    private static readonly TimeSpan Budget = TimeSpan.FromMilliseconds(100);
+    /// <summary>
+    /// CPU an idle host may use over <see cref="Window"/>: 10% of one core. This is CPU TIME (work done), not elapsed
+    /// time: an idle host's few once-a-second polls cost a few ms each however busy the box is, while a spinning wait
+    /// burns a whole core. The margin is wide so contention (cache misses, a starved GC) cannot push real idle work
+    /// over it; a spin stays far above it unless the box is starved past 10x oversubscription.
+    /// </summary>
+    private static readonly TimeSpan Budget = TimeSpan.FromMilliseconds(500);
     private static readonly TimeSpan Window = TimeSpan.FromSeconds(5);
 
     [SkippableFact]
@@ -39,19 +44,20 @@ public sealed class HostIdleCpuTests
         int? hostPid = null;
         try
         {
-            using var startCts = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            using var startCts = new CancellationTokenSource(HangGuard.Limit);
             await using (var worker = await IpcWorker.StartAsync(
-                hostBinary!, startupTimeout: TimeSpan.FromSeconds(40), lifetime: Lifetime.Daemon, ct: startCts.Token))
+                hostBinary!, startupTimeout: HangGuard.Limit, lifetime: Lifetime.Daemon, ct: startCts.Token))
             {
                 hostPid = int.Parse((await worker.QueryAsync("$PID", startCts.Token)).Trim());
                 await worker.ExecuteAsync("Write-Output warm", startCts.Token);
             }
 
             using var host = Process.GetProcessById(hostPid.Value);
-            // The pool refills the runspace the command used; wait for that burst to end (a quiet second).
+            // The pool refills the runspace the command used; wait for that burst to end (a quiet second). On a loaded
+            // box the refill takes longer, so this waits as long as it takes, up to the hang guard.
             var settle = Stopwatch.StartNew();
             while (CpuOver(host, TimeSpan.FromSeconds(1)) > TimeSpan.FromMilliseconds(20))
-                Assert.True(settle.Elapsed < TimeSpan.FromSeconds(60), "the host never went quiet after its command");
+                Assert.True(settle.Elapsed < HangGuard.Limit, "the host never went quiet after its command (hang guard)");
 
             var used = CpuOver(host, Window);
             Assert.True(used <= Budget,

@@ -1,3 +1,4 @@
+using PsBash.Testing;
 using System.Net.Sockets;
 using PsBash.Core.Runtime.Ipc;
 using PsBash.Host.Runtime;
@@ -55,7 +56,7 @@ public sealed class GracefulShutdownTests
     [Fact]
     public async Task ShutdownRequest_AckThenStopsAcceptingNewConnections()
     {
-        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        using var cts = new CancellationTokenSource(HangGuard.Limit);
         var socketPath = TestSockets.New("shutdown");
 
         await using var serverTransport = new UnixSocketTransport(socketPath);
@@ -70,17 +71,17 @@ public sealed class GracefulShutdownTests
         Assert.Equal(HostProtocol.ShutdownAcceptedPayload, output);
 
         // Server must have flagged shutdown
-        await WaitForAsync(() => server.ShutdownRequested, TimeSpan.FromSeconds(5));
+        await WaitForAsync(() => server.ShutdownRequested, HangGuard.Limit);
         Assert.True(server.ShutdownRequested);
 
         // Wait for accept loop to exit
-        await serverTask.WaitAsync(TimeSpan.FromSeconds(5));
+        await serverTask.WaitAsync(HangGuard.Limit);
     }
 
     [Fact]
     public async Task ShutdownWithInflightRequest_DrainsBeforeExiting()
     {
-        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        using var cts = new CancellationTokenSource(HangGuard.Limit);
         var socketPath = TestSockets.New("drain");
 
         await using var serverTransport = new UnixSocketTransport(socketPath);
@@ -106,13 +107,13 @@ public sealed class GracefulShutdownTests
         Assert.Contains("work-done", workOutput);
 
         // Server exits cleanly.
-        await serverTask.WaitAsync(TimeSpan.FromSeconds(10));
+        await serverTask.WaitAsync(HangGuard.Limit);
     }
 
     [Fact]
     public async Task ShutdownAfterAck_RejectsNewConnections()
     {
-        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        using var cts = new CancellationTokenSource(HangGuard.Limit);
         var socketPath = TestSockets.New("reject");
 
         await using var serverTransport = new UnixSocketTransport(socketPath);
@@ -126,7 +127,7 @@ public sealed class GracefulShutdownTests
         Assert.Equal(0, sdExit);
 
         // Wait for the accept loop to exit. After this, no new connection can be served.
-        await serverTask.WaitAsync(TimeSpan.FromSeconds(10));
+        await serverTask.WaitAsync(HangGuard.Limit);
 
         // Attempts to connect now must fail (transport endpoint is gone or refusing).
         // Use a tight timeout so the test does not hang on a stuck pipe.
@@ -149,7 +150,7 @@ public sealed class GracefulShutdownTests
     public async Task ReplacementHost_CanBindSameEndpoint_AfterRetirement()
     {
         // Acceptance criterion: tests prove a new host can bind after graceful retirement.
-        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        using var cts = new CancellationTokenSource(HangGuard.Limit);
         var socketPath = TestSockets.New("rebind");
 
         // First host: start, accept, shut down.
@@ -164,7 +165,7 @@ public sealed class GracefulShutdownTests
             Assert.Equal(0, exit);
             Assert.Equal(HostProtocol.ShutdownAcceptedPayload, output);
 
-            await oldServerTask.WaitAsync(TimeSpan.FromSeconds(5));
+            await oldServerTask.WaitAsync(HangGuard.Limit);
         }
 
         // Second host: bind same name, must succeed and accept work.
@@ -193,7 +194,7 @@ public sealed class GracefulShutdownTests
         // asserting RequestShutdownAsync returns within a small budget
         // even when an in-flight request would take much longer than the
         // deadline.
-        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        using var cts = new CancellationTokenSource(HangGuard.Limit);
 
         await using var pool = new WorkerPool<SdkWorker>(0, 2, SdkWorker.Create);
         await using var server = new HostServer(
@@ -203,11 +204,12 @@ public sealed class GracefulShutdownTests
         // No accept loop needed — call RequestShutdownAsync directly with no
         // in-flight work. Must complete near-instantly (no drain wait when
         // _inFlight == 0).
-        var sw = System.Diagnostics.Stopwatch.StartNew();
-        await server.RequestShutdownAsync(60_000);
-        sw.Stop();
-        Assert.True(sw.ElapsedMilliseconds < 1_000,
-            $"RequestShutdownAsync must return immediately when nothing is in-flight, took {sw.ElapsedMilliseconds} ms");
+        // The deadline is twice the hang guard: returning at all within the guard proves it did not wait out the
+        // deadline (no drain wait when nothing is in flight); no elapsed-time check.
+        var shutdown = server.RequestShutdownAsync(2 * HangGuard.LimitMs);
+        Assert.True(await Task.WhenAny(shutdown, Task.Delay(HangGuard.Limit)) == shutdown,
+            "RequestShutdownAsync waited out its deadline with nothing in flight");
+        await shutdown;
         Assert.True(server.ShutdownRequested);
     }
 

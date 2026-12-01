@@ -60,7 +60,7 @@ public sealed class HostServerAnswersEveryConnectionTests : IAsyncLifetime
         {
             if (stage == "before-exit") throw new InvalidOperationException("injected fault");
         };
-        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        using var cts = new CancellationTokenSource(HangGuard.Limit);
 
         await using var client = new UnixSocketTransport(_socketPath);
         using var stream = await client.ConnectAsync(cts.Token);
@@ -77,7 +77,7 @@ public sealed class HostServerAnswersEveryConnectionTests : IAsyncLifetime
     {
         Skip.IfNot(OperatingSystem.IsWindows(), "named-pipe fixture");
         _env.Change("PSBASH_REQUEST_READ_TIMEOUT_MS", "500");
-        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        using var cts = new CancellationTokenSource(HangGuard.Limit);
 
         await using var client = new UnixSocketTransport(_socketPath);
         using var stream = await client.ConnectAsync(cts.Token);
