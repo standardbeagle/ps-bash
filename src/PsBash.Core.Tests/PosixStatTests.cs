@@ -105,6 +105,24 @@ public class PosixStatTests
         Assert.True(st.IsSymbolicLink);
     }
 
+    /// <summary>st_blocks and st_ctim, at each header's offset (x86_64 and arm64 share them; Darwin differs).</summary>
+    [Theory]
+    [InlineData(StatLayout.LinuxX64, 64, 104)]
+    [InlineData(StatLayout.LinuxGeneric64, 64, 104)]
+    [InlineData(StatLayout.Darwin64, 104, 64)]
+    public void Decode_BlocksAndChangeTime_AtTheirHeaderOffsets(StatLayout layout, int blocksAt, int ctimeAt)
+    {
+        var b = new byte[PosixStat.SizeOf(layout)];
+        BinaryPrimitives.WriteInt64LittleEndian(b.AsSpan(blocksAt), 24);
+        BinaryPrimitives.WriteInt64LittleEndian(b.AsSpan(ctimeAt), 1_700_000_000);
+        BinaryPrimitives.WriteInt64LittleEndian(b.AsSpan(ctimeAt + 8), 500_000_000);
+        Assert.True(PosixStat.TryDecode(b, layout, out var st));
+        Assert.Equal(24, st.Blocks512);
+        Assert.Equal(1_700_000_000, st.CtimeSeconds);
+        Assert.Equal(500_000_000, st.CtimeNanoseconds);
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(1_700_000_000_500).LocalDateTime, st.ChangeTime);
+    }
+
     [Theory]
     [InlineData(StatLayout.LinuxX64, 143)]
     [InlineData(StatLayout.LinuxGeneric64, 127)]
@@ -164,6 +182,14 @@ public class PosixStatTests
             Assert.Equal(3L, reg.Size);
             Assert.Equal(1UL, reg.LinkCount);
             Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.GroupRead, reg.Permissions);
+
+            // st_blocks / st_ctim agree with GNU stat's %b (512-byte units) and %Z.
+            var gnu = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("stat", ["-c", "%b %Z", file])
+                { RedirectStandardOutput = true })!;
+            var fields = gnu.StandardOutput.ReadToEnd().Trim().Split(' ');
+            Assert.True(gnu.WaitForExit(10_000));
+            Assert.Equal(long.Parse(fields[0]), reg.Blocks512);
+            Assert.Equal(long.Parse(fields[1]), reg.CtimeSeconds);
 
             Assert.True(PosixStat.TryLStat(link, out var lnk));
             Assert.True(lnk.IsSymbolicLink);

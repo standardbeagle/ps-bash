@@ -10,8 +10,12 @@ namespace PsBash.Cmdlets;
 /// The stat(2)-shaped facts <c>find</c> needs about one entry (<c>-perm -user -uid -links -inum -ctime -printf -ls</c>),
 /// read lazily and once per visited item. .NET exposes only part of stat, so the rest comes from the platform:
 /// <list type="bullet">
-/// <item><b>Unix</b>: one bounded <c>stat -c</c> child (<see cref="BashRuntime.RunChildProcess"/>) for mode, uid/gid and
-/// names, inode, link count, blocks and ctime; times/size from the .NET info object.</item>
+/// <item><b>Unix</b>: <c>stat(2)</c>/<c>lstat(2)</c> in-process (<see cref="PsBash.Core.Platform.PosixStat"/>) for mode,
+/// uid/gid, inode, link count, blocks, ctime and size, names from the per-id cache
+/// (<see cref="PsBash.Core.Platform.AccountNames"/>); times from the .NET info object. A bounded <c>stat</c> child
+/// (<see cref="BashRuntime.RunChildProcess"/>) answers only where that cannot (a libc layout ps-bash does not decode).
+/// It used to answer for every entry: a process per visited file made <c>find -ls</c>, <c>ls -c</c> and <c>ls -n</c>
+/// over a 10,000-entry directory take 10+ s (a spawn is 1-15 ms; WSL is the slow end).</item>
 /// <item><b>Windows</b> (documented mapping, GNU has no equivalent): mode is synthesised (directory 0755, file 0644, 0755
 /// for an executable extension, read-only clears the write bits, link 0777); owner/group are the owner / primary-group
 /// SIDs of the ACL (user name = account name without the domain; <c>uid</c>/<c>gid</c> = the SID's last sub-authority);
@@ -192,9 +196,37 @@ internal sealed class FindStat
 
     // ───────────── Unix ─────────────
 
+    /// <summary>
+    /// The stat child's facts from <c>stat(2)</c> (<paramref name="following"/>) or <c>lstat(2)</c> in-process. False
+    /// (nothing written) when this libc's layout is not decoded or the path cannot be inspected: the caller asks the
+    /// <c>stat</c> tool. An id with no passwd/group entry stays numeric, as stat's <c>UNKNOWN</c> did.
+    /// </summary>
+    internal static bool TryReadNative(FindStat s, string path, bool following)
+    {
+        var ok = following
+            ? PsBash.Core.Platform.PosixStat.TryStat(path, out var st)
+            : PsBash.Core.Platform.PosixStat.TryLStat(path, out st);
+        if (!ok) return false;
+        s.Mode = (int)(st.Mode & 0xFFF);
+        s.TypeChar = (st.Mode & 0xF000) switch { 0x4000 => 'd', 0xA000 => 'l', 0x1000 => 'p', 0xC000 => 's', 0x2000 => 'c', 0x6000 => 'b', _ => 'f' };
+        s.Uid = st.Uid; s.Gid = st.Gid;
+        s.UserKnown = PsBash.Core.Platform.AccountNames.TryUserName(st.Uid, out var user);
+        s.UserName = user ?? "";
+        s.GroupKnown = PsBash.Core.Platform.AccountNames.TryGroupName(st.Gid, out var group);
+        s.GroupName = group ?? "";
+        s.Inode = st.Inode;
+        s.Nlink = (uint)Math.Min(st.LinkCount, uint.MaxValue);
+        s.BlocksK = st.Blocks512 / 2;
+        s.Ctime = st.ChangeTime;
+        s.Device = st.Device;
+        s.Size = st.Size;
+        return true;
+    }
+
     [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
     private static void ReadUnix(FindStat s, FileSystemInfo eff, bool following)
     {
+        if (TryReadNative(s, eff.FullName, following)) return;
         try
         {
             // The OS's own stat (BSD on macOS even when Homebrew's GNU stat is first on PATH): the format flags
@@ -268,6 +300,7 @@ internal sealed class FindStat
 
     private static void ReadUnixCtimeOnly(FileSystemInfo info, FindStat s)
     {
+        if (PsBash.Core.Platform.PosixStat.TryStat(info.FullName, out var st)) { s.Ctime = st.ChangeTime; return; }
         try
         {
             var psi = new System.Diagnostics.ProcessStartInfo(PsBash.Core.Platform.SystemTools.Resolve("stat")) { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };

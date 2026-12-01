@@ -23,9 +23,15 @@ public enum StatLayout
 }
 
 /// <summary>The fields of a <c>struct stat</c> ps-bash reads. <see cref="Mode"/> is the raw <c>st_mode</c>
-/// (file-type bits included).</summary>
-public readonly record struct PosixStatInfo(ulong Device, ulong Inode, uint Mode, ulong LinkCount, uint Uid, uint Gid, long Size)
+/// (file-type bits included). <see cref="Blocks512"/> is <c>st_blocks</c>, in 512-byte units on every supported layout;
+/// <see cref="CtimeSeconds"/>/<see cref="CtimeNanoseconds"/> are <c>st_ctim</c> (Darwin <c>st_ctimespec</c>).</summary>
+public readonly record struct PosixStatInfo(ulong Device, ulong Inode, uint Mode, ulong LinkCount, uint Uid, uint Gid, long Size,
+    long Blocks512 = 0, long CtimeSeconds = 0, long CtimeNanoseconds = 0)
 {
+    /// <summary>The inode change time, local.</summary>
+    public DateTime ChangeTime =>
+        DateTimeOffset.FromUnixTimeSeconds(CtimeSeconds).AddTicks(CtimeNanoseconds / 100).LocalDateTime;
+
     private const uint S_IFMT = 0xF000;
 
     /// <summary>The low 12 mode bits (permissions, setuid/setgid, sticky).</summary>
@@ -99,24 +105,30 @@ public static unsafe class PosixStat
         {
             case StatLayout.LinuxX64:
                 // st_dev u64 @0, st_ino u64 @8, st_nlink u64 @16, st_mode u32 @24, st_uid @28, st_gid @32,
-                // __pad0 @36, st_rdev @40, st_size i64 @48.
+                // __pad0 @36, st_rdev @40, st_size i64 @48, st_blksize @56, st_blocks i64 @64, st_atim @72,
+                // st_mtim @88, st_ctim (sec, nsec) @104.
                 info = new PosixStatInfo(
                     Device: U64(buffer, 0), Inode: U64(buffer, 8), Mode: U32(buffer, 24), LinkCount: U64(buffer, 16),
-                    Uid: U32(buffer, 28), Gid: U32(buffer, 32), Size: I64(buffer, 48));
+                    Uid: U32(buffer, 28), Gid: U32(buffer, 32), Size: I64(buffer, 48),
+                    Blocks512: I64(buffer, 64), CtimeSeconds: I64(buffer, 104), CtimeNanoseconds: I64(buffer, 112));
                 return true;
             case StatLayout.LinuxGeneric64:
                 // st_dev u64 @0, st_ino u64 @8, st_mode u32 @16, st_nlink u32 @20, st_uid @24, st_gid @28,
-                // st_rdev @32, __pad1 @40, st_size i64 @48.
+                // st_rdev @32, __pad1 @40, st_size i64 @48, st_blksize i32 @56, __pad2 @60, st_blocks i64 @64,
+                // st_atim @72, st_mtim @88, st_ctim (sec, nsec) @104.
                 info = new PosixStatInfo(
                     Device: U64(buffer, 0), Inode: U64(buffer, 8), Mode: U32(buffer, 16), LinkCount: U32(buffer, 20),
-                    Uid: U32(buffer, 24), Gid: U32(buffer, 28), Size: I64(buffer, 48));
+                    Uid: U32(buffer, 24), Gid: U32(buffer, 28), Size: I64(buffer, 48),
+                    Blocks512: I64(buffer, 64), CtimeSeconds: I64(buffer, 104), CtimeNanoseconds: I64(buffer, 112));
                 return true;
             case StatLayout.Darwin64:
                 // st_dev i32 @0, st_mode u16 @4, st_nlink u16 @6, st_ino u64 @8, st_uid @16, st_gid @20,
-                // st_rdev @24, four timespecs @32..95, st_size i64 @96.
+                // st_rdev @24, st_atimespec @32, st_mtimespec @48, st_ctimespec (sec, nsec) @64, st_birthtimespec @80,
+                // st_size i64 @96, st_blocks i64 @104.
                 info = new PosixStatInfo(
                     Device: U32(buffer, 0), Inode: U64(buffer, 8), Mode: U16(buffer, 4), LinkCount: U16(buffer, 6),
-                    Uid: U32(buffer, 16), Gid: U32(buffer, 20), Size: I64(buffer, 96));
+                    Uid: U32(buffer, 16), Gid: U32(buffer, 20), Size: I64(buffer, 96),
+                    Blocks512: I64(buffer, 104), CtimeSeconds: I64(buffer, 64), CtimeNanoseconds: I64(buffer, 72));
                 return true;
             default:
                 return false;
