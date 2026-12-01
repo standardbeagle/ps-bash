@@ -1,4 +1,5 @@
 using PsBash.Spec;
+using PsBash.Testing;
 
 namespace PsBash.Spec.Tests;
 
@@ -41,14 +42,14 @@ public class SharedLocationGateTests
     /// process starts (array-assign "More fragments like a[" has seven and ran 8 s against a fixed 10 s).
     /// </summary>
     [Theory]
-    [InlineData("echo hi", true, 10)]
-    [InlineData("$SH -c 'a['; ${SH} -c 'b'; echo $SHELL $SHX", true, 18)]
-    [InlineData("case $SH in bash) exit;; esac; echo \"$SH\"", true, 18)]
-    [InlineData("$SH -c x; $SH -c y", false, 10)]
-    public void TimeoutFor_RealLauncherCase_AddsAnAllowancePerNestedShell(string script, bool realLauncher, int seconds)
+    [InlineData("echo hi", true, 0)]
+    [InlineData("$SH -c 'a['; ${SH} -c 'b'; echo $SHELL $SHX", true, 8)]
+    [InlineData("case $SH in bash) exit;; esac; echo \"$SH\"", true, 8)]
+    [InlineData("$SH -c x; $SH -c y", false, 0)]
+    public void TimeoutFor_RealLauncherCase_AddsAnAllowancePerNestedShell(string script, bool realLauncher, int extraSeconds)
     {
         var c = new SpecCase("t", script, new Expectation(null, null, null), [], null, TimeSpan.FromSeconds(10), realLauncher);
-        Assert.Equal(TimeSpan.FromSeconds(seconds), SpecRunner.TimeoutFor(c));
+        Assert.Equal(SpecRunner.HangGuard + TimeSpan.FromSeconds(extraSeconds), SpecRunner.TimeoutFor(c));
     }
 
     [Fact]
@@ -79,7 +80,7 @@ public class SharedLocationGateTests
             {
                 if (holdFirst && !alone && Interlocked.Exchange(ref _held, 1) == 0)
                 {
-                    try { await _secondStarted.Task.WaitAsync(TimeSpan.FromSeconds(30), cancel); }
+                    try { await _secondStarted.Task.WaitAsync(HangGuard.Limit, cancel); }
                     catch (TimeoutException) { }
                 }
                 for (int i = 0; i < 20; i++)

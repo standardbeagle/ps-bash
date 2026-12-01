@@ -221,8 +221,15 @@ public class SpecRunnerTimeoutTests
         => Assert.Equal(SpecRunner.KnownGapTimeout, SpecRunner.TimeoutFor(Case(new XfailMark("g", "r"), TimeSpan.FromSeconds(10))));
 
     [Fact]
-    public void A_case_expected_to_pass_keeps_its_own_timeout()
-        => Assert.Equal(TimeSpan.FromSeconds(10), SpecRunner.TimeoutFor(Case(null, TimeSpan.FromSeconds(10))));
+    public void A_case_expected_to_pass_gets_at_least_the_hang_guard()
+    {
+        Assert.Equal(SpecRunner.HangGuard, SpecRunner.TimeoutFor(Case(null, TimeSpan.FromSeconds(10))));
+        Assert.Equal(TimeSpan.FromMinutes(20), SpecRunner.TimeoutFor(Case(null, TimeSpan.FromMinutes(20))));
+    }
+
+    [Fact]
+    public void The_spec_hang_guard_is_the_test_projects_hang_guard()
+        => Assert.Equal(PsBash.Testing.HangGuard.Limit, SpecRunner.HangGuard);
 
     [Fact]
     public void A_real_launcher_known_gap_is_not_capped_below_a_cold_host_start()

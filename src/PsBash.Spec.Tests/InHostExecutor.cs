@@ -67,9 +67,13 @@ internal sealed class InHostExecutor : IScriptExecutor, IAsyncDisposable
             }
             var stdout = new StringBuilder();
             var stderr = new StringBuilder();
-            worker.OutputCallback = s => stdout.Append(s);
-            worker.ErrorCallback = s => stderr.Append(s);
             using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancel);
+            // A hang guard (a case expected to pass) is progress-based: each chunk of output re-arms it, so only a case
+            // silent for the whole guard is called hung. A known gap's short cap stays exact (SpecRunner.KnownGapTimeout).
+            bool rearm = timeout >= SpecRunner.HangGuard;
+            void Progress() { if (rearm) try { cts.CancelAfter(timeout); } catch (ObjectDisposedException) { } }
+            worker.OutputCallback = s => { stdout.Append(s); Progress(); };
+            worker.ErrorCallback = s => { stderr.Append(s); Progress(); };
             cts.CancelAfter(timeout);
             var sw = System.Diagnostics.Stopwatch.StartNew();
             int code;
