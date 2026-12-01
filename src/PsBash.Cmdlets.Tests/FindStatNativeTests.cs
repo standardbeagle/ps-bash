@@ -12,6 +12,7 @@ namespace PsBash.Cmdlets.Tests;
 /// Oracle: GNU <c>stat -c</c> (with and without <c>-L</c>) on the same entries — the very child it replaces.
 /// REGRESSION: a process per visited entry made <c>find -ls</c> over 10,000 files take 10+ s.
 /// </summary>
+[Collection(WallClockBoundCollection.Name)] // its per-entry guard is a wall-clock bound: measured alone, not beside the parallel classes
 public class FindStatNativeTests : IDisposable, IClassFixture<SharedPwshFixture>
 {
     private readonly string _dir;

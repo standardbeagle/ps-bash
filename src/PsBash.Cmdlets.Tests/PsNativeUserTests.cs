@@ -11,6 +11,7 @@ namespace PsBash.Cmdlets.Tests;
 /// which is the <c>Uid:</c> field ps-bash reads) and <c>id -un</c>.
 /// REGRESSION: <c>ps -e</c> over ~270 processes took 2.2 s on WSL, ~8 ms of <c>getent</c> spawn per process.
 /// </summary>
+[Collection(WallClockBoundCollection.Name)] // its per-entry guard is a wall-clock bound: measured alone, not beside the parallel classes
 public class PsNativeUserTests : IClassFixture<SharedPwshFixture>
 {
     private readonly SharedPwshFixture _fixture;

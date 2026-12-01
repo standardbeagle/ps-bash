@@ -22,6 +22,7 @@ internal static class PosixIds
 /// some conversions differently).
 /// REGRESSION: <c>stat -c ...</c> over 1,000 operands took 15.8 s on WSL (two process spawns per operand).
 /// </summary>
+[Collection(WallClockBoundCollection.Name)] // its per-entry guard is a wall-clock bound: measured alone, not beside the parallel classes
 public class StatNativeOracleTests : IDisposable, IClassFixture<SharedPwshFixture>
 {
     private readonly string _dir;
@@ -112,6 +113,9 @@ public class StatNativeOracleTests : IDisposable, IClassFixture<SharedPwshFixtur
             var batch = group.ToArray();
             if (batch.Length == 0) continue;
             var argv = lead.Concat(batch).ToArray();
+            // Settle access times first: whichever run reads a link's target first (%N, the default block) moves
+            // that link's atime under relatime, and the second run would print the moved one.
+            ToolIn(_dir, "stat", argv);
             var (texts, exit) = Stat(argv);
             var oracle = ToolIn(_dir, "stat", argv);
             Assert.Equal(oracle.Exit, exit);

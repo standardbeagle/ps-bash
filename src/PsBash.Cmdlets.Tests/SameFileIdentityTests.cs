@@ -16,6 +16,7 @@ namespace PsBash.Cmdlets.Tests;
 /// Hard links are created with the OS primitive (Windows <c>CreateHardLink</c>, Unix <c>ln</c>); symlink
 /// cases skip with a reason where the test process cannot create one (Windows without privilege).
 /// </summary>
+[Collection(WallClockBoundCollection.Name)] // its per-entry guard is a wall-clock bound: measured alone, not beside the parallel classes
 public class SameFileIdentityTests : IDisposable, IClassFixture<SharedPwshFixture>
 {
     private readonly string _tmp;

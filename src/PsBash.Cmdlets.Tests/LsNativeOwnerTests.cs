@@ -11,6 +11,7 @@ namespace PsBash.Cmdlets.Tests;
 /// Oracle: GNU <c>stat -c '%h %u %g %U %G %F'</c> on the same entries — the facts the per-entry child used to print.
 /// REGRESSION (BeagleTerm, WSL): a 2,162-entry <c>/tmp</c> took 26.7 s to list, ~12 ms of process spawn per entry.
 /// </summary>
+[Collection(WallClockBoundCollection.Name)] // its per-entry guard is a wall-clock bound: measured alone, not beside the parallel classes
 public class LsNativeOwnerTests : IDisposable, IClassFixture<SharedPwshFixture>
 {
     private readonly string _dir;
