@@ -117,4 +117,25 @@ public class LsNativeOwnerTests : IDisposable, IClassFixture<SharedPwshFixture>
         Assert.True(sw.Elapsed < TimeSpan.FromMilliseconds(900),
             $"ls of 1,000 entries took {sw.Elapsed.TotalMilliseconds:F0} ms — a per-entry process is back?");
     }
+
+    /// <summary>
+    /// The psm1 <c>Get-LsEntryFromFsi</c> (custom ls providers, <c>Get-BashFileInfo</c>) names the owner in-process too:
+    /// it spawned a <c>stat -c '%U %G'</c> child per entry. Oracle: GNU <c>stat -c '%U %G %h'</c>.
+    /// </summary>
+    [Fact]
+    public void PsmEntryHelper_OwnerGroupLinks_MatchStat()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        var f = Path.Combine(_dir, "f");
+        File.WriteAllText(f, "x");
+        Run("ln", f, Path.Combine(_dir, "g"));
+        var pwsh = _fixture.AcquireFresh();
+        var r = pwsh.AddScript($"Get-LsEntryFromFsi -Item (Get-Item -LiteralPath '{f.Replace("'", "''")}')").Invoke();
+        pwsh.Commands.Clear();
+        var e = Assert.Single(r);
+        var oracle = Run("stat", "-c", "%U %G %h", f).Split(' ');
+        Assert.Equal(oracle[0], (string)e.Properties["Owner"].Value);
+        Assert.Equal(oracle[1], (string)e.Properties["Group"].Value);
+        Assert.Equal(int.Parse(oracle[2]), Convert.ToInt32(e.Properties["LinkCount"].Value));
+    }
 }

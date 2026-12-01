@@ -1103,8 +1103,12 @@ public sealed class InvokeBashLsCommand : BashCmdlet
             group = string.Empty;
             // lstat(2) in-process, names from a per-id cache: a `stat` child per entry made a 2,162-entry /tmp take
             // 26.7 s (WSL; ~12 ms a spawn). lstat, as `stat -c` without -L: a link is described by itself.
+            // The stat child only where no struct stat layout or name lookup exists: with them, a failed lstat
+            // means the entry vanished or cannot be inspected, and a child per such entry would fail the same way.
             if (!TryNativeOwner(item, isDir, isLink, typeChar, ref perm, ref linkCount, out uid, out gid,
-                    out owner, out group))
+                    out owner, out group)
+                && (PsBash.Core.Platform.PosixStat.Current == PsBash.Core.Platform.StatLayout.Unsupported
+                    || !PsBash.Core.Platform.AccountNames.Supported))
             try
             {
                 bool isMac = OperatingSystem.IsMacOS();

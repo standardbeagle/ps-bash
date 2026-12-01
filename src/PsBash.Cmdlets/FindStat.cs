@@ -227,6 +227,17 @@ internal sealed class FindStat
     private static void ReadUnix(FindStat s, FileSystemInfo eff, bool following)
     {
         if (TryReadNative(s, eff.FullName, following)) return;
+        // The stat tool only where no struct stat layout is decoded. With one, a failed lstat means the entry cannot
+        // be inspected (gone since the walk listed it, no permission), and a child would only fail the same way -
+        // after a spawn per such entry.
+        if (PsBash.Core.Platform.PosixStat.Current != PsBash.Core.Platform.StatLayout.Unsupported)
+        {
+            if (s.Mode == 0)
+            {
+                try { s.Mode = (int)eff.UnixFileMode; } catch { s.Mode = 0x1A4; }
+            }
+            return;
+        }
         try
         {
             // The OS's own stat (BSD on macOS even when Homebrew's GNU stat is first on PATH): the format flags
@@ -301,6 +312,8 @@ internal sealed class FindStat
     private static void ReadUnixCtimeOnly(FileSystemInfo info, FindStat s)
     {
         if (PsBash.Core.Platform.PosixStat.TryStat(info.FullName, out var st)) { s.Ctime = st.ChangeTime; return; }
+        // A decoded layout that failed: the path cannot be inspected, and a stat child would fail the same way.
+        if (PsBash.Core.Platform.PosixStat.Current != PsBash.Core.Platform.StatLayout.Unsupported) return;
         try
         {
             var psi = new System.Diagnostics.ProcessStartInfo(PsBash.Core.Platform.SystemTools.Resolve("stat")) { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
