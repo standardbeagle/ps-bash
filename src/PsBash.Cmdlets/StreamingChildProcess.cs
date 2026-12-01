@@ -179,6 +179,11 @@ public sealed class StreamingChildProcess : IDisposable
     /// <summary>Output chars waiting for the pipeline thread now. Tests.</summary>
     internal int BufferedChars { get { lock (_chunks) return _bufferedChars; } }
 
+    /// <summary>Reader threads waiting now for room in the full buffer (so not reading the child's pipe). Tests.</summary>
+    internal int ReadersHeldBack { get { lock (_chunks) return _readersHeldBack; } }
+
+    private int _readersHeldBack; // guarded by _chunks
+
     /// <summary>The child has exited (what it started may still run). Tests.</summary>
     internal bool ChildHasExited => HasExited();
 
@@ -266,7 +271,11 @@ public sealed class StreamingChildProcess : IDisposable
         lock (_chunks)
         {
             while (!_released && _bufferedChars > 0 && _bufferedChars + text.Length > BufferChars)
-                Monitor.Wait(_chunks);
+            {
+                _readersHeldBack++;
+                try { Monitor.Wait(_chunks); }
+                finally { _readersHeldBack--; }
+            }
             if (_released) return false;
             _chunks.Enqueue((isStderr, text));
             _bufferedChars += text.Length;

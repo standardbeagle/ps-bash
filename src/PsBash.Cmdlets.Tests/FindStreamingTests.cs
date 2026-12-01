@@ -8,7 +8,6 @@ namespace PsBash.Cmdlets.Tests;
 /// directory under <c>-prune</c> is not descended, and <c>-depth</c> / <c>-delete</c> yield a directory after its
 /// contents (true post-order).
 /// </summary>
-[Collection(WallClockBoundCollection.Name)]
 public class FindStreamingTests : IClassFixture<SharedPwshFixture>
 {
     private readonly SharedPwshFixture _fixture;
@@ -16,7 +15,7 @@ public class FindStreamingTests : IClassFixture<SharedPwshFixture>
 
     private string[] Run(string script)
     {
-        var result = BoundedPipeline.Invoke(_fixture.AcquireFresh(), script, TimeSpan.FromSeconds(60),
+        var result = BoundedPipeline.Invoke(_fixture.AcquireFresh(), script,
             "find did not terminate");
         return result.Select(o => o?.ToString() ?? "").ToArray();
     }

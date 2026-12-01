@@ -11,7 +11,6 @@ namespace PsBash.Cmdlets.Tests;
 /// state carries over record boundaries, and command-substitution capture
 /// (<see cref="ConvertToBashCaptureCommand"/>) glues exact-bytes records, so the bytes are the same.
 /// </summary>
-[Collection(WallClockBoundCollection.Name)]
 public class TrStreamingTests : IClassFixture<SharedPwshFixture>
 {
     private readonly SharedPwshFixture _fixture;
@@ -19,9 +18,9 @@ public class TrStreamingTests : IClassFixture<SharedPwshFixture>
     public TrStreamingTests(SharedPwshFixture fixture) => _fixture = fixture;
 
     /// <summary>Runs a script that must finish; a hang is stopped and reported instead of wedging the suite.</summary>
-    private string RunBounded(string script, int seconds = 45)
+    private string RunBounded(string script)
     {
-        var result = BoundedPipeline.Invoke(_fixture.AcquireFresh(), script, TimeSpan.FromSeconds(seconds),
+        var result = BoundedPipeline.Invoke(_fixture.AcquireFresh(), script,
             "tr did not stream");
         return string.Join("\n", result.Select(o => o?.Properties["BashText"]?.Value?.ToString() ?? o?.ToString() ?? ""));
     }

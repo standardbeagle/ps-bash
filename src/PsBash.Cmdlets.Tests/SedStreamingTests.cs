@@ -8,7 +8,6 @@ namespace PsBash.Cmdlets.Tests;
 /// temp file that replaces the original. Goes through <c>Invoke-BashSed</c> as the module exposes it (the psm1 proxy
 /// in front of the cmdlet).
 /// </summary>
-[Collection(WallClockBoundCollection.Name)]
 public class SedStreamingTests : IClassFixture<SharedPwshFixture>
 {
     private readonly SharedPwshFixture _fixture;
@@ -16,7 +15,7 @@ public class SedStreamingTests : IClassFixture<SharedPwshFixture>
 
     private string[] Run(string script)
     {
-        var result = BoundedPipeline.Invoke(_fixture.AcquireFresh(), script, TimeSpan.FromSeconds(120),
+        var result = BoundedPipeline.Invoke(_fixture.AcquireFresh(), script,
             "sed did not terminate");
         return result.Select(o => o?.ToString() ?? "").ToArray();
     }

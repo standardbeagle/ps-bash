@@ -51,7 +51,7 @@ public class InvokeBashIdCommandTests : IClassFixture<SharedPwshFixture>
             r.AssertFailed(1, gnuStderr);
             return;
         }
-        var host = PsBash.Testing.ProcessSpawn.RunAsync("id", hostArgs, TimeSpan.FromSeconds(30)).GetAwaiter().GetResult();
+        var host = PsBash.Testing.ProcessSpawn.RunAsync("id", hostArgs, PsBash.Testing.HangGuard.Limit).GetAwaiter().GetResult();
         Assert.NotEqual(0, host.ExitCode);
         string firstLine = host.Stderr.Split('\n')[0].TrimEnd('\r');
         r.AssertFailed(host.ExitCode, firstLine);

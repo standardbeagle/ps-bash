@@ -8,7 +8,6 @@ namespace PsBash.Cmdlets.Tests;
 /// bounded ring/countdown. Goes through <c>Invoke-BashGrep</c> as the module exposes it (the psm1 proxy in
 /// front of the cmdlet), so both layers must stream.
 /// </summary>
-[Collection(WallClockBoundCollection.Name)]
 public class GrepStreamingTests : IClassFixture<SharedPwshFixture>
 {
     private readonly SharedPwshFixture _fixture;
@@ -16,7 +15,7 @@ public class GrepStreamingTests : IClassFixture<SharedPwshFixture>
 
     private string[] Run(string script)
     {
-        var result = BoundedPipeline.Invoke(_fixture.AcquireFresh(), script, TimeSpan.FromSeconds(60),
+        var result = BoundedPipeline.Invoke(_fixture.AcquireFresh(), script,
             "grep did not terminate (upstream not stopped?)");
         return result.Select(o => o?.ToString() ?? "").ToArray();
     }
@@ -141,8 +140,8 @@ public class GrepStreamingTests : IClassFixture<SharedPwshFixture>
     public void Context_Before_ManyRecords_OnlyTheWindow()
     {
         // 60000 records through the psm1 proxy = 60000 script-to-.NET calls ($steppable.Process), each of which takes
-        // the process-wide AMSI lock on Windows; the class therefore runs in WallClockBoundCollection (about 1 s
-        // alone, past the 60 s bound beside the parallel classes).
+        // the process-wide AMSI lock on Windows: about 1 s alone, 14 s and more beside the parallel classes. Only the
+        // window's content is asserted; the run is bounded by the hang guard alone.
         var r = Run("& { foreach ($n in 1..60000) { \"r$n\" } } | Invoke-BashGrep -B 2 'r60000$' | ForEach-Object { $_.ToString().Trim() }");
         Assert.Equal(new[] { "r59998", "r59999", "r60000" }, r);
     }

@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using PsBash.Testing;
 using Xunit;
 
 namespace PsBash.Cmdlets.Tests;
@@ -13,17 +14,15 @@ namespace PsBash.Cmdlets.Tests;
 /// Hand-written asserts: stopping is ps-bash's own mechanism (no bash oracle for "Stop() returns"). The command runs
 /// through the nested-shell override (<c>PSBASH_NESTED_EXE</c> = powershell.exe / /bin/sh) so the held child is a
 /// plain process whose pid the test can watch, not a command inside a ps-bash host. The class runs alone
-/// (<see cref="WallClockBoundCollection"/>), so the process-wide override reaches no other test.
+/// (<see cref="ProcessEnvironmentCollection"/>), so the process-wide override reaches no other test. The held command
+/// outlives the hang guard, so a stopped pipeline that ends at all was ended by the stop: no time is measured.
 /// </para>
 /// </summary>
-[Collection(WallClockBoundCollection.Name)]
+[Collection(ProcessEnvironmentCollection.Name)]
 public class AwkPipeStopTests : IClassFixture<SharedPwshFixture>
 {
-    /// <summary>How long the held command lives unless stopped: at least twice <see cref="StopBound"/> (testing.md).</summary>
-    private const int HoldSeconds = 120;
-
-    private static readonly TimeSpan StartLimit = TimeSpan.FromSeconds(60);
-    private static readonly TimeSpan StopBound = TimeSpan.FromSeconds(40);
+    /// <summary>How long the held command lives unless stopped: at least twice <see cref="HangGuard.Limit"/>.</summary>
+    private const int HoldSeconds = 3600;
 
     private readonly SharedPwshFixture _fixture;
 
@@ -47,7 +46,7 @@ public class AwkPipeStopTests : IClassFixture<SharedPwshFixture>
         try
         {
             using var p = Process.GetProcessById(pid);
-            Assert.True(p.WaitForExit(StopBound), $"the pipe command (pid {pid}) is still running after the stop");
+            Assert.True(p.WaitForExit(HangGuard.Limit), $"the pipe command (pid {pid}) is still running after the stop");
         }
         catch (ArgumentException) { /* not running */ }
         catch (InvalidOperationException) { /* exited between the lookup and the wait */ }
@@ -58,7 +57,7 @@ public class AwkPipeStopTests : IClassFixture<SharedPwshFixture>
     [InlineData("BEGIN { c = @C@; print \"x\" | c }")]                             // the close at program end
     public void Awk_PipeCloseWaitingForCommand_Stop_EndsTheCommandAndReturns(string program)
     {
-        Assert.True(TimeSpan.FromSeconds(HoldSeconds) >= 2 * StopBound, "the hold must outlast twice the bound");
+        Assert.True(TimeSpan.FromSeconds(HoldSeconds) >= 2 * HangGuard.Limit, "the hold must outlast twice the hang guard");
         var dir = Path.Combine(Path.GetTempPath(), "ps-bash", "awk-stop-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(dir);
         var pidFile = Path.Combine(dir, "cmd.pid");
@@ -67,15 +66,14 @@ public class AwkPipeStopTests : IClassFixture<SharedPwshFixture>
         try
         {
             var script = "Invoke-BashAwk " + PsQuote(program.Replace("@C@", AwkString(HoldCommand(pidFile))));
-            var took = BoundedPipeline.StopWhenReady(_fixture.AcquireFresh(), script, () =>
+            BoundedPipeline.StopWhenReady(_fixture.AcquireFresh(), script, () =>
             {
-                string? text = PsBash.Testing.PublishedFile.ReadWhenReady(pidFile, StartLimit);
-                Assert.True(text is not null, $"the pipe command never started within {StartLimit.TotalSeconds:0}s");
+                string? text = PsBash.Testing.PublishedFile.ReadWhenReady(pidFile, HangGuard.Limit);
+                Assert.True(text is not null, "the pipe command never started");
                 pid = int.Parse(text!.Trim());
-            }, StopBound, "awk close() waiting for a pipe command");
+            }, "awk close() waiting for a pipe command");
 
             AssertGone(pid);
-            Assert.True(took < StopBound, $"the stop took {took.TotalMilliseconds:0}ms");
         }
         finally
         {

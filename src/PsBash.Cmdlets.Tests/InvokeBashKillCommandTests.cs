@@ -117,7 +117,7 @@ public class InvokeBashKillCommandTests : IClassFixture<SharedPwshFixture>
 
         Run($"Invoke-BashKill {pid}");
 
-        Assert.True(proc.WaitForExit(10_000),
+        Assert.True(proc.WaitForExit(PsBash.Testing.HangGuard.LimitMs),
             "Invoke-BashKill <pid> must terminate the process (regression: $PID loop-var crash)");
     }
 
@@ -132,7 +132,7 @@ public class InvokeBashKillCommandTests : IClassFixture<SharedPwshFixture>
         // signal token now routes to Stop-Process -Force.
         Run($"Invoke-BashKill -KILL {pid}");
 
-        Assert.True(proc.WaitForExit(10_000), "kill -KILL <pid> must terminate the process");
+        Assert.True(proc.WaitForExit(PsBash.Testing.HangGuard.LimitMs), "kill -KILL <pid> must terminate the process");
     }
 
     [SkippableFact]
@@ -144,7 +144,7 @@ public class InvokeBashKillCommandTests : IClassFixture<SharedPwshFixture>
 
         Run($"Invoke-BashKill -9 {pid}");
 
-        Assert.True(proc.WaitForExit(10_000), "kill -9 <pid> must terminate the process");
+        Assert.True(proc.WaitForExit(PsBash.Testing.HangGuard.LimitMs), "kill -9 <pid> must terminate the process");
     }
 
     [SkippableFact]

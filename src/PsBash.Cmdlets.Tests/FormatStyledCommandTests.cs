@@ -117,7 +117,8 @@ public class FormatStyledCommandTests : IClassFixture<SharedPwshFixture>
     [InlineData(2 * 86400, "2d ago")]
     public void HumanTime_RecentTimestampsAreRelative(int secondsAgo, string expected)
     {
-        Assert.Equal(expected, FormatStyledCommand.HumanTime(DateTime.Now.AddSeconds(-secondsAgo)));
+        var now = new DateTime(2026, 6, 15, 12, 0, 0, DateTimeKind.Local);
+        Assert.Equal(expected, FormatStyledCommand.HumanTime(now.AddSeconds(-secondsAgo), now));
     }
 
     // ── Curated per-type row projectors (pure — no runspace, no filesystem) ────────────────────

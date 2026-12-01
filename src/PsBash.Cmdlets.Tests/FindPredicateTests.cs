@@ -447,7 +447,7 @@ public class FindPredicateTests : IClassFixture<SharedPwshFixture>, IDisposable
             using var p = Process.Start(psi)!;
             var stdout = p.StandardOutput.ReadToEndAsync();
             _ = p.StandardError.ReadToEndAsync();
-            if (!p.WaitForExit(30_000)) { p.Kill(entireProcessTree: true); return null; }
+            if (!p.WaitForExit(PsBash.Testing.HangGuard.LimitMs)) { p.Kill(entireProcessTree: true); return null; }
             return p.ExitCode == 0 ? stdout.Result : null;
         }
         catch (System.ComponentModel.Win32Exception) { return null; }   // not installed

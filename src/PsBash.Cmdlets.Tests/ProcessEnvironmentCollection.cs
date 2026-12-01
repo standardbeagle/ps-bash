@@ -15,7 +15,7 @@ namespace PsBash.Cmdlets.Tests;
 /// has finished, so no class reads the environment while a member has it changed. A member restores each value it
 /// changed to what it was BEFORE (<see cref="PsBash.Testing.ProcessEnv"/>), never null: deleting <c>TERM</c> or
 /// <c>PATH</c> broke the rest of the run. A class already in another run-alone collection
-/// (<see cref="ProcessWorkingDirectoryCollection"/>, <see cref="WallClockBoundCollection"/>) stays there: those run
+/// (<see cref="ProcessWorkingDirectoryCollection"/>, <see cref="ThreadPoolSaturationCollection"/>) stays there: those run
 /// alone too. Replaces the old <c>PsBashSearchEnv</c> collection, which serialized grep/rg classes only against each
 /// other.</para>
 ///

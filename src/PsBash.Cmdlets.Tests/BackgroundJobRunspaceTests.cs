@@ -10,12 +10,10 @@ namespace PsBash.Cmdlets.Tests;
 /// is the job's scalar store, and a program a command word names starts through <c>Invoke-BashNative</c>
 /// (<c>JobProgramLookup</c>). The shell's runspace keeps PowerShell's. Oracle note (qa-rubric Directive 1): the
 /// bash-visible result is pinned by <c>BackgroundJobLaunchValuesDifferentialTests</c>; these pin the plumbing and that a
-/// streaming pipeline through the stand-in still ends. Runs real jobs under a wall-clock bound, so the class runs alone.
+/// streaming pipeline through the stand-in still ends (bounded only by the hang guard).
 /// </summary>
-[Collection(WallClockBoundCollection.Name)]
 public class BackgroundJobRunspaceTests : IClassFixture<SharedPwshFixture>
 {
-    private static readonly TimeSpan Bound = TimeSpan.FromSeconds(60);
     private readonly SharedPwshFixture _fixture;
 
     public BackgroundJobRunspaceTests(SharedPwshFixture fixture)
@@ -28,7 +26,7 @@ public class BackgroundJobRunspaceTests : IClassFixture<SharedPwshFixture>
     private string[] RunBash(string bash, string what)
     {
         var pwsh = _fixture.AcquireFresh();
-        var output = BoundedPipeline.Invoke(pwsh, BashTranspiler.Transpile(bash)!, Bound, what);
+        var output = BoundedPipeline.Invoke(pwsh, BashTranspiler.Transpile(bash)!, what);
         Assert.True(pwsh.Streams.Error.Count == 0,
             string.Join(" | ", pwsh.Streams.Error.Select(e => e.ToString())));
         return output.Select(o => o?.ToString() ?? "").ToArray();

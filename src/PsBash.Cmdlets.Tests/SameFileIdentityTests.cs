@@ -58,7 +58,7 @@ public class SameFileIdentityTests : IDisposable, IClassFixture<SharedPwshFixtur
             psi.ArgumentList.Add(P(existingRel));
             psi.ArgumentList.Add(P(newRel));
             using var p = Process.Start(psi)!;
-            p.WaitForExit(10000);
+            p.WaitForExit(PsBash.Testing.HangGuard.LimitMs);
             return p.ExitCode == 0;
         }
         catch { return false; }

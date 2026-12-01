@@ -34,6 +34,12 @@ public sealed class InvokeBashSleepCommand : BashCmdlet
         @"^([\d.]+)([smhd])$",
         RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
+    /// <summary>
+    /// Tests: a sleep is about to wait this many milliseconds (the request, less a job's start lag), in this runspace.
+    /// Lets a test check the delay it asked for instead of timing it.
+    /// </summary>
+    internal static event Action<System.Management.Automation.Runspaces.Runspace?, long>? Sleeping;
+
     protected override void ProcessRecord()
     {
         var args = Arguments ?? Array.Empty<string>();
@@ -101,6 +107,7 @@ public sealed class InvokeBashSleepCommand : BashCmdlet
             clock.Blocking();
             totalMs = clock.Settle(totalMs);
         }
+        Sleeping?.Invoke(System.Management.Automation.Runspaces.Runspace.DefaultRunspace, totalMs);
         const int ChunkMs = 100;
         while (totalMs > 0)
         {
