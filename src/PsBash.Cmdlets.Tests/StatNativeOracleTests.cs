@@ -22,7 +22,6 @@ internal static class PosixIds
 /// some conversions differently).
 /// REGRESSION: <c>stat -c ...</c> over 1,000 operands took 15.8 s on WSL (two process spawns per operand).
 /// </summary>
-[Collection(WallClockBoundCollection.Name)] // its per-entry guard is a wall-clock bound: measured alone, not beside the parallel classes
 public class StatNativeOracleTests : IDisposable, IClassFixture<SharedPwshFixture>
 {
     private readonly string _dir;
@@ -189,25 +188,28 @@ public class StatNativeOracleTests : IDisposable, IClassFixture<SharedPwshFixtur
         Assert.Equal(new[] { "f", "f" }, texts);
     }
 
-    [Fact]
-    public void AThousandOperands_DoNotSpawnAProcessEach()
+    /// <summary>The per-operand children (two <c>stat</c> runs each) are gone: <c>stat</c> over N operands starts no
+    /// child, whatever N and whichever output (a format, <c>-t</c>, the default block with its birth time).</summary>
+    [Theory]
+    [InlineData(10)]
+    [InlineData(200)]
+    public void Operands_StartNoChild(int n)
     {
-        // A process spawn costs >= ~1 ms on every OS this runs on (2-15 ms measured), so 1,000 of them cannot fit in
-        // the bound; 1,000 lstat calls and name-cache hits take a few ms. A guard, not a benchmark.
-        if (OperatingSystem.IsWindows()) return;
-        var names = new string[1000];
-        for (int i = 0; i < names.Length; i++)
+        if (OperatingSystem.IsWindows() || PsBash.Core.Platform.PosixStat.Current == PsBash.Core.Platform.StatLayout.Unsupported) return;
+        var names = new string[n];
+        for (int i = 0; i < n; i++)
         {
             names[i] = $"f{i:D4}";
             File.WriteAllText(Path.Combine(_dir, names[i]), "");
         }
-        Stat("-c", "%n %i %U %G %h", names[0]); // warm
-        var sw = Stopwatch.StartNew();
-        var (texts, exit) = Stat(new[] { "-c", "%n %i %U %G %h" }.Concat(names).ToArray());
-        sw.Stop();
-        Assert.Equal(0, exit);
-        Assert.Equal(1000, texts.Count);
-        Assert.True(sw.Elapsed < TimeSpan.FromMilliseconds(900),
-            $"stat of 1,000 operands took {sw.Elapsed.TotalMilliseconds:F0} ms — a per-operand process is back?");
+        var quoted = string.Join(' ', names);
+        foreach (var opts in new[] { "-c '%n %i %U %G %h %N'", "-t", "" })
+        {
+            var pwsh = _fixture.AcquireFresh();
+            var (children, output) = SpawnProbe.Run(pwsh,
+                $"Set-Location '{_dir.Replace("'", "''")}'; Invoke-BashStat {opts} {quoted}");
+            Assert.Equal(n, output.Count);
+            Assert.True(children == 0, $"stat {opts} over {n} operands started {children} children");
+        }
     }
 }

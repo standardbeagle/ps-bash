@@ -16,7 +16,6 @@ namespace PsBash.Cmdlets.Tests;
 /// Hard links are created with the OS primitive (Windows <c>CreateHardLink</c>, Unix <c>ln</c>); symlink
 /// cases skip with a reason where the test process cannot create one (Windows without privilege).
 /// </summary>
-[Collection(WallClockBoundCollection.Name)] // its per-entry guard is a wall-clock bound: measured alone, not beside the parallel classes
 public class SameFileIdentityTests : IDisposable, IClassFixture<SharedPwshFixture>
 {
     private readonly string _tmp;
@@ -286,17 +285,18 @@ public class SameFileIdentityTests : IDisposable, IClassFixture<SharedPwshFixtur
 
     /// <summary>
     /// REGRESSION: a <c>cp -a</c> re-run onto an identical copy passes the size+mtime prefilter for every file, and
-    /// the Unix check then spawned <c>stat</c> twice per file. A spawn is >= ~1 ms (8-15 ms on WSL), so 1,000 pairs
-    /// cannot fit in the bound; 2,000 lstat calls take a few ms. A guard, not a benchmark.
+    /// the Unix check then spawned <c>stat</c> twice per file. Now it starts no child, for any number of pairs.
     /// </summary>
-    [Fact]
-    public void FileIdentity_AThousandIdenticalPairs_DoNotSpawnAProcessEach()
+    [Theory]
+    [InlineData(10)]
+    [InlineData(200)]
+    public void FileIdentity_IdenticalPairs_StartNoChild(int n)
     {
-        if (OperatingSystem.IsWindows()) return;
+        if (OperatingSystem.IsWindows() || PsBash.Core.Platform.PosixStat.Current == PsBash.Core.Platform.StatLayout.Unsupported) return;
         Directory.CreateDirectory(P("src"));
         Directory.CreateDirectory(P("dst"));
         var stamp = new DateTime(2020, 1, 2, 3, 4, 5, DateTimeKind.Utc);
-        for (int i = 0; i < 1000; i++)
+        for (int i = 0; i < n; i++)
         {
             foreach (var side in new[] { "src", "dst" })
             {
@@ -304,11 +304,10 @@ public class SameFileIdentityTests : IDisposable, IClassFixture<SharedPwshFixtur
                 File.SetLastWriteTimeUtc(P($"{side}/f{i:D4}"), stamp);
             }
         }
-        var sw = Stopwatch.StartNew();
-        for (int i = 0; i < 1000; i++)
+        using var spawns = ChildSpawnCount.WatchThisFlow();
+        for (int i = 0; i < n; i++)
             Assert.False(FileIdentity.SameFileFollowingLinks(P($"src/f{i:D4}"), P($"dst/f{i:D4}")));
-        sw.Stop();
-        Assert.True(sw.Elapsed < TimeSpan.FromMilliseconds(900),
-            $"1,000 same-file checks took {sw.Elapsed.TotalMilliseconds:F0} ms — a per-pair process is back?");
+        Assert.True(FileIdentity.SameFileFollowingLinks(P("src/f0000"), P("src/../src/f0000")));
+        Assert.True(spawns.Count == 0, $"{n} same-file checks started {spawns.Count} children");
     }
 }

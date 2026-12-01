@@ -11,7 +11,6 @@ namespace PsBash.Cmdlets.Tests;
 /// which is the <c>Uid:</c> field ps-bash reads) and <c>id -un</c>.
 /// REGRESSION: <c>ps -e</c> over ~270 processes took 2.2 s on WSL, ~8 ms of <c>getent</c> spawn per process.
 /// </summary>
-[Collection(WallClockBoundCollection.Name)] // its per-entry guard is a wall-clock bound: measured alone, not beside the parallel classes
 public class PsNativeUserTests : IClassFixture<SharedPwshFixture>
 {
     private readonly SharedPwshFixture _fixture;
@@ -62,20 +61,19 @@ public class PsNativeUserTests : IClassFixture<SharedPwshFixture>
             Assert.Equal(me, (string)e.Properties["User"].Value);
     }
 
-    [Fact]
-    public void ListingEveryProcess_DoesNotSpawnAProcessEach()
+    /// <summary>The per-process <c>getent</c> child and the <c>id -un</c> child are gone: listing every process starts
+    /// no child at all (the process count is the machine's, so the check is zero, not a count per process).</summary>
+    [Theory]
+    [InlineData("aux")]
+    [InlineData("-e")]
+    [InlineData("-ef")]
+    [InlineData("")]
+    public void ListingProcesses_StartsNoChild(string args)
     {
-        // The per-process `getent` child cost 7-8 ms a process on WSL (beagle-ab); without it a Debug build lists a
-        // process in ~1.7 ms there (its /proc reads plus building and formatting the entry). The bound sits between
-        // the two: a guard against the per-process child, not a benchmark.
         if (!OperatingSystem.IsLinux()) return;
-        Ps("-e"); // warm
-        var sw = Stopwatch.StartNew();
-        var all = Ps("aux");
-        sw.Stop();
-        Assert.NotEmpty(all);
-        var perProcessMs = sw.Elapsed.TotalMilliseconds / all.Count;
-        Assert.True(perProcessMs < 4.0,
-            $"ps aux took {sw.Elapsed.TotalMilliseconds:F0} ms for {all.Count} processes ({perProcessMs:F2} ms each) — a per-process child is back?");
+        var pwsh = _fixture.AcquireFresh();
+        var (children, output) = SpawnProbe.Run(pwsh, $"Invoke-BashPs {args}");
+        Assert.True(args == "" || output.Count > 0);
+        Assert.True(children == 0, $"ps {args} over {output.Count} processes started {children} children");
     }
 }
