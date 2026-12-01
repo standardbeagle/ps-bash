@@ -225,7 +225,7 @@ public class PosixStatTests
 
             // st_blocks / st_ctim agree with GNU stat's %b (512-byte units) and %Z.
             var gnu = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("stat", ["-c", "%b %Z", file])
-                { RedirectStandardOutput = true })!;
+                { RedirectStandardOutput = true, StandardOutputEncoding = System.Text.Encoding.UTF8 })!;
             var fields = gnu.StandardOutput.ReadToEnd().Trim().Split(' ');
             Assert.True(gnu.WaitForExit(10_000));
             Assert.Equal(long.Parse(fields[0]), reg.Blocks512);
