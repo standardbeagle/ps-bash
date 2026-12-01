@@ -101,20 +101,39 @@ public class LsNativeOwnerTests : IDisposable, IClassFixture<SharedPwshFixture>
         }
     }
 
-    [Fact]
-    public void ListingAThousandEntries_DoesNotSpawnAProcessPerEntry()
+    /// <summary>ls over N entries starts no child: owner, group and link count come from lstat and the name cache,
+    /// not a <c>stat</c> child per entry.</summary>
+    [Theory]
+    [InlineData(10)]
+    [InlineData(200)]
+    public void ListingEntries_StartsNoChild(int n)
     {
-        // A process spawn costs >= ~1 ms on every OS this runs on (2-15 ms measured), so 1,000 of them cannot fit in
-        // the bound; 1,000 lstat calls and name-cache hits take a few ms. The bound is generous on purpose: it is a
-        // guard against the per-entry child coming back, not a benchmark.
+        if (OperatingSystem.IsWindows() || PosixStat.Current == StatLayout.Unsupported) return;
+        for (int i = 0; i < n; i++) File.WriteAllText(Path.Combine(_dir, $"f{i:D4}"), "");
+        var pwsh = _fixture.AcquireFresh();
+        var (children, output) = SpawnProbe.Run(pwsh, $"Invoke-BashLs -l '{_dir.Replace("'", "''")}'");
+        Assert.Equal(n, output.Count(o => o?.TypeNames.Contains("PsBash.LsEntry") == true));
+        Assert.True(children == 0, $"ls -l over {n} entries started {children} children");
+    }
+
+    /// <summary>
+    /// The psm1 <c>Get-LsEntryFromFsi</c> (custom ls providers, <c>Get-BashFileInfo</c>) names the owner in-process too:
+    /// it spawned a <c>stat -c '%U %G'</c> child per entry. Oracle: GNU <c>stat -c '%U %G %h'</c>.
+    /// </summary>
+    [Fact]
+    public void PsmEntryHelper_OwnerGroupLinks_MatchStat()
+    {
         if (OperatingSystem.IsWindows()) return;
-        for (int i = 0; i < 1000; i++) File.WriteAllText(Path.Combine(_dir, $"f{i:D4}"), "");
-        Ls(string.Empty); // warm the cmdlet and the name cache
-        var sw = Stopwatch.StartNew();
-        var entries = Ls(string.Empty);
-        sw.Stop();
-        Assert.Equal(1000, entries.Count);
-        Assert.True(sw.Elapsed < TimeSpan.FromMilliseconds(900),
-            $"ls of 1,000 entries took {sw.Elapsed.TotalMilliseconds:F0} ms — a per-entry process is back?");
+        var f = Path.Combine(_dir, "f");
+        File.WriteAllText(f, "x");
+        Run("ln", f, Path.Combine(_dir, "g"));
+        var pwsh = _fixture.AcquireFresh();
+        var r = pwsh.AddScript($"Get-LsEntryFromFsi -Item (Get-Item -LiteralPath '{f.Replace("'", "''")}')").Invoke();
+        pwsh.Commands.Clear();
+        var e = Assert.Single(r);
+        var oracle = Run("stat", "-c", "%U %G %h", f).Split(' ');
+        Assert.Equal(oracle[0], (string)e.Properties["Owner"].Value);
+        Assert.Equal(oracle[1], (string)e.Properties["Group"].Value);
+        Assert.Equal(int.Parse(oracle[2]), Convert.ToInt32(e.Properties["LinkCount"].Value));
     }
 }

@@ -79,26 +79,25 @@ public class FindStatNativeTests : IDisposable, IClassFixture<SharedPwshFixture>
         }
     }
 
-    /// <summary>find -ls, ls -n and ls -lc over 1,000 entries: a process per entry (>= ~1 ms each) cannot fit the
-    /// bound; 1,000 stat calls take a few ms. A guard against the per-entry child returning, not a benchmark.</summary>
+    /// <summary>find -ls, ls -l, ls -n and ls -lc over N entries start no child (the per-entry <c>stat</c> child is
+    /// gone), whatever N.</summary>
     [Theory]
-    [InlineData("Invoke-BashFind '{0}' -ls")]
-    [InlineData("Invoke-BashLs -n '{0}'")]
-    [InlineData("Invoke-BashLs -lc '{0}'")]
-    public void AThousandEntries_DoNotSpawnAProcessEach(string script)
+    [InlineData("Invoke-BashFind '{0}' -ls", 10)]
+    [InlineData("Invoke-BashFind '{0}' -ls", 200)]
+    [InlineData("Invoke-BashLs -l '{0}'", 10)]
+    [InlineData("Invoke-BashLs -l '{0}'", 200)]
+    [InlineData("Invoke-BashLs -n '{0}'", 10)]
+    [InlineData("Invoke-BashLs -n '{0}'", 200)]
+    [InlineData("Invoke-BashLs -lc '{0}'", 10)]
+    [InlineData("Invoke-BashLs -lc '{0}'", 200)]
+    public void Entries_StartNoChild(string script, int n)
     {
-        if (OperatingSystem.IsWindows()) return;
-        for (int i = 0; i < 1000; i++) File.WriteAllText(Path.Combine(_dir, $"f{i:D4}"), "");
+        if (OperatingSystem.IsWindows() || PsBash.Core.Platform.PosixStat.Current == PsBash.Core.Platform.StatLayout.Unsupported) return;
+        for (int i = 0; i < n; i++) File.WriteAllText(Path.Combine(_dir, $"f{i:D4}"), "");
         var pwsh = _fixture.AcquireFresh();
         var text = string.Format(CultureInfo.InvariantCulture, script, _dir.Replace("'", "''"));
-        pwsh.AddScript(text + " | Out-Null").Invoke(); // warm the cmdlet and the name cache
-        pwsh.Commands.Clear();
-        var sw = Stopwatch.StartNew();
-        var n = pwsh.AddScript($"@({text}).Count").Invoke();
-        sw.Stop();
-        pwsh.Commands.Clear();
-        Assert.True((int)n[0].BaseObject >= 1000);
-        Assert.True(sw.Elapsed < TimeSpan.FromMilliseconds(900),
-            $"{text} over 1,000 entries took {sw.Elapsed.TotalMilliseconds:F0} ms — a per-entry process is back?");
+        var (children, output) = SpawnProbe.Run(pwsh, text);
+        Assert.True(output.Count >= n);
+        Assert.True(children == 0, $"{text} over {n} entries started {children} children");
     }
 }

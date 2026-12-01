@@ -345,7 +345,12 @@ public sealed class InvokeBashPsCommand : BashCmdlet
 
         if (RuntimeInformation.IsOSPlatform(OSPlatform.Linux))
         {
-            string? currentUser = TryRun(SystemTools.Resolve("id"), "-un");
+            // The effective user's name and the per-boot facts once, not per process: the name came from an
+            // `id -un` child, every process's user from a `getent passwd` child each (~8 ms a process on WSL), and
+            // /proc/uptime and /proc/meminfo were re-read for every process. /proc has no batch read (procps also
+            // opens stat/status/cmdline per pid); what is per process now is only those reads.
+            string? currentUser = AccountNames.CurrentUserName();
+            var boot = LinuxBootFacts.Read();
             string[] procDirs;
             try { procDirs = Directory.GetDirectories("/proc"); }
             catch { procDirs = Array.Empty<string>(); }
@@ -358,7 +363,7 @@ public sealed class InvokeBashPsCommand : BashCmdlet
                     continue;
                 if (options.FilterPidList != null && !options.FilterPidList.Contains(ddpid)) continue;
 
-                var entry = GetLinuxProcEntry(dir, ddpid);
+                var entry = GetLinuxProcEntry(dir, ddpid, boot);
                 if (entry == null) continue;
 
                 if (!options.ShowAll && !options.BsdAux && options.FilterPidList == null && options.FilterUser == null)
@@ -459,7 +464,7 @@ public sealed class InvokeBashPsCommand : BashCmdlet
                             }
                             else
                             {
-                                currentUser = TryRun(SystemTools.Resolve("id"), "-un");
+                                currentUser = AccountNames.CurrentUserName();
                             }
                         }
                         if (!string.IsNullOrEmpty(currentUser) && entry.User != currentUser) continue;
@@ -655,7 +660,38 @@ public sealed class InvokeBashPsCommand : BashCmdlet
         };
     }
 
-    private static PsEntry? GetLinuxProcEntry(string procDir, int pid)
+    /// <summary>What every <c>/proc/[pid]</c> entry is measured against: the boot time and total memory.</summary>
+    private readonly record struct LinuxBootFacts(DateTimeOffset BootTime, long TotalMemKB)
+    {
+        public static LinuxBootFacts Read()
+        {
+            DateTimeOffset bootTime = DateTimeOffset.UtcNow;
+            try
+            {
+                var uptimeStr = ReadProcText("/proc/uptime", ProcUptimeMaxBytes).Trim().Split(' ')[0];
+                if (double.TryParse(uptimeStr, NumberStyles.Float, CultureInfo.InvariantCulture, out var uptimeSec))
+                    bootTime = DateTimeOffset.UtcNow.AddSeconds(-uptimeSec);
+            }
+            catch { }
+            long totalMemKB = 1;
+            try
+            {
+                foreach (var ml in File.ReadLines("/proc/meminfo"))
+                {
+                    if (ml.StartsWith("MemTotal:", StringComparison.Ordinal))
+                    {
+                        var num = new string(ml.Where(char.IsDigit).ToArray());
+                        if (long.TryParse(num, out var tm)) totalMemKB = tm;
+                        break;
+                    }
+                }
+            }
+            catch { }
+            return new LinuxBootFacts(bootTime, totalMemKB);
+        }
+    }
+
+    private static PsEntry? GetLinuxProcEntry(string procDir, int pid, LinuxBootFacts boot)
     {
         string statPath = Path.Combine(procDir, "stat");
         string statRaw;
@@ -693,13 +729,9 @@ public sealed class InvokeBashPsCommand : BashCmdlet
         }
         catch { }
 
-        string userName = uid.ToString(CultureInfo.InvariantCulture);
-        var getent = TryRun(SystemTools.Resolve("getent"),"passwd", uid.ToString(CultureInfo.InvariantCulture));
-        if (!string.IsNullOrEmpty(getent))
-        {
-            var first = getent.Split(':')[0];
-            if (!string.IsNullOrEmpty(first)) userName = first;
-        }
+        // getpwuid_r through the per-id cache (NSS answers as it did for getent): a few distinct owners among
+        // hundreds of processes. An id with no passwd entry stays numeric, as procps prints it.
+        string userName = AccountNames.TryUserName((uint)uid, out var known) ? known! : uid.ToString(CultureInfo.InvariantCulture);
 
         string cmdline = "";
         try
@@ -732,17 +764,7 @@ public sealed class InvokeBashPsCommand : BashCmdlet
         int cpuSec = (int)(totalCpuSec % 60);
         string cpuTime = $"{cpuMin}:{cpuSec:D2}";
 
-        DateTimeOffset bootTime = DateTimeOffset.UtcNow;
-        try
-        {
-            var uptimeStr = ReadProcText("/proc/uptime", ProcUptimeMaxBytes).Trim().Split(' ')[0];
-            if (double.TryParse(uptimeStr, NumberStyles.Float, CultureInfo.InvariantCulture, out var uptimeSec))
-            {
-                bootTime = DateTimeOffset.UtcNow.AddSeconds(-uptimeSec);
-            }
-        }
-        catch { }
-        DateTime startDate = bootTime.AddSeconds(starttime / (double)clkTck).LocalDateTime;
+        DateTime startDate = boot.BootTime.AddSeconds(starttime / (double)clkTck).LocalDateTime;
 
         // /proc/<pid>/stat rss is in pages of the kernel's page size: 4K on x86_64, but 16K or 64K on some arm64
         // kernels (Apple silicon Linux, RHEL arm64).
@@ -750,20 +772,7 @@ public sealed class InvokeBashPsCommand : BashCmdlet
         long rssKB = rssPages * pageSize / 1024;
         long vszKB = vsize / 1024;
 
-        long totalMemKB = 1;
-        try
-        {
-            foreach (var ml in File.ReadLines("/proc/meminfo"))
-            {
-                if (ml.StartsWith("MemTotal:", StringComparison.Ordinal))
-                {
-                    var num = new string(ml.Where(char.IsDigit).ToArray());
-                    if (long.TryParse(num, out var tm)) totalMemKB = tm;
-                    break;
-                }
-            }
-        }
-        catch { }
+        long totalMemKB = boot.TotalMemKB;
         double memPct = totalMemKB > 0
             ? Math.Round(rssKB / (double)totalMemKB * 100.0, 1) : 0.0;
 

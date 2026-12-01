@@ -14,7 +14,8 @@ branch, a variadic `ioctl` whose third argument Apple arm64 reads from the stack
 | Primitive | Owns | Guard |
 |---|---|---|
 | `OsSignals` | signal numbers, wait-status decoding, the runtime-owned signal | `Core.Tests/Platform/OsSignalsTests` (`OsSignalsGuardTests`) |
-| `PosixStat` | `stat`/`lstat`/`fstat` and the `struct stat` layout per target | `Core.Tests/PlatformDependencyGuardTests`, `PosixStatTests` |
+| `PosixStat` | `stat`/`lstat`/`fstat`/`statx` (birth time) and the `struct stat` layout per target, `major`/`minor` of a `dev_t` | `Core.Tests/PlatformDependencyGuardTests`, `PosixStatTests` |
+| `AccountNames` | uid/gid → user/group name (`getpwuid_r`/`getgrgid_r`, cached per id), the effective user's name (`geteuid`) | `Cmdlets.Tests/LsNativeOwnerTests`, `PsNativeUserTests` |
 | `SystemTools` | the OS's own `stat`/`id`/`ps`/`sysctl`, `/bin/sh`, host-bash candidates | `PlatformDependencyGuardTests` |
 | `ProcessInfo` | parent pid, zombie, process-group members, real uid, umask, Linux start time | `Core.Tests/PlatformProbeGuardTests` |
 | `TerminalIoctl`, `TermiosLayout` | the one `ioctl` declaration (winsize), termios offsets | `PlatformProbeGuardTests` |
@@ -77,7 +78,15 @@ a ps-bash shell does (it is delivered as a message, not an OS signal). SIGUSR2 i
 libc `stat`/`lstat`/`fstat` and the layout per target: Linux x86_64, Linux arm64 (`asm-generic`), Darwin 64-bit
 inode (incl. the `$INODE64` symbols on x86_64); glibc < 2.33 has no plain symbols and goes through `__xstat`. The
 kernel fills a byte buffer that the pure `TryDecode(span, layout)` reads, so every layout is unit-tested on any OS
-(`PosixStatTests`, hand-built buffers).
+(`PosixStatTests`, hand-built buffers). Decoded: dev, ino, mode, nlink, uid, gid, rdev, size, blksize, blocks and the
+access/modify/change times (Darwin also its birth time). Linux's `struct stat` has no birth time: `TryBirthTime`
+asks `statx(STATX_BTIME)` (one layout on every Linux architecture), only for the callers that print it (`stat`'s
+default block, `-t`, `%w`/`%W`).
+
+Every per-entry stat fact (`ls`, `find`, `stat`, `cp`/`mv`/`ln`/`tar` same-file checks, `rm`/`cp`
+`--one-file-system`) comes from here in-process; a spawned `stat` tool answers only where `Current` is
+`Unsupported` (a 32-bit, big-endian or BSD target). A failed call on a decoded layout means the path cannot be
+inspected, and is not retried through the tool.
 
 ## System tools — `SystemTools`
 

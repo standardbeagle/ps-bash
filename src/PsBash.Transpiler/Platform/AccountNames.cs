@@ -48,6 +48,20 @@ public static unsafe class AccountNames
         return name is not null;
     }
 
+    /// <summary>The name of the process's EFFECTIVE user (<c>id -un</c>, <c>whoami</c>): <c>geteuid</c> plus the cached
+    /// lookup. Null when it has no passwd entry or the platform cannot say.</summary>
+    public static string? CurrentUserName()
+    {
+        if (!Supported) return null;
+        uint euid;
+        try { euid = geteuid(); }
+        catch (Exception e) when (e is EntryPointNotFoundException or DllNotFoundException) { return null; }
+        return TryUserName(euid, out var name) ? name : null;
+    }
+
+    [DllImport("libc", EntryPoint = "geteuid")]
+    private static extern uint geteuid();
+
     private static string? Lookup(uint id, bool user)
     {
         if (!Supported) return null;

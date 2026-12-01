@@ -123,6 +123,46 @@ public class PosixStatTests
         Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(1_700_000_000_500).LocalDateTime, st.ChangeTime);
     }
 
+    /// <summary>st_atim, st_mtim, st_rdev and st_blksize at each header's offset (stat's %X/%Y/%x/%y, %t/%T, %o).
+    /// arm64's st_rdev is 64-bit at 32 and its st_blksize a 32-bit int at 56; Darwin's st_rdev is a 32-bit dev_t.</summary>
+    [Theory]
+    [InlineData(StatLayout.LinuxX64, 72, 88, 40, 8, 56, 8)]
+    [InlineData(StatLayout.LinuxGeneric64, 72, 88, 32, 8, 56, 4)]
+    [InlineData(StatLayout.Darwin64, 32, 48, 24, 4, 112, 4)]
+    public void Decode_AccessModifyRdevBlksize_AtTheirHeaderOffsets(StatLayout layout, int atimeAt, int mtimeAt,
+        int rdevAt, int rdevBytes, int blksizeAt, int blksizeBytes)
+    {
+        var b = new byte[PosixStat.SizeOf(layout)];
+        BinaryPrimitives.WriteInt64LittleEndian(b.AsSpan(atimeAt), 1_600_000_001);
+        BinaryPrimitives.WriteInt64LittleEndian(b.AsSpan(atimeAt + 8), 123_456_789);
+        BinaryPrimitives.WriteInt64LittleEndian(b.AsSpan(mtimeAt), 1_600_000_002);
+        BinaryPrimitives.WriteInt64LittleEndian(b.AsSpan(mtimeAt + 8), 987_654_321);
+        if (rdevBytes == 8) BinaryPrimitives.WriteUInt64LittleEndian(b.AsSpan(rdevAt), 0x8801);
+        else BinaryPrimitives.WriteUInt32LittleEndian(b.AsSpan(rdevAt), 0x8801);
+        if (blksizeBytes == 8) BinaryPrimitives.WriteInt64LittleEndian(b.AsSpan(blksizeAt), 4096);
+        else BinaryPrimitives.WriteInt32LittleEndian(b.AsSpan(blksizeAt), 4096);
+        Assert.True(PosixStat.TryDecode(b, layout, out var st));
+        Assert.Equal(1_600_000_001, st.AtimeSeconds);
+        Assert.Equal(123_456_789, st.AtimeNanoseconds);
+        Assert.Equal(1_600_000_002, st.MtimeSeconds);
+        Assert.Equal(987_654_321, st.MtimeNanoseconds);
+        Assert.Equal(0x8801UL, st.RawDevice);
+        Assert.Equal(4096, st.BlockSize);
+    }
+
+    /// <summary>major(3)/minor(3): glibc's split encoding (/dev/sda1 = 8,1 = 0x801; a 12-bit major and 20-bit minor
+    /// straddle the 32-bit boundary) and Darwin's 8/24 split.</summary>
+    [Theory]
+    [InlineData(StatLayout.LinuxX64, 0x801UL, 8UL, 1UL)]
+    [InlineData(StatLayout.LinuxX64, 0x10302UL, 259UL, 2UL)]
+    [InlineData(StatLayout.LinuxGeneric64, 0x0000_1234_5678_9ABCUL, 0x189AUL, 0x2345_67BCUL)]
+    [InlineData(StatLayout.Darwin64, 0x1000002UL, 1UL, 2UL)]
+    public void DeviceMajorMinor_DecodeEachOsEncoding(StatLayout layout, ulong dev, ulong major, ulong minor)
+    {
+        Assert.Equal(major, PosixStat.DeviceMajor(dev, layout));
+        Assert.Equal(minor, PosixStat.DeviceMinor(dev, layout));
+    }
+
     [Theory]
     [InlineData(StatLayout.LinuxX64, 143)]
     [InlineData(StatLayout.LinuxGeneric64, 127)]
