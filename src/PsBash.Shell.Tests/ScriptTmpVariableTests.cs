@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using Xunit;
+using PsBash.Testing;
 
 namespace PsBash.Shell.Tests;
 
@@ -34,7 +35,7 @@ public class ScriptTmpVariableTests
             using var p = Process.Start(psi)!;
             var so = p.StandardOutput.ReadToEndAsync();
             var se = p.StandardError.ReadToEndAsync();
-            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(120));
+            using var cts = new CancellationTokenSource(HangGuard.Limit);
             await p.WaitForExitAsync(cts.Token);
             var (stdout, stderr) = (await so, await se);
 

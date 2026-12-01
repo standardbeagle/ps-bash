@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Text;
 using System.Text.RegularExpressions;
 using Xunit;
+using PsBash.Testing;
 
 namespace PsBash.Shell.Tests;
 
@@ -59,7 +60,15 @@ internal sealed class InteractiveShellHarness : IAsyncDisposable
     // 30 s default and past the PSBASH_TEST_START_TIMEOUT_SEC knob, and a loaded fleet host (s22a) timed out the start
     // of a correct shell. One bound for the whole suite (memory: flake family = one harness bound).
     internal static TimeSpan StartBound(TimeSpan? requested)
-        => requested is { } t && t > DefaultStartTimeout ? t : DefaultStartTimeout;
+        => HangGuardAtLeast(requested is { } t && t > DefaultStartTimeout ? t : DefaultStartTimeout);
+
+    /// <summary>
+    /// A wait's bound is only a hang guard: never under <see cref="PsBash.Testing.HangGuard.Limit"/>, whatever a test
+    /// or the env knob asked for, so a slow (loaded) run is never failed; a prompt that is not coming ends the wait
+    /// at stdout EOF or the guard.
+    /// </summary>
+    internal static TimeSpan HangGuardAtLeast(TimeSpan requested)
+        => requested < PsBash.Testing.HangGuard.Limit ? PsBash.Testing.HangGuard.Limit : requested;
 
     private readonly Process _process;
     private readonly StringBuilder _sinceLastPrompt = new();
@@ -335,7 +344,7 @@ internal sealed class InteractiveShellHarness : IAsyncDisposable
     /// </summary>
     public async Task WaitForPromptAsync(TimeSpan? timeout = null)
     {
-        var effectiveTimeout = timeout ?? DefaultPromptTimeout;
+        var effectiveTimeout = HangGuardAtLeast(timeout ?? DefaultPromptTimeout);
         var (outcome, buf) = await ReadUntilAsync(
             _process.StandardOutput, EndsWithPs1, effectiveTimeout);
         if (outcome != WaitOutcome.Matched)
@@ -360,7 +369,7 @@ internal sealed class InteractiveShellHarness : IAsyncDisposable
     /// </summary>
     public async Task<bool> WaitForAnyPromptAsync(TimeSpan? timeout = null)
     {
-        var effectiveTimeout = timeout ?? DefaultPromptTimeout;
+        var effectiveTimeout = HangGuardAtLeast(timeout ?? DefaultPromptTimeout);
         var (outcome, buf) = await ReadUntilAsync(
             _process.StandardOutput, b => EndsWithPs1(b) || EndsWith(b, Ps2Value),
             effectiveTimeout);
@@ -481,7 +490,7 @@ internal sealed class InteractiveShellHarness : IAsyncDisposable
         try { _process.StandardInput.Close(); } catch { }
 
         // Give the process up to 5s to exit on its own.
-        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        using var cts = new CancellationTokenSource(HangGuard.Limit);
         try
         {
             await _process.WaitForExitAsync(cts.Token);

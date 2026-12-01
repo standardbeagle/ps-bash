@@ -25,6 +25,8 @@ public class NestedInvocationTests
         using var p = Process.Start(psi)!;
         var so = p.StandardOutput.ReadToEndAsync();
         var se = p.StandardError.ReadToEndAsync();
+        // Only a hang guard: never under HangGuard.Limit (a slow nested start is not a deadlock).
+        if (timeout < PsBash.Testing.HangGuard.Limit) timeout = PsBash.Testing.HangGuard.Limit;
         using var cts = new CancellationTokenSource(timeout);
         try
         {
@@ -39,10 +41,10 @@ public class NestedInvocationTests
         return (p.ExitCode, await so, await se);
     }
 
-    private static ProcessStartInfo ExplicitEndpoint(string script)
+    private static ProcessStartInfo ExplicitEndpoint(string script, int idleSecs = 3)
     {
         var psi = PsBashTestProcess.Create(new[] { "-c", script }, ipcEndpoint: PsBashTestProcess.CreateEndpoint());
-        psi.Environment["PSBASH_HOST_IDLE_SECS"] = "3";
+        psi.Environment["PSBASH_HOST_IDLE_SECS"] = idleSecs.ToString(System.Globalization.CultureInfo.InvariantCulture);
         return psi;
     }
 
@@ -71,13 +73,20 @@ public class NestedInvocationTests
         // $$ is the PID of the host process running the command. Both nested calls must land on
         // the SAME nested daemon (not a fresh private host each), distinct from the outer host;
         // a doubly nested call lands on a third (depth 2) host.
+        // The hosts' idle window is the hang guard's (the nested daemon's is then the product's own 60 s cap,
+        // HostIdleWindow.NestedSecs): with 3 s, a loaded box that took over 3 s between the two calls retired the nested
+        // daemon in between, and "reused" depended on speed. The hosts are killed at the end instead of idling out.
         var r = await RunAsync(
             ExplicitEndpoint(
                 "a=$(bash -c 'echo $$'); b=$(bash -c 'echo $$'); " +
-                "c=$(bash -c \"bash -c 'echo \\$\\$'\"); echo \"$a $b $c $$\""),
-            TimeSpan.FromSeconds(120));
-        Assert.Equal(0, r.Exit);
+                "c=$(bash -c \"bash -c 'echo \\$\\$'\"); echo \"$a $b $c $$\"",
+                idleSecs: (int)PsBash.Testing.HangGuard.Limit.TotalSeconds),
+            PsBash.Testing.HangGuard.Limit);
         var pids = r.Out.Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        foreach (var pid in pids)
+            if (int.TryParse(pid, out var id))
+                try { using var h = Process.GetProcessById(id); h.Kill(entireProcessTree: true); } catch { /* gone */ }
+        Assert.Equal(0, r.Exit);
         Assert.Equal(4, pids.Length);
         Assert.Equal(pids[0], pids[1]);                 // reused nested host
         Assert.NotEqual(pids[0], pids[3]);              // not the outer host

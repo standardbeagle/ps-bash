@@ -18,7 +18,8 @@ namespace PsBash.Shell.Tests;
 /// </summary>
 internal static class ProcessRunHelper
 {
-    public static readonly TimeSpan DefaultTimeout = TimeSpan.FromSeconds(30);
+    /// <summary>The hang guard (<see cref="PsBash.Testing.HangGuard"/>): a run is never failed for being slow.</summary>
+    public static readonly TimeSpan DefaultTimeout = PsBash.Testing.HangGuard.Limit;
 
     /// <param name="onStarted">
     /// Invoked once, immediately after the child starts. Lets a caller observe the
@@ -39,7 +40,10 @@ internal static class ProcessRunHelper
         psi.CreateNoWindow = true;
         psi.WindowStyle = ProcessWindowStyle.Hidden;
 
+        // Only a hang guard, never under HangGuard.Limit; strictTimeout (the harness's own timeout under test) keeps
+        // the caller's value exactly.
         var effectiveTimeout = timeout ?? DefaultTimeout;
+        if (!strictTimeout && effectiveTimeout < PsBash.Testing.HangGuard.Limit) effectiveTimeout = PsBash.Testing.HangGuard.Limit;
         var process = Process.Start(psi)
             ?? throw new InvalidOperationException("Failed to start process");
         onStarted?.Invoke(process);

@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Text.RegularExpressions;
 using Xunit;
+using PsBash.Testing;
 
 namespace PsBash.Shell.Tests;
 
@@ -39,7 +40,7 @@ public sealed class WorktrackLoggingTests
             using var process = Process.Start(psi)!;
             var stdoutRead = process.StandardOutput.ReadToEndAsync();
             var stderrRead = process.StandardError.ReadToEndAsync();
-            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+            using var timeout = new CancellationTokenSource(HangGuard.Limit);
             await process.WaitForExitAsync(timeout.Token);
             var stdout = await stdoutRead;
             var stderr = await stderrRead;

@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 using PsBash.Shell.Pty;
 using Xunit;
+using PsBash.Testing;
 
 namespace PsBash.Shell.Tests.Pty;
 
@@ -71,7 +72,7 @@ public class PtyAllocationTests
         // kernel guarantees the write is delivered before the read can
         // see it.
         var buffer = new byte[256];
-        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+        using var cts = new CancellationTokenSource(HangGuard.Limit);
         int read = await pty.Output.ReadAsync(buffer.AsMemory(), cts.Token);
         Assert.True(read > 0, "Master side must surface bytes written to slave");
         var observed = System.Text.Encoding.UTF8.GetString(buffer, 0, read);
