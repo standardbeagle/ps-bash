@@ -15,7 +15,10 @@ namespace PsBash.Cmdlets.Tests;
 /// <c>find -ls</c>, one or two for <c>ls -c</c> / <c>ls -n</c>). Oracle on Windows: the per-entry reads they replace
 /// (<see cref="FileIdentity.TryGetInode"/>, <see cref="FileIdentity.TryGetLinkCount"/>, <c>GetAccessControl</c>).
 /// REGRESSION (Windows, 10,000 entries): <c>ls -n</c> 7.8-11.4 s, <c>ls -lc</c> 8.8-11.1 s, <c>find -ls</c> 6.0-8.5 s.
+/// The 2,000-entry bounds are wall-clock bounds, so the class runs alone (<see cref="WallClockBoundCollection"/>):
+/// beside the parallel classes <c>ls -n</c> measured 2.97 s for 0.82 s of its own work.
 /// </summary>
+[Collection(WallClockBoundCollection.Name)]
 public class WindowsFileFactsTests : IDisposable, IClassFixture<SharedPwshFixture>
 {
     private readonly string _dir;

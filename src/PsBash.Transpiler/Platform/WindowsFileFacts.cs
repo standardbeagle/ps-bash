@@ -154,7 +154,9 @@ public static class WindowsFileFacts
         finally { LocalFree(text); }
     }
 
-    [StructLayout(LayoutKind.Sequential)]
+    // FILETIME is two DWORDs, 4-byte aligned. Declared as long without Pack = 4, each would align to 8 and push
+    // every later field 4 bytes on: NumberOfLinks read FileIndexHigh (0x60000 for a file with two links).
+    [StructLayout(LayoutKind.Sequential, Pack = 4)]
     private struct ByHandleFileInformation
     {
         public uint FileAttributes;
