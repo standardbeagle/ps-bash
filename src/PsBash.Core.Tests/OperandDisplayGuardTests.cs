@@ -58,6 +58,7 @@ public class OperandDisplayGuardTests
     {
         ["FileSystemHelpers.cs"] = "the shared resolver",
         ["InvokeBashLsCommand.cs"] = "returns (Target, Display): each literal keeps its typed name; ls names glob matches itself",
+        ["ProviderPaths.cs"] = "the one call into the provider-path API (ProviderPathChokePointGuardTests); its callers are the two above",
     };
 
     [Fact]
