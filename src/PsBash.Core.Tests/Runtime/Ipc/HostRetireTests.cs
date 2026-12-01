@@ -6,6 +6,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using PsBash.Core.Runtime.Ipc;
 using Xunit;
+using PsBash.Testing;
 
 namespace PsBash.Core.Tests.Runtime.Ipc;
 
@@ -111,7 +112,7 @@ public sealed class HostRetireTests
         await host.StartAsync();
 
         var outcome = await HostRetire.TryRetireIdleAsync(() => new UnixSocketTransport(host.Endpoint), 5000, CancellationToken.None);
-        await host.ClaimClosed.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        await host.ClaimClosed.Task.WaitAsync(HangGuard.Limit);
 
         Assert.Equal(HostRetire.Outcome.Retired, outcome);
         Assert.Equal(["started:" + HostRetire.HoldBody, "shutdown", "claim-closed"], host.Events);
@@ -194,7 +195,7 @@ public sealed class HostRetireTests
         Assert.False(Shut(anchor), "the anchor was shut down while a host anchored on it ran a command");
 
         dependent.Release();
-        var byPid = (await drain.WaitAsync(TimeSpan.FromSeconds(30))).ToDictionary(r => r.Target.Pid, r => r.State);
+        var byPid = (await drain.WaitAsync(HangGuard.Limit)).ToDictionary(r => r.Target.Pid, r => r.State);
 
         Assert.Equal(HostDrain.State.Retired, byPid[201]);
         Assert.Equal(HostDrain.State.Retired, byPid[202]);
@@ -217,7 +218,7 @@ public sealed class HostRetireTests
 
         var results = await HostDrain.DrainAsync(targets, TimeSpan.FromSeconds(1), TimeSpan.FromMilliseconds(50),
             _ => true, t => t.Pid, report: null, CancellationToken.None);
-        await anchor.ClaimClosed.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        await anchor.ClaimClosed.Task.WaitAsync(HangGuard.Limit);
 
         var byPid = results.ToDictionary(r => r.Target.Pid, r => r.State);
         Assert.Equal(HostDrain.State.Busy, byPid[301]);

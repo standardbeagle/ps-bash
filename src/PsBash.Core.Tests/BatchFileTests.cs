@@ -2,6 +2,7 @@ using System.Diagnostics;
 using PsBash.Core.Platform;
 using PsBash.Core.Runtime.Processes;
 using Xunit;
+using PsBash.Testing;
 
 namespace PsBash.Core.Tests;
 
@@ -144,7 +145,7 @@ public class BatchFileTests
         using var p = Process.Start(psi)!;
         string stdout = p.StandardOutput.ReadToEnd();
         string stderr = p.StandardError.ReadToEnd();
-        Assert.True(p.WaitForExit(60_000));
+        Assert.True(p.WaitForExit(HangGuard.LimitMs));
         Assert.Equal("", stderr);
         Assert.Equal(Words.Select(a => "<" + a + ">"), stdout.Split("\r\n", StringSplitOptions.RemoveEmptyEntries));
         Assert.Equal(0, p.ExitCode);
@@ -177,7 +178,7 @@ public class BatchFileTests
             using var p = Process.Start(psi)!;
             string stdout = p.StandardOutput.ReadToEnd();
             string stderr = p.StandardError.ReadToEnd();
-            Assert.True(p.WaitForExit(60_000));
+            Assert.True(p.WaitForExit(HangGuard.LimitMs));
             Assert.Equal("", stderr);
             Assert.Equal(args.Select(a => "<" + a + ">"), stdout.Split("\r\n", StringSplitOptions.RemoveEmptyEntries));
             Assert.Equal(0, p.ExitCode);
