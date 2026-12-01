@@ -1080,17 +1080,9 @@ public static class InteractiveShell
     {
         if (cwd.StartsWith(home))
         {
+            // Off Windows the cwd is already '/'-separated, and a '\' in it is part of a directory's name
+            // (docs/specs/paths.md): bash shows `~/a\b` for a directory named `a\b`, never `~/a/b`.
             cwd = "~" + cwd[home.Length..];
-            // Normalise the home-prefixed suffix to the platform separator.
-            // Bash on POSIX renders \w as ~/foo/bar, never ~\foo\bar — the
-            // shell stores _lastDir using PowerShell's separator (which on
-            // POSIX is '/' but unit tests deliberately feed Windows-style
-            // fixtures cross-platform to validate this normalisation). Only
-            // touch the home-prefixed case so non-home paths
-            // (BackslashW_CwdNotUnderHome_ReturnsFullPath) round-trip
-            // untouched.
-            if (Path.DirectorySeparatorChar != '\\')
-                cwd = cwd.Replace('\\', Path.DirectorySeparatorChar);
         }
 
         var user = Environment.UserName;
