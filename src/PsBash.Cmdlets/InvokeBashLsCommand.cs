@@ -1349,11 +1349,7 @@ public sealed class InvokeBashLsCommand : BashCmdlet
                 var matched = new List<string>();
                 try
                 {
-                    foreach (var resolved in SessionState.Path
-                                 .GetResolvedProviderPathFromPSPath(p, out _))
-                    {
-                        matched.Add(resolved);
-                    }
+                    matched.AddRange(ProviderPaths.Resolved(SessionState.Path, p));
                 }
                 catch
                 {

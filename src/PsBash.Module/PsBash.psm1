@@ -949,7 +949,10 @@ function Get-BashItem {
     try {
         # The runtime path policy (/tmp → $env:TEMP, unix drive paths) — as every cmdlet resolver,
         # so `find $d` (d=/tmp) walks the directory `cat $d/f` reads. Errors keep the typed $Path.
-        Get-Item -LiteralPath ([PsBash.Cmdlets.BashRuntime]::MapPath($Path)) -Force -ErrorAction Stop
+        $native = [PsBash.Cmdlets.BashRuntime]::MapPath($Path)
+        # Off Windows a '\' is a file-name character that Get-Item would fold to '/' (docs/specs/paths.md).
+        if ([PsBash.Cmdlets.BashRuntime]::FoldsBackslash($native)) { [PsBash.Cmdlets.BashRuntime]::LiteralItem($ExecutionContext.SessionState, $native) }
+        else { Get-Item -LiteralPath $native -Force -ErrorAction Stop }
     } catch {
         $normalized = [PsBash.Cmdlets.BashRuntime]::ToShellPath($Path)
         $ex = $_.Exception
@@ -964,6 +967,47 @@ function Get-BashItem {
         Write-BashError -Message "${Command}: ${Verb} '${normalized}': ${msg}"
         return $null
     }
+}
+
+function Get-BashTestItem {
+    <#
+    .SYNOPSIS
+        The item a file comparison ([ a -nt b ], -ot, -ef) reads: Get-Item -LiteralPath -Force, $null when nothing is
+        there. Off Windows a name holding '\' is looked up as written (Get-Item would fold it to '/').
+    #>
+    param([Parameter(Position = 0)] $Path)
+    if ($Path -is [string] -and [PsBash.Cmdlets.BashRuntime]::FoldsBackslash([string]$Path)) {
+        try { return [PsBash.Cmdlets.BashRuntime]::LiteralItem($ExecutionContext.SessionState, $Path) } catch { return $null }
+    }
+    Get-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue
+}
+
+function Test-BashPath {
+    <#
+    .SYNOPSIS
+        The emitted unary file tests: [ -e x ], [ -f x ] (-PathType Leaf), [ -d x ] (-PathType Container),
+        [ -s x ] (-NonEmpty), [ -h x ] / [ -L x ] (-Link).
+    .DESCRIPTION
+        Test-Path / Get-Item, except for a name holding '\' off Windows: PowerShell's provider folds it to '/',
+        where it is an ordinary file-name character (docs/specs/paths.md), so Invoke-BashTest answers that name.
+    #>
+    param(
+        [Parameter(Position = 0)] $Path,
+        [string]$PathType = 'Any',
+        [switch]$NonEmpty,
+        [switch]$Link
+    )
+    if ($Path -is [string] -and [PsBash.Cmdlets.BashRuntime]::FoldsBackslash([string]$Path)) {
+        $op = if ($Link) { '-h' } elseif ($NonEmpty) { '-s' } elseif ($PathType -eq 'Leaf') { '-f' } elseif ($PathType -eq 'Container') { '-d' } else { '-e' }
+        $saved = $global:LASTEXITCODE
+        $null = Invoke-BashTest $op $Path
+        $ok = $global:LASTEXITCODE -eq 0
+        $global:LASTEXITCODE = $saved
+        return $ok
+    }
+    if ($Link) { return [bool]((Get-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue).Attributes -band [System.IO.FileAttributes]::ReparsePoint) }
+    if ($NonEmpty) { return ((Test-Path $Path -PathType Leaf) -and ((Get-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue).Length -gt 0)) }
+    Test-Path $Path -PathType $PathType
 }
 
 function Read-BashFileRaw {
@@ -1158,7 +1202,7 @@ function Resolve-BashGlob {
         } else {
             # Resolve relative paths against PowerShell's $PWD (not .NET CurrentDirectory). An EMPTY
             # operand stays empty: PowerShell resolves '' to the current directory (FileSystemHelpers.ProviderPath).
-            $resolved.Add($(if ($p -eq '') { '' } else { $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($p) }))
+            $resolved.Add($(if ($p -eq '') { '' } else { [PsBash.Cmdlets.BashRuntime]::UnresolvedProviderPath($ExecutionContext.SessionState, $p) }))
         }
     }
     $resolved

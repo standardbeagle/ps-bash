@@ -824,7 +824,7 @@ public sealed class FormatStyledCommand : BashCmdlet
 
         try
         {
-            var resolved = GetUnresolvedProviderPathFromPSPath(value);
+            var resolved = ProviderPaths.Unresolved(SessionState.Path, value);
             if (File.Exists(resolved))
             {
                 return BashFileSystem.ReadAllTextRaw(resolved);

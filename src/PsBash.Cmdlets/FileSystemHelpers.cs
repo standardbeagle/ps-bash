@@ -49,7 +49,7 @@ internal static class FileSystemHelpers
         string typed = psPath;
         psPath = NormalizeOperandPath(psPath);
         string resolved;
-        try { resolved = cmdlet.SessionState.Path.GetUnresolvedProviderPathFromPSPath(psPath); }
+        try { resolved = ProviderPaths.Unresolved(cmdlet.SessionState.Path, psPath); }
         catch (System.Management.Automation.DriveNotFoundException) { return psPath; }
         // A diagnostic names the operand as typed (OperandDisplay). Without this, a message about an operand under the
         // working directory fell to OperandDisplay's cwd-stripping guess: `cat "$PWD/x"` and `cat ./x` both said
@@ -108,11 +108,7 @@ internal static class FileSystemHelpers
         var matched = new List<string>();
         try
         {
-            foreach (var resolved in cmdlet.SessionState.Path
-                         .GetResolvedProviderPathFromPSPath(raw, out _))
-            {
-                matched.Add(resolved);
-            }
+            matched.AddRange(ProviderPaths.Resolved(cmdlet.SessionState.Path, raw));
         }
         catch
         {
