@@ -197,6 +197,10 @@ public static class FileTransfer
 
         internal IReadOnlyList<LockHolders.Holder> Holders { get; }
 
+        /// <summary>What the message says when no holder could be named: the file IS held (the open for
+        /// DELETE was refused), but neither the Restart Manager nor the handle table named a process.</summary>
+        internal const string UnidentifiedHolder = "a process that cannot be identified";
+
         /// <summary>The held file (absolute).</summary>
         public string Path { get; }
 
@@ -211,7 +215,7 @@ public static class FileTransfer
             else if (root is not null && !TransferValidation.IsSamePath(Path, root))
                 sb.Append('\'').Append(BashPath.ToShell(Path)).Append("' ");
             sb.Append("open in ");
-            if (Holders.Count == 0) sb.Append("another process");
+            if (Holders.Count == 0) sb.Append(UnidentifiedHolder);
             for (int i = 0; i < Holders.Count; i++)
             {
                 if (i > 0) sb.Append(", ");
@@ -266,7 +270,15 @@ public static class FileTransfer
                     }
                 }
                 int budget = Code(ex) == AccessDenied ? DeniedBudgetMs : SharingBudgetMs;
-                if (clock.ElapsedMilliseconds + delay > budget) throw;
+                if (clock.ElapsedMilliseconds + delay > budget)
+                {
+                    // Out of patience. A file still held open is "busy" whoever holds it - a scanner that
+                    // never let go, or a holder nothing can name (another user's process, or no API that
+                    // answers in this logon) - never the "Permission denied" an access-denied rename reads as.
+                    foreach (var path in candidates())
+                        if (IsHeldOpen(path)) throw new FileBusyException(ex, LockHolders.Find(path), path);
+                    throw;
+                }
                 Thread.Sleep(delay);
                 delay = Math.Min(delay * 2, 200);
             }
@@ -506,36 +518,49 @@ internal static class LockHolders
 {
     internal readonly record struct Holder(int Pid, string Name);
 
-    /// <summary>The processes with <paramref name="path"/> open; empty off Windows or when unknown.</summary>
+    /// <summary>
+    /// The processes with <paramref name="path"/> open; empty off Windows or when none can be named. The
+    /// Restart Manager first; when it cannot answer (it refuses every query in a non-interactive logon, and
+    /// any query a protected process is party to) the handle table (<see cref="WindowsHandleScan"/>).
+    /// </summary>
     public static IReadOnlyList<Holder> Find(string path)
     {
+        if (!OperatingSystem.IsWindows()) return new List<Holder>();
+        var rm = FindWithRestartManager(path);
+        if (rm is not null) return rm;
+        var scanned = WindowsHandleScan.Find(new[] { path });
+        return scanned is null ? new List<Holder>() : scanned.Select(h => new Holder(h.Pid, h.Name)).ToList();
+    }
+
+    /// <summary>Null when the Restart Manager could not answer.</summary>
+    private static List<Holder>? FindWithRestartManager(string path)
+    {
         var found = new List<Holder>();
-        if (!OperatingSystem.IsWindows()) return found;
         var key = new StringBuilder(CCH_RM_SESSION_KEY + 1);
-        if (RmStartSession(out uint session, 0, key) != 0) return found;
         try
         {
-            if (RmRegisterResources(session, 1, new[] { path }, 0, IntPtr.Zero, 0, IntPtr.Zero) != 0) return found;
-            uint needed = 0, count = 0, reasons = 0;
-            int rc = RmGetList(session, out needed, ref count, null, ref reasons);
-            if (rc == ERROR_MORE_DATA && needed > 0)
+            if (RmStartSession(out uint session, 0, key) != 0) return null;
+            try
             {
+                if (RmRegisterResources(session, 1, new[] { path }, 0, IntPtr.Zero, 0, IntPtr.Zero) != 0) return null;
+                uint needed = 0, count = 0, reasons = 0;
+                int rc = RmGetList(session, out needed, ref count, null, ref reasons);
+                if (rc == 0) return found;
+                if (rc != ERROR_MORE_DATA) return null;
                 var info = new RM_PROCESS_INFO[needed];
                 count = needed;
                 rc = RmGetList(session, out needed, ref count, info, ref reasons);
-                if (rc == 0)
-                {
-                    for (int i = 0; i < count; i++)
-                        found.Add(new Holder(info[i].Process.dwProcessId, NameOf(info[i])));
-                }
+                if (rc != 0) return null;
+                for (int i = 0; i < count; i++)
+                    found.Add(new Holder(info[i].Process.dwProcessId, NameOf(info[i])));
+                return found;
+            }
+            finally
+            {
+                RmEndSession(session);
             }
         }
-        catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException) { }
-        finally
-        {
-            RmEndSession(session);
-        }
-        return found;
+        catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException) { return null; }
     }
 
     private static string NameOf(RM_PROCESS_INFO info)
