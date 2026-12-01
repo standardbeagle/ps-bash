@@ -1066,8 +1066,8 @@ public sealed class InvokeBashLsCommand : BashCmdlet
     /// Reimplements the psm1 <c>Get-LsEntryFromFsi</c>: builds a
     /// <c>PsBash.LsEntry</c> PSObject from a real
     /// <see cref="FileSystemInfo"/> using attribute-derived permissions on
-    /// Windows (no <c>Get-Acl</c>) and the Unix file mode plus a <c>stat</c>
-    /// shell-out for owner/group on POSIX — exactly the oracle's behavior.
+    /// Windows (no <c>Get-Acl</c>) and, on POSIX, the Unix file mode plus owner/group/links from
+    /// <see cref="TryNativeOwner"/> (a <c>stat</c> shell-out only where that cannot answer).
     /// </summary>
     private static PSObject BuildEntryFromFsi(FileSystemInfo item)
     {
