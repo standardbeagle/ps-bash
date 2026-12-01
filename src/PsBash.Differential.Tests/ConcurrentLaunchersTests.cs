@@ -25,32 +25,36 @@ public class ConcurrentLaunchersTests
             ["PSBASH_SESSION"] = "slots" + Guid.NewGuid().ToString("N")[..8],
             ["PSBASH_HOST_IDLE_SECS"] = "15",
         };
-        var runner = PsBashRunner.Create().WithTimeout(90).WithEnv(env);
+        var runner = PsBashRunner.Create().WithEnv(env);
         Skip.If(runner.TryResolveBinary() is null, "ps-bash binary not found -- build PsBash.Shell first");
 
         // First burst creates the slot daemons (a cold runspace each); only the second, warm burst is timed.
         await Task.WhenAll(Enumerable.Range(0, Launchers).Select(i => runner.RunScriptAsync($"sleep {HoldSeconds}; echo warm{i}")));
 
-        var sw = Stopwatch.StartNew();
-        var runs = Enumerable.Range(0, Launchers).Select(i =>
-            runner.RunScriptAsync($"v=launcher{i}; sleep {HoldSeconds}; echo \"$v\"")).ToArray();
-        var results = await Task.WhenAll(runs);
-        sw.Stop();
-
-        for (int i = 0; i < Launchers; i++)
+        // Overlap is proven by a BARRIER, not by a stopwatch: each launcher checks in (a file) and then waits until all
+        // of them have. Run serially, the first would wait for check-ins that can only come after it ends, so the barrier
+        // never completes (the script gives up at the hang guard and prints how many it saw). Every launcher seeing all
+        // of them means all were running at once, however fast or loaded the box is.
+        var barrier = Directory.CreateTempSubdirectory("psbash-launchers-").FullName.Replace('\\', '/');
+        int polls = (int)(HangGuard.Limit.TotalSeconds / 0.05);
+        try
         {
-            Assert.Equal(0, results[i].ExitCode);
-            Assert.Equal($"launcher{i}", results[i].Stdout.Trim());
+            var runs = Enumerable.Range(0, Launchers).Select(i =>
+                runner.RunScriptAsync(
+                    $"v=launcher{i}; d='{barrier}'; : > \"$d/$v\"; n=0; " +
+                    $"while [ \"$(ls \"$d\" | wc -l)\" -lt {Launchers} ] && [ $n -lt {polls} ]; do sleep 0.05; n=$((n+1)); done; " +
+                    "echo \"$(ls \"$d\" | wc -l) $v\"")).ToArray();
+            var results = await Task.WhenAll(runs);
+
+            for (int i = 0; i < Launchers; i++)
+            {
+                Assert.Equal(0, results[i].ExitCode);
+                var fields = results[i].Stdout.Trim().Split(' ');
+                Assert.Equal($"launcher{i}", fields[^1]);   // each kept its own shell state
+                Assert.True(int.Parse(fields[0].Trim(), System.Globalization.CultureInfo.InvariantCulture) == Launchers,
+                    $"launcher{i} saw {fields[0]} of {Launchers} launchers running: they did not overlap");
+            }
         }
-
-        // Overlap is a timing claim, and six warm hosts need several GB: on a memory-starved machine the hosts page and
-        // the burst is slower than serial. So it is opt-in (PSBASH_PERF_TESTS=1) on a machine with room for the slots.
-        if (Environment.GetEnvironmentVariable("PSBASH_PERF_TESTS") != "1") return;
-
-        // Serial execution would take Launchers * HoldSeconds; overlap is the point of the slots.
-        double serial = Launchers * HoldSeconds;
-        Assert.True(sw.Elapsed.TotalSeconds < serial * 0.75,
-            $"{Launchers} launchers took {sw.Elapsed.TotalSeconds:F1}s; serial would be {serial}s, so they did not overlap. Per-launcher ms: "
-            + string.Join(", ", results.Select(r => r.WallMs)));
+        finally { try { Directory.Delete(barrier, recursive: true); } catch { /* best effort */ } }
     }
 }

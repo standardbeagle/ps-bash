@@ -200,7 +200,7 @@ public static class AssertOracle
     ///     they agree, then rewrites the cassette from the bash side.
     /// </summary>
     /// <param name="script">The bash script to compare.</param>
-    /// <param name="timeout">Per-process timeout; defaults to 20 s.</param>
+    /// <param name="timeout">Per-process hang guard; never under <see cref="PsBash.Testing.HangGuard.Limit"/> (ProcessSpawn floors it).</param>
     /// <param name="liveOnly">
     /// Marks a case whose oracle output is not reproducible from a frozen cassette
     /// (env / timing / PID / machine-specific filesystem). Such cases are never
@@ -326,7 +326,7 @@ public static class AssertOracle
     /// (e.g. <c>"EchoHello"</c>). Will become
     /// <c>src/PsBash.Differential.Tests/Goldens/EchoHello.golden.txt</c>.
     /// </param>
-    /// <param name="timeout">Per-process timeout; defaults to 5 s.</param>
+    /// <param name="timeout">Per-process hang guard; never under <see cref="PsBash.Testing.HangGuard.Limit"/> (ProcessSpawn floors it).</param>
     /// <param name="updateGoldens">
     /// Overrides recording mode for this call: <c>true</c> records, <c>false</c>
     /// compares, <c>null</c> (default) uses the ambient recording mode.
@@ -376,11 +376,11 @@ public static class AssertOracle
         // but a short root keeps these golden runs on the fast unix path.
         var canonicalHome = GoldenCanonicalHome;
         var canonicalEnv = CanonicalEnv.ForPsBash(canonicalHome);
-        canonicalEnv["PSBASH_TIMEOUT"] = "15";
+        canonicalEnv["PSBASH_TIMEOUT"] = ((int)PsBash.Testing.HangGuard.Limit.TotalSeconds).ToString(System.Globalization.CultureInfo.InvariantCulture); // the hang guard, not a speed bound
 
         // Route through the canonical fixture's ONE warm host rather than a
-        // cold host per golden. A cold ps-bash start is ~3 s idle and exceeds
-        // this call's 15 s timeout under host load (01M3GWY9AX7BY4MDB7YFVWP4BZ).
+        // cold host per golden (a cold start under host load once exceeded a
+        // 15 s timeout, 01M3GWY9AX7BY4MDB7YFVWP4BZ).
         // The fixture layers its warm-host env over canonicalEnv and pins
         // PSBASH_PER_INVOCATION=0; canonicalizeEnv keeps the inherited block
         // cleared so only the whitelist reaches the daemon.
