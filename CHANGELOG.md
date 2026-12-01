@@ -6,6 +6,10 @@ the most recent releases to stay under the PSGallery ReleaseNotes size cap; this
 file is the complete history. See also the GitHub releases:
 https://github.com/standardbeagle/ps-bash/releases
 
+## Unreleased
+
+**Files.** On Linux and macOS a file whose name holds a backslash works: `cat 'a\b'`, `stat`, `ls`, `cp`, `mv`, `rm`, `touch`, `find`, `test -e`, `[ -f ]`, `[ a -nt b ]` and `< 'a\b'` resolved it as `a/b` and reported "No such file or directory". The prompt's `\W` shows such a directory's whole name. Windows is unchanged, since `\` is a separator there.
+
 ## v0.15.0
 
 Bash-compatibility release, with behavior checked against bash 5.2 and GNU coreutils. Expected-failure (XFAIL) marks in the bash spec suite (`spec/`) drop from 140 to 79: the Oils suite goes from 127 to 78 and the differential cases from 13 to 1. Of the 79 that remain, 58 are Windows platform limits (drive-letter paths, no `/usr/bin`, case-insensitive names). Open items are in `docs/known-issues.md`.

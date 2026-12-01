@@ -83,6 +83,25 @@ interactive shell's cwd sync.
 One comparison-only inverse exists: `RuntimePath.TryUnmapTmp` lets `[[ $PWD == /tmp* ]]` and `case` match a
 temp-directory value against the `/tmp` spelling (`BashPatternMatch`). It never produces output.
 
+### A backslash off Windows (one call into the provider)
+
+Off Windows `\` is an ordinary file-name character, but PowerShell's FileSystem provider folds every `\` to `/` on
+every OS, in `GetUnresolvedProviderPathFromPSPath`, `GetResolvedProviderPathFromPSPath`, `Get-Item`, `Test-Path` and
+`Set-Location`. A file named `a\b` was looked up as `a/b`, so no cmdlet could read, stat, copy or remove it.
+
+- `Cmdlets/ProviderPaths.cs` is the only caller of the provider-path API (guard `ProviderPathChokePointGuardTests`,
+  Core.Tests). `FileSystemHelpers.ProviderPath` and the cmdlet glob slices go through it, and the module goes through
+  `BashRuntime.UnresolvedProviderPath`. Off Windows the backslashes pass through the provider as a code point the
+  path does not contain, then come back. The current location, a PSDrive root, `..`, an unknown drive's throw, the
+  empty operand and device names behave as before. A direct-call wildcard (`Invoke-BashLs '*\*'`) asks the provider
+  with `?` in place of each `\` and keeps only the matches that have the `\`.
+- The emitted file tests call module helpers instead of `Test-Path` / `Get-Item`. `[ -e/-f/-d/-s/-h x ]` call
+  `Test-BashPath`, and `-nt`/`-ot`/`-ef` call `Get-BashTestItem`. `stat` and the `find` roots use `Get-BashItem`.
+  Each helper is the PowerShell cmdlet it replaced, except for a name holding `\` off Windows
+  (`BashRuntime.FoldsBackslash`): that name is answered by `Invoke-BashTest` / `BashRuntime.LiteralItem`.
+- On Windows `\` is a separator and every one of these returns the provider's own answer.
+- Oracle: `RuntimeCommandParityDifferentialTests.BackslashInAFileName_*`. Cmdlets: `BackslashFileNameTests`.
+
 ### Canonical names (one walk)
 
 `readlink -f/-e/-m`, plain `readlink` and `realpath` resolve names through `Cmdlets/CanonicalPath.cs`, a port of
@@ -199,6 +218,9 @@ oracle: `DeviceNameDifferentialTests`):
 
 ## Differences that remain
 
+- Off Windows, `cd` into a directory whose name holds `\` changes the process directory but not PowerShell's location
+  (`Set-Location` folds the name). A redirect there writes into the right directory, but a cmdlet that resolves a
+  relative operand (`cat f`, `ls`) still reads from the previous one.
 - `/` is `C:/`, `/tmp` is `%TEMP%`: an absolute path a script prints starts with a drive letter, not `/`.
   Spec cases that compare an absolute path with a Linux literal carry `## XFAIL ps-bash platform-windows-paths`.
 - A path a native program prints (`git rev-parse --show-toplevel`, `cmd /c cd`) is that program's output and
