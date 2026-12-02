@@ -79,7 +79,7 @@ Parameters:
 Selectors match each row by `Kind` (type name, namespace stripped), `#id` (the `Id`, else `Name`, property) and
 `.class`. Output is one string per line (LF only), so `head`, `grep` and `wc -l` work on it. Control characters in
 the data are replaced with `?`. A bad stylesheet is an error (exit 1), not silent defaults: every problem is named by
-sheet, line and column, one per line (`Format-Styled: stylesheet './x.pcss':3:3: Unknown property 'colr'; …`; inline
+sheet, line and column, one per line (`Format-Styled: stylesheet './x.pcss':3:3: Unknown property 'colr'`; inline
 CSS is `(inline)`). Strata itself recovers from a bad declaration and only reports it, so ps-bash turns its
 diagnostics into the error (`StyledSheet.Parse`).
 

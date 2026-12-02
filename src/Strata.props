@@ -25,8 +25,6 @@
     cache entry: whichever restored first wins, so pack-local from an untagged commit (MinVer adds a height).
   -->
   <PropertyGroup>
-    <!-- 0.1.0-alpha.4 (unreleased): CssStylesheetParser.Parse(css, out diagnostics), which StyledSheet needs. Until it is on
-         nuget.org, build with -p:StrataLocalFeed=DIR -p:StrataVersion=X against a ../strata/scripts/pack-local.sh feed. -->
     <StrataPublishedVersion>0.1.0-alpha.4</StrataPublishedVersion>
   </PropertyGroup>
 

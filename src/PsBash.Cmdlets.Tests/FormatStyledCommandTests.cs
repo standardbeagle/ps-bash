@@ -664,7 +664,7 @@ public class FormatStyledCommandTests : IClassFixture<SharedPwshFixture>
             pwsh.AddScript($"@([pscustomobject]@{{ Name='Alpha' }}) | Format-Styled '{path}' -Property Name").Invoke();
 
             var error = Assert.Single(pwsh.Streams.Error).ToString();
-            Assert.Equal($"Format-Styled: stylesheet '{path}':3:3: Unknown property 'colr'; the declaration was ignored", error);
+            Assert.Equal($"Format-Styled: stylesheet '{path}':3:3: Unknown property 'colr'", error);
         }
         finally
         {
