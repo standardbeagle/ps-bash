@@ -6,9 +6,19 @@ the most recent releases to stay under the PSGallery ReleaseNotes size cap; this
 file is the complete history. See also the GitHub releases:
 https://github.com/standardbeagle/ps-bash/releases
 
-## Unreleased
+## v0.15.7
 
-**Files.** On Linux and macOS a file whose name holds a backslash works: `cat 'a\b'`, `stat`, `ls`, `cp`, `mv`, `rm`, `touch`, `find`, `test -e`, `[ -f ]`, `[ a -nt b ]` and `< 'a\b'` resolved it as `a/b` and reported "No such file or directory". The prompt's `\W` shows such a directory's whole name. Windows is unchanged, since `\` is a separator there.
+**Speed.** ls, find, stat, ps and the same-file check of cp, mv, ln and tar no longer start a process per entry. Owner, group, link count, blocks and times come from `lstat(2)` in-process, and user and group names from a cache filled by `getpwuid_r`/`getgrgid_r`. ls over 10,000 entries went from about 11 s to 0.25 s on Linux; stat over 2,000 files from about 30 s to 0.44 s; the same-file check over 1,000 pairs from 17.7 s to 35 ms; `ps aux` from 1.9 s to 54 ms. On Windows, ls enumerates a directory in batches and opens a file only when `-l` shows its link count. Custom ls providers and `Get-BashFileInfo` read owners in-process too.
+
+**stat.** One engine following GNU coreutils 9.4 for every conversion, with printf flags, width and precision. `stat -t` prints GNU's 16 fields (it printed 14); a script that reads its fields by position sees `%W` and `%o` at the end. An unknown conversion prints `?`, and a malformed one (`%5`) is `invalid directive` with status 1.
+
+**Styled output.** `Format-Styled`, `Show-Styled`, `gtui` and `avtui` are built in, with Strata 0.1.0-alpha.3 from nuget.org. Records reach a ps-bash cmdlet unchanged, text reaches other cmdlets, and bytes reach programs. Colour settings read exported variables only, and the colour depth follows `TERM`, `COLORTERM` and `WT_SESSION`. A capture in avtui never replaces an existing file.
+
+**Files.** On Linux and macOS a file whose name holds a backslash works: `cat 'a\b'`, `stat`, `ls`, `cp`, `mv`, `rm`, `touch`, `test -e`, `[ -f ]`, `[ a -nt b ]` and `< 'a\b'` resolved it as `a/b` and reported "No such file or directory". The prompt's `\W` shows such a directory's whole name. Windows is unchanged, since `\` is a separator there. On Windows, `mv` and `cp` of a file another process holds say "Device or resource busy" and name the holder over ssh too, where they said "Permission denied"; a holder that cannot be identified is reported as such, never invented.
+
+**Shell.** Ctrl+C at the prompt and during a foreground wait behaves as in bash. An awk program with only a BEGIN block no longer reads stdin. On macOS a plain `cp` keeps extended attributes, as macOS's own `cp` does.
+
+**Docs.** The README, docs/ and the site are rewritten: install, shell configuration, a reference section, agents, comparison, internals, and guides for gtui and styled output, each example with real output.
 
 ## v0.15.6
 
