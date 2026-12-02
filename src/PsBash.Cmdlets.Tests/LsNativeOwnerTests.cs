@@ -84,6 +84,7 @@ public class LsNativeOwnerTests : IDisposable, IClassFixture<SharedPwshFixture>
         foreach (var e in entries)
         {
             var name = (string)e.Properties["Name"].Value;
+            if (!StatNativeOracleTests.GnuStat.Value) return; // the oracle is GNU stat -c (BSD/macOS stat has -f)
             var oracle = Run("stat", "-c", "%h %u %g %U %G %F", Path.Combine(_dir, name)).Split(' ', 6);
             Assert.Equal(oracle[0], e.Properties["LinkCount"].Value.ToString());
             Assert.Equal(oracle[1], e.Properties["Uid"].Value.ToString());
@@ -131,6 +132,7 @@ public class LsNativeOwnerTests : IDisposable, IClassFixture<SharedPwshFixture>
         var r = pwsh.AddScript($"Get-LsEntryFromFsi -Item (Get-Item -LiteralPath '{f.Replace("'", "''")}')").Invoke();
         pwsh.Commands.Clear();
         var e = Assert.Single(r);
+        if (!StatNativeOracleTests.GnuStat.Value) return; // the oracle is GNU stat -c (BSD/macOS stat has -f)
         var oracle = Run("stat", "-c", "%U %G %h", f).Split(' ');
         Assert.Equal(oracle[0], (string)e.Properties["Owner"].Value);
         Assert.Equal(oracle[1], (string)e.Properties["Group"].Value);

@@ -60,7 +60,7 @@ public class StatNativeOracleTests : IDisposable, IClassFixture<SharedPwshFixtur
         return (o, err.Result, p.ExitCode);
     }
 
-    private static readonly Lazy<bool> GnuStat = new(() =>
+    internal static readonly Lazy<bool> GnuStat = new(() =>
     {
         if (OperatingSystem.IsWindows()) return false;
         try { return Tool("stat", "--version").Contains("GNU coreutils", StringComparison.Ordinal); }

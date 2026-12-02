@@ -276,7 +276,8 @@ public class SameFileIdentityTests : IDisposable, IClassFixture<SharedPwshFixtur
         MustHardLink("h1", "h2");
         File.Copy(P("h1"), P("copy"));
         File.SetLastWriteTimeUtc(P("copy"), File.GetLastWriteTimeUtc(P("h1")));
-        string Id(string rel) => StatNativeOracleTests.Tool("stat", "-c", "%d:%i", P(rel)).Trim();
+        // GNU `stat -c FORMAT`, BSD/macOS `stat -f FORMAT`: %d:%i means device:inode in both.
+        string Id(string rel) => StatNativeOracleTests.Tool("stat", OperatingSystem.IsMacOS() ? "-f" : "-c", "%d:%i", P(rel)).Trim();
         Assert.Equal(Id("h1") == Id("h2"), FileIdentity.SameFileFollowingLinks(P("h1"), P("h2")));
         Assert.Equal(Id("h1") == Id("copy"), FileIdentity.SameFileFollowingLinks(P("h1"), P("copy")));
         Assert.True(FileIdentity.SameEntryNotFollowing(P("h1"), P("h2")));
