@@ -202,12 +202,14 @@ public sealed class BashOracleFixture
         ProcessStartInfo psi,
         TimeSpan timeout,
         IReadOnlyDictionary<string, string>? extraEnv = null,
-        bool canonicalizeEnv = false)
+        bool canonicalizeEnv = false,
+        bool strictTimeout = false)
     {
         try
         {
+            // strictTimeout: only a test OF the timeout; anything else is floored at the hang guard by ProcessSpawn.
             var result = await ProcessSpawn.RunAsync(
-                psi, timeout, stdinContent: null, env: extraEnv, canonicalizeEnv: canonicalizeEnv);
+                psi, timeout, stdinContent: null, env: extraEnv, canonicalizeEnv: canonicalizeEnv, strictTimeout: strictTimeout);
             return new OracleResult(result.Stdout, result.Stderr, result.ExitCode, result.WallMs);
         }
         catch (SpawnTimeoutException ex)

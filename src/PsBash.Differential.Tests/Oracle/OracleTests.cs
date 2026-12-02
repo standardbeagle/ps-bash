@@ -132,10 +132,10 @@ public class OracleTests
         var host = BashLocator.Find();
         Skip.If(!host.IsAvailable, "oracle: no bash available");
 
-        // Use a 200ms timeout against a script that sleeps 30s
-        var psi = BashLocator.BuildPsi(host, "sleep 30")!;
+        // A strict 200 ms timeout against a script that sleeps an hour: only the timeout can end it, however loaded the box.
+        var psi = BashLocator.BuildPsi(host, "sleep 3600")!;
         var ex = await Assert.ThrowsAsync<OracleTimeoutException>(() =>
-            BashOracleFixture.RunOnePsiAsync(psi, TimeSpan.FromMilliseconds(200)));
+            BashOracleFixture.RunOnePsiAsync(psi, TimeSpan.FromMilliseconds(200), strictTimeout: true));
 
         Assert.Contains("oracle timeout", ex.Message);
     }
