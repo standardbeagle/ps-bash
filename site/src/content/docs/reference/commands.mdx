@@ -1,0 +1,230 @@
+---
+title: "ps-bash command index: every command and builtin, A to Z"
+description: "Alphabetical index of the commands and shell builtins ps-bash implements, with a one-line summary, the output object type, and a link to each reference."
+sidebar:
+  label: "Command Index"
+---
+
+import { Aside } from '@astrojs/starlight/components';
+
+This page lists every command name that ps-bash runs with its own implementation instead of a program on
+`PATH`. Each name links to its full reference. The **Output** column names what the command writes to the
+pipeline:
+
+- **Text**: `System.String` records, one per line.
+- **Input objects**: the objects that came in, filtered or reordered but unchanged. See
+  [Filters keep the object](/ps-bash/reference/object-types/#filters-keep-the-object-transformers-make-text).
+- **None**: the command changes state (files, variables, the shell) and writes nothing on success.
+- **Bytes**: exact bytes, such as gzip or tar data, carried as text records: a `System.String` for each run of
+  bytes that ends in a newline byte, and a `PsBash.TextOutput` with `NoTrailingNewline` for the rest. ps-bash pipes
+  and redirections keep the bytes exact. A PowerShell `>` re-encodes them as text and breaks binary data; see
+  [Compression & Archiving](/ps-bash/commands/compression/).
+- A type name: a typed object. Every type is described in [Object types](/ps-bash/reference/object-types/).
+
+Where options change the output, the cell names the default first, then the exceptions.
+
+Any other name resolves as it does in bash: to a function, an alias, or a program found through `PATH`. A
+function you define with one of these names takes precedence over the ps-bash implementation.
+
+## Commands
+
+These names are commands, not builtins: `type -t ls` prints `file`, as it does in bash. ps-bash still runs its
+own implementation, never a program on `PATH`. In PowerShell, with the module imported, each one is an alias for
+an `Invoke-Bash<Name>` cmdlet; for example, `ls` is `Invoke-BashLs`.
+
+| Command | Summary | Output |
+|---------|---------|--------|
+| [`awk`](/ps-bash/commands/text-processing/#awk) | Pattern scanning and text processing language. | Text |
+| [`balias`](/ps-bash/commands/system-and-environment/#alias--unalias) | Same as `alias`. | [`PsBash.AliasOutput`](/ps-bash/reference/object-types/#psbashaliasoutput) |
+| [`base64`](/ps-bash/commands/encoding-hashing/#base64) | Encode or decode base64. | Text |
+| [`basename`](/ps-bash/commands/file-listing/#basename) | Strip the directory and an optional suffix from a name. | Text |
+| [`bash`](/ps-bash/reference/cli/) | Run a script or `-c` string in a child ps-bash shell, with the [`ps-bash` command-line options](/ps-bash/reference/cli/). `sh` is the same command. | Child's output |
+| [`browse`](/ps-bash/commands/pipeline-tools/#browse) | Interactive table for pipeline objects; a line-mode list without a terminal. | Interactive |
+| [`cat`](/ps-bash/commands/file-content/#cat) | Concatenate files to standard output. | Text from a file; piped records unchanged; [`PsBash.CatLine`](/ps-bash/reference/object-types/#psbashcatline) with any option except `-u` |
+| [`chmod`](/ps-bash/commands/file-operations/#chmod) | Change file mode bits. | None |
+| [`column`](/ps-bash/commands/text-processing/#column) | Format input into columns or a table. | Text |
+| [`comm`](/ps-bash/commands/text-processing/#comm) | Compare two sorted files line by line. | Text |
+| [`cp`](/ps-bash/commands/file-operations/#cp) | Copy files and directories. | None |
+| [`cut`](/ps-bash/commands/text-processing/#cut) | Select fields, characters or bytes from each line. | Text |
+| [`date`](/ps-bash/commands/system-and-environment/#date) | Print or format a date. | [`PsBash.DateOutput`](/ps-bash/reference/object-types/#psbashdateoutput) |
+| [`diff`](/ps-bash/commands/text-processing/#diff) | Compare files line by line. | Text |
+| [`dirname`](/ps-bash/commands/file-listing/#dirname) | Strip the last component from a name. | Text |
+| [`du`](/ps-bash/commands/file-listing/#du) | Report space used by files and directories. | [`PsBash.DuEntry`](/ps-bash/reference/object-types/#psbashduentry) |
+| [`egrep`](/ps-bash/commands/search/#grep) | Same as `grep -E`. Shell only; see the note below the table. | As `grep` |
+| [`env`](/ps-bash/commands/system-and-environment/#env--printenv) | Print the environment, or run a command in a modified environment. | [`PsBash.EnvEntry`](/ps-bash/reference/object-types/#psbashenventry) |
+| [`expand`](/ps-bash/commands/file-content/#expand) | Convert tabs to spaces. | Text |
+| [`expr`](/ps-bash/commands/math-sequences/#expr) | Evaluate an expression. | [`PsBash.ExprOutput`](/ps-bash/reference/object-types/#psbashexproutput) |
+| [`fgrep`](/ps-bash/commands/search/#grep) | Same as `grep -F`. Shell only; see the note below the table. | As `grep` |
+| [`file`](/ps-bash/commands/encoding-hashing/#file) | Determine file type. | [`PsBash.TextOutput`](/ps-bash/reference/object-types/#plain-text-systemstring-and-psbashtextoutput) |
+| [`find`](/ps-bash/commands/file-listing/#find) | Walk directory trees and evaluate an expression for each entry. | [`PsBash.FindEntry`](/ps-bash/reference/object-types/#psbashfindentry) |
+| [`flock`](/ps-bash/commands/processes-and-jobs/#flock) | Run a command while holding a file lock. | Command's output |
+| [`fold`](/ps-bash/commands/file-content/#fold) | Wrap lines to a width. | Text |
+| [`gawk`](/ps-bash/commands/text-processing/#awk) | Same as `awk`. Shell only; see the note below the table. | Text |
+| [`grep`](/ps-bash/commands/search/#grep) | Print lines that match a pattern. | [`PsBash.GrepMatch`](/ps-bash/reference/object-types/#psbashgrepmatch) when reading files (text with `-c`, `-l`, `-L`). In a pipeline, the input objects, except text when a line is changed or replaced: `-n`, `-b`, `-H`, `-o`, `-c`, `-l`, `-L`, color ([filters and transformers](/ps-bash/reference/object-types/#filters-keep-the-object-transformers-make-text)) |
+| [`gunzip`](/ps-bash/commands/compression/#gunzip) | Decompress gzip files. | None; Bytes with `-c` |
+| [`gzip`](/ps-bash/commands/compression/#gzip) | Compress or decompress files. | None; Bytes with `-c` or with no file operand; [`PsBash.GzipListOutput`](/ps-bash/reference/object-types/#psbashgziplistoutput) with `-l` |
+| [`head`](/ps-bash/commands/file-content/#head) | Print the first part of input. | Input objects in a pipeline; [`PsBash.CatLine`](/ps-bash/reference/object-types/#psbashcatline) when reading files; [`PsBash.TextOutput`](/ps-bash/reference/object-types/#plain-text-systemstring-and-psbashtextoutput) with `-c` |
+| [`hostname`](/ps-bash/commands/system-and-environment/#hostname) | Print the host name. | Text |
+| [`id`](/ps-bash/commands/system-and-environment/#id) | Print user and group identity. | Text |
+| [`install`](/ps-bash/commands/file-operations/#install) | Copy files and set their attributes. | None |
+| [`join`](/ps-bash/commands/text-processing/#join) | Join lines of two files on a common field. | Text |
+| [`jq`](/ps-bash/commands/data-processing/#jq) | Filter and transform JSON. | Text |
+| [`less`](/ps-bash/commands/pipeline-tools/#less-and-more) | Pager. Passes input through when output is not a terminal. | Input objects |
+| [`ln`](/ps-bash/commands/file-operations/#ln) | Make hard or symbolic links. | None |
+| [`ls`](/ps-bash/commands/file-listing/#ls) | List directory contents. | [`PsBash.LsEntry`](/ps-bash/reference/object-types/#psbashlsentry), one per entry; `-l` on a directory first emits a `total N` string; `-C`, `-x` and `-m` emit text rows ([details](/ps-bash/commands/file-listing/#return-type-psbashlsentry)) |
+| [`md5sum`](/ps-bash/commands/encoding-hashing/#md5sum) | Compute or check MD5 digests. | [`PsBash.TextOutput`](/ps-bash/reference/object-types/#plain-text-systemstring-and-psbashtextoutput) |
+| [`mkdir`](/ps-bash/commands/file-operations/#mkdir) | Make directories. | None |
+| [`mktemp`](/ps-bash/commands/file-operations/#mktemp) | Create a temporary file or directory. | [`PsBash.MktempOutput`](/ps-bash/reference/object-types/#psbashmktempoutput) |
+| [`more`](/ps-bash/commands/pipeline-tools/#less-and-more) | Pager. Passes input through when output is not a terminal. | Input objects |
+| [`mv`](/ps-bash/commands/file-operations/#mv) | Move or rename files. | None |
+| [`nl`](/ps-bash/commands/file-content/#nl) | Number lines. | Text |
+| [`nohup`](/ps-bash/commands/processes-and-jobs/#nohup) | Run a command that outlives the shell. | Command's output |
+| [`od`](/ps-bash/commands/encoding-hashing/#od) | Dump bytes in octal, hexadecimal or other formats. | Text |
+| [`paste`](/ps-bash/commands/text-processing/#paste) | Merge lines of files side by side. | Text |
+| [`ping`](/ps-bash/commands/networking/#ping) | Send ICMP echo requests. | [`PsBash.PingReply`](/ps-bash/reference/object-types/#psbashpingreply) |
+| [`printenv`](/ps-bash/commands/system-and-environment/#env--printenv) | Print all or part of the environment. | [`PsBash.EnvEntry`](/ps-bash/reference/object-types/#psbashenventry) |
+| [`ps`](/ps-bash/commands/processes-and-jobs/#ps) | List processes. | [`PsBash.PsEntry`](/ps-bash/reference/object-types/#psbashpsentry) |
+| [`psav`](/ps-bash/commands/media/#subcommands) | Screenshots, GIFs, clips and probes through `ffmpeg`. `psffmpeg` is the same command. | [`PsBash.MediaInfo`](/ps-bash/reference/object-types/#psbashmediainfo), [`PsBash.MediaArtifact`](/ps-bash/reference/object-types/#psbashmediaartifact) |
+| [`psffmpeg`](/ps-bash/commands/media/#subcommands) | Same as `psav`. | [`PsBash.MediaInfo`](/ps-bash/reference/object-types/#psbashmediainfo), [`PsBash.MediaArtifact`](/ps-bash/reference/object-types/#psbashmediaartifact) |
+| [`psgit`](/ps-bash/commands/git/) | Run `git`; parses `status`, `log`, `branch`, `tag`, `remote`, `stash list` and `diff` into objects. | [`PsBash.Git*`](/ps-bash/reference/object-types/#git-objects-from-psgit) |
+| [`readlink`](/ps-bash/commands/file-listing/#readlink) | Print a symbolic link's target or a canonical name. | Text |
+| [`realpath`](/ps-bash/commands/file-listing/#realpath) | Print the canonical name of a file. | Text |
+| [`rev`](/ps-bash/commands/file-content/#rev) | Reverse the characters of each line. | Text |
+| [`rg`](/ps-bash/commands/search/#rg) | Search files recursively (ripgrep-compatible). | [`PsBash.RgMatch`](/ps-bash/reference/object-types/#psbashrgmatch) |
+| [`rm`](/ps-bash/commands/file-operations/#rm) | Remove files or directories. | None |
+| [`rmdir`](/ps-bash/commands/file-operations/#rmdir) | Remove empty directories. | None |
+| [`sed`](/ps-bash/commands/text-processing/#sed) | Stream editor. | Text |
+| [`seq`](/ps-bash/commands/math-sequences/#seq) | Print a sequence of numbers. | [`PsBash.SeqOutput`](/ps-bash/reference/object-types/#psbashseqoutput) |
+| [`sh`](/ps-bash/reference/cli/) | Same as `bash`. | Child's output |
+| [`sha1sum`](/ps-bash/commands/encoding-hashing/#sha1sum) | Compute or check SHA-1 digests. | [`PsBash.TextOutput`](/ps-bash/reference/object-types/#plain-text-systemstring-and-psbashtextoutput) |
+| [`sha256sum`](/ps-bash/commands/encoding-hashing/#sha256sum) | Compute or check SHA-256 digests. | [`PsBash.TextOutput`](/ps-bash/reference/object-types/#plain-text-systemstring-and-psbashtextoutput) |
+| [`shuf`](/ps-bash/commands/math-sequences/#shuf) | Shuffle lines. | Input objects |
+| [`sleep`](/ps-bash/commands/processes-and-jobs/#sleep) | Pause for a time. | None |
+| [`sort`](/ps-bash/commands/text-processing/#sort) | Sort lines. | Input objects |
+| [`split`](/ps-bash/commands/file-content/#split) | Split a file into pieces. | None |
+| [`stat`](/ps-bash/commands/file-listing/#stat) | Display file status. | [`PsBash.StatEntry`](/ps-bash/reference/object-types/#psbashstatentry) |
+| [`strings`](/ps-bash/commands/file-content/#strings) | Print the printable character sequences in a file. | Text |
+| [`tac`](/ps-bash/commands/file-content/#tac) | Print lines in reverse order. | Input objects |
+| [`tail`](/ps-bash/commands/file-content/#tail) | Print the last part of input. | Input objects in a pipeline; [`PsBash.CatLine`](/ps-bash/reference/object-types/#psbashcatline) when reading files |
+| [`tar`](/ps-bash/commands/compression/#tar) | Create, list or extract tar archives. | None; Bytes with `-cf -`; [`PsBash.TarListOutput`](/ps-bash/reference/object-types/#psbashtarlistoutput) with `-t` |
+| [`tee`](/ps-bash/commands/pipeline-tools/#tee) | Copy input to files and pass it on. | Input objects |
+| [`timeout`](/ps-bash/commands/processes-and-jobs/#timeout) | Run a command with a time limit. | Command's output |
+| [`touch`](/ps-bash/commands/file-operations/#touch) | Change file timestamps; create empty files. | None |
+| [`tput`](/ps-bash/commands/system-and-environment/#tput) | Query terminal capabilities. | Text |
+| [`tr`](/ps-bash/commands/text-processing/#tr) | Translate or delete characters. | Text |
+| [`traceroute`](/ps-bash/commands/networking/#traceroute--tracert) | Trace the route to a host. `tracert` is the same command. | [`PsBash.TraceHop`](/ps-bash/reference/object-types/#psbashtracehop) |
+| [`tracert`](/ps-bash/commands/networking/#traceroute--tracert) | Same as `traceroute`. | [`PsBash.TraceHop`](/ps-bash/reference/object-types/#psbashtracehop) |
+| [`tree`](/ps-bash/commands/file-listing/#tree) | List a directory as an indented tree. | [`PsBash.TreeEntry`](/ps-bash/reference/object-types/#psbashtreeentry) |
+| [`uname`](/ps-bash/commands/system-and-environment/#uname) | Print system information. | Text |
+| [`unexpand`](/ps-bash/commands/file-content/#unexpand) | Convert spaces to tabs. | Text |
+| [`uniq`](/ps-bash/commands/text-processing/#uniq) | Report or omit repeated lines. | Input objects; text with `-c` |
+| [`wc`](/ps-bash/commands/file-content/#wc) | Count lines, words and bytes. | [`PsBash.WcResult`](/ps-bash/reference/object-types/#psbashwcresult) |
+| [`which`](/ps-bash/commands/system-and-environment/#which) | Locate a command. | [`PsBash.WhichOutput`](/ps-bash/reference/object-types/#psbashwhichoutput) |
+| [`whoami`](/ps-bash/commands/system-and-environment/#whoami) | Print the current user name. | Text |
+| [`xan`](/ps-bash/commands/data-processing/#xan) | Query and reshape CSV. | Text |
+| [`xargs`](/ps-bash/commands/pipeline-tools/#xargs) | Build and run commands from input. | Command's output |
+| [`yes`](/ps-bash/commands/math-sequences/#yes) | Print a string until stopped. | Text |
+| [`yq`](/ps-bash/commands/data-processing/#yq) | Filter and transform YAML. | Text |
+| [`zcat`](/ps-bash/commands/compression/#zcat) | Print decompressed gzip files. | Bytes |
+
+`sh` is the same command as `bash`, `balias` the same as `alias`, `psffmpeg` the same as `psav`, and `tracert` the
+same as `traceroute`.
+
+`egrep`, `fgrep` and `gawk` are names the `ps-bash` shell translates; the PowerShell module defines no alias for
+them. At a PowerShell prompt they run the program of that name on `PATH`, if there is one. Use `grep -E`,
+`grep -F` and `awk` there.
+`psgit` and `psav` do not replace `git` and `ffmpeg`: those names still run the real programs.
+
+<Aside type="caution" title="Strata builds only">
+`gtui` (an interactive git status viewer) and [`avtui`](/ps-bash/commands/media/#avtui-the-interactive-media-gallery)
+(an interactive media gallery) exist only in builds that include the Strata styling engine. Public releases do
+not include them.
+</Aside>
+
+## Builtins
+
+These names are shell builtins (`compgen -b` lists them, and `type -t` prints `builtin`), plus the reserved word
+`time`. Some of them, such as `read`, `export`, `declare` and `local`, have no PowerShell alias: they
+work in bash scripts and in `ps-bash -c`, not at a PowerShell prompt.
+
+| Builtin | Summary | Output |
+|---------|---------|--------|
+| [`.`](/ps-bash/reference/builtins/#source) | Same as `source`. | As the file |
+| [`:`](/ps-bash/reference/builtins/#true) | Do nothing; expand arguments and return 0. | None |
+| [`[`](/ps-bash/reference/builtins/#test) | Same as `test`; the last argument must be `]`. | None |
+| [`alias`](/ps-bash/commands/system-and-environment/#alias--unalias) | Define or list aliases. | [`PsBash.AliasOutput`](/ps-bash/reference/object-types/#psbashaliasoutput) |
+| [`bg`](/ps-bash/reference/builtins/#bg) | Resume a background job that `kill -STOP` stopped. | None |
+| [`bind`](/ps-bash/reference/builtins/#bind) | Accepted for scripts; prints `line editing not enabled` and changes nothing. | None |
+| [`break`](/ps-bash/reference/builtins/#break) | Exit a `for`, `while` or `until` loop. | None |
+| [`builtin`](/ps-bash/reference/builtins/#builtin) | Run a builtin, bypassing a function of the same name. | As the builtin |
+| [`caller`](/ps-bash/reference/builtins/#caller) | Print the context of the current function call. | Text |
+| [`cd`](/ps-bash/reference/builtins/#cd) | Change the working directory. | None |
+| [`command`](/ps-bash/reference/builtins/#command) | Run a command, bypassing functions; `-v`/`-V` describe it. | As the command |
+| [`compgen`](/ps-bash/reference/builtins/#compgen) | Print possible completions. | Text |
+| [`complete`](/ps-bash/reference/builtins/#complete) | Define how arguments of a command are completed. | None |
+| [`compopt`](/ps-bash/reference/builtins/#compopt) | Change completion options. | None |
+| [`continue`](/ps-bash/reference/builtins/#continue) | Start the next iteration of a loop. | None |
+| [`declare`](/ps-bash/reference/builtins/#declare) | Set variable attributes and values; `-p` prints them. `typeset` is the same command. | None |
+| [`dirs`](/ps-bash/reference/builtins/#dirs) | Print the directory stack. | Text |
+| [`disown`](/ps-bash/reference/builtins/#disown) | Not supported: reports `no such job`. | None |
+| [`echo`](/ps-bash/commands/output/#echo) | Write arguments to standard output. | Text; [`PsBash.TextOutput`](/ps-bash/reference/object-types/#plain-text-systemstring-and-psbashtextoutput) with `-n` |
+| [`enable`](/ps-bash/reference/builtins/#enable) | List builtins; report a name that is not one. Does not enable or disable builtins. | Text |
+| [`eval`](/ps-bash/reference/builtins/#eval) | Run arguments as a command. | As the command |
+| [`exec`](/ps-bash/reference/builtins/#exec) | Replace the shell with a command, or apply redirections to the shell. | As the command |
+| [`exit`](/ps-bash/reference/builtins/#exit) | Exit the shell. | None |
+| [`export`](/ps-bash/reference/builtins/#export) | Mark variables for the environment of child processes. | None |
+| [`false`](/ps-bash/reference/builtins/#false) | Return 1. | None |
+| [`fc`](/ps-bash/reference/builtins/#fc) | List, edit or re-run history entries. | Text |
+| [`fg`](/ps-bash/reference/builtins/#fg) | Wait for a background job, printing its command first. | Job's output |
+| [`getopts`](/ps-bash/reference/builtins/#getopts) | Parse positional parameters as options. | None |
+| [`hash`](/ps-bash/reference/builtins/#hash) | Remember or report command locations. | Text |
+| [`help`](/ps-bash/reference/builtins/#help) | Print the synopsis of each builtin. | Text |
+| [`history`](/ps-bash/reference/builtins/#history) | Show or change the command history. | Text |
+| [`jobs`](/ps-bash/reference/builtins/#jobs) | List jobs. | Text |
+| [`kill`](/ps-bash/commands/processes-and-jobs/#kill) | Send a signal to processes or jobs. | None |
+| [`let`](/ps-bash/reference/builtins/#let) | Evaluate arithmetic expressions. | None |
+| [`local`](/ps-bash/reference/builtins/#local) | Create function-local variables. | None |
+| [`logout`](/ps-bash/reference/builtins/#logout) | Exits the interactive shell; in a script or `-c`, prints `not login shell` and returns 1 | None |
+| [`mapfile`](/ps-bash/reference/builtins/#mapfile) | Read lines into an indexed array. `readarray` is the same command. | None |
+| [`popd`](/ps-bash/reference/builtins/#popd) | Pop a directory from the stack and change to it. | Text |
+| [`printf`](/ps-bash/commands/output/#printf) | Format and print arguments. | [`PsBash.TextOutput`](/ps-bash/reference/object-types/#plain-text-systemstring-and-psbashtextoutput) |
+| [`pushd`](/ps-bash/reference/builtins/#pushd) | Push a directory onto the stack and change to it. | Text |
+| [`pwd`](/ps-bash/commands/file-listing/#pwd) | Print the working directory. | [`PsBash.PwdLine`](/ps-bash/reference/object-types/#psbashpwdline) |
+| [`read`](/ps-bash/reference/builtins/#read) | Read a line and split it into variables. | None |
+| [`readarray`](/ps-bash/reference/builtins/#mapfile) | Same as `mapfile`. | None |
+| [`readonly`](/ps-bash/reference/builtins/#readonly) | Mark variables read-only. | None |
+| [`return`](/ps-bash/reference/builtins/#return) | Return from a function or sourced file. | None |
+| [`set`](/ps-bash/reference/builtins/#set) | Set shell options and positional parameters; list variables. | Text |
+| [`shift`](/ps-bash/reference/builtins/#shift) | Shift positional parameters. | None |
+| [`shopt`](/ps-bash/reference/builtins/#shopt) | Set and query shell options. | Text |
+| [`source`](/ps-bash/reference/builtins/#source) | Run a file in the current shell. | As the file |
+| [`suspend`](/ps-bash/reference/builtins/#suspend) | Not supported: there is no job control to suspend into. | None |
+| [`test`](/ps-bash/reference/builtins/#test) | Evaluate a conditional expression. | None |
+| [`time`](/ps-bash/commands/processes-and-jobs/#time) | Time a pipeline. A reserved word, not a builtin. | [`PsBash.TimeOutput`](/ps-bash/reference/object-types/#psbashtimeoutput) |
+| [`times`](/ps-bash/reference/builtins/#times) | Print accumulated user and system times. | Text |
+| [`trap`](/ps-bash/reference/builtins/#trap) | Run a command when the shell receives a signal or exits. | None; [`PsBash.TrapOutput`](/ps-bash/reference/object-types/#psbashtrapoutput) with `-p` or no arguments |
+| [`true`](/ps-bash/reference/builtins/#true) | Return 0. | None |
+| [`type`](/ps-bash/reference/builtins/#type) | Describe how a name would be run. | [`PsBash.TypeOutput`](/ps-bash/reference/object-types/#psbashtypeoutput) |
+| [`typeset`](/ps-bash/reference/builtins/#declare) | Same as `declare`. | None |
+| [`ulimit`](/ps-bash/reference/builtins/#ulimit) | Show or set resource limits. Limits are kept per shell and are not applied to processes. | Text |
+| [`umask`](/ps-bash/reference/builtins/#umask) | Show or set the file-creation mask. | Text |
+| [`unalias`](/ps-bash/commands/system-and-environment/#alias--unalias) | Remove aliases. | None |
+| [`unset`](/ps-bash/reference/builtins/#unset) | Remove variables or functions. | None |
+| [`wait`](/ps-bash/reference/builtins/#wait) | Wait for jobs to finish. | None |
+
+`readarray` is the same builtin as `mapfile`, and `typeset` the same as `declare`.
+
+## Interactive shell only
+
+The interactive shell adds two commands that `ps-bash -c` and scripts do not have:
+
+| Command | Summary |
+|---------|---------|
+| `z` | Change to the most frequently and recently used directory that matches the arguments. See [Jump anywhere: z and zi](/ps-bash/guides/directory-jumping/). |
+| `zi` | Pick a directory from the frecency list interactively. See [`zi`](/ps-bash/guides/directory-jumping/#zi--interactive-pick). |
+
+## Related pages
+
+- [Object types](/ps-bash/reference/object-types/): the properties of every typed object.
+- [ps-bash command line](/ps-bash/reference/cli/): options of the `ps-bash` launcher itself.
+- [Known issues and differences](/ps-bash/reference/known-issues/): where a command differs from GNU.

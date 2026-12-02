@@ -27,10 +27,10 @@
     <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
     <EnableExperimentalBashEval Condition="'$(EnableExperimentalBashEval)' == ''">false</EnableExperimentalBashEval>
 
-    <!-- Strata (the Format-Styled cmdlet) is OPTIONAL. All UseStrata / StrataVersion / feed logic lives in
-         ../Strata.props (imported below, shared with PsBash.Cmdlets.Tests). Auto-enable happens only when a
-         concrete version resolves from ../strata/local-feed; otherwise the default build excludes the Strata.*
-         refs AND FormatStyledCommand.cs. Override: -p:StrataVersion=X -p:StrataLocalFeed=DIR -p:UseStrata=true|false. -->
+    <!-- Strata (Format-Styled / Show-Styled / gtui / avtui) is ON by default from nuget.org at the version pinned in
+         ../Strata.props (imported below, shared with PsBash.Cmdlets.Tests); a ../strata/local-feed overrides it.
+         -p:UseStrata=false excludes the StandardBeagle.Strata.* refs AND the styled cmdlets.
+         Override: -p:StrataVersion=X -p:StrataLocalFeed=DIR -p:UseStrata=true|false. -->
   </PropertyGroup>
 
   <Import Project="..\Strata.props" />
@@ -53,8 +53,15 @@
     <Compile Remove="StyledInteractiveSession.cs" />
     <Compile Remove="StyledNode.cs" />
     <Compile Remove="StyledStyles.cs" />
+    <Compile Remove="StyledColor.cs" />
+    <Compile Remove="StyledSheet.cs" />
+    <Compile Remove="StyledRenderer.cs" />
     <Compile Remove="InvokeBashGitTuiCommand.cs" />
     <Compile Remove="InvokeBashFfmpegTuiCommand.cs" />
+  </ItemGroup>
+  <!-- ...and in their place, stand-ins that say so (gtui/avtui: "not included in this build", exit 127). -->
+  <ItemGroup Condition="'$(UseStrata)' == 'true'">
+    <Compile Remove="StrataUnavailableCommands.cs" />
   </ItemGroup>
 
   <ItemGroup>
@@ -68,23 +75,22 @@
     </PackageReference>
   </ItemGroup>
 
-  <!-- Strata styling engine (Format-Styled). Consumed from ../strata/local-feed
-       via nuget.config until Strata ships to nuget.org. Repack with
-       ../strata/scripts/pack-local.sh after editing Strata. Spectre.Console + ExCSS
-       flow in transitively from Strata.Render.Spectre / Strata.Css. Gated on
-       UseStrata so CI (no local feed) restores without these packages. -->
+  <!-- Strata styling engine (Format-Styled). StandardBeagle.Strata.* from nuget.org at the pinned
+       StrataVersion (../Strata.props); after editing Strata, repack with ../strata/scripts/pack-local.sh and the
+       local feed wins. Assembly names stay Strata.*.dll (only the package ids carry the prefix).
+       Spectre.Console / Yoga.Net / System.Reactive flow in transitively. -->
   <ItemGroup Condition="'$(UseStrata)' == 'true'">
-    <PackageReference Include="Strata.Css" Version="$(StrataVersion)" />
-    <PackageReference Include="Strata.Adapters.PSObject" Version="$(StrataVersion)" />
-    <PackageReference Include="Strata.Properties.Styling" Version="$(StrataVersion)" />
-    <PackageReference Include="Strata.Render.Spectre" Version="$(StrataVersion)" />
+    <PackageReference Include="StandardBeagle.Strata.Css" Version="$(StrataVersion)" />
+    <PackageReference Include="StandardBeagle.Strata.Adapters.PSObject" Version="$(StrataVersion)" />
+    <PackageReference Include="StandardBeagle.Strata.Properties.Styling" Version="$(StrataVersion)" />
+    <PackageReference Include="StandardBeagle.Strata.Render.Spectre" Version="$(StrataVersion)" />
     <!-- Yoga layout pass: required for the 3-arg SpectreProjection.Project overload
          that honors `display: grid` (Format-Styled grid / property-list rendering). -->
-    <PackageReference Include="Strata.Layout.Yoga" Version="$(StrataVersion)" />
+    <PackageReference Include="StandardBeagle.Strata.Layout.Yoga" Version="$(StrataVersion)" />
     <!-- Interaction: the `command:` property descriptor so the button/expansion stylesheets (which
          declare `command:` bindings) parse. Only the descriptor is used (registration is pure);
          System.Reactive flows in transitively but is never exercised. -->
-    <PackageReference Include="Strata.Interaction" Version="$(StrataVersion)" />
+    <PackageReference Include="StandardBeagle.Strata.Interaction" Version="$(StrataVersion)" />
   </ItemGroup>
 
   <!-- Built-in Format-Styled stylesheets, embedded so they travel with the DLL

@@ -25,6 +25,18 @@ public sealed class ScriptFileTests
         Assert.False(ScriptFile.LooksBinary(new string('a', 80) + "\0"));
     }
 
+    // PowerShell dot-sources a bare `p.ps1` as a COMMAND name (never the working directory): the launcher hands the
+    // host the full path of the file it found.
+    [Theory]
+    [InlineData("p.ps1")]
+    [InlineData("sub/p.ps1")]
+    public void Ps1DotSourcePath_RelativeName_IsTheFileInTheWorkingDirectory(string name)
+    {
+        var full = ScriptFile.Ps1DotSourcePath(name);
+        Assert.True(Path.IsPathFullyQualified(full));
+        Assert.Equal(Path.GetFullPath(Path.Combine(Directory.GetCurrentDirectory(), name)), full);
+    }
+
     // bash open_shell_script: ENOENT -> 127, a directory -> 126 "Is a directory" (oracle: `bash /nonexist.sh` -> 127,
     // `bash "$(mktemp -d)"` -> 126). The launcher once answered 2 on the run path and 127 on the `-n` path.
     [Fact]

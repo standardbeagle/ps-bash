@@ -22,6 +22,14 @@ internal static class ScriptFile
     }
 
     /// <summary>
+    /// What the host dot-sources for a <c>.ps1</c> script operand: the file <see cref="CheckOpenable"/> found, by its full
+    /// path. bash runs a script operand by path (relative to the working directory); PowerShell's <c>. 'p.ps1'</c> treats a
+    /// bare name as a COMMAND name and never looks in the working directory, so <c>ps-bash p.ps1</c> was
+    /// "p.ps1: command not found" (127) while <c>ps-bash ./p.ps1</c> worked.
+    /// </summary>
+    public static string Ps1DotSourcePath(string path) => Path.GetFullPath(path);
+
+    /// <summary>
     /// A read that failed after <see cref="CheckOpenable"/> passed (permission, sharing, gone meanwhile):
     /// bash gives 127 only for a missing file and 126 for every other open failure.
     /// </summary>

@@ -1,19 +1,16 @@
 ---
-title: File Listing
-description: ls, find, stat, tree, du, pwd, basename, dirname, readlink, and realpath for listing files, walking directories, inspecting metadata, and resolving names.
-head:
-  - tag: meta
-    attrs:
-      name: keywords
-      content: powershell ls, powershell find files, powershell stat, powershell tree, powershell du disk usage, powershell pwd, powershell basename dirname, powershell readlink realpath, bash file listing powershell
+title: "ls, find, stat, du and tree in PowerShell"
+description: "Bash ls -l, find, stat, tree, du, realpath and readlink for PowerShell and Windows, returning typed LsEntry and FindEntry objects with GNU-compatible text."
+sidebar:
+  label: "File Listing"
 ---
 
-import { Aside, Tabs, TabItem } from '@astrojs/starlight/components';
+import { Aside } from '@astrojs/starlight/components';
 
 `ls`, `find`, `stat`, `tree` and `du` return typed PowerShell objects. The terminal output follows GNU coreutils 9.4 (findutils 4.9 for `find`, tree 2.1 for `tree`), with the differences listed per command, and properties such as `.SizeBytes`, `.Permissions` and `.IsDirectory` stay available to PowerShell.
 
 <Aside type="tip">
-Objects survive the pipeline. `ls -l | grep '.ps1' | sort -k5 -n` returns `LsEntry` objects, not strings.
+Objects survive the pipeline. `ls -l | grep '\.ps1$' | sort -k5 -n` returns `LsEntry` objects, not strings.
 </Aside>
 
 <Aside type="note" title="Paths in output">
@@ -48,7 +45,7 @@ ls [OPTION]... [FILE]...
 | `-h`, `--human-readable` | Sizes as `4.0K`, `1.2M` (with `-l` or `-s`) |
 | `-R`, `--recursive` | List subdirectories recursively, with `dir:` headers |
 | `-d`, `--directory` | List directories themselves, not their contents |
-| `-1` | One entry per line (the default when output is not a terminal) |
+| `-1` | One entry per line. This is the default, at a terminal too; only `-C`, `-x` and `-m` print columns or a list |
 | `-C` / `-x` / `-m` | Columns filled down / across / comma-separated |
 | `--format=WORD` | `long`, `verbose`, `commas`, `horizontal`, `across`, `vertical`, `single-column` |
 | `-w COLS`, `--width=COLS` | Line length for column formats (else `$COLUMNS`, else 80; `0` = unlimited) |
@@ -98,12 +95,27 @@ One-per-line and `-l` output emit one `LsEntry` per file. Column formats (`-C`, 
 - `--full-time` prints .NET's 100 ns timestamp resolution (seven digits) followed by `00`.
 - `-s` counts whole 4 KiB allocation units.
 
+`ls` reads the disk through `System.IO`, not `Get-ChildItem`, and sorts files and directories together. [Inside ls](/ps-bash/internals/ls-provider-architecture/) explains why and when it falls back to a PowerShell provider.
+
 ### Examples
+
+The output in the `ls`, `find`, `stat`, `tree` and `du` examples was captured with a ps-bash release on Windows 11, in a folder `demo` holding `README.md` (1,084 bytes), `install.ps1` (2,600), `setup.ps1` (700), `src/build.ps1` (2,048), `src/PsBash.psd1` (512), `src/PsBash.Format.ps1xml` (4,096), `src/PsBash.psm1` (150,000) and `tests/run.Tests.ps1` (300). Every entry was last modified on 2 November 2026 at 09:30.
 
 **Long listing:**
 
 ```bash
 ls -la
+```
+
+```text
+total 28
+drwxr-xr-x 1 you you 4096 Nov  2 09:30 .
+drwxr-xr-x 1 you you 4096 Nov  2 09:30 ..
+-rwxr-xr-x 1 you you 2600 Nov  2 09:30 install.ps1
+-rw-r--r-- 1 you you 1084 Nov  2 09:30 README.md
+-rwxr-xr-x 1 you you  700 Nov  2 09:30 setup.ps1
+drwxr-xr-x 1 you you 4096 Nov  2 09:30 src
+drwxr-xr-x 1 you you 4096 Nov  2 09:30 tests
 ```
 
 The listing starts with `total N`, then `.` and `..`. Link-count and size columns are right-aligned to the widest entry in the listing, as in GNU. Files changed in the last six months show `Mon dd HH:MM`; older files show `Mon dd  YYYY`.
@@ -114,20 +126,34 @@ The listing starts with `total N`, then `.` and `..`. Link-count and size column
 ls -lSh
 ```
 
+```text
+total 20K
+drwxr-xr-x 1 you you 4.0K Nov  2 09:30 src
+drwxr-xr-x 1 you you 4.0K Nov  2 09:30 tests
+-rwxr-xr-x 1 you you 2.6K Nov  2 09:30 install.ps1
+-rw-r--r-- 1 you you 1.1K Nov  2 09:30 README.md
+-rwxr-xr-x 1 you you  700 Nov  2 09:30 setup.ps1
+```
+
 **Typed properties:**
 
 ```powershell
-$files = ls -l
-$files[0].Name          # "README.md"
-$files[0].SizeBytes     # 1084
-$files[0].Permissions   # "-rw-r--r--"
+$f = ls -l README.md      # one file: no "total" line
+$f.Name                   # "README.md"
+$f.SizeBytes              # 1084
+$f.Permissions            # "-rw-r--r--"
+$files = ls -l | Where-Object Name   # every entry, without the leading "total N" string
 ```
 
 **Filter and sort without losing objects:**
 
 ```powershell
-$scripts = ls -l | grep '.ps1' | sort -k5 -n
+$scripts = ls -l | grep '\.ps1$' | sort -k5 -n
 $scripts[-1].SizeBytes
+```
+
+```text
+2600
 ```
 
 ---
@@ -179,7 +205,7 @@ Words up to the first one that starts with `-`, `(`, `)`, `!` or `,` are start p
 | `-prune` | Do not descend into a matched directory |
 | `-quit` | Stop at the first match |
 
-Options: `-depth`, `-follow`, `-xdev`/`-mount`, `-noleaf`, `-ignore_readdir_race`, `-warn`/`-nowarn` are accepted. `-L`/`-H` follow symbolic links, with GNU's loop detection.
+Options: `-depth` (a directory's contents before the directory) and `-follow` (the same as `-L`) take effect. `-xdev` (also spelled `-mount`) keeps the walk on each starting point's filesystem: a directory on another filesystem, or on Windows another volume (a mounted volume, or a junction onto one), is still tested and printed, but not entered. `-noleaf`, `-ignore_readdir_race` and `-warn`/`-nowarn` are accepted and do nothing. `-L`/`-H` follow symbolic links, with GNU's loop detection.
 
 ### Return type: `PsBash.FindEntry`
 
@@ -193,8 +219,8 @@ Emitted by the implicit `-print` and by an explicit `-print`. `-print0` and `-pr
 | `IsDirectory` | bool | `$true` for directories |
 | `SizeBytes` | long | Size in bytes |
 | `Permissions` | string | Mode string |
-| `LinkCount` | int | Hard link count |
-| `Owner` / `Group` | string | Owner and group names |
+| `LinkCount` | int | Always `1`, on every platform (`-printf %n` and `ls -l` show the real count) |
+| `Owner` / `Group` | string | Owner and group names. On Windows both are the current user's name |
 | `LastModified` | DateTime | Modification time |
 | `BashText` | string | Same as `Path` |
 
@@ -203,17 +229,33 @@ Emitted by the implicit `-print` and by an explicit `-print`. `-print0` and `-pr
 - The walk is lazy and depth-first: each match is printed, run through `-exec` or deleted as it is found, so `find / -name x | head -1` stops early. `-depth` and `-delete` give true post-order.
 - Errors match GNU and exit 1: `paths must precede expression`, `` missing argument to `-name' ``, `` unknown predicate `-bogus' ``, `Unknown argument to -type`. A missing start path prints `No such file or directory`, sets status 1, and the remaining paths are still walked.
 - Not implemented: `-used`, `-context` (exit 1, `unsupported predicate`).
-- On Windows, modes are synthesized as for `ls`, except that links are 0777. Owner and group come from the file's owner SID and primary-group SID. `%D` is the drive letter's character code (`67` for `C:`), ctime is the NTFS change time, and `-newerBt` (birth time) works.
+- On Windows, the tests and `-printf`/`-ls` (`-perm`, `-user`, `-group`, `%M`, `%u`, `%g`) use modes synthesized as for `ls`, except that links are 0777, and owner and group names from the file's owner SID and primary-group SID (the group is often `None`). The `FindEntry` object's `Permissions`, `Owner` and `Group` are simpler: a link shows `l` with the file bits, and owner and group are both the current user's name. `%D` is the drive letter's character code (`67` for `C:`), ctime is the NTFS change time, and `-newerBt` (birth time) works.
 
 ### Examples
 
+In the `demo` folder from the `ls` examples:
+
 ```bash
-find . -name '*.ps1'
+find . -name '*.ps1' | sort
 ```
 
 ```text
-./src/PsBash.psm1
-./tests/PsBash.Tests.ps1
+./install.ps1
+./setup.ps1
+./src/build.ps1
+./tests/run.Tests.ps1
+```
+
+`-name` matches the whole name, so `PsBash.psm1` is not a hit.
+
+```bash
+find . -type f -printf '%s\t%p\n' | sort -n | tail -n 3
+```
+
+```text
+2600	./install.ps1
+4096	./src/PsBash.Format.ps1xml
+150000	./src/PsBash.psm1
 ```
 
 ```bash
@@ -222,12 +264,15 @@ find . -type d -mtime -7                         # directories changed this week
 find . \( -name node_modules -o -name .git \) -prune -o -type f -print
 find . -name '*.tmp' -delete
 find src -name '*.cs' -exec grep -l TODO {} +
-find . -type f -printf '%s\t%p\n' | sort -n | tail -n 3
 ```
 
 ```powershell
 $big = find . -type f -size +100k
 $big | ForEach-Object { "$($_.Name): $($_.SizeBytes) bytes" }
+```
+
+```text
+PsBash.psm1: 150000 bytes
 ```
 
 ---
@@ -244,12 +289,12 @@ stat [OPTION]... FILE...
 
 ### Flags
 
-| Flag | Argument | Description |
-|------|----------|-------------|
-| `-c`, `--format` | FORMAT | Print FORMAT with `%` directives, then a newline |
-| `--printf` | FORMAT | Like `-c`, but expands `\n`, `\t`, `\\` and adds no newline |
-| `-t`, `--terse` | -- | One line of space-separated fields |
-| `--cached` | MODE | Accepted and validated; no effect |
+| Flag | Description |
+|------|-------------|
+| `-c FORMAT`, `--format=FORMAT` | Print FORMAT with `%` directives, then a newline |
+| `--printf=FORMAT` | Like `-c`, but expands `\n`, `\t`, `\\` (see the newline difference below) |
+| `-t`, `--terse` | One line of space-separated fields |
+| `--cached=MODE` | Accepted and validated; no effect |
 
 Refused (exit 2): `-L`/`--dereference`, `-f`/`--file-system`.
 
@@ -265,10 +310,12 @@ Refused (exit 2): `-L`/`--dereference`, `-f`/`--file-system`.
 | `%F` | File type: `regular file`, `regular empty file`, `directory` |
 | `%U` / `%G` | Owner / group name |
 | `%u` / `%g` | Always `0` |
-| `%i` | Inode number |
+| `%i` | Inode number (`0` on Windows) |
 | `%b` | Number of 512-byte blocks |
 | `%d` | Device number |
-| `%h` | Hard link count (always `1` on Windows) |
+| `%h` | Hard link count (NTFS: 1 for a directory) |
+| `%W` | Birth time, epoch seconds (`0` when unknown) |
+| `%o` | Optimal I/O size hint (`4096`) |
 | `%X` | Access time, epoch seconds |
 | `%Y` | Modification time, epoch seconds |
 | `%Z` | Modification time, epoch seconds (GNU: change time) |
@@ -286,9 +333,9 @@ Any other directive is printed literally.
 | `SizeBytes` | long | Size in bytes (4096 for directories) |
 | `Permissions` | string | Mode string |
 | `OctalPerms` | string | Octal mode, e.g. `0644` |
-| `LinkCount` | int | Hard link count |
+| `LinkCount` | int | Always `1`, on every platform, as `%h` is |
 | `Owner` / `Group` | string | Owner and group names |
-| `Inode` | long | Inode number |
+| `Inode` | long | Inode number; `0` on Windows |
 | `Blocks` | long | 512-byte blocks |
 | `Device` | long | Device number |
 | `LastModified` | DateTime | Modification time |
@@ -301,9 +348,12 @@ Any other directive is printed literally.
 
 - The default block has `File`, `Size`, `Device`, `Access` and `Modify` lines only. `Uid`/`Gid` show names without numbers, and the time is printed with 7 fractional digits and a `+hh:mm` offset.
 - `%u` and `%g` print `0`, and `%Z` reports the modification time.
-- `-t` prints the octal mode and owner/group names where GNU prints the raw mode in hex and numeric ids. Its device-type and change-time fields are `0`.
+- `--printf` output still ends each file with a newline. `stat --printf '%n' f; echo X` prints `f` and `X` on two lines, and `stat --printf '%n' a b` prints two lines; GNU prints `fX` and `ab`. A `\n` at the end of FORMAT does not add a second one.
+- `-t` prints GNU's 16 fields in GNU's order, but with the octal mode and owner/group names where GNU prints the raw mode in hex and numeric ids. Its device-type and change-time fields are `0`.
 
 ### Examples
+
+In the `demo` folder from the `ls` examples:
 
 ```bash
 stat -c '%s %a %A %F %n' README.md
@@ -315,13 +365,25 @@ stat -c '%s %a %A %F %n' README.md
 
 ```bash
 stat --printf='%n\t%s\n' README.md src
+```
+
+```text
+README.md	1084
+src	4096
+```
+
+```bash
 stat -t README.md
+```
+
+```text
+README.md 1084 3 644 you you 2 0 1 0 0 1796064203 1793633400 0
 ```
 
 ```powershell
 $info = stat README.md
 $info.OctalPerms    # "0644"
-$info.MtimeEpoch    # 1743530400
+$info.MtimeEpoch    # 1793633400
 ```
 
 ---
@@ -338,16 +400,16 @@ tree [OPTION]... [DIRECTORY]...
 
 ### Flags
 
-| Flag | Argument | Description |
-|------|----------|-------------|
-| `-a` | -- | Include hidden names |
-| `-d` | -- | Directories only |
-| `-f` | -- | Print the full path of each entry |
-| `-L` | N | Descend at most N levels (N must be 1 or more) |
-| `-I` | PATTERN | Exclude names matching the glob; repeatable, `\|` separates alternatives |
-| `-n` | -- | No color (accepted; output is never colored) |
-| `--dirsfirst` | -- | Directories before files |
-| `--noreport` | -- | Omit the `N directories, M files` line |
+| Flag | Description |
+|------|-------------|
+| `-a` | Include hidden names |
+| `-d` | Directories only |
+| `-f` | Print the full path of each entry |
+| `-L N` | Descend at most N levels (N must be 1 or more) |
+| `-I PATTERN` | Exclude names matching the glob; repeatable, `\|` separates alternatives |
+| `-n` | No color (accepted; output is never colored) |
+| `--dirsfirst` | Directories before files |
+| `--noreport` | Omit the `N directories, M files` line |
 
 Every directory operand is walked. Long options do not abbreviate. Other tree options (`-C -p -s -h -P -R -l -J -X -H --gitignore --prune --filesfirst ...`) exit 2. An unknown option is a usage error (exit 1). `-L 0` prints `Invalid level, must be greater than 0.` (exit 1).
 
@@ -356,7 +418,7 @@ Every directory operand is walked. Long options do not abbreviate. Other tree op
 | Property | Type | Description |
 |----------|------|-------------|
 | `Name` | string | Entry name (empty for the summary line) |
-| `Path` | string | Path relative to the tree root |
+| `Path` | string | Path relative to the tree root (the root's is the operand) |
 | `Depth` | int | Nesting depth (0 for the root and summary) |
 | `IsDirectory` | bool | `$true` for directories |
 | `TreePrefix` | string | Box-drawing prefix |
@@ -364,23 +426,35 @@ Every directory operand is walked. Long options do not abbreviate. Other tree op
 
 ### Examples
 
+In the `demo` folder from the `ls` examples:
+
 ```bash
 tree src
 ```
 
 ```text
 src
+├── build.ps1
 ├── PsBash.Format.ps1xml
 ├── PsBash.psd1
 └── PsBash.psm1
-0 directories, 3 files
+0 directories, 4 files
 ```
 
-The summary line follows the last entry with no blank line, and its directory count leaves out the root. tree 2.1 prints a blank line first and counts the root (`1 directory, 3 files` here).
+The root line is the operand as typed (`tree .` prints `.`, `tree src/` prints `src/`), as in tree(1). The summary line follows the last entry with no blank line, and its directory count leaves out the root. tree 2.1 prints a blank line first and counts the root (`1 directory, 3 files` here).
+
+```bash
+tree -d --dirsfirst --noreport .
+```
+
+```text
+demo
+├── src
+└── tests
+```
 
 ```bash
 tree -L 2 -I 'node_modules|bin|obj' .
-tree -d --dirsfirst --noreport .
 ```
 
 ```powershell
@@ -401,16 +475,16 @@ du [OPTION]... [FILE]...
 
 ### Flags
 
-| Flag | Argument | Description |
-|------|----------|-------------|
-| `-s`, `--summarize` | -- | One total per operand |
-| `-a`, `--all` | -- | Report files too, not only directories |
-| `-c`, `--total` | -- | Add a grand `total` line |
-| `-d`, `--max-depth` | N | Report only N levels deep (`-1` = unlimited) |
-| `-h`, `--human-readable` | -- | `4.0K`, `1.2M` |
-| `-k` / `-m` / `-b`, `--bytes` | -- | Units: KiB (default) / MiB / bytes; the last of `-h -k -m -b` wins |
-| `--exclude` | GLOB | Skip matching files and directories |
-| `--apparent-size`, `-l`, `-x` | -- | Accepted; no effect |
+| Flag | Description |
+|------|-------------|
+| `-s`, `--summarize` | One total per operand |
+| `-a`, `--all` | Report files too, not only directories |
+| `-c`, `--total` | Add a grand `total` line |
+| `-d N`, `--max-depth=N` | Report only N levels deep (`-1` = unlimited) |
+| `-h`, `--human-readable` | `4.0K`, `1.2M` |
+| `-k` / `-m` / `-b`, `--bytes` | Units: KiB (default) / MiB / bytes; the last of `-h -k -m -b` wins |
+| `--exclude=GLOB` | Skip matching files and directories |
+| `--apparent-size`, `-l`, `-x` | Accepted; no effect |
 
 `-a` with `-s`, and `-s` with a non-zero `-d`, are GNU usage errors. Refused (exit 2): `-B`/`--block-size`, `-D -H -L -P -S -t -X -0`, `--threshold`, `--exclude-from`, `--files0-from`, `--inodes`, `--si`, `--time`, `--time-style`.
 
@@ -418,7 +492,7 @@ du [OPTION]... [FILE]...
 
 | Property | Type | Description |
 |----------|------|-------------|
-| `Size` | long | Size in the selected unit |
+| `Size` | long | Size in KiB (the default, and also with `-h`), in MiB with `-m`, or in bytes with `-b` |
 | `SizeBytes` | long | Size in bytes |
 | `SizeHuman` | string | Human-readable size |
 | `Path` | string | Path as printed |
@@ -428,19 +502,59 @@ du [OPTION]... [FILE]...
 
 ### Differences from GNU
 
-Sizes are apparent sizes (the byte length of each file), not allocated blocks, so `du` and `du --apparent-size` print the same figures.
+Sizes are apparent sizes (the byte length of each file), not allocated blocks, so `du` and `du --apparent-size` print the same figures. As in GNU, a directory is printed after everything under it, and a file with several hard links is counted (and, with `-a`, listed) once. Entries of one directory come in name order; GNU uses the order the file system returns.
 
 ### Examples
 
+In the `demo` folder from the `ls` examples:
+
 ```bash
 du -sh .
+```
+
+```text
+158K	.
+```
+
+```bash
 du -h -c -d 1 .
+```
+
+```text
+158K	.
+153K	./src
+300	./tests
+158K	total
+```
+
+```bash
 du -d 1 . | sort -rn | head -n 5
 ```
 
+```text
+158	.
+153	./src
+1	./tests
+```
+
 ```powershell
-$usage = du -a src
-($usage | Measure-Object -Property SizeBytes -Sum).Sum
+(du -s src).SizeBytes                     # the whole tree, counted once
+```
+
+```text
+156656
+```
+
+```powershell
+du -a src | Where-Object { Test-Path $_.Path -PathType Leaf } |
+  Sort-Object SizeBytes -Descending | Select-Object -First 5   # largest files
+```
+
+```text
+147	src/PsBash.psm1
+4	src/PsBash.Format.ps1xml
+2	src/build.ps1
+1	src/PsBash.psd1
 ```
 
 ---
@@ -452,13 +566,14 @@ Print the current working directory.
 ### Syntax
 
 ```
-pwd [-P]
+pwd [-LP]
 ```
 
 ### Flags
 
 | Flag | Description |
 |------|-------------|
+| `-L` | Print the logical name (the default) |
 | `-P` | Print the physical name: every symbolic link in the path is resolved |
 
 Without `-P`, pwd prints the logical path: the location as `cd` reached it, links not resolved. The output is the shell form of the path (`C:/Users/you/project` on Windows) and matches `$PWD`. `pwd -P` gives the same name as `realpath .` and `readlink -f .`. The output object is a `PsBash.PwdLine` with a `BashText` property.
@@ -497,12 +612,13 @@ basename OPTION... NAME...
 
 ### Flags
 
-| Flag | Argument | Description |
-|------|----------|-------------|
-| `-a`, `--multiple` | -- | Every operand is a NAME |
-| `-s`, `--suffix` | SUFFIX | Remove a trailing SUFFIX; implies `-a` |
+| Flag | Description |
+|------|-------------|
+| `-a`, `--multiple` | Every operand is a NAME |
+| `-s SUFFIX`, `--suffix=SUFFIX` | Remove a trailing SUFFIX; implies `-a` |
+| `-z`, `--zero` | End each name with a NUL byte instead of a newline |
 
-Without `-a`, a second operand is the SUFFIX and a third is an `extra operand` error. A suffix is removed only when the name is longer than the suffix. Output is one plain string per name. `-z` is not an option: it is taken as a NAME.
+Without `-a`, a second operand is the SUFFIX and a third is an `extra operand` error. A suffix is removed only when the name is longer than the suffix. Output is one plain string per name. An unknown option is a usage error (`basename: unrecognized option '--bogus'`, exit 1), not a NAME.
 
 ### Examples
 
@@ -522,16 +638,16 @@ Strip the last component from each name.
 ### Syntax
 
 ```
-dirname NAME...
+dirname [OPTION] NAME...
 ```
 
-Every argument is a NAME: there are no options. A name with no `/` gives `.`; `/usr` gives `/`; an empty name gives `.`. Trailing slashes are ignored, and so are repeated ones (`a//b` gives `a`). Output is one plain string per name. Backslashes in a Windows path are printed as `/`.
+| Flag | Description |
+|------|-------------|
+| `-z`, `--zero` | End each name with a NUL byte instead of a newline |
 
-With no operand, `dirname` prints `dirname: missing operand` and exits 1, as GNU does.
+A name with no `/` gives `.`; `/usr` gives `/`; an empty name gives `.`. Trailing slashes are ignored, and so are repeated ones (`a//b` gives `a`). Output is one plain string per name. Backslashes in a Windows path are printed as `/`.
 
-### Differences from GNU
-
-- No `-z`/`--zero`: the word is taken as a NAME.
+With no operand, `dirname` prints `dirname: missing operand` and exits 1, as GNU does. An unknown option is a usage error (`dirname: unrecognized option '--bogus'`, exit 1), not a NAME.
 
 ### Examples
 
@@ -632,7 +748,7 @@ Typed objects pass through the pipeline unchanged, so these commands combine wit
 **Filter `ls` output and read properties:**
 
 ```powershell
-$large = ls -l | grep '.psm1' | sort -k5 -rn
+$large = ls -l | grep '\.psm1$' | sort -k5 -rn
 $large[0].Name
 $large[0].SizeBytes
 ```

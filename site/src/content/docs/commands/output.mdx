@@ -1,9 +1,11 @@
 ---
-title: Output
-description: echo and printf commands for formatted text output.
+title: "echo and printf in PowerShell, bash-compatible"
+description: "Bash echo and printf in PowerShell and on Windows: escapes, -n and -e, printf format specifiers, -v assignment, and how they differ from PowerShell's echo."
+sidebar:
+  label: "Output"
 ---
 
-import { Aside, Tabs, TabItem } from '@astrojs/starlight/components';
+import { Tabs, TabItem } from '@astrojs/starlight/components';
 
 `echo` and `printf` follow the bash **builtins**, not the GNU coreutils programs: the option rules, escape dialects, and error messages are bash 5.2's.
 
@@ -43,7 +45,7 @@ A bare `\NNN` without the leading `0` is not an escape in `echo`; it is printed 
 
 ### Return type
 
-One `PsBash.TextOutput` per output line. `BashText` holds the line without its newline; with `-n` the last object is marked as having no trailing newline.
+One `System.String` per output line. With `-n`, the output is a `PsBash.TextOutput` whose `NoTrailingNewline` is `$true`, so nothing is added after it.
 
 ### Examples
 
@@ -84,6 +86,17 @@ echo -- -n     # `--` is not an option to echo
 $out = echo -n 'hello'
 $out.BashText         # hello
 ```
+
+### PowerShell's `echo`
+
+In PowerShell, `echo` is a built-in alias for `Write-Output`. It writes each argument as a separate object, so
+`echo a b` prints `a` and `b` on two lines, and it has no `-n` or `-e`: `echo -n hello` binds `-n` to
+`-NoEnumerate` and prints `hello` with a newline.
+
+Importing the PsBash module replaces that alias: `echo` becomes `Invoke-BashEcho` (`(Get-Alias echo).Definition`
+prints `Invoke-BashEcho`). `echo a b` then prints `a b` on one line, and `echo -n hello` returns a
+`PsBash.TextOutput` whose `NoTrailingNewline` is `$true`. Call `Write-Output` by name when you want
+PowerShell's behavior.
 
 ### Comparison
 
@@ -151,7 +164,7 @@ Any other dash-led first word is an error: `printf: -x: invalid option` and the 
 | `%u` | Unsigned decimal |
 | `%o`, `%x`, `%X` | Octal, hex, upper-case hex |
 | `%f`, `%e`, `%E`, `%g`, `%G` | Floating point |
-| `%(FMT)T` | `strftime` format of an epoch-seconds argument (`-1` or no argument means now) |
+| `%(FMT)T` | `strftime` format of an epoch-seconds argument (`-1` or no argument means now), in the zone an exported `TZ` names, else the machine's zone |
 | `%%` | Literal `%` |
 
 Flags `-`, `+`, space, `0`, `#`, a field width, and a precision are supported, and both width and precision may be `*` (taken from the next argument). Length modifiers (`h`, `l`, `L`, `j`, `z`, `t`) are accepted and ignored.

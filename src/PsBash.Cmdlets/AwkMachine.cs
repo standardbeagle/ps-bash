@@ -56,6 +56,17 @@ internal sealed class AwkMachine
     public bool Exited { get; private set; }
     public int ExitCode { get; private set; }
 
+    /// <summary>
+    /// gawk's <c>--sandbox</c> / <c>-S</c>: <c>system()</c> and every redirection (<c>&gt;</c>, <c>&gt;&gt;</c>,
+    /// <c>| cmd</c>, <c>getline &lt; f</c>, <c>cmd | getline</c>; also to/from <c>/dev/stdout</c>, <c>-</c>) stop the
+    /// program with gawk's fatal error, exit 2, WHEN THEY RUN — a sandboxed program that never reaches them runs
+    /// normally (gawk 5.2.1). gawk also refuses a file the program adds to ARGV; ps-bash's awk never reads input
+    /// files named through ARGV, so there is nothing to refuse there.
+    /// </summary>
+    public bool Sandbox { get; set; }
+
+    private const string SandboxRedirection = "fatal: redirection not allowed in sandbox mode";
+
     public AwkMachine(AwkProgram program, Action<string> emitLine)
     {
         _prog = program;
@@ -204,6 +215,7 @@ internal sealed class AwkMachine
     /// </summary>
     private AwkOutSink GetOutput(string name, RedirKind kind)
     {
+        if (Sandbox) throw new AwkInterpreter.AwkRuntimeException(SandboxRedirection);
         if (_outputs.TryGetValue(name, out var open)) return open;
         if (name.Length == 0)
         {
@@ -903,6 +915,7 @@ internal sealed class AwkMachine
 
     private IAwkLineStream? OpenFileStream(string name)
     {
+        if (Sandbox) throw new AwkInterpreter.AwkRuntimeException(SandboxRedirection);
         if (_fileStreams.TryGetValue(name, out var open)) return open;
 
         IAwkLineStream? stream;
@@ -917,6 +930,7 @@ internal sealed class AwkMachine
 
     private IAwkLineStream? OpenCommandStream(string command)
     {
+        if (Sandbox) throw new AwkInterpreter.AwkRuntimeException(SandboxRedirection);
         if (_cmdStreams.TryGetValue(command, out var open)) return open;
         FlushAllOutputs(); // the command may read what this program just wrote
         var stream = Shell?.Start(command);
@@ -963,6 +977,7 @@ internal sealed class AwkMachine
     /// </summary>
     private AwkValue BuiltinSystem(string command)
     {
+        if (Sandbox) throw new AwkInterpreter.AwkRuntimeException("fatal: 'system' function not allowed in sandbox mode");
         if (Shell is null) return AwkValue.Number(-1);
         FlushAllOutputs(); // gawk flushes every output before it runs the command
         BashRuntime.ChildProcessResult r;

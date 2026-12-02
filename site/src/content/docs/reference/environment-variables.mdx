@@ -1,0 +1,133 @@
+---
+title: "ps-bash environment variables: PSBASH_* reference"
+description: "Every PSBASH_* environment variable ps-bash reads, with its default and effect, and the bash variables (PS1, HISTFILE, SHELLOPTS) it treats specially."
+sidebar:
+  label: "Environment Variables"
+---
+
+
+ps-bash reads these variables from the environment of the process that starts it. Set them before you run
+`ps-bash`, or, for an AI agent, before you start the agent. Most host settings are read when a host process
+starts, so a change reaches a warm host only after it restarts (`ps-bash host restart`).
+
+A **flag** is on when its value is `1`, `true`, `yes` or `on`, in any letter case, and off otherwise. A variable
+documented as taking `1` accepts only the values listed.
+
+A **tri-state** variable is automatic while it is unset: the behavior follows whether the output goes to a
+terminal. Set to `1`, `true`, `yes` or `on` it forces the behavior on, and set to any other value (`0`, `off`)
+it forces it off. `PSBASH_GREP_TTY` accepts only those words in lowercase: `TRUE` turns it off.
+
+## Launcher and paths
+
+| Variable | Default | Effect | More |
+|----------|---------|--------|------|
+| `PSBASH_TIMEOUT` | unset (no limit) | Idle timeout for one command, in seconds. The clock restarts on every line of output; when it runs out the command is stopped with status 124. `0`, `none`, `off`, `infinite` or `never` means no limit. Also the host start-up deadline when `PSBASH_STARTUP_TIMEOUT` is unset. A nested `bash` or `sh` does not inherit it, but its silence still counts against the outer command's timeout. `--timeout` sets it. | [Command line](/ps-bash/reference/cli/#options) |
+| `PSBASH_UNIX_PATHS` | `0` | `1` or `true`: map `/c/...` and `/mnt/c/...` arguments of programs to `C:\...`. ps-bash's own commands and redirects accept those spellings either way. `--unix-paths` and `--windows-paths` override it. | [Paths](/ps-bash/reference/cross-platform/#paths) |
+| `PSBASH_COMPACT_OUTPUT` | off | Flag. Turns on compact output. `--compact-output` and `--no-compact-output` override it. | [Compact output](/ps-bash/guides/shell-configuration/#compact-output-for-agents-and-ci) |
+| `PSBASH_NO_FILTER` | off | Flag. Compact output uses no command-aware filters. | [Compact output](/ps-bash/guides/shell-configuration/#compact-output-for-agents-and-ci) |
+| `PSBASH_FILTER_EXCLUDE` | unset | Command names, separated by `,` or `;`, whose compact-output filters are not used. | [Compact output](/ps-bash/guides/shell-configuration/#compact-output-for-agents-and-ci) |
+| `PSBASH_NO_PS_FALLBACK` | off | Flag. A `-c` string that does not parse as bash is always a parse error, never run as PowerShell. | [PowerShell fallback](/ps-bash/reference/cli/#powershell-fallback) |
+| `PSBASH_NO_STDIN_FORWARD` | off | Flag. The launcher does not pass its redirected standard input to the command or script. | [Command line](/ps-bash/reference/cli/) |
+| `PSBASH_HOST` | `ps-bash-host` beside the launcher | Path of the `ps-bash-host` program to start. | [The host daemon](/ps-bash/internals/host-daemon/) |
+| `PSBASH_NESTED_EXE` | the `ps-bash` beside the host | Path of the `ps-bash` launcher that a nested `bash` or `sh` command starts. Ignored if the file does not exist. | |
+
+## Host and sessions
+
+| Variable | Default | Effect | More |
+|----------|---------|--------|------|
+| `PSBASH_SESSION` | automatic | Session name. Every `ps-bash` with the same value shares one host, whatever process tree it runs in. | [Host daemon](/ps-bash/internals/host-daemon/#environment-variables), [Named sessions](/ps-bash/agents/sessions/) |
+| `PSBASH_IPC_ENDPOINT` | automatic | Explicit `unix:<socket path>` endpoint for the host. `unix` is the only scheme; any other value, `pipe:<name>` included, is exit status 2. Ignored when `PSBASH_PER_INVOCATION` is on. | [Host daemon](/ps-bash/internals/host-daemon/#environment-variables) |
+| `PSBASH_MAX_CONCURRENT_CONNECTIONS` | 64 | A positive whole number: how many launcher connections one host serves at once. Other values use the default. | |
+| `PSBASH_PER_INVOCATION` | off | Flag. Every `ps-bash` gets a private host that exits with it. | [Host daemon](/ps-bash/internals/host-daemon/#when-the-host-exits) |
+| `PSBASH_HOST_IDLE_SECS` | `600`; `60` for a slot host | Seconds a host with no running command waits before it exits. `ps-bash session start` sets it to 86400 unless it is already set or `--idle-secs` is given. | [Host daemon](/ps-bash/internals/host-daemon/#when-the-host-exits) |
+| `PSBASH_STARTUP_TIMEOUT` | `60` | Seconds a launcher waits for a new host to accept connections. When it is unset, a positive `PSBASH_TIMEOUT` (or `--timeout`) is used instead, and `60` only when neither is set. A host that is still using CPU at the deadline gets up to 3 more windows. | [Host daemon](/ps-bash/internals/host-daemon/#environment-variables) |
+| `PSBASH_POOL_WARM` | `2`; `1` for a slot host | Runspaces a host keeps ready (0 to 64). | [Host daemon](/ps-bash/internals/host-daemon/#environment-variables) |
+| `PSBASH_POOL_MAX` | CPU count, clamped to 2–8 | Most runspaces one host runs at once (1 to 64). | [Host daemon](/ps-bash/internals/host-daemon/#environment-variables) |
+| `PSBASH_EXEC_SPILL_MS` | `250` | Milliseconds a launcher waits for a busy main host before it moves to an executor slot. | [Executor slots](/ps-bash/internals/host-daemon/#executor-slots-commands-in-parallel) |
+| `PSBASH_EXEC_OVERFLOW_MS` | `2000` | Milliseconds every slot must stay busy before a command gets an overflow host. | [Executor slots](/ps-bash/internals/host-daemon/#executor-slots-commands-in-parallel) |
+| `PSBASH_EXEC_OVERFLOW_MAX` | `2` | Overflow hosts a session may run at once. `0` turns overflow off. At most 16. | [Executor slots](/ps-bash/internals/host-daemon/#executor-slots-commands-in-parallel) |
+| `PSBASH_STUCK_GRACE_SECS` | `20` | Seconds a cancelled command may take to stop before the shared host exits. | [Host daemon](/ps-bash/internals/host-daemon/#how-the-host-handles-runaway-commands) |
+| `PSBASH_HOST_MAX_MB` | a quarter of available memory, at most 2048 | Memory limit per host, in MB. When the host's working set passes it, the host collects garbage; if the managed memory still in use is over the limit, the running command is stopped with status 137. `0` turns the limit off. | [Host daemon](/ps-bash/internals/host-daemon/#how-the-host-handles-runaway-commands) |
+| `PSBASH_REGEX_TIMEOUT_SECS` | `15` | Time limit for one regular-expression match, in seconds. `0` turns it off. `awk` keeps its own fixed 5 s limit. | [Host daemon](/ps-bash/internals/host-daemon/#how-the-host-handles-runaway-commands) |
+| `PSBASH_BG_MODE` | by job | Unset, a background job (`cmd &`) that can change shell state runs in a host process of its own and any other job runs in the host's process. `process` runs every job in a host process of its own, where `kill -STOP` can stop it; `inproc` runs every job in the host's process. | [Background jobs](/ps-bash/internals/host-daemon/#background-jobs) |
+| `PSBASH_JOBS_MAX` | `32` | Most background jobs running at once. A start beyond it is refused. | [Host daemon](/ps-bash/internals/host-daemon/#environment-variables) |
+| `PSBASH_JOB_SPARES` | `4` | Runspaces opened ahead of the first in-process background jobs (0 to 16). | [Host daemon](/ps-bash/internals/host-daemon/#environment-variables) |
+
+## Commands
+
+| Variable | Default | Effect | More |
+|----------|---------|--------|------|
+| `PSBASH_SEARCH_NO_IGNORE` | off | Flag. `grep -r` and `rg` descend into `.git`, `node_modules`, `bin`, `obj` and the other directories they skip by default, and search binary files they find. | [grep and rg](/ps-bash/commands/search/) |
+| `PSBASH_RG_NATIVE` | off | Flag. When a real `rg` is on `PATH` and `rg` has no pipeline input, the arguments go to that program unchanged. | [rg](/ps-bash/commands/search/#rg) |
+| `PSBASH_RG_COLOR` | unset: follows the terminal | Tri-state. Forces `rg` color on or off when `--color` is not given. | [rg](/ps-bash/commands/search/#rg) |
+| `PSBASH_RG_TTY` | unset: follows the terminal | Tri-state. Makes `rg` use (or not use) its terminal layout defaults: line numbers and file headings. | [rg](/ps-bash/commands/search/#rg) |
+| `PSBASH_GREP_TTY` | unset: follows the terminal | Tri-state. Makes `grep` treat its output as a terminal (or not) for `--color=auto`. A terminal also needs `TERM` set and not `dumb`. | [grep](/ps-bash/commands/search/#grep) |
+| `PSBASH_WHOLE_DOCUMENT_MAX_CHARS` | `16777216` | Largest text, in characters, that a command which reads a whole file at once accepts. Values below 1024 count as 1024. | |
+| `PSBASH_WHOLE_DOCUMENT_MAX_BYTES` | `16777216` | Largest file, in bytes, that a command that must read a whole file at once (`tac`, `awk`, `sed`, `wc`, `head` with a negative count) accepts. Values below 1024 count as 1024. | |
+| `PSBASH_DEFAULT_FORMAT` | unset | `styled` renders PowerShell object output with `Format-Styled`; `interactive` uses `Show-Styled` when there is a terminal. Strata builds only. | [Styled output](/ps-bash/guides/styled-output/#make-it-the-default) |
+| `PSBASH_STYLE_PATH` | unset | Directories, separated by the platform path separator, searched first for `.pcss` stylesheets. Strata builds only. | [Styled output](/ps-bash/guides/styled-output/#bring-your-own-theme) |
+
+## Interactive shell
+
+| Variable | Default | Effect | More |
+|----------|---------|--------|------|
+| `PSBASH_HOME` | your home directory | Directory that holds `.psbashrc` and `.psbash/` (history, directory frecency, `ai-providers.json`). | [Shell configuration](/ps-bash/guides/shell-configuration/#the-startup-file-psbashrc) |
+| `PSBASH_HISTORY_PRIVATE` | off | Flag. While it is on, commands are not recorded in history. | [Persistent history](/ps-bash/guides/interactive-shell/#persistent-history) |
+| `PSBASH_NO_PREDICT` | unset | `1` or `true` turns off inline suggestions and the floating flag panel. | [Inline autosuggestions](/ps-bash/guides/interactive-shell/#inline-autosuggestions) |
+| `PSBASH_NO_TITLE` | unset | `1` stops the shell from setting the terminal window title. | [Shell configuration](/ps-bash/guides/shell-configuration/#environment-variable-reference) |
+| `PSBASH_PS_PARAMETER_INSERT` | unset | `full` or `canonical`: Tab completes a PowerShell parameter to its full name instead of its shortest unambiguous form. | [Tab completion](/ps-bash/guides/interactive-shell/#tab-completion) |
+| `PSBASH_PTY` | unset | `1` or `true`: the launcher runs the interactive shell under a pseudo-terminal. Ignored when standard input is not a terminal. | |
+| `PSBASH_AI_ENABLE` | off | Flag. Turns on AI command assist. | [AI command assist](/ps-bash/guides/interactive-shell/#ai-command-assist) |
+| `PSBASH_AI_DISABLE` | off | Flag. Turns command assist off, even when `PSBASH_AI_ENABLE` is on. | [AI command assist](/ps-bash/guides/interactive-shell/#ai-command-assist) |
+| `PSBASH_AI_ALLOW_EXEC` | off | Flag. Offers the execute action for a suggestion; without it a suggestion can only be inserted. | [Command assist providers](/ps-bash/guides/shell-configuration/#command-assist-providers) |
+| `PSBASH_AI_CONFIG` | `~/.psbash/ai-providers.json` | Path of the provider file. | [Command assist providers](/ps-bash/guides/shell-configuration/#command-assist-providers) |
+
+## Diagnostics
+
+These variables write extra information to standard error or to a file. Turn them on to investigate a problem,
+not in normal use.
+
+| Variable | Default | Effect |
+|----------|---------|--------|
+| `PSBASH_DEBUG` | unset | `1`: the launcher prints the input, the transpiled PowerShell and the exit status to standard error, each line starting with `[ps-bash]`. |
+| `PSBASH_TRACE` | unset | A file path. The launcher appends one line per run with its arguments and whether standard input is redirected. |
+| `PSBASH_TIMING` | unset | `1`: the launcher prints the milliseconds since it started at each phase (`transpiled`, `host connected`, `executed`), each line starting with `[ps-bash-timing]`. |
+| `PSBASH_TRACE_STARTUP` | unset | `1`: a host reports how long each step of building a runspace takes. |
+| `PSBASH_HOST_LOG` | `~/.psbash/host.log` | Path of the host's log file. The log is rotated at 4 MiB. |
+| `PSBASH_FUSED` | on | `0`, `false`, `no` or `off` turns off the fused pipeline, which runs a chain such as `cat \| grep \| sort` as one stage. Use it to rule the fused pipeline out when a pipeline misbehaves. |
+| `PSBASH_NO_TTY` | off | Flag. A confirmation prompt (`rm -i`, `cp -i`, `mv -i`, `ln -i`, `find -ok`) gets end of input instead of reading the keyboard, so the answer is no, and commands treat standard input as not a terminal. The test suite sets it so a prompt cannot wait for a key. |
+| `PSBASH_NO_BATCH` | off | Flag. The host sends each output line on its own instead of in batches. |
+
+## Set by ps-bash
+
+| Variable | Value | Meaning |
+|----------|-------|---------|
+| `PSBASH_SHELL_CHILD` | `1` | Present in the environment of every command and program a ps-bash shell runs. A program can test it to tell that it runs under ps-bash. |
+
+```bash
+ps-bash -c 'echo "${PSBASH_SHELL_CHILD-unset}"'
+```
+
+```text
+1
+```
+
+## Bash variables with special handling
+
+ps-bash reads these standard variables the way bash does. The table lists only where it adds or differs.
+
+| Variable | ps-bash behavior |
+|----------|------------------|
+| `PS1`, `PS2` | `ps-bash -i -c` sets them to bash's defaults, `\s-\v\$ ` and `> `, when they are not inherited. The interactive shell draws its own prompt when `PS1` is unset; see [Set the prompt](/ps-bash/guides/shell-configuration/#set-the-prompt). |
+| `HISTFILE` | `ps-bash -i -c` sets it to `~/.bash_history` when it is not inherited. `ps-bash -c` leaves it unset, as bash does. |
+| `SHELLOPTS` | When it is exported into ps-bash's environment, the options it lists among `errexit`, `errtrace`, `noclobber`, `noglob`, `nounset`, `pipefail`, `verbose` and `xtrace` are turned on. Others are ignored. |
+| `HOME` | Expands `~` and locates `~/.psbashrc` and `~/.psbash/`, unless `PSBASH_HOME` is set. |
+| `PATH` | Finds programs. On Windows, `PATHEXT` lists the extensions tried; when it is unset, `.COM;.EXE;.BAT;.CMD`. |
+| `TEMP` | On Windows, `/tmp` maps to this directory, or to the system temporary directory when it is unset. See [Paths](/ps-bash/reference/cross-platform/#paths). |
+| `TERM` | `grep --color=auto` colors only when `TERM` is set and is not `dumb`. |
+| `NO_COLOR` | When it is set and not empty, styled output has no color. Strata builds only. |
+
+## Variables not listed here
+
+Variables that start with `PSBASH_` and are not on this page are internal: ps-bash sets them for its own child
+processes, or the test suite uses them. They can change between releases without notice.

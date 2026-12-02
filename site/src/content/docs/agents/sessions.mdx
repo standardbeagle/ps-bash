@@ -1,0 +1,181 @@
+---
+title: Keep shell state between commands with named sessions
+description: "Start a named ps-bash session so variables, cd and functions carry across ps-bash -c calls; reattach over ssh and manage sessions from scripts."
+---
+
+import F from '../../../data/facts.json';
+
+import { Aside, Tabs, TabItem } from '@astrojs/starlight/components';
+
+Every `ps-bash -c` normally starts with a clean shell. A variable set in one call is gone in the next, and so is
+a `cd`. That is what an AI agent's Bash tool expects, and it is what bash does when you run `bash -c` twice.
+
+Sometimes you want the opposite: one long-lived shell that a series of `-c` calls all talk to, the way you would
+keep a terminal open. A **named session** gives you that. It is a [`ps-bash-host`](/ps-bash/internals/host-daemon/)
+that you address by name, that outlives the launchers that talk to it, and that keeps one PowerShell runspace, so
+shell state survives between calls.
+
+```bash
+ps-bash session start build --idle-secs 3600   # create, or reuse; stays up through 1 h of silence
+PSBASH_SESSION=build ps-bash -c 'x=5; cd /tmp'
+PSBASH_SESSION=build ps-bash -c 'echo "x=$x"; pwd'
+ps-bash session list
+ps-bash session stop build
+```
+
+The second `-c` call sees the `x` and the working directory that the first call set, so it prints `x=5` and the
+`/tmp` directory (`C:/Users/you/AppData/Local/Temp` on Windows, where `/tmp` is the temp folder).
+
+## Only `session start` makes a session stateful
+
+Setting `PSBASH_SESSION=NAME` and `ps-bash session start NAME` are not the same thing.
+
+| | `PSBASH_SESSION=NAME` alone | `ps-bash session start NAME`, then `PSBASH_SESSION=NAME` |
+|---|---|---|
+| Host | One shared host for every launcher with that name | Same |
+| Shell state between `-c` calls | **None.** Each command gets a fresh runspace from the pool | **Kept.** One pinned runspace holds variables, functions, aliases, exports and the working directory |
+| Lifetime | The normal idle timeout (`PSBASH_HOST_IDLE_SECS`, {F.hostIdleMinutes} minutes by default) | `--idle-secs N` of silence (default 24 h, set by `session start`), or `session stop` |
+
+`PSBASH_SESSION` on its own is the right tool when you want one host per agent, so that commands from one agent
+never wait behind another's, but you still want each command to start clean. If the host for that name is not
+running, the first launcher starts an ordinary stateless one; a later `session start NAME` on a running
+stateless host refuses to switch it, as described below.
+
+## What a session guarantees
+
+- **It outlives its launchers.** An unnamed host ends a few seconds after the shell or agent that started it. A
+  named session has no such owner. Only `session stop` or its idle window ends it. The default idle window is
+  24 hours, with or without `--stateless`, instead of the {F.hostIdleMinutes} minutes of an ordinary host; `--idle-secs N` sets
+  it, and an existing `PSBASH_HOST_IDLE_SECS` is honored.
+- **Sessions run side by side.** Each session is its own host process, so two sessions never wait on each other.
+  Inside one session, commands run one at a time: the working directory and environment variables belong to the
+  host process. Use one session per independent workload or agent.
+- **Names are safe as file names.** A name is 1 to 32 characters from `A-Z a-z 0-9 _ -`. It becomes part of a
+  socket path, so anything else is refused.
+- **Sessions are per user.** They are scoped to your OS account and live in a runtime directory only you can
+  read (mode 0700).
+
+## How state carries over
+
+A stateful session keeps shell variables, functions, aliases, `export`s and the working directory from one `-c`
+call to the next.
+
+- The launcher does not push its own working directory or environment into a stateful session, because that would
+  undo the session's `cd` and `export`. It forwards only the `PSBASH_*` control variables.
+- Only exported variables reach a nested shell the session starts, as in bash: after `x=5`, `sh -c 'echo $x'`
+  prints an empty line until you `export x`.
+- A command that faults does not end the session. Its runspace is dropped and the next call builds a clean one,
+  so the state is lost but the session keeps answering.
+- `ps-bash session start NAME --stateless` gives a durable session with a fresh pooled runspace per command.
+  `start` will not switch a running session between modes; `session stop` it first. `session list` shows each
+  session's mode.
+
+## Manage sessions
+
+| Command | What it does |
+|---|---|
+| `ps-bash session start NAME [--idle-secs N] [--stateless]` | Start the session's host, or reuse it if it is already running in the same mode |
+| `PSBASH_SESSION=NAME ps-bash -c '...'` | Run a command in the session |
+| `ps-bash session list` | One line per session: name, state, pid, start time, mode, terminal state |
+| `ps-bash session status NAME` | The command host's status, then `terminal: running`, `stale` or `none`. Exits 0 if either is up |
+| `ps-bash session stop NAME` | End the command host and the terminal |
+| `ps-bash session attach NAME [--read-only]` | Open the session's reattachable terminal (next section) |
+
+To point an agent at a session, start the session first, then launch the agent with the variable set:
+
+<Tabs>
+  <TabItem label="PowerShell">
+    ```powershell
+    ps-bash session start claude
+    $env:PSBASH_SESSION = 'claude'
+    claude
+    ```
+  </TabItem>
+  <TabItem label="bash / zsh">
+    ```bash
+    ps-bash session start claude
+    PSBASH_SESSION=claude claude
+    ```
+  </TabItem>
+</Tabs>
+
+<Aside type="caution" title="An agent may not expect state">
+Agents are written for a Bash tool where each call starts clean, or for one that keeps only the working directory.
+A stateful session also keeps variables, functions and the working directory from earlier calls, which can
+change what a later command does. Shell options do not carry over: `set -e` or `set -u` in one call is off in the
+next, so a call that needs them sets them itself. Use a stateful session for work you drive yourself, and `PSBASH_SESSION` alone
+when you only want an agent to have its own host.
+</Aside>
+
+## Reattachable terminal
+
+`session attach` gives you a terminal that survives disconnects, in the manner of tmux or screen:
+
+```bash
+ps-bash session attach build                  # start or rejoin the session's shell; Ctrl-] d detaches
+ps-bash session attach build --read-only      # watch without typing
+ssh -t devbox ps-bash session attach build    # remote: a dropped connection loses nothing
+```
+
+The first `attach` starts a detached **terminal broker** in the background. The broker owns a pseudo-terminal and
+the interactive shell running on it, so the shell, the programs it runs and its screen outlive every client. A
+client that attaches later gets the last 1 MiB of output replayed, and the shell is nudged to redraw (a one-row
+resize and back) so a full-screen program such as `vim` or `htop` repaints.
+
+- Several clients can attach at once. Writable clients share input; `--read-only` clients watch but cannot type
+  or resize.
+- A client that cannot keep up for five seconds is dropped, so a stalled connection cannot hold up the others.
+- The broker ignores SIGHUP: closing the terminal that started it does not end the session.
+- The broker ends when its shell exits, on `session stop`, or after the idle window with nobody attached
+  (`PSBASH_HOST_IDLE_SECS`, default 24 h). `--idle-secs` sets the command host's window, not the broker's; set
+  `PSBASH_HOST_IDLE_SECS` on the first `attach` to give the broker a different one.
+- Its diagnostics go to `terminal-broker.log` in the runtime directory.
+
+The terminal and the command host are two halves of one name. They share the name and the lifetime
+(`session stop` ends both), not a runspace: `-c` calls run in the session's stateful runspace, while the terminal
+runs its own interactive shell. A `cd` in the terminal does not move the `-c` calls, and the other way round.
+
+`session list` shows both halves. Each line ends in `terminal=running`, `terminal=stale` (a leftover socket that
+nobody answers on) or `terminal=none`. A name created by `session attach` alone, with no command host, is listed as
+`NAME	no-host	terminal=running`.
+
+On Windows the broker runs the shell under ConPTY, and the same end-to-end tests cover it as on Linux.
+
+## Signals
+
+`$$` in a session is the pid of its host process, which serves every command of the session. A signal sent to that
+pid from a ps-bash shell (`sh -c "kill -USR1 $$"`, `kill -TERM $$`) travels to the host as a message and is
+delivered to the script the host is running. No OS signal is sent, so the host itself is not killed.
+
+- A `trap` for the signal runs at the script's next top-level statement. A signal that arrives during one long
+  command, or during a `( )` or `$( )` body, waits for it to finish.
+- With no trap, the script ends with status 128+N and the host stays up.
+- With no trap, STOP, TSTP, TTIN, TTOU and CONT are ignored, as are CHLD, URG and WINCH. A host command cannot be
+  suspended.
+
+On Linux and macOS a real SIGUSR1 or SIGUSR2 that another program sends to the host or the launcher is routed the
+same way, with one exception: on macOS an outside SIGUSR1 does not reach `trap … USR1`, because the .NET runtime
+uses that signal itself. SIGUSR2 works.
+
+## Writing a client
+
+A front end (a terminal emulator, an IDE) can drive sessions directly. A client resolves the session's socket the
+way the launcher does from `PSBASH_SESSION=NAME`, speaks the host protocol for health, shutdown and command
+requests, and reads the host's metadata file (`<endpoint>.host.json`) to check that the host is alive.
+
+### Terminal protocol
+
+The terminal broker listens on `<endpoint without .sock>-t.sock`: one AF_UNIX stream socket per session. Frames are
+`[type: 1 byte][length: 4 bytes, big-endian][payload]`, with a payload of at most 1 MiB.
+
+| Direction | Type | Payload |
+|---|---|---|
+| Client to broker | `H` hello, must be first | One flags byte; bit 0 = read-only |
+| Client to broker | `I` input | Bytes to type |
+| Client to broker | `R` resize | Columns (2 bytes), rows (2 bytes) |
+| Client to broker | `Q` quit | End the shell |
+| Broker to client | `O` output | Terminal output bytes. The first frames after hello replay the scrollback |
+| Broker to client | `X` exited | The shell's exit code (4 bytes) |
+
+To detach, close the socket. The reference implementation is
+[`src/PsBash.Shell/Sessions/`](https://github.com/standardbeagle/ps-bash/tree/main/src/PsBash.Shell/Sessions).

@@ -1,143 +1,160 @@
 ---
-title: Core Concepts
-description: How ps-bash bridges bash commands and PowerShell's typed object pipeline.
+title: "Core concepts: bash commands as typed PowerShell objects"
+description: "How ps-bash maps bash commands to C# cmdlets, parses GNU flags inside each cmdlet, keeps typed objects through pipes and turns them into bash text at the edge."
 ---
 
 import { Aside } from '@astrojs/starlight/components';
 
-Ps-bash looks like bash in your terminal, but underneath every command returns rich PowerShell objects. This page explains the four architectural patterns that make that possible.
+ps-bash looks like bash at the prompt, but no GNU program runs when you type `ls -l | grep notes | sort -k5 -n`. Each command is a compiled C# PowerShell cmdlet. The cmdlets pass .NET objects to each other, and the text you see is produced only when output leaves the pipeline. This page covers the three ideas that follow from that design: the passthrough principle, the typed pipeline, and where objects become text.
 
-## The BashText Bridge Pattern
+For the full trip of one command line through the lexer, parser, emitter and host, read [How it works](/ps-bash/internals/how-it-works/). For the properties of each object, see [Object types](/ps-bash/reference/object-types/).
 
-Every ps-bash command returns a `PSCustomObject` with a `.BashText` property containing the formatted string you would see in a real bash terminal. The object also carries typed properties for programmatic access.
+## Each bash command maps to a cmdlet
 
-```
-User types: ls -la
-     |
-     v
-Invoke-BashLs runs
-     |
-     v
-Creates [PsBash.LsEntry] objects via New-BashObject
-     |
-     v
-Each object has:
-  .Name, .SizeBytes, .Permissions   (typed properties)
-  .BashText = "-rw-r--r-- 1 beagle wheel  4096 ..."  (formatted string)
-  .ToString() returns .BashText
-     |
-     v
-Terminal renders BashText via Format.ps1xml
-Code accesses typed properties
+The transpiler turns your bash into a PowerShell script in which every command name ps-bash implements has become an `Invoke-Bash*` cmdlet. Your functions, external programs and PowerShell commands keep their own names. Here is what the transpiler produces for three lines:
+
+```text
+IN:  head -n 3 notes.txt
+OUT: Invoke-BashHead '-n' 3 notes.txt
+
+IN:  ls -la | grep notes | sort -k5 -n
+OUT: Invoke-BashLs '-la' | Invoke-BashGrep notes | Invoke-BashSort '-k5' '-n'
+
+IN:  echo -E 'a\tb'
+OUT: Invoke-BashEcho '-E' 'a\tb'
 ```
 
-Three pieces work together:
+Most commands and many builtins are compiled cmdlets in one assembly, and those cmdlets derive from a shared `BashCmdlet` base class. A few builtins are PowerShell functions in the PsBash module instead, among them `wait`, `jobs`, `fg` and `bg`. The base class is there for one bash rule that PowerShell does not follow: a pipeline's exit status is the status of its last stage. PowerShell runs pipeline stages interleaved, so an early stage can overwrite the status a later stage already set. `BashCmdlet` lets each stage restore the status it set when the pipeline finishes, so `echo x | grep --bogus` exits 2, as in bash.
 
-**`New-BashObject`** creates a `PSCustomObject` with a `PSTypeName`, a `BashText` property, and a `ToString()` override that returns `BashText`. Every command calls this factory (or sets the same structure inline for richer types like `LsEntry`).
+## The passthrough principle
 
-**`ToString()` override** means string interpolation just works. When PowerShell evaluates `"File is $obj"`, it calls `ToString()` and gets the bash-formatted text.
+Look at the transpiled lines again. The emitter changed the command names and nothing else. `-n 3`, `-la` and `-k5 -n` reach the cmdlets as the same words you typed. The emitter maps a command name to its cmdlet and forwards every argument unchanged; it never translates a bash flag into a PowerShell parameter such as `-Lines 3`.
 
-**`PsBash.Format.ps1xml`** registers a custom view for each `PsBash.*` type. The view renders `$_.BashText`, so the terminal output looks exactly like bash without losing the underlying object.
+The reason is that a flag's meaning belongs to the command. In `head -n 3`, `-n` takes the next word; in `sort -k5 -n`, `-n` is a switch; in `grep -e -n`, `-n` is the pattern. An emitter that translated flags would need a model of every command's option grammar, and it would be wrong wherever that model and the command disagreed. With passthrough there is exactly one parser per command, inside the command.
+
+The single quotes around each dash word are the one thing the emitter adds. Without them, PowerShell's parameter binder would try to match `-l` against the cmdlet's own parameters by prefix. Quoted, `'-l'` is an ordinary string.
+
+## How a cmdlet parses its flags
+
+Each cmdlet receives its arguments as one string array and parses them itself. `head` is a typical example: it hands the array to a shared getopt-style parser (`ArgParser`) and describes its options once, as a set of `OptSpec` entries: an ID, a short letter, a long name, and whether the option takes a value. `head` declares, among others, `-c`/`--bytes` and `-n`/`--lines` as value options and `-q`/`--quiet` as a flag. Many commands, `ls`, `grep`, `sort` and `rg` among them, use `ArgParser`. The rest parse with their own code because their syntax is not getopt's: `find` reads an expression, `test` and `expr` read operands that look like options, `echo` and `printf` take few or none, and `kill` takes `-9` and `-KILL` as signals. Either way the rule is the same: the command owns the meaning of its flags.
+
+`ArgParser` gives the commands that use it GNU's argument rules:
+
+- Short options bundle (`-la`), and a value can be attached or separate (`-n5`, `-n 5`, `--lines=5`, `--lines 5`).
+- A unique prefix of a long option selects it, where the command allows abbreviations, as GNU's `getopt_long` does.
+- `--` ends the options.
+- Matching is case-sensitive. `-e` and `-E` are different options, which PowerShell's case-insensitive parameter names could not express.
+- An option ps-bash knows but has not implemented is usually an error. A few are accepted and do nothing, among them `sed --posix` ([sed](/ps-bash/commands/text-processing/#sed)). [Known issues](/ps-bash/reference/known-issues/#deliberate-choices) gives the exit statuses. An unknown option gets the command's usage error.
+
+These come from the cmdlets, run here in the `ps-bash` shell on Windows (the text is the same on Linux), with GNU's output for the same commands:
+
+```text
+$ mkdir --par -v a/b
+mkdir: created directory 'a'
+mkdir: created directory 'a/b'
+$ echo -e 'a\tb'; echo -E 'a\tb'
+a	b
+a\tb
+$ grep --bogus x
+grep: unrecognized option '--bogus'
+Usage: grep [OPTION]... PATTERNS [FILE]...
+Try 'grep --help' for more information.
+$ mkdir --context x
+mkdir: option '--context' is recognized but not supported by ps-bash
+```
+
+Commands that take many flags keep them in the cmdlet's spec, not in PowerShell parameters. That also keeps bash flags away from PowerShell's common parameters: a bare `-v`, `-d` or `-e` given to a cmdlet from PowerShell would otherwise bind `-Verbose`, `-Debug` or be ambiguous between `-ErrorAction` and `-ErrorVariable`. Where a command must accept such a letter when called directly from PowerShell, it declares a placeholder switch for it and puts the flag back in its place in the argument list before parsing. The [command reference](/ps-bash/commands/file-listing/) lists each command's supported flags.
+
+## The typed pipeline
+
+A cmdlet writes objects. `Invoke-BashLs` writes one `PsBash.LsEntry` per file, with properties such as `Name`, `SizeBytes`, `IsDirectory` and `LastModified`, and a `BashText` property holding the exact line `ls -l` prints for that file. Commands that have nothing more to say than a line of text write a plain `System.String`.
+
+The next stage decides what to do with the objects it receives, and here the rule is simple:
+
+- A **filter** outputs only lines it received, unchanged, as `grep`, `sort`, `head` and `tail` do. It reads each record's text (the `BashText` property, or the string itself), decides on that text, and writes the original object. `sort -k5 -n` takes its key from the fifth field of the `ls -l` line, then reorders the `LsEntry` objects.
+- A **transformer** changes the text, as `cut`, `sed`, `awk` and `uniq -c` do. The upstream object no longer describes its line, so a transformer writes a new string.
+
+The full list of each kind is in [Object types](/ps-bash/reference/object-types/#filters-keep-the-object-transformers-make-text).
+
+The examples below run in a new folder under your temp directory, so they cannot touch files in your own folders. `-ErrorAction Stop` ends the line if the folder cannot be created, instead of running the rest in the current folder:
 
 ```powershell
-# Terminal shows bash-style output
-ls -la
-# -rw-r--r-- 1 beagle wheel  4096 Mar 15 10:30 script.ps1
-
-# But the objects are fully typed
-$files = ls -la
-$files[0].SizeBytes      # 4096 (integer)
-$files[0].Permissions     # "-rw-r--r--" (string)
-$files[0].LastModified    # 03/15/2026 10:30:00 (DateTime)
-$files[0].BashText        # "-rw-r--r-- 1 beagle wheel  4096 Mar 15 10:30 script.ps1"
+PS> $dir = Join-Path ([IO.Path]::GetTempPath()) "ps-bash-demo-$(Get-Random)"
+PS> Set-Location (New-Item -ItemType Directory $dir -ErrorAction Stop)
+PS> mkdir src; Set-Content notes.txt 'buy milk', 'call the vet'; Set-Content README.md '# Core concepts demo'
 ```
 
-## The Pipeline Bridge
-
-Commands like `grep`, `sort`, `head`, `tail`, and `tee` are "bridge" commands. They match and filter against the `BashText` representation but pass through the **original typed object** unchanged.
-
-The key function is `Get-BashText`: it extracts the text string from any object (reading `.BashText` if present, falling back to `ToString()`). Bridge commands use this text for matching, then emit the original object.
-
-Here is the code path for `grep` in pipeline mode:
+From PowerShell with the module imported, you can see both:
 
 ```powershell
-# Inside Invoke-BashGrep pipeline mode:
-foreach ($item in $pipelineInput) {
-    $text = Get-BashText -InputObject $item   # extract text for matching
-    $isMatch = $regex.IsMatch($text)
-    if ($isMatch) {
-        $item                                  # emit ORIGINAL object, not text
-    }
-}
+PS> $big = ls -l | grep -v total | sort -k5 -rn | head -n 1; $big.Name; $big.SizeBytes
+src
+4096
+PS> ls -l | grep README | cut -c1-10 | ForEach-Object { $_.GetType().FullName; $_ }
+System.String
+-rw-r--r--
 ```
 
-This means types survive the entire pipeline:
-
-```powershell
-$result = ls -la | grep '.ps1'
-$result[0].PSObject.TypeNames[0]   # PsBash.LsEntry -- NOT a string
-$result[0].SizeBytes                # 141234 -- real integer
-
-$top = ps aux | sort -k5 -rn | head -5
-$top[0].PSObject.TypeNames[0]      # PsBash.PsEntry
-$top[0].CPU                         # 12.3 -- real double
-$top[0].Memory                      # 2.1 -- real double
-$top[0].Command                     # "node server.js" -- real string
-```
-
-Bridge commands are **filters**: every line they output is one of their input lines. Commands (or modes) that change a line's text -- `sed`, `tr`, `cut`, `awk`, `rev`, `nl`, `grep -o`/`-n`, `uniq -c`, `cat -n`, `head -c`/`tail -c` -- are transformers and emit plain text, because the upstream typed object no longer describes the line. `ls | grep .txt` keeps `LsEntry`; `ls | cut -c1-3` yields text.
-
-Each bridge command preserves types in its own way:
-
-| Command | Text operation | Object behavior |
-|---------|---------------|-----------------|
-| `grep` | Regex match against BashText | Emits original object on match |
-| `sort` | Extracts sort key from BashText (via `-k` column) | Reorders original objects |
-| `head` | None | Emits first N original objects |
-| `tail` | None | Emits last N original objects |
-| `tee` | Writes BashText to file | Passes original objects through |
+The first pipeline ends with a real `LsEntry`; nothing was parsed back out of text. The second ends with a string, because `cut` made new text. [Object types](/ps-bash/reference/object-types/#filters-keep-the-object-transformers-make-text) has the full list of filters and transformers and every type's properties.
 
 <Aside type="tip">
-Because bridge commands preserve types, you can chain them freely and still access typed properties at the end: `ls -la | grep '.log' | sort -k5 -rn | head 3 | ForEach-Object { $_.SizeBytes }` returns real integers.
+Filters chain freely. In `ls -l | grep '\.log$' | sort -k5 -rn | head -n 3`, every stage passes the same `LsEntry` objects along, so a PowerShell consumer at the end can read `.SizeBytes` as a number.
 </Aside>
 
-## AllScope Aliases
+## Where objects become text
 
-Ps-bash registers 126 aliases using `-Option AllScope`, which makes them visible in every scope (modules, scripts, nested functions):
+Everything outside the pipeline receives bytes: your terminal, a file, a program, a `$( )` capture. ps-bash converts at the latest point it can, with one rule everywhere: a record becomes its `BashText` (or its string) followed by a newline. A record marked `NoTrailingNewline`, which is what `printf` and `echo -n` write, becomes its text with nothing added. Because one rule serves every exit, a line is the same on screen, in a file and through `| cat`.
+
+The emitter places the conversion explicitly where a pipeline leaves ps-bash's commands:
+
+```text
+IN:  ls -l > list.txt
+OUT: Invoke-BashLs '-l' | Invoke-BashRedirect -Path list.txt
+
+IN:  ls -l | findstr notes
+OUT: Invoke-BashLs '-l' | ConvertTo-BashNativeStdin 'findstr' | findstr notes
+
+IN:  ls -l | grep notes | ConvertTo-Json
+OUT: Invoke-BashLs '-l' | Invoke-BashGrep notes | ConvertTo-BashNativeStdin 'ConvertTo-Json' | ConvertTo-Json
+
+IN:  echo "cwd=$(pwd)"
+OUT: Invoke-BashEcho (-join @("cwd=", $((@(Invoke-BashPwd | ConvertTo-BashCapture -Join)))))
+```
+
+Note the third line. In a bash script run by `ps-bash`, a PowerShell cmdlet at the end of a pipe receives the text, exactly as a program would. The script stays bash: it reads lines, not objects.
+
+```bash
+$ ls -l notes.txt | ConvertTo-Json
+"-rw-r--r-- 1 you you 24 Nov 30 11:36 notes.txt"
+```
+
+You keep the objects when PowerShell code is the consumer: in a PowerShell session after `Import-Module PsBash`, or in a `ps-bash -c` argument that is PowerShell rather than bash. There, the module's format file displays most `PsBash.*` objects by printing their `BashText`, and their `ToString()` returns `BashText`, so `ls -l` looks like bash and `"$(ls -l notes.txt)"` interpolates the bash line:
+
+```powershell
+PS> "listing: $(ls -l notes.txt)"
+listing: -rw-r--r-- 1 you you 24 Nov 30 11:28 notes.txt
+PS> ls -l | Where-Object SizeBytes -gt 20 | Select-Object Name, SizeBytes
+
+Name      SizeBytes
+----      ---------
+notes.txt        24
+README.md        22
+src            4096
+```
+
+## Command names in a PowerShell session
+
+The module makes the bash names win by registering each one as a global alias with `-Option AllScope`:
 
 ```powershell
 Set-Alias -Name 'ls' -Value 'Invoke-BashLs' -Force -Scope Global -Option AllScope
 ```
 
-PowerShell resolves commands in this order:
+PowerShell resolves an alias before a function, a cmdlet or an external program, and `AllScope` makes the alias visible in every scope, including modules and scripts. So `ls` runs `Invoke-BashLs` instead of PowerShell's built-in `ls` alias for `Get-ChildItem` on Windows, or `/usr/bin/ls` on Linux. To reach the original, call it by its full name (`Get-ChildItem`) or remove the alias for the session with `Remove-Alias ls -Force`. `Import-Module PsBash -Force` restores the aliases.
 
-1. **Alias** (highest priority)
-2. **Function**
-3. **Cmdlet**
-4. **Application** (external executables)
+## Command names in the ps-bash shell
 
-Because aliases win, `ls` resolves to `Invoke-BashLs` instead of the built-in `Get-ChildItem` alias on Windows or `/usr/bin/ls` on Linux. The same applies to every ps-bash command: `cat`, `grep`, `sort`, `ps`, `rm`, and so on.
-
-To temporarily use a native command, call the full cmdlet name or remove the alias:
-
-```powershell
-# Use the PowerShell cmdlet directly
-Get-ChildItem -Path .
-
-# Or remove the alias for the current session
-Remove-Alias ls -Force
-```
-
-<Aside type="note">
-Aliases are restored when you re-import the module. Running `Import-Module PsBash -Force` brings them all back.
-</Aside>
-
-### In the `ps-bash` shell: bash name lookup
-
-The module adds aliases to your PowerShell session and leaves PowerShell's own aliases
-(`gci`, `%`, `iex`) alone. The standalone `ps-bash` shell does the opposite. Its runspaces
-keep only the aliases that point at an `Invoke-Bash*` command and drop the rest (about
-135). A command word then resolves as it does in bash:
+The standalone `ps-bash` shell does the opposite. Its runspaces keep only the aliases that point at an `Invoke-Bash*` command and drop PowerShell's own (`gci`, `%`, `iex`), so a command word resolves as it does in bash:
 
 1. A function you defined
 2. A ps-bash command
@@ -151,98 +168,31 @@ gci                       # my gci
 Get-ChildItem             # a full cmdlet name still works
 ```
 
-Before v0.15.0, `gci` ran `Get-ChildItem` and `iex 'text'` evaluated its argument as
-PowerShell. See
-[Breaking changes in v0.15.0](/ps-bash/getting-started/#breaking-changes-in-v0150).
+## What a script sees in the ps-bash shell
 
-## What a script sees in the `ps-bash` shell
+Two more rules hold everywhere in the shell.
 
-Two more rules hold everywhere in the shell. Both match bash.
-
-**A child process sees exported variables only.** Every scalar shell variable is a
-process environment variable of the host, so ps-bash keeps the export attribute in a
-separate table and builds a child's environment from it.
+**A child process that ps-bash starts sees exported variables only. A program that PowerShell starts directly sees unexported ones too.** Every scalar shell variable is stored in the host's process environment, so ps-bash keeps the export attribute in its own table and removes the unexported names when it builds a child's environment. Nested shells, Windows `.cmd`/`.bat` files and programs started with `2>&1`, `&>` or `|&` get that filtered environment:
 
 ```bash
 x=1; sh -c 'echo "[$x]"'           # []
 export x; sh -c 'echo "[$x]"'      # [1]
 ```
 
-One gap remains: a program started without a stderr merge (`prog args`, also inside
-`$( )`, `xargs` or `find -exec`) and any `.cmd` or `.bat` file still inherit unexported
-variables.
+A plain `prog args` with no stderr merge (also inside `$( )`, `xargs` or `find -exec`) is started by PowerShell, which copies the whole process environment, so it inherits `x` before the `export`. To keep a value from a program, `unset` it or start the program with `2>&1`. [The environment model](/ps-bash/internals/environment-model/#the-gap-a-plain-prog-args) has the details.
 
-**A path is `C:/Users/x` on Windows.** One helper converts every path on its way to the
-script, so `$PWD`, `~`, `mktemp`, `realpath` and glob results agree, and idioms that
-split on `/` work:
+**A path is `C:/Users/x` on Windows.** One helper converts every path on its way to the script, so `$PWD`, `~`, `mktemp`, `realpath` and glob results agree, and idioms that split on `/` work:
 
 ```bash
 echo "${PWD##*/}"                  # the last component
 for f in "$dir"/*; do echo "$f"; done
 ```
 
-Input accepts `C:/x`, `C:\x`, `/c/x` and `/mnt/c/x`. `PATH` keeps the Windows `;` form.
+ps-bash's own commands, `cd` and redirections accept `C:/x`, `C:\x`, `/c/x` and `/mnt/c/x`. An argument to a native program is passed as written: `/c/x` and `/mnt/c/x` become `C:\x` there only with `--unix-paths` or `PSBASH_UNIX_PATHS=1`. `PATH` keeps the Windows `;` form. [Cross-platform behavior](/ps-bash/reference/cross-platform/) covers paths in detail.
 
-## Case-Sensitive Flag Parsing
+## Where to go next
 
-Bash flags are case-sensitive: `echo -e` enables escape sequences while `echo -E` disables them. PowerShell hashtables are case-insensitive by default, so `$hash['-e']` and `$hash['-E']` would return the same value.
-
-Ps-bash solves this with `New-FlagDefs`, which creates a `Dictionary<string,string>` using `StringComparer.Ordinal`:
-
-```powershell
-function New-FlagDefs {
-    param([string[]]$Entries)
-    $dict = [System.Collections.Generic.Dictionary[string,string]]::new(
-        [System.StringComparer]::Ordinal    # case-sensitive comparison
-    )
-    for ($i = 0; $i -lt $Entries.Count; $i += 2) {
-        $dict[$Entries[$i]] = $Entries[$i + 1]
-    }
-    $dict
-}
-```
-
-`ConvertFrom-BashArgs` then uses a matching `Dictionary<string,bool>` with `StringComparer.Ordinal` to track which flags are set. This preserves the distinction between `-e` and `-E`, `-n` and `-N`, or any other case pair.
-
-Here is how `echo` defines its flags:
-
-```powershell
-$defs = New-FlagDefs -Entries @(
-    '-n', 'no trailing newline'
-    '-e', 'enable escape sequences'
-    '-E', 'disable escape sequences'
-)
-$parsed = ConvertFrom-BashArgs -Arguments $Arguments -FlagDefs $defs
-# $parsed.Flags['-e'] and $parsed.Flags['-E'] are independent booleans
-```
-
-Commands implemented as binary cmdlets follow the same rule: their shared argument parser keys options with `StringComparer.Ordinal`.
-
-Ps-bash commands also use `$args` and `$input` instead of `[CmdletBinding()]` param blocks. This avoids conflicts with PowerShell common parameters like `-ErrorAction` and `-ErrorVariable`, which would collide with bash flags like `-E` (extended regex in `grep`, disabled escapes in `echo`).
-
-## Object Type System
-
-Ps-bash defines 20 custom types. Each command returns objects with a specific `PSTypeName` so you can identify them, filter by type, and access their properties.
-
-| Command | Type | Key properties |
-|---------|------|---------------|
-| `echo`, `printf`, `seq`, `expr` | `PsBash.TextOutput` | `BashText` |
-| `ls` | `PsBash.LsEntry` | `Name`, `SizeBytes`, `Permissions`, `Owner`, `LastModified` |
-| `cat`, `head`, `tail` | `PsBash.CatLine` | `LineNumber`, `Content`, `FileName` |
-| `grep` | `PsBash.GrepMatch` | `FileName`, `LineNumber`, `Line` |
-| `wc` | `PsBash.WcResult` | `Lines`, `Words`, `Bytes`, `FileName` |
-| `find` | `PsBash.FindEntry` | `Name`, `FullPath`, `IsDirectory`, `SizeBytes` |
-| `stat` | `PsBash.StatEntry` | `Name`, `SizeBytes`, `Permissions`, `LastModified` |
-| `ps` | `PsBash.PsEntry` | `PID`, `CPU`, `Memory`, `Command`, `User` |
-| `date` | `PsBash.DateOutput` | `BashText` |
-| `du` | `PsBash.DuEntry` | `SizeBytes`, `Path` |
-| `tree` | `PsBash.TreeEntry` | `Name`, `FullPath`, `Depth` |
-| `env` | `PsBash.EnvEntry` | `Name`, `Value` |
-| `rg` | `PsBash.RgMatch` | `FileName`, `LineNumber`, `Line` |
-| `gzip -l` | `PsBash.GzipListOutput` | `CompressedSize`, `UncompressedSize` |
-| `tar -t` | `PsBash.TarListOutput` | `Name`, `SizeBytes` |
-| `time` | `PsBash.TimeOutput` | `BashText` |
-| `which` | `PsBash.WhichOutput` | `Name`, `Path` |
-| `alias` | `PsBash.AliasOutput` | `Name`, `Definition` |
-
-For the full property reference, see the [Object Types](/ps-bash/reference/object-types/) page.
+- [How it works](/ps-bash/internals/how-it-works/): one pipeline followed through every stage, with the transpiled script and timings.
+- [Object types](/ps-bash/reference/object-types/): every `PsBash.*` type, its properties and the commands that emit it.
+- [Commands](/ps-bash/commands/file-listing/): flags and behavior of each command.
+- [Shell language](/ps-bash/reference/shell-language/): the bash grammar, expansions, options and builtins ps-bash runs, and where each differs from bash.

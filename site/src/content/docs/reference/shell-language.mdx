@@ -1,0 +1,372 @@
+---
+title: Bash language reference for ps-bash
+description: "The bash grammar, redirections, expansions, variables, arrays and set and shopt options ps-bash supports, with each difference from bash 5.2."
+sidebar:
+  label: Shell Language
+---
+
+import { Aside } from '@astrojs/starlight/components';
+
+This page lists the parts of the bash language that ps-bash runs: the grammar, the expansions, variables and
+arrays and the shell options. The builtins have [a page of their own](/ps-bash/reference/builtins/). ps-bash targets bash 5.2; `$BASH_VERSION` reports a 5.2 version. Each
+entry links to the matching section of the [GNU bash manual](https://www.gnu.org/software/bash/manual/bash.html),
+which remains the authority for what a construct means. This page records only what ps-bash does with it.
+
+Each entry has one of three statuses:
+
+- **Supported**: behaves as in bash 5.2.
+- **Differs**: runs, but the result differs from bash in the way described. Where the difference is a tracked issue,
+  the entry links to [Known issues and differences](/ps-bash/reference/known-issues/).
+- **Refused**: ps-bash reports an error instead of running it. A refused construct never runs partway.
+
+Commands such as `ls`, `grep` and `sed` are not part of the language; see the
+[command reference](/ps-bash/reference/commands/).
+
+<Aside type="note">
+A ps-bash script is transpiled as a whole before any of it runs. Two consequences recur on this page. A construct
+refused at transpile time (such as `set -k`) stops the whole script with `ps-bash: parse error: ...` and status 2,
+before its first line runs. And shell options that change parsing (`extglob`, `expand_aliases`) are read from the
+script text, not from the moment `shopt` runs.
+</Aside>
+
+## Grammar
+
+| Construct | Status | Notes | Manual |
+|---|---|---|---|
+| Simple command, `NAME=value cmd` prefix | Differs | A prefix on a pipe stage makes that stage wait for its input to finish: [known issue](/ps-bash/reference/known-issues/#a-namevalue-prefix-on-a-pipe-stage-collects-its-input-first). | [Simple Commands](https://www.gnu.org/software/bash/manual/bash.html#Simple-Commands) |
+| Pipeline `\|`, `\|&`, `!` | Differs | A writer whose reader exits early reports status 0, not 141: [no SIGPIPE status](/ps-bash/reference/known-issues/#running-in-a-shared-host). | [Pipelines](https://www.gnu.org/software/bash/manual/bash.html#Pipelines) |
+| `time` reserved word | Supported | Times a pipeline or compound command; `-p` and `TIMEFORMAT` work. See [`time`](/ps-bash/commands/processes-and-jobs/#time). | [Pipelines](https://www.gnu.org/software/bash/manual/bash.html#Pipelines) |
+| Lists `&&`, `\|\|`, `;`, newline | Supported | | [Lists](https://www.gnu.org/software/bash/manual/bash.html#Lists) |
+| Background `&` | Differs | A job starts about 1 ms after its `&`, and some job output is held until `wait`: [known issues](/ps-bash/reference/known-issues/#signals-and-background-jobs). | [Lists](https://www.gnu.org/software/bash/manual/bash.html#Lists) |
+| `{ list; }` | Supported | | [Command Grouping](https://www.gnu.org/software/bash/manual/bash.html#Command-Grouping) |
+| `( list )` | Supported | Runs in the same process, isolated like a subshell. `$BASHPID` inside it is a synthetic id. | [Command Grouping](https://www.gnu.org/software/bash/manual/bash.html#Command-Grouping) |
+| `if` / `elif` / `else` | Supported | | [Conditional Constructs](https://www.gnu.org/software/bash/manual/bash.html#Conditional-Constructs) |
+| `case`, with `;;`, `;&` and `;;&` | Supported | | [Conditional Constructs](https://www.gnu.org/software/bash/manual/bash.html#Conditional-Constructs) |
+| `[[ expression ]]` | Supported | `==` and `!=` match patterns, `=~` sets `BASH_REMATCH`, `<` and `>` compare strings, `( )` groups, `&&` and `\|\|` combine. | [Conditional Constructs](https://www.gnu.org/software/bash/manual/bash.html#Conditional-Constructs) |
+| `(( expression ))` | Supported | | [Conditional Constructs](https://www.gnu.org/software/bash/manual/bash.html#Conditional-Constructs) |
+| `select` | Refused | Prints `select: not supported by ps-bash`, status 2; the rest of the script runs. [Known issue](/ps-bash/reference/known-issues/#select-and-coproc-are-not-supported). | [Conditional Constructs](https://www.gnu.org/software/bash/manual/bash.html#Conditional-Constructs) |
+| `for name in words` | Supported | | [Looping Constructs](https://www.gnu.org/software/bash/manual/bash.html#Looping-Constructs) |
+| `for (( init; test; step ))` | Supported | | [Looping Constructs](https://www.gnu.org/software/bash/manual/bash.html#Looping-Constructs) |
+| `while`, `until` | Supported | | [Looping Constructs](https://www.gnu.org/software/bash/manual/bash.html#Looping-Constructs) |
+| `coproc` | Refused | Same message as `select`. | [Coprocesses](https://www.gnu.org/software/bash/manual/bash.html#Coprocesses) |
+| `name() compound`, `function name compound` | Supported | Redirections after the body apply on every call. `declare -f` prints the body as written: [deliberate choice](/ps-bash/reference/known-issues/#deliberate-choices). | [Shell Functions](https://www.gnu.org/software/bash/manual/bash.html#Shell-Functions) |
+| Comments `#` | Supported | | [Comments](https://www.gnu.org/software/bash/manual/bash.html#Comments) |
+
+### Redirections
+
+| Form | Status | Notes | Manual |
+|---|---|---|---|
+| `< file`, `> file`, `>> file`, `>\| file` | Supported | `>` honors `set -o noclobber`. | [Redirections](https://www.gnu.org/software/bash/manual/bash.html#Redirections) |
+| `n< file`, `n> file` for any n | Supported | | [Redirections](https://www.gnu.org/software/bash/manual/bash.html#Redirections) |
+| `&> file`, `&>> file`, `2>&1` | Supported | | [Redirecting Standard Output and Standard Error](https://www.gnu.org/software/bash/manual/bash.html#Redirecting-Standard-Output-and-Standard-Error) |
+| `<< WORD`, `<<- WORD` here-documents | Supported | A quoted `WORD` turns expansion off; `<<-` strips leading tabs. | [Here Documents](https://www.gnu.org/software/bash/manual/bash.html#Here-Documents) |
+| `<<< word` here-string | Differs | Works on stdin. On another descriptor (`cmd 3<<< text`) it fails with a PowerShell binding error. | [Here Strings](https://www.gnu.org/software/bash/manual/bash.html#Here-Strings) |
+| `n>&m`, `n<&m` duplication | Supported | | [Duplicating File Descriptors](https://www.gnu.org/software/bash/manual/bash.html#Duplicating-File-Descriptors) |
+| `n>&-` close | Differs | `echo hi >&-` succeeds silently with status 0. Bash prints `write error: Bad file descriptor` and returns 1. | [Duplicating File Descriptors](https://www.gnu.org/software/bash/manual/bash.html#Duplicating-File-Descriptors) |
+| `n<> file` read-write | Supported | | [Opening File Descriptors for Reading and Writing](https://www.gnu.org/software/bash/manual/bash.html#Opening-File-Descriptors-for-Reading-and-Writing) |
+| `{var}> file` named descriptors | Supported | | [Redirections](https://www.gnu.org/software/bash/manual/bash.html#Redirections) |
+| `<(cmd)`, `>(cmd)` | Differs | Expands to a temporary file, not `/dev/fd/63`, and `<(cmd)` holds the whole output before the reader starts: [shared host](/ps-bash/reference/known-issues/#running-in-a-shared-host). | [Process Substitution](https://www.gnu.org/software/bash/manual/bash.html#Process-Substitution) |
+| `exec` redirections on fd 0, 1, 2 | Differs | Partly supported: [known issue](/ps-bash/reference/known-issues/#exec-on-stdin-stdout-or-stderr-is-only-partly-supported). Descriptors 3 and up work. | [Redirections](https://www.gnu.org/software/bash/manual/bash.html#Redirections) |
+
+```bash
+ls /nonexistent > out.txt 2>&1; wc -l < out.txt
+{ echo out; echo err >&2; } &> both.txt; cat both.txt
+cat <<< "here-string"
+diff <(printf "a\n") <(printf "b\n")
+```
+
+```text
+1
+out
+err
+here-string
+1c1
+< a
+---
+> b
+```
+
+### Refused grammar
+
+These are refused, each with an error message and status 2:
+
+- `select` and `coproc` (at run time; the rest of the script runs).
+- `set` options that ps-bash does not model, listed under [set options](#set-options) (at transpile time; the
+  script does not run).
+- Input past one of the [limits](#limits), such as nesting deeper than 1000 levels or a pipeline of more than 256
+  stages.
+
+A syntax error is reported in the parser's own words, with bash's status 2:
+[deliberate choice](/ps-bash/reference/known-issues/#deliberate-choices).
+
+## Expansions
+
+Expansions run in bash's order: brace, tilde, parameter, arithmetic and command substitution, process
+substitution, word splitting, pathname expansion, quote removal.
+
+| Expansion | Status | Notes | Manual |
+|---|---|---|---|
+| Brace `{a,b}`, `{1..10..2}`, `{01..03}`, `{a..e}` | Supported | | [Brace Expansion](https://www.gnu.org/software/bash/manual/bash.html#Brace-Expansion) |
+| Tilde `~`, `~+` | Supported | `~otheruser` on Windows stays literal: [Windows platform](/ps-bash/reference/known-issues/#windows-platform). | [Tilde Expansion](https://www.gnu.org/software/bash/manual/bash.html#Tilde-Expansion) |
+| Parameter `$name`, `${...}` | Supported | See the [table below](#parameter-expansion). | [Shell Parameter Expansion](https://www.gnu.org/software/bash/manual/bash.html#Shell-Parameter-Expansion) |
+| Command substitution `$(...)`, backticks, `$(< file)` | Supported | Trailing newlines are removed. | [Command Substitution](https://www.gnu.org/software/bash/manual/bash.html#Command-Substitution) |
+| Arithmetic `$(( ))` | Supported | 64-bit integers; `base#n`, `0x`, `**`, `?:`, assignment operators, comma. Division by zero and a negative exponent are errors, as in bash. | [Arithmetic Expansion](https://www.gnu.org/software/bash/manual/bash.html#Arithmetic-Expansion) |
+| Process substitution | Differs | A temporary file; see [Redirections](#redirections). | [Process Substitution](https://www.gnu.org/software/bash/manual/bash.html#Process-Substitution) |
+| Word splitting on `IFS` | Supported | | [Word Splitting](https://www.gnu.org/software/bash/manual/bash.html#Word-Splitting) |
+| Pathname expansion `*`, `?`, `[...]` | Differs | Results sort in ordinal (C locale) order, so `.hidden` sorts before `a`; bash in `en_US.UTF-8` sorts it after. Matching is case-sensitive on every OS unless `nocaseglob` is set. Redirect targets, `case` words and `[[ ]]` operands are not pathname-expanded. | [Filename Expansion](https://www.gnu.org/software/bash/manual/bash.html#Filename-Expansion) |
+| Extended patterns `?( )`, `*( )`, `+( )`, `@( )`, `!( )` | Differs | Recognized in `case` patterns and `${v#pat}` even without `shopt -s extglob`, and `shopt -s extglob` takes effect on its own line (bash needs it on an earlier line). | [Pattern Matching](https://www.gnu.org/software/bash/manual/bash.html#Pattern-Matching) |
+| Quoting `'...'`, `"..."`, `\`, `$'...'`, `$"..."` | Supported | `$"..."` is not translated (no message catalogs), as in bash without a catalog. | [Quoting](https://www.gnu.org/software/bash/manual/bash.html#Quoting) |
+| Quote removal | Supported | | [Quote Removal](https://www.gnu.org/software/bash/manual/bash.html#Quote-Removal) |
+
+```bash
+echo {1..3} {a..c} {1..10..3} {x,y}{1,2} {z}
+x=7; echo $(( x / 2 )) $(( x % 2 )) $(( 2 ** 8 )) $(( 0x10 )) $(( 8#17 ))
+for (( i = 0; i < 3; i++ )); do printf "%d " "$i"; done; echo
+```
+
+```text
+1 2 3 a b c 1 4 7 10 x1 x2 y1 y2 {z}
+3 1 256 16 15
+0 1 2
+```
+
+### Parameter expansion
+
+| Form | Meaning | Status |
+|---|---|---|
+| `${name}` | Value | Supported |
+| `${name:-word}`, `${name-word}` | Default if unset or null (without `:`, only if unset) | Supported |
+| `${name:=word}`, `${name=word}` | Assign default | Supported |
+| `${name:?msg}`, `${name?msg}` | Error if unset or null | Differs: at the top level the script exits with status 1, not 127 ([deliberate choice](/ps-bash/reference/known-issues/#deliberate-choices)). Inside a subshell it matches bash. |
+| `${name:+word}`, `${name+word}` | Alternate value if set | Supported |
+| `${#name}` | Length in characters | Supported |
+| `${name#pat}`, `${name##pat}` | Remove shortest or longest leading match | Supported |
+| `${name%pat}`, `${name%%pat}` | Remove shortest or longest trailing match | Supported |
+| `${name/pat/rep}`, `${name//pat/rep}` | Replace first or every match | Supported |
+| `${name/#pat/rep}`, `${name/%pat/rep}` | Replace a match anchored at the start or end | Supported |
+| `${name^pat}`, `${name^^pat}` | Uppercase the first or every matching character | Supported |
+| `${name,pat}`, `${name,,pat}` | Lowercase the first or every matching character | Supported |
+| `${name:offset}`, `${name:offset:length}` | Substring; negative offset and length count from the end | Supported |
+| `${!prefix*}`, `${!prefix@}` | Names of variables that start with `prefix` | Supported |
+| `${!name}` | Indirect expansion | Supported |
+| `${name@Q}`, `@E`, `@P`, `@U`, `@u`, `@L`, `@a` | Transform a scalar | Supported |
+| `${name@A}`, `${name@K}`, `${name@k}` | Transform as an assignment or key-value list | Differs: on a scalar `@A` works. On an array, `${arr[@]@A}` and `${arr[@]@K}` print the values only, and on an associative array `@A`, `@K` and `@k` print the internal type name `PsBash.Cmdlets.BashAssoc`. |
+| `${arr[i]}`, `${arr[-1]}` | Element; negative index from the end | Supported |
+| `${arr[@]}`, `${arr[*]}` | All elements | Supported |
+| `${#arr[@]}`, `${#arr[i]}` | Element count, element length | Supported |
+| `${!arr[@]}`, `${!arr[*]}` | Indices or keys | Supported |
+| `${arr[@]:offset:length}`, `${@:offset:length}` | Slice of elements or positional parameters | Supported |
+| `${arr[@]/pat/rep}`, `${arr[@]^}`, `${arr[@]#pat}` | Any operator applied to each element | Supported |
+
+```bash
+path=/srv/app/logs/server.log.gz
+echo "${path##*/} ${path%/*} ${path%%.*} ${path#*.}"
+name=report; echo "${name^} ${name^^} ${#name}"
+s="a-b-c"; echo "${s/-/+} ${s//-/+} ${s:2:3}"
+unset u; echo "${u:-fallback} ${u:+alt}."
+prefix_a=1 prefix_b=2; echo ${!prefix_*}
+q="it's"; echo "${q@Q}"
+```
+
+```text
+server.log.gz /srv/app/logs /srv/app/logs/server log.gz
+Report REPORT 6
+a+b-c a+b+c b-c
+fallback .
+prefix_a prefix_b
+'it'\''s'
+```
+
+### Pathname expansion options
+
+`dotglob`, `nullglob`, `failglob`, `nocaseglob`, `globstar`, `extglob` and `globskipdots` take effect, and
+`GLOBIGNORE` is honored. `set -f` turns pathname expansion off. A `failglob` failure skips the rest of the line,
+as in bash, but inside a `{ }` group or a loop body it skips only the rest of that body, where bash discards the
+whole top-level line: [deliberate choice](/ps-bash/reference/known-issues/#deliberate-choices).
+
+```bash
+touch a.txt b.txt .hidden.txt
+echo *.txt
+shopt -s dotglob; echo *.txt; shopt -u dotglob
+shopt -s nullglob; echo none*; shopt -u nullglob
+shopt -s extglob; echo !(a).txt
+mkdir -p d/e; touch d/e/z.txt; shopt -s globstar; echo **/z.txt
+```
+
+```text
+a.txt b.txt
+.hidden.txt a.txt b.txt
+
+b.txt
+d/e/z.txt
+```
+
+## Variables and arrays
+
+### Arrays
+
+Indexed arrays (`a=(x y)`, `a+=(z)`, `a[5]=v`, sparse indices, negative subscripts) and associative arrays
+(`declare -A`) are supported, as are `unset 'a[i]'`, `[[ -v 'a[i]' ]]` and arrays in arithmetic (`$(( a[1] + 1 ))`).
+See [Arrays](https://www.gnu.org/software/bash/manual/bash.html#Arrays).
+
+```bash
+fruits=(apple banana cherry)
+fruits+=(date)
+echo "${#fruits[@]} ${fruits[1]} ${fruits[-1]}"
+echo "${!fruits[@]}"
+echo "${fruits[@]:1:2}"
+declare -A color=([sky]=blue [grass]=green)
+color[sun]=yellow
+for k in "${!color[@]}"; do echo "$k=${color[$k]}"; done | sort
+```
+
+```text
+4 banana date
+0 1 2 3
+banana cherry
+grass=green
+sky=blue
+sun=yellow
+```
+
+Differences:
+
+- Variable names are case-insensitive on Windows (`x` and `X` are one variable), and array names are
+  case-insensitive on every OS: [Windows platform](/ps-bash/reference/known-issues/#windows-platform).
+- An array with the integer attribute does not evaluate its elements: `declare -ai n=(1+1 2*3)` stores `1+1` and
+  `2*3`. Bash stores `2` and `6`. Integer scalars (`declare -i n=5+5`) evaluate as in bash.
+- `declare -A m=([a]b]=3)`: [known issue](/ps-bash/reference/known-issues/#declare--a-mab3-reads-the-key-as-ab).
+- On Linux and macOS a variable cannot hold an invalid UTF-8 byte: [known
+  issue](/ps-bash/reference/known-issues/#a-raw-byte-in-a-variable-becomes-ufffd-on-linux-and-macos).
+
+### Special parameters
+
+All of bash's special parameters are set. See [Special Parameters](https://www.gnu.org/software/bash/manual/bash.html#Special-Parameters).
+
+| Parameter | Status |
+|---|---|
+| `$1`...`$9`, `${10}`, `$#`, `$@`, `$*` | Supported |
+| `$?` | Supported |
+| `$-` | Supported (`hB` in a script, plus the letters of options you set) |
+| `$0` | Supported: the script path as given, or the `-c` name |
+| `$_` | Supported |
+| `$!` | Supported |
+| `$$` | Differs: the pid of the host process, shared by every command of the session: [shared host](/ps-bash/reference/known-issues/#running-in-a-shared-host) |
+| `$BASHPID` | Differs: equal to `$$` at the top level; a synthetic id, not a process, inside `( )` and `$( )` |
+
+```bash
+set -- one two
+echo "$# $1 $*"
+false; echo "$?"
+echo last-arg; echo "$_"
+```
+
+```text
+2 one one two
+1
+last-arg
+last-arg
+```
+
+### Shell variables
+
+See [Bash Variables](https://www.gnu.org/software/bash/manual/bash.html#Bash-Variables).
+
+| Variable | Status |
+|---|---|
+| `BASH_VERSION`, `BASH_VERSINFO` | Supported: a 5.2 version |
+| `PIPESTATUS` | Supported; no 141 for a writer whose reader left |
+| `BASH_REMATCH` | Supported |
+| `FUNCNAME`, `BASH_SOURCE`, `BASH_LINENO`, `LINENO` | Supported |
+| `RANDOM`, `SRANDOM`, `SECONDS`, `EPOCHSECONDS`, `EPOCHREALTIME` | Supported |
+| `IFS`, `PS4`, `OPTIND`, `OPTARG`, `REPLY`, `CDPATH`, `GLOBIGNORE`, `TIMEFORMAT`, `HOME`, `PWD`, `OLDPWD` | Supported |
+| `BASH`, `BASH_SUBSHELL`, `BASHOPTS`, `SHELLOPTS`, `SHLVL`, `PPID`, `UID`, `EUID`, `HOSTNAME`, `HOSTTYPE`, `OSTYPE`, `MACHTYPE`, `DIRSTACK` | Supported |
+| `PATH` | Differs on Windows: `;`-separated ([Windows platform](/ps-bash/reference/known-issues/#windows-platform)) |
+| `GROUPS` | Differs: can hold one more entry than bash's `GROUPS` and `id -G` |
+| `BASH_ARGV0` | Differs: unset |
+| `BASH_ARGV`, `BASH_ARGC`, `BASH_COMMAND`, `HISTCMD` | Differs: unset ([known issue](/ps-bash/reference/known-issues/#bash_argv-bash_argc-bash_command-and-histcmd-are-unset)) |
+
+```bash
+true | false | true; echo "${PIPESTATUS[*]}"
+[[ v1.2 =~ ^v([0-9]+)\.([0-9]+)$ ]] && echo "${BASH_REMATCH[1]} ${BASH_REMATCH[2]}"
+f() { echo "${FUNCNAME[0]} called from ${FUNCNAME[1]} at line $LINENO"; }; f
+echo "${BASH_VERSINFO[0]}"
+```
+
+```text
+0 1 0
+1 2
+f called from main at line 3
+5
+```
+
+## Shell options
+
+### set options
+
+| Option | Status |
+|---|---|
+| `-e`, `-o errexit` | Differs. Turned on in the caller, it does not reach code run by `source` or `eval`: [known issue](/ps-bash/reference/known-issues/#set--e-in-the-caller-does-not-reach-sourced-or-evaled-code) |
+| `-u`, `-o nounset` | Supported |
+| `-x`, `-o xtrace` | Supported; trace lines use `PS4` |
+| `-o pipefail` | Differs: set in a sourced file it does not reach the caller ([known issue](/ps-bash/reference/known-issues/#a-sourced-file-that-turns-on-pipefail-does-not-turn-it-on-for-the-caller)) |
+| `-f`, `-o noglob` | Supported |
+| `-C`, `-o noclobber` | Supported |
+| `-E`, `-o errtrace` | Supported |
+| `-a`, `-o allexport` | Supported |
+| `-n`, `-o noexec` | Supported |
+| `-v`, `-o verbose` | Differs: tracked in `$-` and `SHELLOPTS`, but input lines are not echoed ([deliberate choice](/ps-bash/reference/known-issues/#deliberate-choices)) |
+| `-h`, `-B`, `-H`, `-T`, `-m`, `-o functrace`, `-o histexpand`, `-o braceexpand`, `-o hashall`, `-o monitor` | Accepted, no effect |
+| `-o history` | Supported: turns on the history list in a script (see [history](/ps-bash/reference/builtins/#history)) |
+| `-o posix` | Partly: a prefix assignment before a special builtin (`v=1 :`) stays set after it, a function named after a special builtin (`export() { ...; }`) ends the script with status 2, and assigning to a readonly variable ends a script with status 1, all as in bash. Other POSIX-mode differences are not applied |
+| Other `-o` names (`physical`, `vi`, `emacs`, `ignoreeof`, `notify`, ...) | Accepted and reported by `set -o` and `shopt -o`; no other effect |
+| `-b`, `-k`, `-p`, `-P`, `-t`, `-o onecmd` | Refused at transpile time, for example `ps-bash: parse error: set: option '-k' is not supported by ps-bash`; the script does not run |
+| `set -o NOSUCH` | `set: NOSUCH: invalid option name`, status 2, as in bash |
+
+`set -- args` and `set args` replace the positional parameters. `set -o` and `set +o` list the options. Several
+options in one command work: `set -euo pipefail`, `set +eu`, `set +e -u`.
+
+### shopt options
+
+Every bash 5.2 `shopt` name is accepted by `-s`, `-u`, `-p` and `-q`. These change behavior:
+
+| Option | Effect |
+|---|---|
+| `dotglob`, `extglob`, `failglob`, `globskipdots`, `globstar`, `nocaseglob`, `nullglob` | Pathname expansion, as in bash |
+| `nocasematch` | `case` and `[[ == ]]` match case-insensitively |
+| `expand_aliases` | Aliases expand as bash expands them: as text, on lines after the one that defines them. Without it, an alias still runs in a script, as a function created when `alias` runs ([alias](/ps-bash/reference/builtins/#alias)) |
+| `lastpipe` | The last stage of a pipeline runs in the current shell |
+| `inherit_errexit` | `$( )` inherits `set -e` |
+| `sourcepath` | `source NAME` searches `PATH` |
+
+The other names (for example `xpg_echo`, `shift_verbose`, `cdable_vars`, `autocd`) are stored and reported but
+change nothing. `shopt -o NAME` reads and sets the `set -o` options.
+
+## Limits
+
+The host is shared by every command in its session, so ps-bash bounds a few things that bash leaves to memory and
+time. The first six are checked when the script is transpiled: past one, the whole script is refused with
+`ps-bash: parse error: ...` and status 2, before its first line runs.
+
+| Limit | Bound | Error |
+|-------|-------|-------|
+| Nesting depth (compound commands, substitutions, arithmetic) | 1000 levels | `nesting too deep (more than 1000 levels, or out of stack)` |
+| Pipeline stages | 256 | `pipeline too long (more than 256)` |
+| `&&` and `\|\|` operators in one list | 4096 | `&&/\|\| list too long (more than 4096)` |
+| Operators in one arithmetic expression (`1+1+...`, or a comma list) | 4096 | `operator chain too long (more than 4096) in arithmetic expression` |
+| Words inside one `[ ]` or `[[ ]]` | 8192 | `test expression too long (more than 8192)` |
+| Words from one brace expansion | 1,000,000 | `brace expansion too large (1048576 words; the limit is 1000000)` |
+| Time for one regular-expression match | 15 s; `PSBASH_REGEX_TIMEOUT_SECS` changes it, `0` turns it off | `grep`, `sed`, `expr` and `find -regex`: `TOOL: regular expression match timed out`, with status 2 (`sed` 4, `find` 1). Other matches: `The Regex engine has timed out while trying to match a pattern ...` |
+| Time for one `awk` regular-expression match | 5 s, fixed | `awk: regular expression match timed out`, status 2 |
+
+A brace expansion can fail well below 1,000,000 words when its words are written out in the transpiled command:
+`x=({a,b}{a,b}...)` with 16 pairs (65,536 words of 16 letters) fails with
+`ps-bash-host: malformed request: IPC line exceeded 1024 KB limit`, status 2. A range such as `{1..100000}` is not
+affected.
+
+Bash has none of these limits. The [host daemon page](/ps-bash/internals/host-daemon/#how-the-host-handles-runaway-commands)
+describes the other protections.
+
+## Builtins
+
+Every builtin, from `alias` to `wait`, has its own entry on the [builtins page](/ps-bash/reference/builtins/).

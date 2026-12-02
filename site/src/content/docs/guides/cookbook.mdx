@@ -1,511 +1,590 @@
 ---
-title: Pipeline Cookbook
-description: "14 real-world pipeline recipes for DevOps, data processing, file management, and text analysis using ps-bash typed objects."
-head:
-  - tag: meta
-    attrs:
-      name: keywords
-      content: powershell pipeline recipes, bash pipeline examples, devops powershell scripts, powershell grep sort head, ps-bash cookbook, unix pipeline powershell
+title: Bash pipeline recipes for PowerShell
+description: "Task recipes for ps-bash: find large or stale files, count log errors, query JSON, CSV and YAML, checksum files and rank processes by memory, with real output."
 ---
 
-import { Aside, Card, CardGrid, Tabs, TabItem } from '@astrojs/starlight/components';
+import { Aside } from '@astrojs/starlight/components';
 
-Real-world pipeline recipes organized by use case. Every recipe shows the one-liner command, what it does, expected output, and the typed object properties available after the pipeline completes.
+Each recipe starts with a task, gives the command, shows the output it produced, and
+explains why it works. Where the result is a typed object, the recipe also shows the
+PowerShell that reads its properties.
 
-<Aside type="tip">
-Every pipeline preserves typed objects. Assign the result to a variable and access properties directly -- no string parsing required.
+The recipes run in PowerShell with the module imported (`Import-Module PsBash`). The
+`Sort-Object`, `Where-Object`, `Group-Object` and `Measure-Object` steps are PowerShell.
+A recipe built only from bash commands runs unchanged in the `ps-bash` shell too.
+
+## The practice folder
+
+Every output on this page comes from this folder. The first line creates a new folder with a
+random name under your temp directory and enters it, so the recipes, including the one that
+deletes files, never run in a folder you already had. If the folder cannot be created,
+`-ErrorAction Stop` stops there. The files are written with PowerShell's `Set-Content`, which
+writes one line per array element:
+
+```powershell
+$dir = Join-Path ([IO.Path]::GetTempPath()) "ps-bash-cookbook-$(Get-Random)"
+Set-Location (New-Item -ItemType Directory $dir -ErrorAction Stop)
+mkdir -p src logs build data
+
+Set-Content src/Deploy.ps1 @('param($Target)', '# TODO: validate $Target', 'Write-Host "deploying to $Target"')
+Set-Content src/Tools.psm1 @('function Get-Thing { }', '# TODO: tests')
+Set-Content src/Tools.psd1 "@{ ModuleVersion = '1.0' }"
+Set-Content src/build.sh @('#!/bin/bash', 'echo building')
+Set-Content src/README.txt 'Run Deploy.ps1 to deploy.'
+Set-Content src/Deploy.ps1.bak 'old copy'
+Set-Content src/steps1.md '1. build'
+
+Set-Content logs/app.log @(
+  '2026-11-02 09:15:01 ERROR db timeout'
+  '2026-11-02 09:15:07 INFO started'
+  '2026-11-02 09:16:30 ERROR db refused'
+  '2026-11-03 14:22:01 ERROR auth expired'
+  '2026-11-03 14:22:05 WARN slow query'
+  '2026-11-03 14:22:09 ERROR db timeout')
+
+Set-Content data/users.csv @('name,email,role', 'Alice,alice@example.com,admin',
+                             'Bob,bob@example.com,dev', 'Carol,carol@example.com,admin')
+Set-Content data/api.json '{"data":[{"name":"Alice","role":"admin"},{"name":"Bob","role":"dev"},{"name":"Carol","role":"admin"}]}'
+Set-Content data/config.yml @('database:', '  host: db.example.com', '  port: 5432',
+                              'features:', '  - search', '  - export')
+Set-Content data/notes.txt @('the cat sat on the mat', 'the dog sat on the log')
+
+# Two large files, and three temp files, two of them old
+[IO.File]::WriteAllBytes("$PWD/data/export.bin", [byte[]]::new(3MB))
+[IO.File]::WriteAllBytes("$PWD/build/bundle.js", [byte[]]::new(2MB))
+Set-Content 'build/old cache.tmp' 'x'; Set-Content build/stale.tmp 'x'; Set-Content build/fresh.tmp 'x'
+Get-Item 'build/old cache.tmp', build/stale.tmp |
+  ForEach-Object { $_.LastWriteTime = (Get-Date).AddDays(-30) }
+```
+
+`old cache.tmp` has a space in its name on purpose: it is the case that breaks a careless
+`find | xargs`. The outputs were captured on Windows 11, where `Set-Content` writes CRLF
+line endings; on Linux and macOS it writes LF, so file sizes and hashes come out a few bytes smaller.
+The recipes run in the order shown, so a later recipe sees the changes
+an earlier one made.
+
+## Files and folders
+
+### Find files larger than a size
+
+```powershell
+PS> find . -type f -size +1M
+./build/bundle.js
+./data/export.bin
+```
+
+`-size +1M` keeps files larger than one mebibyte. `find` prints paths, but each line is a
+`PsBash.FindEntry` that also carries `SizeBytes`, `LastModified`, `IsDirectory` and
+`FullPath`, so you can sort by size without parsing anything:
+
+```powershell
+PS> find . -type f -size +1M | Sort-Object SizeBytes -Descending | Select-Object Path, SizeBytes
+
+Path              SizeBytes
+----              ---------
+./data/export.bin   3145728
+./build/bundle.js   2097152
+
+PS> (find . -type f -size +1M | Measure-Object SizeBytes -Sum).Sum / 1MB
+5
+```
+
+### See which folders use the most space
+
+```powershell
+PS> du -h -d 1 . | sort -rh | head -n 4
+5.1M	.
+3.1M	./data
+2.1M	./build
+225	./logs
+```
+
+`-d 1` stops one level below `.`; `sort -rh` understands the `K`/`M`/`G` suffixes that
+`-h` prints. ps-bash's `du` reports apparent sizes (the bytes in each file), so a small
+folder shows `225`, not the `4.0K` block count GNU `du` would print.
+
+Each line is a `PsBash.DuEntry` with `Path`, `SizeBytes`, `SizeHuman` and `Depth`. Use
+`SizeBytes` when you need exact numbers:
+
+```powershell
+PS> du -d 1 . | Where-Object Depth -eq 1 | Sort-Object SizeBytes -Descending |
+>>     Select-Object Path, SizeBytes, SizeHuman
+
+Path    SizeBytes SizeHuman
+----    --------- ---------
+./data    3146068 3.1M
+./build   2097161 2.1M
+./logs        225 225
+./src         219 219
+```
+
+<Aside type="caution" title="du * in PowerShell">
+In PowerShell, `du -sh *` fails with `du: cannot access '*'`: PowerShell does not expand
+the `*`, and `du` does not expand it either. Use `du -h -d 1 .` as above. In the `ps-bash`
+shell the shell expands `*` before `du` runs.
 </Aside>
 
-These recipes run in PowerShell with the module imported (`Import-Module PsBash`), so the
-variable assignments and the `Sort-Object`, `Where-Object` and `Measure-Object` steps are
-PowerShell. The one-liners that use only bash commands also run in the `ps-bash` shell. `Path` is the display path (`./src/a.ps1`);
-`FullPath` is the native absolute path.
-
-## DevOps Recipes
-
-### Find Large Files
+### List files changed in the last week
 
 ```powershell
-find . -size +10M -type f | Sort-Object SizeBytes -Descending
+PS> find . -type f -mtime -7 | sort
+./build/bundle.js
+./build/fresh.tmp
+./data/api.json
+./data/config.yml
+./data/export.bin
+./data/notes.txt
+./data/users.csv
+./logs/app.log
+./src/Deploy.ps1
+./src/Deploy.ps1.bak
+./src/README.txt
+./src/Tools.psd1
+./src/Tools.psm1
+./src/build.sh
+./src/steps1.md
 ```
 
-Recursively finds files larger than 10 MB and sorts them by size, largest first. `find` prints only the path, so the sort uses the `SizeBytes` property instead of a text column. Useful for identifying bloat in a repository or deployment directory.
+`-mtime -7` keeps files modified less than seven days ago, so the two `.tmp` files dated
+30 days back are missing. `sort` compares bytes, as bash does in the C locale, which is why
+`README.txt` and `Tools.psd1` sort ahead of `build.sh`.
 
-```text
-./logs/app-2026-03.log
-./dist/bundle.js
-./data/export.csv
-```
-
-**Object properties available:**
-
-| Property | Type | Example |
-|----------|------|---------|
-| `Name` | string | `app-2026-03.log` |
-| `Path` | string | `./logs/app-2026-03.log` |
-| `SizeBytes` | long | `52428800` |
-| `IsDirectory` | bool | `False` |
+`sort` reorders the `FindEntry` objects without changing them, so a property filter still
+works after it:
 
 ```powershell
-# Programmatic access after pipeline
-$big = find . -size +10M -type f | Sort-Object SizeBytes -Descending
-$big.SizeBytes | Measure-Object -Sum    # total bytes in large files
-$big | Where-Object { $_.Name -like '*.log' }  # filter to logs only
+PS> find . -type f -mtime -7 | sort | Where-Object SizeBytes -gt 1MB | Select-Object Path, SizeBytes
+
+Path              SizeBytes
+----              ---------
+./build/bundle.js   2097152
+./data/export.bin   3145728
 ```
 
----
+### Filter a listing by file extension
 
-### Disk Usage Hogs
+`grep` takes a regular expression, and in a regular expression `.` matches any character.
+The pattern `.ps1` therefore matches more than you meant:
+
+{/* lint-ignore: grep-dot-ps1 — this recipe shows the unescaped dot on purpose */}
 
 ```powershell
-du -sh * | sort -rh | head -n 10
+PS> ls src
+build.sh
+Deploy.ps1
+Deploy.ps1.bak
+README.txt
+steps1.md
+Tools.psd1
+Tools.psm1
+
+PS> ls src | grep '.ps1'
+Deploy.ps1
+Deploy.ps1.bak
+steps1.md
 ```
 
-Shows disk usage of each item in the current directory with human-readable sizes, sorted largest first, limited to the top 10 entries.
-
-```text
-1.2G    node_modules
-256M    dist
-48M     logs
-12M     src
-4.0K    README.md
-```
-
-**Object properties available:**
-
-| Property | Type | Example |
-|----------|------|---------|
-| `SizeBytes` | long | `1288490188` |
-| `Path` | string | `node_modules` |
-| `BashText` | string | `1.2G    node_modules` |
+`steps1.md` matches because `e` stands in for the dot, and `Deploy.ps1.bak` matches
+because nothing says the name must end there. Escape the dot and anchor the end:
 
 ```powershell
-$usage = du -sh * | sort -rh | head -n 10
-$usage.SizeBytes | Measure-Object -Sum   # total disk usage
+PS> ls src | grep '\.ps1$'
+Deploy.ps1
+
+PS> ls src | grep -E '\.ps(d|m)?1$'
+Deploy.ps1
+Tools.psd1
+Tools.psm1
 ```
 
----
-
-### Log Error Analysis
+When `grep` filters a pipeline, it matches each object's text and passes the original
+object on. The result is still `ls` output, so you can read its properties:
 
 ```powershell
-cat app.log | grep 'ERROR' | cut -d' ' -f1-3 | sort | uniq -c | sort -rn
+PS> $scripts = ls src | grep -E '\.ps(d|m)?1$'
+PS> $scripts[0].PSObject.TypeNames[0]
+PsBash.LsEntry
+PS> $scripts | Select-Object Name, SizeBytes
+
+Name       SizeBytes
+----       ---------
+Deploy.ps1        77
+Tools.psd1        28
+Tools.psm1        39
+
+PS> ($scripts | Measure-Object SizeBytes -Sum).Sum
+144
 ```
 
-Reads a log file, filters to error lines, extracts the first three fields (typically timestamp components), then counts and ranks by frequency. Shows which time periods have the most errors.
+This example uses `ls` without `-l` on purpose: `ls -l` emits its `total N` line as a
+plain string ahead of the entries, so `$x = ls -l` puts that string at index 0.
 
-```text
-      47 2026-03-30 14:22:01
-      23 2026-03-30 14:22:02
-      12 2026-03-30 09:15:33
-       3 2026-03-29 23:01:17
+### Count files by extension
+
+```powershell
+PS> find . -type f | sed 's/.*\.//' | sort | uniq -c | sort -rn
+      3 tmp
+      2 txt
+      1 yml
+      1 sh
+      1 psm1
+      1 psd1
+      1 ps1
+      1 md
+      1 log
+      1 json
+      1 js
+      1 csv
+      1 bin
+      1 bak
 ```
 
-**Object properties available:**
+`sed 's/.*\.//'` deletes everything up to the last dot (`.*` is greedy), leaving the
+extension. `sort` puts equal extensions next to each other so that `uniq -c` can count
+them, and `sort -rn` ranks the counts.
 
-| Property | Type | Example |
-|----------|------|---------|
-| `BashText` | string | `      47 2026-03-30 14:22:01` |
+`sed` rewrites text, so its output is strings and the `FindEntry` objects are gone after
+it. To keep the objects, group them in PowerShell instead:
 
-<Aside type="note">
-The `cut`, `uniq -c`, and final `sort` stages produce `TextOutput` objects. For richer analysis, capture the `grep` output before the text transforms: `$errors = cat app.log | grep 'ERROR'` gives you `GrepMatch` objects with `.LineNumber` and `.Line`.
+```powershell
+PS> find . -type f | Group-Object { [IO.Path]::GetExtension($_.Name) } |
+>>     Sort-Object Count, Name -Descending | Select-Object -First 3 Count, Name
+
+Count Name
+----- ----
+    3 .tmp
+    2 .txt
+    1 .yml
+```
+
+### Delete old temporary files safely
+
+Preview with exactly the predicate you will delete with:
+
+```powershell
+PS> find . -type f -name '*.tmp' -mtime +7
+./build/old cache.tmp
+./build/stale.tmp
+```
+
+To see the exact argument list `rm` will get, put `printf` in its place:
+
+```powershell
+PS> find . -type f -name '*.tmp' -mtime +7 -print0 | xargs -0 -r printf 'would remove: %s\n'
+would remove: ./build/old cache.tmp
+would remove: ./build/stale.tmp
+```
+
+Then delete with the same predicate, passing the names NUL-separated:
+
+```powershell
+PS> find . -type f -name '*.tmp' -mtime +7 -print0 | xargs -0 -r rm -f --
+PS> ls build
+bundle.js
+fresh.tmp
+```
+
+Each part has a job:
+
+- **`-type f`** keeps a directory whose name happens to end in `.tmp` out of `rm`.
+- **`-print0` and `xargs -0`** separate names with a NUL byte. Plain `xargs` splits on
+  spaces, so `./build/old cache.tmp` would become the two arguments `./build/old` and
+  `cache.tmp`: the old file survives and an unrelated `./build/old` could be deleted.
+- **`-r`** (`--no-run-if-empty`) runs nothing when `find` matches nothing. Run the same
+  command again and it does nothing and exits with status 0.
+- **`--`** ends `rm`'s options, so a file named `-rf` is a name, not a flag.
+
+### Archive the files a find selects
+
+```powershell
+PS> find src -name '*.ps*1' | tar -czf scripts.tar.gz -T -
+PS> tar -tzf scripts.tar.gz
+src/Tools.psd1
+src/Tools.psm1
+src/Deploy.ps1
+```
+
+`-T -` tells `tar` to read the member list from standard input, one name per line.
+
+<Aside type="caution" title="find -o in PowerShell">
+In PowerShell, quote `find`'s OR operator: `find src -name '*.ps1' '-o' -name '*.psm1'`.
+Unquoted, PowerShell reads `-o` as an abbreviation of its own `-OutVariable`/`-OutBuffer`
+parameters and stops with "the parameter name 'o' is ambiguous". The `ps-bash` shell
+needs no quotes.
 </Aside>
 
----
-
-### Top CPU Processes
+### Record and verify checksums
 
 ```powershell
-ps aux | sort -k3 -rn | head -n 10
+PS> find src -type f -name '*.ps*1' | sort | xargs sha256sum | tee checksums.txt
+b8dd88396c4b213e132d9467056fafbb17a65961bd54bc76335de6b64357cda2  src/Deploy.ps1
+c680c37150d5010befdd1361fb89ce3772f67785c292f36938e0d6aaaf56b23d  src/Tools.psd1
+c5fe3eb5acbb1103f9565671ac043aece76b77079cfb8f2317b47a143b5a3749  src/Tools.psm1
+
+PS> sha256sum -c checksums.txt
+src/Deploy.ps1: OK
+src/Tools.psd1: OK
+src/Tools.psm1: OK
 ```
 
-Lists all processes, sorts by CPU percentage (column 3) in descending order, and shows the top 10 consumers.
+`tee` writes the list to `checksums.txt` and passes it on to the screen. `sort` first
+makes the file stable from run to run. These names have no spaces; for names that might,
+use `find … -print0 | xargs -0 sha256sum` as in the deletion recipe.
 
-```text
-USER       PID %CPU %MEM    VSZ   RSS TTY      STAT START   TIME COMMAND
-you       1234  8.2  1.4  45600 14200 pts/0    S    10:00   0:12 pwsh
-root         1  0.3  0.1   2400  1200 ?        Ss   09:00   0:01 init
-you       5678  0.1  0.5  12300  5100 pts/1    S    10:15   0:00 node server.js
-```
-
-**Object properties available:**
-
-| Property | Type | Example |
-|----------|------|---------|
-| `PID` | int | `1234` |
-| `CPU` | double | `8.2` |
-| `Memory` | double | `1.4` |
-| `Command` | string | `pwsh` |
-| `User` | string | `you` |
+After one file changes, `-c` names it and returns status 1:
 
 ```powershell
-$procs = ps aux | sort -k3 -rn | head -n 10
-$procs.CPU | Measure-Object -Sum -Average   # CPU stats for top consumers
-$procs | Where-Object { $_.CPU -gt 1.0 }    # only high-CPU processes
+PS> Add-Content src/Tools.psd1 '# edited'
+PS> sha256sum -c checksums.txt; $LASTEXITCODE
+src/Deploy.ps1: OK
+src/Tools.psd1: FAILED
+src/Tools.psm1: OK
+1
 ```
 
----
+The summary line, `sha256sum: WARNING: 1 computed checksum did NOT match`, goes to the
+error stream, so PowerShell shows it as an error record.
 
-### Find Recent Changes
+## Logs and text
+
+### Count errors per day and per message
 
 ```powershell
-find . -mtime -7 -type f | sort
+PS> grep ERROR logs/app.log | cut -d' ' -f1 | sort | uniq -c | sort -rn
+      2 2026-11-03
+      2 2026-11-02
+
+PS> awk '$3 == "ERROR" {print $4, $5}' logs/app.log | sort | uniq -c | sort -rn
+      2 db timeout
+      1 db refused
+      1 auth expired
 ```
 
-Finds all files modified in the last 7 days and sorts them alphabetically. Useful for reviewing what changed during a sprint or after a deployment.
+`cut -d' ' -f1` keeps the date. The `awk` version tests the level field exactly, so a
+message that merely contains the word `ERROR` is not counted, and prints the two words of
+the message.
 
-```text
-./src/Commands.ps1
-./src/PsBash.psd1
-./tests/Commands.Tests.ps1
-```
-
-**Object properties available:**
-
-| Property | Type | Example |
-|----------|------|---------|
-| `Name` | string | `Commands.ps1` |
-| `Path` | string | `./src/Commands.ps1` |
-| `SizeBytes` | long | `14200` |
-| `IsDirectory` | bool | `False` |
+Both pipelines end in text. To keep line numbers, stop at `grep`. When `grep` reads a file
+itself it creates a `PsBash.GrepMatch` for each hit, with `FileName`, `LineNumber` and
+`Line`:
 
 ```powershell
-$recent = find . -mtime -7 -type f | sort
-$recent | Where-Object { $_.Name -like '*.Tests.*' }   # only test files
+PS> $errors = grep -n ERROR logs/app.log
+PS> $errors
+1:2026-11-02 09:15:01 ERROR db timeout
+3:2026-11-02 09:16:30 ERROR db refused
+4:2026-11-03 14:22:01 ERROR auth expired
+6:2026-11-03 14:22:09 ERROR db timeout
+
+PS> $errors | Group-Object { $_.Line.Split(' ')[0] } |
+>>     Select-Object Count, Name, @{ n = 'Lines'; e = { $_.Group.LineNumber -join ',' } }
+
+Count Name       Lines
+----- ----       -----
+    2 2026-11-02 1,3
+    2 2026-11-03 4,6
 ```
 
----
-
-## Data Pipeline Recipes
-
-### JSON Field Extraction
+### Find TODO comments across a tree
 
 ```powershell
-cat api-response.json | jq '.data[] | .name'
+PS> grep -rn TODO src
+src/Deploy.ps1:2:# TODO: validate $Target
+src/Tools.psm1:2:# TODO: tests
+
+PS> grep -rn TODO src | Select-Object FileName, LineNumber
+
+FileName       LineNumber
+--------       ----------
+src/Deploy.ps1          2
+src/Tools.psm1          2
 ```
 
-Reads a JSON file and extracts the `name` field from every element in the `data` array. Works on Windows without installing a separate `jq` binary.
+`-r` searches the directory recursively and `-n` adds line numbers. Each hit is a
+`GrepMatch`, so `FileName` and `LineNumber` are ready for an editor or a report.
 
-```text
+### Rank words by frequency
+
+```powershell
+PS> cat data/notes.txt | tr -s ' ' '\n' | sort | uniq -c | sort -rn | head -n 4
+      4 the
+      2 sat
+      2 on
+      1 mat
+```
+
+`tr -s ' ' '\n'` turns each run of spaces into one newline, putting one word on each line.
+The rest is the count-and-rank idiom from the previous recipes.
+
+### Count lines, words and characters
+
+```powershell
+PS> wc data/notes.txt
+ 2 12 48 data/notes.txt
+
+PS> wc data/notes.txt | Select-Object Lines, Words, Bytes, Chars, MaxLineLength, FileName
+
+Lines         : 2
+Words         : 12
+Bytes         : 48
+Chars         : 48
+MaxLineLength : 23
+FileName      : data/notes.txt
+```
+
+A `PsBash.WcResult` holds every count, not only the ones the flags printed. Each line of
+`notes.txt` is 22 characters, but `Set-Content` on Windows ends lines with CRLF, and ps-bash
+counts the CR in `MaxLineLength` (and in `wc -L`), so it reports 23. GNU `wc -L` reports 22 for
+the same file. With several
+files, `wc` returns one result per file plus a `total` row:
+
+```powershell
+PS> wc -l logs/app.log data/notes.txt | Select-Object FileName, Lines
+
+FileName       Lines
+--------       -----
+logs/app.log       6
+data/notes.txt     2
+total              8
+```
+
+## JSON, CSV and YAML
+
+`jq`, `yq` and `xan` are built in, so these recipes work on a Windows machine with nothing
+else installed. [Data processing](/ps-bash/commands/data-processing/) lists what each one
+supports.
+
+### Extract fields from JSON
+
+```powershell
+PS> jq '.data[] | .name' data/api.json
 "Alice"
 "Bob"
-"Charlie"
+"Carol"
+
+PS> jq -r '.data[] | select(.role == "admin") | .name' data/api.json
+Alice
+Carol
 ```
 
-**Object properties available:**
-
-| Property | Type | Example |
-|----------|------|---------|
-| `BashText` | string | `"Alice"` |
+Without `-r`, `jq` prints JSON, so strings keep their quotes. `-r` prints raw strings,
+which is what you want to store in a variable. The result is plain strings:
 
 ```powershell
-# Parse the full objects for richer access
-$names = cat api-response.json | jq '.data[] | .name'
-$names.Count   # number of entries
+PS> $admins = jq -r '.data[] | select(.role == "admin") | .name' data/api.json
+PS> $admins.Count
+2
 ```
 
----
-
-### CSV Filtering
+### Filter CSV rows and select columns
 
 ```powershell
-xan select name,email users.csv | xan search 'admin'
-```
-
-Selects only the `name` and `email` columns from a CSV file, then filters to rows containing "admin". Combines column projection with row filtering in a single pipeline.
-
-```text
+PS> xan search admin data/users.csv | xan select name,email
 name,email
-Alice Admin,alice@example.com
-Bob Administrator,bob@example.com
+Alice,alice@example.com
+Carol,carol@example.com
 ```
 
-**Object properties available:**
+Search first, then select: `xan search` matches its regular expression against the whole
+row, so the `role` column must still be there when it runs. This `xan` is a small subset
+of the real tool: it does not take `xan search -s COLUMN`, and it splits fields on the
+delimiter without handling quoted fields.
 
-| Property | Type | Example |
-|----------|------|---------|
-| `BashText` | string | `Alice Admin,alice@example.com` |
-
----
-
-### YAML Config Lookup
+### Read a value from YAML
 
 ```powershell
-cat config.yml | yq '.database.host'
-```
+PS> yq '.database.host' data/config.yml
+"db.example.com"
 
-Extracts a nested value from a YAML configuration file. Reads the `host` field under the `database` key.
-
-```text
+PS> yq -r '.database.host' data/config.yml
 db.example.com
 ```
 
-**Object properties available:**
-
-| Property | Type | Example |
-|----------|------|---------|
-| `BashText` | string | `db.example.com` |
+ps-bash's `yq` prints JSON by default, like `jq`; `-r` drops the quotes. To build a
+connection string:
 
 ```powershell
-# Chain multiple lookups
-$dbHost = cat config.yml | yq '.database.host'
-$port = cat config.yml | yq '.database.port'
-"${dbHost}:$port"   # db.example.com:5432
+PS> $dbHost = yq -r '.database.host' data/config.yml
+PS> $port   = yq -r '.database.port' data/config.yml
+PS> "${dbHost}:$port"
+db.example.com:5432
 ```
 
----
+## Processes
 
-## File Management Recipes
-
-### Find and Delete Stale Files
+### List the processes using the most memory
 
 ```powershell
-find . -name '*.tmp' -mtime +7 | xargs rm -f
+ps aux --sort=-rss | head -n 5
 ```
 
-Finds `.tmp` files older than 7 days and passes them to `rm -f` for removal. The `xargs` bridge converts the `FindEntry` stream into arguments for `rm`.
-
-```text
-(no output -- files are deleted silently with -f)
-```
-
-**Object properties available (before xargs):**
-
-| Property | Type | Example |
-|----------|------|---------|
-| `Name` | string | `build-cache.tmp` |
-| `Path` | string | `./tmp/build-cache.tmp` |
-| `SizeBytes` | long | `8192` |
+`--sort=-rss` orders by resident memory, largest first. Each row is a `PsBash.PsEntry`, so
+the same question can be asked with properties:
 
 ```powershell
-# Preview before deleting
-find . -name '*.tmp' -mtime +7
-# Then delete
-find . -name '*.tmp' -mtime +7 | xargs rm -f
+ps aux | Sort-Object RSS -Descending | Select-Object -First 5 PID, ProcessName, MemoryMB
+ps aux | Where-Object MemoryMB -gt 500 | ForEach-Object ProcessName
 ```
 
----
+The useful `PsEntry` properties:
 
-### Archive Source Files
+| Property | Type | Meaning |
+|---|---|---|
+| `PID`, `PPID` | int | Process and parent process id |
+| `ProcessName` | string | Executable name |
+| `Command`, `CommandLine` | string | Full command line |
+| `User` | string | Owner |
+| `RSS`, `VSZ` | long | Resident and virtual size in KiB, as `ps` prints them |
+| `WorkingSet` | long | Resident size in bytes |
+| `MemoryMB` | double | Resident size in MiB |
+| `Memory` | double | `%MEM` |
+| `Start` | datetime | Start time |
+| `CPU` | double | `%CPU`, always `0.0` |
 
-```powershell
-find src/ -name '*.ps1' | tar -czf scripts.tar.gz -T -
-```
-
-Finds all PowerShell scripts under `src/` and pipes the file list into `tar` to create a compressed archive. The `-T -` flag tells `tar` to read file names from standard input.
-
-```text
-(no output -- archive created at scripts.tar.gz)
-```
-
-**Object properties available (from find, before tar):**
-
-| Property | Type | Example |
-|----------|------|---------|
-| `Name` | string | `PsBash.psm1` |
-| `Path` | string | `src/PsBash.psm1` |
-| `SizeBytes` | long | `245760` |
-
-```powershell
-# Verify the archive contents
-tar -tzf scripts.tar.gz
-```
-
----
-
-### Count Files by Extension
-
-```powershell
-find . -type f | sed 's/.*\.//' | sort | uniq -c | sort -rn
-```
-
-Lists all files, strips everything before the last dot to isolate the extension, then counts and ranks by frequency. Quick way to understand a project's file composition.
-
-```text
-     142 ps1
-      38 txt
-      25 json
-      12 md
-       7 yml
-```
-
-**Object properties available:**
-
-| Property | Type | Example |
-|----------|------|---------|
-| `BashText` | string | `     142 ps1` |
-
-<Aside type="tip">
-For a richer alternative, capture the `find` output first: `$files = find . -type f` gives you `FindEntry` objects. Then use PowerShell grouping: `$files | Group-Object { $_.Name -replace '.*\.' } | Sort-Object Count -Descending`.
+<Aside type="caution" title="%CPU is always 0.0">
+ps-bash does not sample processes over time, so it has no figure for current CPU use and
+reports `%CPU` as `0.0` for every process. `ps aux --sort=-%cpu` and `Sort-Object CPU`
+therefore rank nothing. Rank by memory, or use PowerShell's `Get-Process`, whose `CPU`
+property is total processor seconds since the process started.
 </Aside>
 
----
+## What each stage returns
 
-## Text Processing Recipes
+Whether you can read properties at the end of a pipeline depends on the last command that
+created or changed the data:
 
-### Word Frequency Analysis
+- **Producers** create typed objects: `ls`, `find`, `du`, `stat`, `wc`, `ps`, `env`,
+  `tree`, and `grep`/`rg` when they read files themselves.
+- **Filters** choose and order objects and pass them on unchanged: `grep` in a pipeline,
+  `sort`, `head`, `tail`, `uniq`, `tee`. `ls src | sort -r | head -n 2` is still
+  `LsEntry` objects.
+- **Transformers** rewrite text and return strings: `cut`, `sed`, `awk`, `tr`, `jq`, `yq`,
+  `xan`, and `sort` or `cat` reading a file.
 
-```powershell
-cat text.txt | tr ' ' '\n' | sort | uniq -c | sort -rn | head -n 20
-```
-
-Splits text into one word per line, sorts alphabetically (so identical words are adjacent), counts consecutive duplicates, and ranks by frequency. The top 20 most common words appear first.
-
-```text
-      87 the
-      54 and
-      41 of
-      38 to
-      29 a
-```
-
-**Object properties available:**
-
-| Property | Type | Example |
-|----------|------|---------|
-| `BashText` | string | `      87 the` |
-
----
-
-### Column Extraction from Processes
+`cat FILE` passes each line on as text. `cat -n`, `head FILE` and `tail FILE` create
+`PsBash.CatLine` objects with `LineNumber`, `Content` and `FileName`:
 
 ```powershell
-ps aux | awk '{print $1, $3, $11}' | sort -k2 -rn
+PS> cat -n data/notes.txt | Select-Object LineNumber, Content
+
+LineNumber Content
+---------- -------
+         1 the cat sat on the mat
+         2 the dog sat on the log
 ```
 
-Extracts the user, CPU percentage, and command name columns from the process list, then sorts by CPU descending. A concise summary of who is consuming resources.
+The types used on this page:
 
-```text
-you 8.2 pwsh
-root 0.3 init
-you 0.1 node
-```
+| Command | Type | Properties used here |
+|---|---|---|
+| `ls` | `PsBash.LsEntry` | `Name`, `SizeBytes` |
+| `find` | `PsBash.FindEntry` | `Name`, `Path`, `FullPath`, `SizeBytes`, `LastModified` |
+| `du` | `PsBash.DuEntry` | `Path`, `SizeBytes`, `SizeHuman`, `Depth` |
+| `grep FILE`, `grep -r` | `PsBash.GrepMatch` | `FileName`, `LineNumber`, `Line` |
+| `cat -n`, `head`, `tail` | `PsBash.CatLine` | `LineNumber`, `Content`, `FileName` |
+| `wc` | `PsBash.WcResult` | `Lines`, `Words`, `Bytes`, `Chars`, `MaxLineLength`, `FileName` |
+| `ps` | `PsBash.PsEntry` | `PID`, `ProcessName`, `RSS`, `MemoryMB` |
 
-**Object properties available:**
-
-| Property | Type | Example |
-|----------|------|---------|
-| `BashText` | string | `you 8.2 pwsh` |
-
-<Aside type="tip">
-For typed access, skip `awk` and use the `PsEntry` properties directly: `ps aux | sort -k3 -rn | ForEach-Object { "$($_.User) $($_.CPU) $($_.Command)" }`.
-</Aside>
-
----
-
-### Checksum Verification
-
-```powershell
-find . -name '*.ps1' | xargs sha256sum | tee checksums.txt
-```
-
-Finds all PowerShell scripts, computes their SHA-256 checksums, writes the results to `checksums.txt`, and passes them through to the terminal. Useful for verifying file integrity before or after a transfer.
-
-```text
-a1b2c3d4e5f6...  ./src/PsBash.psm1
-f6e5d4c3b2a1...  ./src/Helpers.ps1
-1234567890ab...  ./tests/PsBash.Tests.ps1
-```
-
-**Object properties available:**
-
-| Property | Type | Example |
-|----------|------|---------|
-| `BashText` | string | `a1b2c3d4e5f6...  ./src/PsBash.psm1` |
-
----
-
-## The Power Move: Object Access After Pipeline
-
-The real advantage of ps-bash is that typed objects survive the entire pipeline. Assign any pipeline result to a variable and you get full property access, PowerShell filtering, and aggregation.
-
-```powershell
-$files = ls -la | grep '.ps1' | sort -k5 -h
-```
-
-This pipeline lists files, filters to `.ps1` matches, and sorts by size. Every stage preserves the original `LsEntry` objects.
-
-```text
--rw-r--r--  1 you you    1084 Apr  2 10:30 Helpers.ps1
--rw-r--r--  1 you you   14200 Apr  2 10:28 Commands.ps1
--rw-r--r--  1 you you  245760 Apr  2 10:29 PsBash.psm1
-```
-
-Now use those objects programmatically:
-
-```powershell
-# Array of file names
-$files.Name
-```
-
-```text
-Helpers.ps1
-Commands.ps1
-PsBash.psm1
-```
-
-```powershell
-# Total size across all matched files
-$files.SizeBytes | Measure-Object -Sum
-```
-
-```text
-Count    : 3
-Average  :
-Sum      : 261044
-Maximum  :
-Minimum  :
-Property :
-```
-
-```powershell
-# PowerShell filtering on typed properties
-$files | Where-Object { $_.SizeBytes -gt 10000 }
-```
-
-```text
--rw-r--r--  1 you you   14200 Apr  2 10:28 Commands.ps1
--rw-r--r--  1 you you  245760 Apr  2 10:29 PsBash.psm1
-```
-
-```powershell
-# Group processes by user, count per user
-$procs = ps aux
-$procs | Group-Object User | Sort-Object Count -Descending
-```
-
-```text
-Count Name     Group
------ ----     -----
-   42 you      {PsBash.PsEntry, PsBash.PsEntry, ...}
-   15 root     {PsBash.PsEntry, PsBash.PsEntry, ...}
-```
-
-<CardGrid>
-  <Card title="Pipeline objects are typed" icon="information">
-    Every command returns objects with named properties. `grep`, `sort`, `head`, and `tail` pass through the original objects unchanged.
-  </Card>
-  <Card title="Text in the terminal, objects in code" icon="pencil">
-    The terminal renders `BashText` so output looks like real bash. Variables hold the full typed object for programmatic use.
-  </Card>
-  <Card title="PowerShell cmdlets just work" icon="rocket">
-    `Measure-Object`, `Where-Object`, `Group-Object`, `Select-Object`, and `ForEach-Object` all work because the pipeline carries structured data.
-  </Card>
-  <Card title="No string parsing required" icon="approve-check-circle">
-    Replace `awk '{print $5}'` with `.SizeBytes`. Replace `cut -d: -f2` with `.Value`. Named properties replace field extraction.
-  </Card>
-</CardGrid>
-
-**Properties available on common pipeline types:**
-
-| Pipeline Source | Type | Key Properties |
-|----------------|------|----------------|
-| `ls -la` | `LsEntry` | `Name`, `SizeBytes`, `Permissions`, `Owner`, `LastModified` |
-| `find` | `FindEntry` | `Name`, `Path`, `FullPath`, `SizeBytes`, `IsDirectory` |
-| `ps aux` | `PsEntry` | `PID`, `CPU`, `Memory`, `Command`, `User` |
-| `grep` | `GrepMatch` | `FileName`, `LineNumber`, `Line` |
-| `du` | `DuEntry` | `SizeBytes`, `Path` |
-| `cat` | `CatLine` | `LineNumber`, `Content`, `FileName` |
-| `wc` | `WcResult` | `Lines`, `Words`, `Bytes`, `FileName` |
-
-For the full property reference, see the [Object Types](/ps-bash/reference/object-types/) page.
+Every object also has a `BashText` property holding the line the terminal prints.
+[Object Types](/ps-bash/reference/object-types/) lists every type and all of its
+properties.

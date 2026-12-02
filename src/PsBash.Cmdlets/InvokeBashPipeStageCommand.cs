@@ -51,6 +51,13 @@ public sealed class InvokeBashPipeStageCommand : BashCmdlet
         if (t_running is { } stage) stage._ownStatus = code;
     }
 
+    /// <summary>
+    /// Does the stage running on this thread feed another stage (it is not the pipeline's last)? A full-screen TUI run
+    /// as a stage (<c>gtui | cat</c> with <c>PIPESTATUS</c> read) is the last command of its own script block, so its
+    /// own position cannot tell (<see cref="TuiList.EnclosingStageFeedsAnother"/>).
+    /// </summary>
+    internal static bool RunningStageFeedsAnother => t_running is { } stage && stage.Index < stage.Slot.Length - 1;
+
     private void Run(Action step)
     {
         var prior = t_running;

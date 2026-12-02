@@ -1,0 +1,65 @@
+---
+title: "ps-bash vs GNU bash: what differs and why"
+description: "Where ps-bash behaves like GNU bash and where it does not: typed output, reimplemented commands, startup cost and the known differences."
+---
+
+import F from '../../../data/facts.json';
+
+You type the same command lines, and the `ps-bash` shell runs the script around them:
+functions, arrays, `trap`, `set -e`, `pipefail`, here-docs, process substitution and
+background jobs. Behavior is checked against bash 5.2. In PowerShell, the difference is
+what comes out of the pipeline:
+
+| Command | bash gives you | The ps-bash module gives you |
+|---|---|---|
+| `ls -la` | Lines of text | `LsEntry` objects: `.Name`, `.SizeBytes`, `.LastModified` |
+| `grep -rn 'TODO' src/` | `file:line:text` lines | `GrepMatch` objects: `.FileName`, `.LineNumber`, `.Line` |
+| `rg 'TODO' src/` | `file:line:text` lines | `RgMatch` objects: `.FileName`, `.LineNumber`, `.Line` |
+| `ps aux --sort=-rss` | Columns to cut apart | `PsEntry` objects: `.PID`, `.ProcessName`, `.RSS`, `.MemoryMB` |
+| `wc -l file.txt` | `42 file.txt` | `WcResult`: `.Lines`, `.Words`, `.Bytes` as integers |
+| `find . -name '*.ps1'` | Paths | `FindEntry` objects: `.Path`, `.SizeBytes`, `.IsDirectory` |
+| `du -sh src/` | `4.2M src/` | `DuEntry`: `.SizeBytes` as a number, `.SizeHuman` as printed |
+| `stat file.txt` | A text block | `StatEntry`: `.LastModified`, `.AccessTime` (DateTime), `.MtimeEpoch` |
+| `env \| grep PATH` | `NAME=value` lines | `EnvEntry` objects: `.Name`, `.Value` |
+| `tree src/` | Drawn lines | `TreeEntry` objects: `.Path`, `.Depth`, `.IsDirectory` |
+
+So `ls -la | awk '{sum += $5} END {print sum}'` becomes
+`(ls -la | Measure-Object SizeBytes -Sum).Sum`. The
+[cookbook](/ps-bash/guides/cookbook/) works through these with real output, and
+[Object Types](/ps-bash/reference/object-types/) lists every property.
+
+## Where bash behaves differently
+
+Most of these follow from one design choice: ps-bash translates the script into PowerShell and runs it
+inside a long-lived host process, instead of forking a process for each command
+([How It Works](/ps-bash/internals/how-it-works/)).
+
+- **Startup**: bash starts in a few milliseconds. The `ps-bash` shell's first command in a session takes
+  {F.containerColdStartSeconds} s in a Windows container and {F.coldStartSeconds} s on a Windows desktop while the host starts; later commands take {F.warmCommandMs} ms
+  ([The host daemon](/ps-bash/internals/host-daemon/)).
+
+- **Broken pipes**: `cmd | head -1` does not send SIGPIPE to the producer, so there is no
+  exit status 141.
+- **Subshells are not processes**: `( )` and `$( )` run inside the host. `$BASHPID` is a
+  synthetic id there, and `ps` does not list it.
+- **Job control**: there is no `set -m`. `kill -STOP` stops a job that runs in a process of its own, and
+  `kill -CONT`, `bg` or `fg` resumes it. `bind` changes nothing, because the line editor is not readline.
+- **`select` and `coproc`**: each prints `not supported by ps-bash` with status 2, and the
+  rest of the script runs.
+- **Unimplemented options**: most real GNU options that ps-bash does not implement fail with a
+  `recognized but not supported` message. A few are accepted and do nothing
+  ([Deliberate choices](/ps-bash/reference/known-issues/#deliberate-choices)). The safety options
+  `sed --sandbox`, `awk --sandbox`, `chmod --preserve-root` and `find -xdev` are implemented.
+- **`kill`**: on Windows, which has no signals, a signal to an ordinary process suspends, resumes or ends it,
+  according to the signal's default action; a handler never runs. A background job that runs in the shell's own
+  process cannot be stopped ([kill](/ps-bash/commands/processes-and-jobs/#kill)).
+- **On Windows**: no `/bin`, synthesized permission bits, case-insensitive file and
+  variable names, `C:/x` paths. On Linux and macOS these follow the system, with exceptions:
+  array names are case-insensitive on every OS, signal numbers are Linux's on macOS too, and a byte stored in a variable that is
+  not valid UTF-8 becomes U+FFFD
+  ([Known issues](/ps-bash/reference/known-issues/)).
+- **Linux administration**: on Linux, bash is the native shell; ps-bash adds a layer
+  between you and the system.
+
+The full list is in [Known issues](/ps-bash/reference/known-issues/#intentional-differences).
+Changes that can break an existing script are on [Upgrading](/ps-bash/reference/upgrading/).

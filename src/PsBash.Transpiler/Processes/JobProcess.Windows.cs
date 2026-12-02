@@ -195,14 +195,18 @@ public sealed unsafe partial class JobProcess
     {
         if (_hJob == IntPtr.Zero) return false;
         bool any = false;
-        foreach (var pid in TreePidsWindows())
-        {
-            var h = OpenProcess(ProcessSuspendResume, 0, (uint)pid);
-            if (h == IntPtr.Zero) continue;
-            try { any |= (suspend ? NtSuspendProcess(h) : NtResumeProcess(h)) == 0; }
-            finally { CloseHandle(h); }
-        }
+        foreach (var pid in TreePidsWindows()) any |= SetSuspendedWindows(pid, suspend);
         return any;
+    }
+
+    /// <summary>Windows: <c>NtSuspendProcess</c> / <c>NtResumeProcess</c> on ONE process by pid. False when it cannot be opened.</summary>
+    [SupportedOSPlatform("windows")]
+    internal static bool SetSuspendedWindows(int pid, bool suspend)
+    {
+        var h = OpenProcess(ProcessSuspendResume, 0, (uint)pid);
+        if (h == IntPtr.Zero) return false;
+        try { return (suspend ? NtSuspendProcess(h) : NtResumeProcess(h)) == 0; }
+        finally { CloseHandle(h); }
     }
 
     [SupportedOSPlatform("windows")]
@@ -395,6 +399,28 @@ public sealed unsafe class WindowsProcessTree : IDisposable
         if (job != IntPtr.Zero) TerminateJobObject(job, 137);
     }
 
+    /// <summary>Freeze (<paramref name="suspend"/>) or thaw every process in the tree (<c>NtSuspendProcess</c> per member,
+    /// as <see cref="JobProcess.Suspend"/>). False when no member could be reached.</summary>
+    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
+    public bool SetSuspended(bool suspend)
+    {
+        var job = _job;
+        if (job == IntPtr.Zero) return false;
+        const int capacity = 1024;
+        int bytes = 8 + capacity * IntPtr.Size;
+        var buffer = Marshal.AllocHGlobal(bytes);
+        try
+        {
+            if (QueryInformationJobObject(job, 3 /* JobObjectBasicProcessIdList */, (void*)buffer, (uint)bytes, null) == 0) return false;
+            int count = Marshal.ReadInt32(buffer, 4);
+            bool any = false;
+            for (int i = 0; i < count; i++)
+                any |= JobProcess.SetSuspendedWindows((int)Marshal.ReadIntPtr(buffer, 8 + i * IntPtr.Size), suspend);
+            return any;
+        }
+        finally { Marshal.FreeHGlobal(buffer); }
+    }
+
     public void Dispose()
     {
         var job = Interlocked.Exchange(ref _job, IntPtr.Zero);
@@ -419,5 +445,6 @@ public sealed unsafe class WindowsProcessTree : IDisposable
     [DllImport("kernel32.dll", SetLastError = true)] private static extern int SetInformationJobObject(IntPtr job, int infoClass, void* info, uint size);
     [DllImport("kernel32.dll", SetLastError = true)] private static extern int AssignProcessToJobObject(IntPtr job, IntPtr process);
     [DllImport("kernel32.dll", SetLastError = true)] private static extern int TerminateJobObject(IntPtr job, uint exitCode);
+    [DllImport("kernel32.dll", SetLastError = true)] private static extern int QueryInformationJobObject(IntPtr job, int infoClass, void* info, uint size, uint* returned);
     [DllImport("kernel32.dll", SetLastError = true)] private static extern int CloseHandle(IntPtr handle);
 }

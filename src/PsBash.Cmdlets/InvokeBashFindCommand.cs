@@ -18,7 +18,8 @@ namespace PsBash.Cmdlets;
 /// when the evaluator reaches them and return their truth value, so <c>-name a -o -name b -print</c> prints only what the
 /// <c>-print</c> is reached for. If the expression contains no action other than <c>-prune</c>/<c>-quit</c>, GNU's implicit
 /// <c>( expr ) -print</c> is added. <c>-maxdepth -mindepth -depth -daystart -follow -xdev -mount -noleaf -ignore_readdir_race
-/// -warn -nowarn</c> are options (always true, applied globally).</para>
+/// -warn -nowarn</c> are options (always true, applied globally); <c>-xdev</c>/<c>-mount</c> keep the walk on each
+/// starting point's filesystem (<see cref="CrossesDevice"/>).</para>
 ///
 /// <para><b>Walk.</b> Lazy depth-first: a directory is listed when the walk reaches it and every action runs as it is found,
 /// so <c>find / -name x | head -1</c> stops at the first hit (<see cref="WalkItem"/>). <c>-P</c> (default) never follows a
@@ -56,6 +57,8 @@ public sealed class InvokeBashFindCommand : BashCmdlet
     private int _followMode;                 // 0 = -P, 1 = -H, 2 = -L
     private int _maxDepth = int.MaxValue, _minDepth;
     private bool _depthFirst, _quit;
+    private bool _xdev;                      // -xdev / -mount: stay on the starting point's filesystem
+    private string? _rootDevice;             // the current starting point's device (FileIdentity.TryGetDeviceId)
     private DateTime _now, _origin;
     private Func<FindCtx, bool> _expr = static _ => true;
     private readonly List<Action> _finalizers = new();
@@ -68,6 +71,12 @@ public sealed class InvokeBashFindCommand : BashCmdlet
     protected override void EndProcessing()
     {
         try { Run(); }
+        catch (Exception ex) when (RegexTimeout.Is(ex))
+        {
+            // `-regex` ran out of its match budget: find stops with its failure status, as on any fatal error.
+            FileSystemHelpers.WriteBashError(this, "find: " + RegexTimeout.Message);
+            _exit = 1;
+        }
         finally
         {
             foreach (var sink in _sinks.Values) { try { sink.Dispose(); } catch { /* best-effort */ } }
@@ -109,7 +118,7 @@ public sealed class InvokeBashFindCommand : BashCmdlet
 
     private static readonly HashSet<string> NoOpOptions = new(StringComparer.Ordinal)
     {
-        "-xdev", "-mount", "-noleaf", "-ignore_readdir_race", "-noignore_readdir_race", "-warn", "-nowarn",
+        "-noleaf", "-ignore_readdir_race", "-noignore_readdir_race", "-warn", "-nowarn",
     };
 
     private void Run()
@@ -612,6 +621,7 @@ public sealed class InvokeBashFindCommand : BashCmdlet
                         continue;
                     }
                     if (NoOpOptions.Contains(arg)) { Add(static _ => true); i++; continue; }
+                    if (arg is "-xdev" or "-mount") { _xdev = true; Add(static _ => true); i++; continue; }
                     if (UnsupportedValuePredicates.Contains(arg))
                     {
                         EmitError($"find: unsupported predicate '{arg}'");
@@ -677,6 +687,14 @@ public sealed class InvokeBashFindCommand : BashCmdlet
 
     private bool Emit(FindCtx c) { EmitEntry(c); return true; }
 
+    /// <summary>
+    /// <c>-xdev</c>'s decision: a directory whose device (<see cref="FileIdentity.TryGetDeviceId"/>: st_dev on Unix,
+    /// the volume serial on Windows, so a mounted volume or a junction onto another volume differs) is not the
+    /// starting point's is not entered. An unreadable device on either side is not a crossing.
+    /// </summary>
+    internal static bool CrossesDevice(string? rootDevice, string? entryDevice) =>
+        rootDevice is not null && entryDevice is not null && !string.Equals(rootDevice, entryDevice, StringComparison.Ordinal);
+
     // ───────────── the walk ─────────────
 
     /// <summary>
@@ -728,7 +746,18 @@ public sealed class InvokeBashFindCommand : BashCmdlet
             if (_quit) return false;
         }
 
-        if (isDir && depth < _maxDepth && !(ctx.Prune && !_depthFirst))
+        // -xdev / -mount: a directory on another filesystem than the starting point is still evaluated (GNU prints
+        // the mount point) but never entered. The device is that of the entry as walked (the link's target when
+        // it was followed); one in-process lstat per directory, only under -xdev.
+        bool otherDevice = false;
+        if (_xdev && isDir && depth < _maxDepth)
+        {
+            string? dev = FileIdentity.TryGetDeviceId(eff.FullName);
+            if (depth == 0) _rootDevice = dev;
+            else otherDevice = CrossesDevice(_rootDevice, dev);
+        }
+
+        if (isDir && !otherDevice && depth < _maxDepth && !(ctx.Prune && !_depthFirst))
         {
             if (follow) _ancestors.Add((real!, display));
             try
@@ -760,28 +789,20 @@ public sealed class InvokeBashFindCommand : BashCmdlet
     /// <summary>The default action: a typed <c>PsBash.FindEntry</c> per match.</summary>
     private void EmitEntry(FindCtx c)
     {
-        var fileInfo = BuildFileInfo(c.Item);
+        // Mode, link count, owner and group come from the SAME FindStat that -printf %M/%n/%u/%g, -ls, -perm and
+        // -user read (one source: on Windows the object said USERNAME and an approximated mode while -printf read the
+        // ACL owner). They are lazy: a plain `find` listing prints BashText and never pays for the stat.
         var obj = new PSObject();
         obj.TypeNames.Insert(0, "PsBash.FindEntry");
         obj.Properties.Add(new PSNoteProperty("Path", c.Display));
         obj.Properties.Add(new PSNoteProperty("Name", c.Item.Name));
         obj.Properties.Add(new PSNoteProperty("FullPath", c.Item.FullName));
         obj.Properties.Add(new PSNoteProperty("IsDirectory", c.IsDir));
-        obj.Properties.Add(new PSNoteProperty("SizeBytes", fileInfo.SizeBytes));
-        obj.Properties.Add(new PSNoteProperty("Permissions", fileInfo.Permissions));
-        obj.Properties.Add(new PSNoteProperty("LinkCount", fileInfo.LinkCount));
-        if (OperatingSystem.IsWindows())
-        {
-            obj.Properties.Add(new PSNoteProperty("Owner", fileInfo.Owner));
-            obj.Properties.Add(new PSNoteProperty("Group", fileInfo.Group));
-        }
-        else
-        {
-            var item = c.Item;
-            var ownerGroup = new Lazy<(string Owner, string Group)>(() => ResolveOwnerGroup(item));
-            obj.Properties.Add(new LazyNoteProperty("Owner", () => ownerGroup.Value.Owner));
-            obj.Properties.Add(new LazyNoteProperty("Group", () => ownerGroup.Value.Group));
-        }
+        obj.Properties.Add(new PSNoteProperty("SizeBytes", c.IsDir ? 4096L : c.Item is FileInfo fi ? fi.Length : 0L));
+        obj.Properties.Add(new LazyNoteProperty("Permissions", typeof(string), () => FindStat.SymbolicMode(c.Stat.TypeChar, c.Stat.Mode)));
+        obj.Properties.Add(new LazyNoteProperty("LinkCount", typeof(int), () => (int)c.Stat.Nlink));
+        obj.Properties.Add(new LazyNoteProperty("Owner", typeof(string), () => c.Stat.User));
+        obj.Properties.Add(new LazyNoteProperty("Group", typeof(string), () => c.Stat.Group));
         obj.Properties.Add(new PSNoteProperty("LastModified", c.Item.LastWriteTime));
         obj.Properties.Add(new PSNoteProperty("BashText", c.Display));
         WriteObject(obj);
@@ -1192,112 +1213,21 @@ public sealed class InvokeBashFindCommand : BashCmdlet
     private static bool PathGlobMatch(string path, string pattern, bool ci) =>
         WildcardPattern.Get(pattern, ci ? WildcardOptions.IgnoreCase : WildcardOptions.None).IsMatch(path);
 
-    // ── FindEntry metadata (the typed object's Permissions/Owner/Group) ──
-
-    private sealed class FindFileInfo
-    {
-        public long SizeBytes;
-        public string Permissions = string.Empty;
-        public int LinkCount = 1;
-        public string Owner = string.Empty;
-        public string Group = string.Empty;
-    }
-
-    private static FindFileInfo BuildFileInfo(FileSystemInfo item)
-    {
-        var info = new FindFileInfo();
-        var attrs = item.Attributes;
-        bool isDir = item is DirectoryInfo;
-        bool isLink = (attrs & FileAttributes.ReparsePoint) != 0;
-        char typeChar = isDir ? 'd' : (isLink ? 'l' : '-');
-
-        if (OperatingSystem.IsWindows())
-        {
-            bool readOnly = (attrs & FileAttributes.ReadOnly) != 0;
-            bool isExec = isDir || IsExecExtension(item.Extension);
-            string r = "r";
-            string w = readOnly ? "-" : "w";
-            string x = isExec ? "x" : "-";
-            info.Permissions = $"{typeChar}{r}{w}{x}{r}-{x}{r}-{x}";
-            info.Owner = Environment.GetEnvironmentVariable("USERNAME") ?? string.Empty;
-            info.Group = info.Owner;
-        }
-        else
-        {
-            int mode = (int)item.UnixFileMode;
-            info.Permissions = $"{typeChar}{ConvertToPermissionString(mode)}";
-            // Owner/Group are NOT resolved here: .NET has no uid->name call, so they cost a /usr/bin/stat process
-            // per entry (24 ms each on macOS: `find .` over 701 files took 17 s). EmitEntry exposes them lazily.
-        }
-
-        info.SizeBytes = isDir ? 4096L : ((FileInfo)item).Length;
-        info.LinkCount = 1;
-        return info;
-    }
-
-    /// <summary>Unix owner and group NAMES of <paramref name="item"/> (one bounded /usr/bin/stat); empty when unavailable.</summary>
-    private static (string Owner, string Group) ResolveOwnerGroup(FileSystemInfo item)
-    {
-        try
-        {
-            var statArgs = OperatingSystem.IsMacOS()
-                ? new[] { "-f", "%Su %Sg", item.FullName }
-                : new[] { "-c", "%U %G", item.FullName };
-            var psi = new System.Diagnostics.ProcessStartInfo(PsBash.Core.Platform.SystemTools.Resolve("stat"))
-            {
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                UseShellExecute = false,
-            };
-            foreach (var a in statArgs) psi.ArgumentList.Add(a);
-            // Bounded spawn + concurrent drain + kill-tree on timeout so a hung /usr/bin/stat cannot wedge the host.
-            string statOut = BashRuntime.RunChildProcess(psi).Stdout.Trim();
-            if (statOut.Length > 0)
-            {
-                var parts = statOut.Split(new[] { ' ' }, 2);
-                return (parts[0], parts.Length > 1 ? parts[1] : string.Empty);
-            }
-        }
-        catch
-        {
-            // /usr/bin/stat unavailable — match the oracle's 2>$null swallow.
-        }
-        return (string.Empty, string.Empty);
-    }
-
     /// <summary>A read-only note property whose value is computed on first read (never, for a plain `find` listing).</summary>
     private sealed class LazyNoteProperty : PSPropertyInfo
     {
-        private readonly Func<string> _compute;
-        private string? _value;
+        private readonly Type _type;
+        private readonly Func<object> _compute;
+        private object? _value;
 
-        public LazyNoteProperty(string name, Func<string> compute) { SetMemberName(name); _compute = compute; }
+        public LazyNoteProperty(string name, Type type, Func<object> compute) { SetMemberName(name); _type = type; _compute = compute; }
 
         public override PSMemberTypes MemberType => PSMemberTypes.NoteProperty;
-        public override string TypeNameOfValue => typeof(string).FullName!;
+        public override string TypeNameOfValue => _type.FullName!;
         public override bool IsSettable => false;
         public override bool IsGettable => true;
         public override object Value { get => _value ??= _compute(); set => throw new SetValueException(Name); }
-        public override PSMemberInfo Copy() => new LazyNoteProperty(Name, _compute);
-    }
-
-    private static bool IsExecExtension(string ext)
-    {
-        if (string.IsNullOrEmpty(ext)) return false;
-        return ext.ToLowerInvariant() switch
-        {
-            ".exe" or ".bat" or ".cmd" or ".ps1" or ".sh" or ".com" => true,
-            _ => false,
-        };
-    }
-
-    private static string ConvertToPermissionString(int mode)
-    {
-        var sb = new StringBuilder(9);
-        int[] bits = { 256, 128, 64, 32, 16, 8, 4, 2, 1 };
-        char[] chars = { 'r', 'w', 'x', 'r', 'w', 'x', 'r', 'w', 'x' };
-        for (int k = 0; k < 9; k++) sb.Append((mode & bits[k]) != 0 ? chars[k] : '-');
-        return sb.ToString();
+        public override PSMemberInfo Copy() => new LazyNoteProperty(Name, _type, _compute);
     }
 
     // ── error sink ──

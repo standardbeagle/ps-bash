@@ -190,6 +190,7 @@ public sealed class InvokeBashFusedPipelineCommand : BashCmdlet
     private bool TryBuildStreamingStages(out List<ILineStreamStage> stages)
     {
         stages = new List<ILineStreamStage>();
+        _stageNames.Clear();
         foreach (var element in Stages!)
         {
             var argv = ToArgv(element);
@@ -198,6 +199,7 @@ public sealed class InvokeBashFusedPipelineCommand : BashCmdlet
             var rest = argv.Length > 1 ? argv[1..] : System.Array.Empty<string>();
             if (!LineStreamRegistry.TryCreate(name, rest, out var stage, ResolveOperandPath)) return false;
             stages.Add(stage);
+            _stageNames.Add(name);
         }
         return stages.Count > 0;
     }
@@ -257,17 +259,27 @@ public sealed class InvokeBashFusedPipelineCommand : BashCmdlet
     private void RunStreaming(List<ILineStreamStage> stages)
     {
         IEnumerable<string> cur = System.Array.Empty<string>();
-        foreach (var stage in stages) cur = stage.Run(cur);
+        for (int i = 0; i < stages.Count; i++) cur = TagRegexTimeout(stages[i].Run(cur), _stageNames[i]);
 
         var nl = System.Environment.NewLine;
         var sb = new StringBuilder(FlushThresholdChars + 4096);
-        foreach (var line in cur)
+        try
         {
-            sb.Append(line).Append(nl);
-            if (sb.Length >= FlushThresholdChars)
+            foreach (var line in cur)
             {
-                Flush(sb);
+                sb.Append(line).Append(nl);
+                if (sb.Length >= FlushThresholdChars)
+                {
+                    Flush(sb);
+                }
             }
+        }
+        catch (StageRegexTimeoutException ex)
+        {
+            // The stage's own report, as its cmdlet makes it (RegexTimeout): grep 2, sed 4. The pipeline ends there.
+            Flush(sb);
+            RegexTimeout.Report(this, ex.Tool, ex.Tool == "sed" ? 4 : 2);
+            return;
         }
         Flush(sb);
 
@@ -279,6 +291,33 @@ public sealed class InvokeBashFusedPipelineCommand : BashCmdlet
         // Exit code is valid only after the chain is fully enumerated (grep sets it
         // during iteration). Propagate the terminal stage's code, like a real pipe.
         FileSystemHelpers.SetLastExitCode(this, stages[^1].ExitCode);
+    }
+
+    // The command name of each streaming stage, in order (RunStreaming names the stage whose match timed out).
+    private readonly List<string> _stageNames = new();
+
+    /// <summary>A regex match of the named stage ran out of its time budget (<see cref="RegexTimeout"/>).</summary>
+    private sealed class StageRegexTimeoutException(string tool, Exception inner) : Exception(tool + ": " + RegexTimeout.Message, inner)
+    {
+        public string Tool { get; } = tool;
+    }
+
+    /// <summary>
+    /// <paramref name="source"/> (stage <paramref name="tool"/>'s output), with a match timeout raised while producing
+    /// it tagged with the stage's name. Stages pull from each other, so the innermost stage whose match timed out tags
+    /// it first; outer stages pass the tagged exception on.
+    /// </summary>
+    private static IEnumerable<string> TagRegexTimeout(IEnumerable<string> source, string tool)
+    {
+        using var e = source.GetEnumerator();
+        while (true)
+        {
+            bool more;
+            try { more = e.MoveNext(); }
+            catch (System.Text.RegularExpressions.RegexMatchTimeoutException ex) { throw new StageRegexTimeoutException(tool, ex); }
+            if (!more) yield break;
+            yield return e.Current;
+        }
     }
 
     private void Flush(StringBuilder sb)

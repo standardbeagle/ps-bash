@@ -25,6 +25,20 @@ internal static class AvGallery
         Quit,
     }
 
+    /// <summary>avtui's usage text (<c>avtui --help</c>).</summary>
+    public const string Usage =
+        "Usage: avtui [DIR | FILE]\n" +
+        "An interactive gallery of the media files in DIR (default: the current directory), newest first.\n" +
+        "  j/k, Up/Down     move            PgUp/PgDn, Home/End  page, first/last\n" +
+        "  Enter, Space     show the row's full probe detail\n" +
+        "  s                screenshot from the middle of the clip  (NAME-shot-TIME.png)\n" +
+        "  g                5-second demo GIF                       (NAME-demo.gif)\n" +
+        "  c                10-second browser-safe MP4              (NAME-demo.mp4)\n" +
+        "  r                rescan\n" +
+        "  q, Esc, Ctrl+C   quit (Esc or q also cancels a running capture)\n" +
+        "A capture never replaces a file: an existing NAME-demo.mp4 makes it NAME-demo-2.mp4.\n" +
+        "Needs ffmpeg/ffprobe on PATH and a terminal on stdin and stdout.";
+
     /// <summary>Map a keystroke to a gallery action (pure — unit-tested; the loop wiring is not).</summary>
     public static AvTuiAction Decide(ConsoleKey key, char ch) => (key, ch) switch
     {
@@ -40,51 +54,73 @@ internal static class AvGallery
     };
 
     /// <summary>The outcome of a gallery action, as the footer line reports it.</summary>
-    public readonly record struct ActionResult(bool Ok, string Message);
+    public sealed record ActionResult(bool Ok, string Message, string? OutputPath = null);
 
     /// <summary>
-    /// Run one produce-an-artifact action against the focused media row. Defaults are chosen so a
-    /// single keystroke yields something immediately useful: a still from the middle of the clip, a
-    /// 5-second GIF / 10-second clip from the start.
+    /// The plan an action runs for the focused media row, or a refusal. Defaults are chosen so a single keystroke
+    /// yields something immediately useful: a still from the middle of the clip, a 5-second GIF / 10-second clip from
+    /// the start. <b>Never replaces a file</b>: the output is the first free name of <c>clip-demo.mp4</c>,
+    /// <c>clip-demo-2.mp4</c>, <c>clip-demo-3.mp4</c>…, and ffmpeg runs with <c>-n</c>, so a file that appears at
+    /// that name in the meantime fails the action instead of being overwritten.
     /// </summary>
-    public static ActionResult Act(AvTuiAction action, PSObject? row, string? workingDir)
+    public static (AvPlan? Plan, string? Refusal) PlanFor(AvTuiAction action, PSObject? row, Func<string, bool>? exists = null)
     {
         var path = row?.Properties["Path"]?.Value?.ToString();
         if (string.IsNullOrEmpty(path))
         {
-            return new ActionResult(false, "no file selected");
+            return (null, "no file selected");
         }
 
         var kind = row?.Properties["class"]?.Value?.ToString() ?? "unknown";
+        if (kind == Unreadable)
+        {
+            return (null, $"{Path.GetFileName(path)} could not be read by ffprobe");
+        }
+
         if (kind is "audio" or "unknown")
         {
-            return new ActionResult(false, $"{Path.GetFileName(path)} has no video track");
+            return (null, $"{Path.GetFileName(path)} has no video track");
         }
 
         var duration = Duration(row);
-        var plan = action switch
+        var middle = duration > 0 ? duration / 2 : 0;
+        AvPlan? plan = action switch
         {
             AvTuiAction.Screenshot => FfmpegPlan.Shot(
-                path,
-                duration > 0 ? duration / 2 : 0,
-                FfmpegPlan.DefaultOutput(path, "shot", ".png", duration > 0 ? duration / 2 : 0)),
+                path, middle, FfmpegPlan.FreeOutput(FfmpegPlan.DefaultOutput(path, "shot", ".png", middle), exists)),
             AvTuiAction.Gif => FfmpegPlan.Gif(
                 path, from: 0, duration: Window(duration, 5), fps: 12, width: 800,
-                output: FfmpegPlan.DefaultOutput(path, "demo", ".gif")),
+                output: FfmpegPlan.FreeOutput(FfmpegPlan.DefaultOutput(path, "demo", ".gif"), exists)),
             AvTuiAction.Clip => FfmpegPlan.Clip(
                 path, from: 0, duration: Window(duration, 10), width: 0, crf: 22, mute: false,
-                output: FfmpegPlan.DefaultOutput(path, "demo", ".mp4")),
+                output: FfmpegPlan.FreeOutput(FfmpegPlan.DefaultOutput(path, "demo", ".mp4"), exists)),
             _ => null,
         };
 
+        return plan is null ? (null, "nothing to do") : (FfmpegPlan.NoClobber(plan), null);
+    }
+
+    /// <summary>
+    /// Run one produce-an-artifact action against the focused media row (see <see cref="PlanFor"/>).
+    /// <paramref name="stop"/> cancels a running encode (the gallery's Esc / q while it works) and kills ffmpeg.
+    /// </summary>
+    public static ActionResult Act(AvTuiAction action, PSObject? row, string? workingDir, CancellationToken stop = default)
+    {
+        var (plan, refusal) = PlanFor(action, row);
         if (plan is null)
         {
-            return new ActionResult(false, "nothing to do");
+            return new ActionResult(false, refusal ?? "nothing to do");
         }
 
         try
         {
-            var result = AvRunner.RunPlan(plan, workingDir);
+            var result = AvRunner.RunPlan(plan, workingDir, stop);
+            if (stop.IsCancellationRequested)
+            {
+                TryDelete(plan.OutputPath); // a half-written artifact is not one
+                return new ActionResult(false, $"{plan.Kind}: cancelled");
+            }
+
             if (result.TimedOut)
             {
                 return new ActionResult(false, $"{plan.Kind}: timed out");
@@ -97,11 +133,11 @@ internal static class AvGallery
                 return new ActionResult(false, $"{plan.Kind}: {line}");
             }
 
-            return new ActionResult(true, $"wrote {Path.GetFileName(plan.OutputPath)}");
+            return new ActionResult(true, $"wrote {Path.GetFileName(plan.OutputPath)}", plan.OutputPath);
         }
         catch (System.ComponentModel.Win32Exception)
         {
-            return new ActionResult(false, "ffmpeg is not on PATH");
+            return new ActionResult(false, "ffmpeg is not on PATH (install ffmpeg)");
         }
         catch (Exception ex) when (!FileSystemHelpers.IsPipelineStop(ex))
         {
@@ -109,25 +145,127 @@ internal static class AvGallery
         }
     }
 
+    /// <summary>The <c>class</c> of a row for a media file ffprobe could not read: listed, never acted on.</summary>
+    public const string Unreadable = "unreadable";
+
+    /// <summary>The gallery's rows, how many files were found, and why the list is empty when it must say so.</summary>
+    public sealed record MediaScan(List<PSObject> Rows, string? Error);
+
+    /// <summary>Probes run at once (each is a short ffprobe child): enough to hide process start-up, bounded so a big
+    /// folder does not fork a hundred children.</summary>
+    internal static int ProbeParallelism => Math.Clamp(Environment.ProcessorCount, 2, 8);
+
     /// <summary>
-    /// Probe every media file under <paramref name="target"/> into <c>PsBash.MediaInfo</c> rows — what
-    /// the gallery lists, and what a rescan (<c>r</c>) re-runs. A file ffprobe cannot read is skipped
-    /// rather than shown as an empty row.
+    /// Probe every media file under <paramref name="target"/> (plus <paramref name="extra"/> files, the artifacts
+    /// this session wrote, so a gallery opened on one file still lists what it made) into <c>PsBash.MediaInfo</c>
+    /// rows, newest first. Probes run in parallel (<see cref="ProbeParallelism"/>); <paramref name="progress"/> gets
+    /// the number done so far. A file ffprobe cannot read is listed as <see cref="Unreadable"/>. A missing target or
+    /// a missing ffprobe is reported as the scan's error instead of an empty list.
     /// </summary>
-    public static List<PSObject> FetchMedia(string target, string? workingDir)
+    public static MediaScan FetchMedia(
+        string target, string? workingDir, IEnumerable<string>? extra = null, Action<int, int>? progress = null,
+        CancellationToken stop = default)
     {
-        var rows = new List<PSObject>();
-        foreach (var path in AvRunner.ScanMedia(target))
+        if (!File.Exists(target) && !Directory.Exists(target))
         {
-            var summary = AvRunner.Probe(path, workingDir);
-            if (summary is not null)
+            return new MediaScan(new List<PSObject>(), $"{target}: No such file or directory");
+        }
+
+        var paths = AvRunner.ScanMedia(target).ToList();
+        var known = new HashSet<string>(paths, StringComparer.Ordinal);
+        var added = false;
+        foreach (var p in extra ?? Array.Empty<string>())
+        {
+            if (File.Exists(p) && known.Add(p))
             {
-                rows.Add(InvokeBashFfmpegCommand.ToMediaInfo(summary));
+                paths.Add(p);
+                added = true;
             }
         }
 
-        return rows;
+        if (added)
+        {
+            paths = paths.OrderByDescending(p => SafeWriteTime(p)).ToList();
+        }
+
+        var rows = new PSObject?[paths.Count];
+        var done = 0;
+        var noProbe = 0;
+        try
+        {
+            Parallel.For(0, paths.Count, new ParallelOptions { MaxDegreeOfParallelism = ProbeParallelism, CancellationToken = stop }, i =>
+            {
+                if (Volatile.Read(ref noProbe) != 0)
+                {
+                    return;
+                }
+
+                try
+                {
+                    var r = AvRunner.RunPlan(FfmpegPlan.Probe(paths[i]), workingDir);
+                    var summary = r.ExitCode == 0 ? FfprobeReport.Parse(paths[i], r.Stdout) : null;
+                    rows[i] = summary is not null
+                        ? InvokeBashFfmpegCommand.ToMediaInfo(summary)
+                        : UnreadableRow(paths[i], FirstLine(r.Stderr) ?? (r.TimedOut ? "probe timed out" : "not a media file"));
+                }
+                catch (System.ComponentModel.Win32Exception)
+                {
+                    Interlocked.Exchange(ref noProbe, 1);
+                }
+                catch (Exception ex) when (!FileSystemHelpers.IsPipelineStop(ex))
+                {
+                    rows[i] = UnreadableRow(paths[i], ex.Message);
+                }
+
+                progress?.Invoke(Interlocked.Increment(ref done), paths.Count);
+            });
+        }
+        catch (OperationCanceledException)
+        {
+            // quit while probing: whatever finished is the list
+        }
+
+        if (noProbe != 0)
+        {
+            return new MediaScan(new List<PSObject>(), "ffprobe is not on PATH (install ffmpeg: winget install Gyan.FFmpeg, brew install ffmpeg, apt install ffmpeg)");
+        }
+
+        return new MediaScan(rows.Where(r => r is not null).Select(r => r!).ToList(), null);
     }
+
+    /// <summary>A listed-but-unusable row for a file ffprobe could not read.</summary>
+    internal static PSObject UnreadableRow(string path, string reason)
+    {
+        var o = new PSObject();
+        o.TypeNames.Insert(0, "PsBash.MediaInfo");
+        var name = Path.GetFileName(path);
+        o.Properties.Add(new PSNoteProperty("Path", path));
+        o.Properties.Add(new PSNoteProperty("Name", name));
+        o.Properties.Add(new PSNoteProperty("Error", reason));
+        o.Properties.Add(new PSNoteProperty("class", Unreadable));
+        o.Properties.Add(new PSNoteProperty("BashText", $"{name}  (unreadable: {reason})"));
+        return o;
+    }
+
+    private static DateTime SafeWriteTime(string path)
+    {
+        try { return File.GetLastWriteTimeUtc(path); }
+        catch { return DateTime.MinValue; }
+    }
+
+    private static void TryDelete(string? path)
+    {
+        if (string.IsNullOrEmpty(path))
+        {
+            return;
+        }
+
+        try { File.Delete(path); }
+        catch { /* best effort: leave it for the user */ }
+    }
+
+    private static string? FirstLine(string? text)
+        => (text ?? string.Empty).Replace("\r\n", "\n").Split('\n').Select(l => l.Trim()).FirstOrDefault(l => l.Length > 0);
 
     /// <summary>A clip window that never exceeds what the source actually has.</summary>
     internal static double Window(double duration, double requested)

@@ -1,0 +1,419 @@
+---
+title: "Where ps-bash keeps bash variables: the environment model"
+description: "Why ps-bash stores bash scalars in the process environment and arrays in PowerShell variables, and how exports, path vs PATH, jobs and secrets work."
+---
+
+Here is a short script that every bash user has some version of:
+
+```bash
+path=build/out
+mkdir -p "$path"
+echo "path is $path"
+git --version
+```
+
+On Linux nothing about it is interesting. `path` and `PATH` are two variables, the first one is yours, and `git` is found on the second. Run it with ps-bash on Windows and you get the same result:
+
+```
+path is build/out
+git version 2.46.2.windows.1
+```
+
+That is less obvious than it looks. ps-bash keeps every bash scalar in the process environment, and the Windows environment ignores case. To Windows, `path=build/out` and `PATH=build/out` are the same assignment, and an early build did exactly that: the `git` on the next line was "command not found". The script works today because of a mapping layer that exists only for a list of reserved names.
+
+This page explains that layer and the rest of the machinery around shell variables: why scalars live in the environment at all, why arrays cannot, how ps-bash decides what a child process sees, how a background job gets its own copy of the variables, and how an embedding keeps a credential out of the shared environment. Every output block was produced by the released ps-bash shell on Windows 11, unless it is labeled as Linux bash. The account name in paths is replaced with `you`.
+
+[How ps-bash works](/ps-bash/internals/how-it-works/) covers the transpiler that produces the PowerShell shown below. This page assumes you know that a bash line becomes a PowerShell script that runs in a resident host process.
+
+## Where a scalar lives
+
+Set `PSBASH_DEBUG=1` and the launcher prints the PowerShell it produced for a line. A scalar assignment becomes an environment write:
+
+```
+[ps-bash] input:      x=hello; echo "$x"
+[ps-bash] transpiled: $env:x = "hello"; Invoke-BashEcho "$env:x"
+hello
+[ps-bash] exit:       0
+```
+
+There is no lookup table and no wrapper object. `$env:x` is PowerShell's view of the host process's environment block, and that block is the only place the value is stored. In the C# runtime the same storage is reached through one class, `BashVariableStore`, so that a cmdlet such as `read` or `printf -v` assigns a variable the same way the emitted code does.
+
+Two reasons put scalars there, and a third follows from them.
+
+- **Emitted code reads a value without a lookup.** `$env:x` is a direct read that PowerShell compiles into the script. A shell spends much of its time expanding `$x`, and every alternative (a dictionary behind a function call, a PowerShell variable with bash's scoping simulated on top) costs more on every expansion.
+- **A nested host inherits it.** `bash -c` inside a script starts another ps-bash, and an environment variable crosses that process boundary with no serialization step.
+- **PowerShell code agrees with the shell.** The module also loads into a plain PowerShell session, where `$env:COLUMNS = 40; Invoke-BashLs` is how a user sets a variable for `ls`. With one storage, the bash script and the PowerShell around it read the same value.
+
+The choice has costs, and the rest of this page is mostly about paying them. The process environment has no attributes, so it cannot record which variables are exported. It is shared by every runspace in the host process, so a background job or a second session sees what the first one writes. On Windows it ignores case. On Linux and macOS, .NET re-encodes it, so a raw byte that is not valid UTF-8 (`x=$(printf '\xe9')`) becomes U+FFFD; Windows keeps it. That last one is listed in [Known issues](/ps-bash/reference/known-issues/#a-raw-byte-in-a-variable-becomes-ufffd-on-linux-and-macos).
+
+### One storage per variable
+
+A scalar is stored in the environment and nowhere else. That rule was written after a class of bugs where a scalar lived in two places. The bug that exposed it:
+
+```bash
+f() { local q; q=$(echo 9); echo $((q + 1)); }
+for q in one; do f; done
+```
+
+bash prints 10. ps-bash printed 1. The `for` loop bound `q` as a PowerShell variable as well as `$env:q`, and the arithmetic cmdlet checked PowerShell variables first. PowerShell resolves a variable through its own scope chain, which is not bash's dynamic scope, so inside `f` the arithmetic found the caller's loop variable (the string `one`, which is 0) instead of the function's local. The same shape caused a recursion on `local q=$1` that never ended, and made `input=4; echo $((input + 1))` read PowerShell's automatic `$input` variable.
+
+The fix was structural. A loop now iterates a private PowerShell variable and assigns the shell variable on each pass through `BashVariableStore`. Every run-time access to a variable by name (arithmetic, `read`, `printf -v`, `getopts`, `mapfile`, `[[ -v ]]`, `declare -p`, `unset`, `${!ref}`) goes through one class, `BashVariableLookup`, where a PowerShell variable answers only if it holds an array. A guard test fails the build if a cmdlet reaches a PowerShell variable by a computed name anywhere else. The same script today:
+
+```bash
+f() { local q; q=$(echo 9); echo $((q + 1)); }
+for q in one; do f; done
+input=4
+echo $((input + 1))
+```
+
+```
+10
+5
+```
+
+`local` works on top of this store. The caller's value is parked in a frame stack when the function declares the local, and put back when the function returns, which gives bash's dynamic scoping without involving PowerShell's scopes.
+
+## Arrays live in PowerShell variables
+
+An environment variable is one string. A bash array is a list of strings that may contain spaces, newlines or nothing at all, and there is no separator you could put between elements that an element cannot also contain. An associative array adds keys, and a sparse array adds gaps. So arrays live as PowerShell variables:
+
+```
+[ps-bash] input:      a=(one "two words" three); echo "${a[1]}"
+[ps-bash] transpiled: $a = @("one","two words","three"); Invoke-BashEcho "$(if ($null -ne $a) { $a['1'] })"
+two words
+[ps-bash] exit:       0
+```
+
+A literal makes an ordinary `object[]`. Once a script appends to the array or writes one element, the value becomes a `BashVector`, a persistent vector: each write returns a new vector and leaves the old one unchanged, sharing most of its structure. Append is amortized O(1) and element access is O(log32 n). Persistence matters below, because a subshell, a saved scope and a background job can each hold the old version without copying it. Sparse and associative arrays have their own types, `BashSparseArray` and `BashAssoc`.
+
+Arrays never reach a child process. That is also true in bash, which does not export arrays, so the two agree:
+
+```bash
+a=(one "two words" three)
+export a
+echo "in the shell: ${#a[@]} elements, a[1]=${a[1]}"
+bash -c 'echo "nested shell: a=[$a]"'
+```
+
+```
+in the shell: 3 elements, a[1]=two words
+nested shell: a=[]
+```
+
+PowerShell variable names ignore case on every operating system, so `ta=(1); tA=(2)` leaves one array, on Linux too. This is listed as an [intentional difference](/ps-bash/reference/known-issues/).
+
+## Exported and unexported: what a child sees
+
+In bash a child process receives only the exported variables. `x=1; sh -c 'echo $x'` prints an empty line. Because ps-bash keeps every scalar in the process environment, and the environment has no export flag, the attribute has to be kept somewhere else.
+
+That place is `ShellExports`, a positive set of exported names. A name is in it when it was in the environment when the shell started, or when `export`, `declare -x`, `local -x` or `set -a` marked it. `PWD`, `OLDPWD` and `HOME` are always in it, as in bash. Everything else is unexported by default. The set is positive on purpose: `x=1`, `read x`, `for x`, `printf -v x` and the emitter's own helper variables write the environment and need no hook to stay private. A new way to assign a variable cannot leak one by forgetting to clear a flag.
+
+The emitted code shows the bookkeeping. `export` adds the name to the set, and a `NAME=v cmd` prefix exports the name for one command and restores both its value and its attribute afterwards:
+
+```
+[ps-bash] input:      export y=exported; x=once printenv x
+[ps-bash] transpiled: $env:y = "exported"; [PsBash.Cmdlets.BashVariableStore]::Export('y'); $__saved_x = $env:x; [PsBash.Cmdlets.BashVariableStore]::TempExport('x'); try { $env:x = "once"; printenv x } finally { [PsBash.Cmdlets.BashVariableStore]::EndTempExport(); $env:x = $__saved_x; }
+once
+[ps-bash] exit:       0
+```
+
+When ps-bash starts a process itself, it builds the child's environment block from the process environment and then calls `ShellExports.RemoveUnexported`, which deletes every entry that is one of the shell's unexported variables. That is the only primitive for building a child's environment, and every place that starts a process goes through it: a nested `bash` or `sh`, `timeout`, `nohup`, awk's `system()`, and any program started with its stderr merged. A guard test lists every product file that starts a process and fails if one builds an environment any other way. The in-process commands that would be external programs in bash (`env`, `printenv`, `compgen -e`, `printf '%(FMT)T'` reading `TZ`, `ls` reading `COLUMNS`) read only exported values for the same reason.
+
+Here is a script that asks each kind of child what it sees. `pwsh` stands in for any native program:
+
+```bash
+x=plain
+export y=exported
+printenv y
+printenv x || echo "printenv x: status $?"
+declare -p x y
+bash -c 'echo "nested shell:   x=[$x] y=[$y]"'
+pwsh -NoProfile -Command 'Write-Output "plain program:  x=[$env:x] y=[$env:y]"'
+pwsh -NoProfile -Command 'Write-Output "with 2>&1:      x=[$env:x] y=[$env:y]"' 2>&1
+x=once pwsh -NoProfile -Command 'Write-Output "prefixed x=v:   x=[$env:x]"' 2>&1
+```
+
+ps-bash on Windows:
+
+```
+exported
+printenv x: status 1
+declare -- x="plain"
+declare -x y="exported"
+nested shell:   x=[] y=[exported]
+plain program:  x=[plain] y=[exported]
+with 2>&1:      x=[] y=[exported]
+prefixed x=v:   x=[once]
+```
+
+Linux bash 5.2, same script:
+
+```
+exported
+printenv x: status 1
+declare -- x="plain"
+declare -x y="exported"
+nested shell:   x=[] y=[exported]
+plain program:  x=[] y=[exported]
+with 2>&1:      x=[] y=[exported]
+prefixed x=v:   x=[once]
+```
+
+Seven of the eight lines agree. The nested shell, the program with `2>&1`, the `NAME=v` prefix, `printenv` and `declare -p` all treat `x` as unexported. The line that differs is the plain program.
+
+`set -a` and `export -n` go through the same set. `set -a` takes a snapshot of the environment when the option turns on, and every name whose value differs from the snapshot becomes exported the next time the set is read:
+
+```bash
+set -a
+v=auto
+set +a
+w=manual
+bash -c 'echo "v=[$v] w=[$w]"'
+export -n v
+bash -c 'echo "after export -n: v=[$v]"'
+echo "the shell still has v=$v"
+```
+
+```
+v=[auto] w=[]
+after export -n: v=[]
+the shell still has v=auto
+```
+
+### The gap: a plain `prog args`
+
+A program that PowerShell starts receives a copy of the whole process environment, unexported variables included. That is a plain `prog args` with no stderr merge, wherever it appears: a statement, `$( )`, a pipeline stage, `exec prog`, `command prog`, `xargs prog`, `find -exec prog`, `time prog`. PowerShell's native-command processor copies the environment when it creates the process and offers no hook to change the block.
+
+`2>&1` closes the gap for a different reason. PowerShell runs a program with one pipe for stdout and another for stderr and merges them on its side, so lines the program wrote to the two in turn can come out in a different order. To keep bash's order, ps-bash starts a program whose stderr is merged itself, with one pipe for both, through the same `ChildStdio` path as every other child, and the filter comes with it. A Windows `.cmd` or `.bat` is always started by ps-bash for quoting reasons, so it is filtered too.
+
+The obvious fix, removing the unexported variables from the process environment around the launch and putting them back afterwards, is wrong. A background job running in the same process reads `$env:NAME` while the program starts and would see the variable missing. The planned fix is to start every program the way merged ones are started already. It has a measured cost: on Windows, 200 runs of a small program in a loop took 3.4 to 3.8 seconds when PowerShell started it and 4.0 seconds through ps-bash's own path. The same change would also make Ctrl+C stop the program's own children, which it currently does not.
+
+Until then, the advice in [Known issues](/ps-bash/reference/known-issues/#a-program-started-as-plain-prog-args-inherits-unexported-variables) and [Policy and safety](/ps-bash/guides/policy/) stands: do not rely on a missing `export` to keep a value from a program. `unset` it, or start the program with `2>&1`. Two places already have no gap, because there ps-bash starts every program itself: an in-process background job, and an embedding session that holds secrets. Both are described below.
+
+## path and PATH on Windows
+
+The script at the top of this page assigns `path`. Windows has one environment entry for `path`, `Path` and `PATH`, and it is the one `git` is looked up on. Two other common names cause the same damage: `tmp=x` sends temp files to `./x/`, and `lines=$(wc -l < f)` overwrites `LINES`.
+
+ps-bash handles this with `BashNameCase`, a fixed list of reserved names: Windows system variables such as `PATH`, `PATHEXT`, `TMP`, `TEMP`, `COMSPEC`, `SYSTEMROOT`, `WINDIR`, `USERPROFILE`, `APPDATA` and `OS`, plus the shell and tool variables that live in the environment, such as `HOME`, `PWD`, `IFS`, `TERM`, `LANG`, `HOSTNAME`, `EDITOR`, `PAGER`, `COLUMNS` and `LINES`. A spelling of a reserved name that is not all upper case gets its own store name, `__psbash_cv_<mask>_<NAME>`, where bit i of the mask is set when letter i is upper case. `path` is `__psbash_cv_0_PATH` and `Path` is `__psbash_cv_1_PATH`:
+
+```
+[ps-bash] input:      path=build/out; echo "$path"
+[ps-bash] transpiled: $env:__psbash_cv_0_PATH = "build/out"; Invoke-BashEcho "$env:__psbash_cv_0_PATH"
+build/out
+[ps-bash] exit:       0
+```
+
+The list is fixed so that the emitted text does not depend on the machine it was produced on. The mapping happens when the parser builds the syntax tree, so the emitter only ever sees store names. Names handed to the runtime as text (`read path`, `unset tmp`, `declare -p path`) are mapped inside the by-name primitives themselves, so a caller cannot forget. On Linux and macOS the mapping is off, because the environment there is case-sensitive.
+
+Everything that prints a name prints the bash name. Listings, error messages and `set -x` traces convert store names back:
+
+```bash
+set -x; path=abc; echo "$path"
+```
+
+```
++ path=abc
++ echo abc
+abc
+```
+
+The mangled name does surface in one place. An exported `path` reaches a child under its store name, because Windows cannot give a child both `PATH` and `path`. A nested ps-bash reads it back as `path`; any other program sees the store name:
+
+```bash
+path=build/out
+tmp=scratch
+echo "path=$path tmp=$tmp"
+echo "PATH starts ${PATH:0:11}, TMP is ${TMP}"
+declare -p path tmp
+export path
+bash -c 'echo "nested ps-bash: path=[$path]"'
+pwsh -NoProfile -Command 'Get-ChildItem env: | Where-Object Name -like "*_PATH" | ForEach-Object { "other program: $($_.Name)=$($_.Value)" }' 2>&1
+x=lower
+X=upper
+echo "x=$x"
+```
+
+```
+path=build/out tmp=scratch
+PATH starts C:\Program , TMP is C:\Users\you\AppData\Local\Temp
+declare -- path="build/out"
+declare -- tmp="scratch"
+nested ps-bash: path=[build/out]
+other program: __psbash_cv_0_PATH=build/out
+x=upper
+```
+
+The last line shows what the mapping does not cover. `x` and `X` are ordinary names outside the reserved list, so on Windows they are one variable and `$x` reads `upper`. Linux bash prints `x=lower`. Making every name case-sensitive would need a store outside the process environment, which would give up the reasons scalars live there. The difference is listed in [Known issues](/ps-bash/reference/known-issues/). Scripts rarely depend on two names that differ only in case, and they often do assign `path`, `tmp` or `lines`, which is why only the reserved list is mapped.
+
+Windows creates a few variables in its own mixed-case spelling (`windir`, `Path`, `SystemRoot`, `ComSpec`). ps-bash follows Git Bash, the established bash on Windows: the upper-case name holds the value and the native spelling is a separate, unset variable. Git Bash keeps `ProgramData` and `PSModulePath` under their native spelling, and ps-bash exempts those two exact spellings so that they read the system value:
+
+```bash
+echo "windir=[$windir] WINDIR=[$WINDIR]"
+echo "ProgramData=[$ProgramData] PROGRAMDATA=[$PROGRAMDATA]"
+env | grep -i "^windir="
+```
+
+```
+windir=[] WINDIR=[C:\WINDOWS]
+ProgramData=[C:\ProgramData] PROGRAMDATA=[C:\ProgramData]
+WINDIR=C:\WINDOWS
+```
+
+## Background jobs get a copy at the `&`
+
+bash forks for `cmd &`, so a job sees the variables as they were at the `&` and nothing it writes comes back. ps-bash runs a job that can change shell state (an assignment, `cd`, `export`, a `for` loop, a call to a script function) in a host process of its own, which starts with a copy of the environment. It runs any other job in another runspace of the same host process ([where a job runs](/ps-bash/internals/host-daemon/#background-jobs)). That process has one environment, which the shell keeps writing to. If the job read `$env:x` from it, the job would see assignments the shell made after it started.
+
+So an in-process job does not use the process environment for scalars. When the `&` statement runs, `ScalarOverlay` copies the shell's scalars and the export set, on the launching thread, before the statement returns. The copy is attached to the job's runspace, keyed by the runspace object. `BashVariableStore` checks for an attached copy before it touches the process environment, so both emitted code and C# cmdlets read and write the job's own values. PowerShell's `$env:` drive is the one path that does not go through `BashVariableStore`, so in a job runspace PowerShell's Environment provider is removed and replaced by `JobEnvironmentProvider`, which serves `Env:` from the same copy.
+
+Arrays, positional parameters and `BASH_REMATCH` are set in the job's runspace before it starts, each as a copy, so the job's `a[0]=X` or `shift` does not reach the shell. A dense array that has been written is a persistent `BashVector`, so its copy shares structure with the shell's, and the shell's later writes produce new vectors that the job never sees.
+
+The job also has no plain-`prog args` gap. A program a job runs by name would otherwise be started by PowerShell with the process environment, which holds the shell's current values and not the job's. The job runspace installs a command-lookup hook, `JobProgramLookup`, that starts every program through ps-bash's own path, from the job's copy, with unexported variables removed:
+
+```bash
+x=a
+{ sleep 1; echo "job sees x=$x"; } &
+x=b
+wait
+echo "shell sees x=$x"
+{ y=from-job; } &
+wait
+echo "after the job: y=[${y-unset}]"
+z=private
+pwsh -NoProfile -Command 'Write-Output "foreground program: z=[$env:z]"'
+{ pwsh -NoProfile -Command 'Write-Output "program in a job:   z=[$env:z]"'; } &
+wait
+```
+
+ps-bash on Windows:
+
+```
+job sees x=a
+shell sees x=b
+after the job: y=[unset]
+foreground program: z=[private]
+program in a job:   z=[]
+```
+
+Linux bash 5.2 prints the same five lines, except that the foreground program sees `z=[]`, the gap from the previous section.
+
+Array writes behave the same way:
+
+```bash
+a=(x y)
+{ sleep 1; echo "job sees a=${a[*]}"; } &
+a[0]=changed
+a+=(z)
+wait
+echo "shell sees a=${a[*]}"
+```
+
+```
+job sees a=x y
+shell sees a=changed y z
+```
+
+An earlier version also handed a loop variable to the job as a PowerShell variable, for code in the job that read it that way. That copy shadowed the job's own assignment: in `for i in 1; do { i=7; echo $i; } & wait; done` the job printed 1. Now a scalar has one storage in a job as well, and the line prints `7` as in bash.
+
+Under `PSBASH_BG_MODE=inproc`, a job that changes state also runs in-process, and some state is not copied. Command lookup uses the host process's `PATH`, so a job's `PATH=dir:$PATH` reaches its children's environments but does not change which program a name finds. Shell options (`shopt`, `set -o`) and `readonly` marks are process-wide. A job in a host process of its own (the default for such a job, and every job under `PSBASH_BG_MODE=process`) inherits every variable, and a prelude marks the unexported ones again; see [The host daemon](/ps-bash/internals/host-daemon/#background-jobs).
+
+### The same mechanism for `env`
+
+`env NAME=v cmd`, `env -u NAME cmd` and `env -i cmd` reuse the job machinery. The command gets its own store, built from the shell's exported variables with the changes applied, attached to the runspace for the length of the command. Nothing is written to the process environment.
+
+That is a correction. `env -i` used to clear the process environment around its command and restore it afterwards. Every other runspace in the host saw `TEMP`, `TMP` and `PATH` unset while the command ran, and a test running in parallel resolved its temp directory to `C:\WINDOWS`. The rule since then is that building a child's environment never writes the process environment, and a guard test lists the only files allowed to.
+
+## Secrets in an embedding
+
+An application can host ps-bash in its own process and run several shell sessions there, each in its own runspace. A terminal app's session server is one example. Such a host may need to give one session a credential, say an API key, without letting the other sessions read it. Writing it as `$env:OPENAI_API_KEY` would put it in the process environment, where every session can read it.
+
+`ShellSecrets` holds such values per runspace, outside the environment. The host opens the session's runspace with ps-bash's environment provider as its `Env:` drive, installs the same command-lookup hook a job uses, and registers the secrets for that runspace. Each secret is either granted, meaning every child of the session receives it, or held for the shell only. The C# side is a few calls:
+
+```csharp
+ShellSecretsSession.UseShellEnvironmentDrive(iss);      // before the runspace opens
+var rs = RunspaceFactory.CreateRunspace(host, iss); rs.Open();
+// import the PsBash module, then once in the runspace:
+ShellSecretsSession.Install(rs.SessionStateProxy.InvokeCommand);
+var secrets = new ShellSecrets();
+secrets.Set("OPENAI_API_KEY", leasedValue, granted: true);
+ShellSecrets.Register(rs, secrets);
+```
+
+The output below comes from a PowerShell script that does this with the released PsBash module. It opens session A with two secrets, `DEMO_API_KEY` (granted) and `DEMO_DB_PASSWORD` (not granted), opens session B in the same process with none, and runs bash lines in each:
+
+```
+--- session A (holds secrets)
+$ echo "key=$DEMO_API_KEY"
+key=sk-demo-1234
+$ printenv DEMO_API_KEY
+sk-demo-1234
+$ env | grep DEMO_
+DEMO_API_KEY=‹secret›
+$ declare -p DEMO_DB_PASSWORD
+declare -- DEMO_DB_PASSWORD="‹secret›"
+$ pwsh -NoProfile -Command 'Write-Output "child: key=[$env:DEMO_API_KEY] db=[$env:DEMO_DB_PASSWORD]"'
+child: key=[sk-demo-1234] db=[]
+$ DEMO_DB_PASSWORD=$DEMO_DB_PASSWORD pwsh -NoProfile -Command 'Write-Output "prefixed: db=[$env:DEMO_DB_PASSWORD]"'
+prefixed: db=[hunter2]
+$ env -i pwsh -NoProfile -Command 'Write-Output "env -i: key=[$env:DEMO_API_KEY]"'
+env -i: key=[]
+$ x=plain; pwsh -NoProfile -Command 'Write-Output "unexported x in this session: x=[$env:x]"'
+unexported x in this session: x=[]
+$ export DEMO_DB_PASSWORD; pwsh -NoProfile -Command 'Write-Output "after export: db=[$env:DEMO_DB_PASSWORD]"'
+after export: db=[]
+--- session B (same process, no secrets)
+$ echo "key=[$DEMO_API_KEY]"
+key=[]
+$ pwsh -NoProfile -Command 'Write-Output "child: key=[$env:DEMO_API_KEY]"'
+child: key=[]
+--- the process environment
+[Environment]::GetEnvironmentVariable('DEMO_API_KEY') = []
+```
+
+Reading the session's own value works everywhere a variable can be read: `$KEY`, `printenv KEY`, and `$env:KEY` in PowerShell code. `BashVariableStore` resolves a secret before it looks at a job's copy or the process environment. Listings show the name with the value masked as `‹secret›`, because `env`, `set` and `declare -p` output is made to be shown, logged or pasted. `env | grep DEMO_` lists only `DEMO_API_KEY` because `env` shows what a child would receive, and the database password is not granted.
+
+Whether a child receives a secret depends only on its grant; the export set plays no part. `export DEMO_DB_PASSWORD` gives the password to nobody, a `NAME=v cmd` prefix gives it to that one command, and `env -i` removes even the granted key. Every child environment is built by `ShellExports`, so that is the one place where granted secrets are added and the others removed. If another session put a variable with the same name into the shared environment, it is removed from this session's children too, because it is not this session's to give.
+
+Two properties follow from the lookup hook. The plain-`prog args` gap is closed in such a session, which the `x=plain` line shows: every program is started by ps-bash, so its environment comes from the filter. And a session that holds secrets always runs background jobs in-process, including jobs that change shell state and every job under `PSBASH_BG_MODE=process`, because a job host in another process would have to be sent the values.
+
+An assignment to a secret's name in the script replaces the session's value, and `unset` drops it. Neither reaches the process environment. A subshell's change ends with the subshell, as for any variable.
+
+The protection has a boundary. A program that is granted a secret can print it or pass it on, and on Linux any process running as the same user can read it from that program's `/proc/PID/environ`. Hiding values in output is the embedding's job. Outside an embedding, a standalone `ps-bash` has no secrets table: a credential in its environment is an ordinary inherited, exported variable and reaches every child, as it would in bash. [Policy and safety](/ps-bash/guides/policy/) covers what to do about that.
+
+## Where each kind of variable lives
+
+```
+ ps-bash-host process
+ ┌──────────────────────────────────────────────────────────────────────────────────┐
+ │ process environment (one per process, shared by every runspace)                  │
+ │   scalars: x, PATH, __psbash_cv_0_PATH, ...                                      │
+ │   ShellExports: which of these names are exported                                │
+ │                                                                                  │
+ │ ┌────────────────────────┐ ┌────────────────────────┐ ┌────────────────────────┐ │
+ │ │ foreground runspace    │ │ job runspace           │ │ embedding session      │ │
+ │ │ arrays: PS variables   │ │ arrays: copied at &    │ │ arrays: PS variables   │ │
+ │ │ scalars: process env   │ │ scalars: ScalarOverlay │ │ scalars: process env   │ │
+ │ │                        │ │ Env: drive -> overlay  │ │ secrets: ShellSecrets  │ │
+ │ └────────────────────────┘ └────────────────────────┘ └────────────────────────┘ │
+ └──────────────────────────────────────────────────────────────────────────────────┘
+```
+
+| Kind of variable | Where it lives | What a child process sees |
+|---|---|---|
+| Scalar (`x=1`, `read x`, `for x`, `printf -v x`, `declare x`) | The process environment, through `BashVariableStore` | Nothing, unless exported. A plain `prog args` is the exception: it inherits the whole environment |
+| Exported scalar (`export`, `declare -x`, `set -a`, inherited at startup) | The process environment, with its name in `ShellExports` | The value, from every kind of child |
+| `NAME=v cmd` | The process environment for the command, value and attribute restored afterwards | The value, for that command only |
+| `local x` | The process environment; the caller's value is parked and restored on return | As for a scalar; `local -x` exports it |
+| Reserved name in another case (`path`, `tmp`, `Lines`), Windows only | The process environment under `__psbash_cv_<mask>_<NAME>` | Exported: the store name, read back as `path` by a nested ps-bash. Unexported: as for a scalar. A plain `prog args` inherits it under the store name (`__psbash_cv_0_PATH`); other children see nothing |
+| Indexed, sparse or associative array | A PowerShell variable (`object[]`, `BashVector`, `BashSparseArray`, `BashAssoc`) | Nothing, as in bash |
+| Scalar in an in-process background job | The job's own copy (`ScalarOverlay`), taken at the `&`; `Env:` reads it too | The job's exported values. No plain-`prog args` gap |
+| Scalar under `env [-i] [-u NAME] [NAME=v] cmd` | A store of the command's own, built from the exported variables | Exactly what `env` was asked to pass |
+| Secret in an embedding session | `ShellSecrets`, per runspace, never the process environment | Granted secrets only; listings mask the value |
+
+## Related pages
+
+- [How ps-bash works](/ps-bash/internals/how-it-works/): the transpiler and the host that run the code shown above.
+- [Known issues](/ps-bash/reference/known-issues/): the plain-`prog args` gap and the case and byte differences, with workarounds.
+- [Policy and safety](/ps-bash/guides/policy/): keeping secrets away from agents and scripts.
+- [Environment variables](/ps-bash/reference/environment-variables/): the `PSBASH_*` settings, including `PSBASH_BG_MODE`.
+- [The host daemon](/ps-bash/internals/host-daemon/): runspaces, sessions and background jobs.
+- For contributors, the design spec: [`docs/specs/environment-model.md`](https://github.com/standardbeagle/ps-bash/blob/main/docs/specs/environment-model.md), and [`docs/specs/background-jobs.md`](https://github.com/standardbeagle/ps-bash/blob/main/docs/specs/background-jobs.md) §3 for job storage.

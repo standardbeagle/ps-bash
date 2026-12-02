@@ -90,20 +90,131 @@ public sealed class InvokeBashAwkCommand : BashCmdlet
     };
 
     /// <summary>
-    /// Whether gawk knows the option word <paramref name="arg"/> (<c>-X…</c> by its first letter, <c>--name[=v]</c> by
-    /// name or unique-or-not prefix). A known option ps-bash does not implement keeps its old path; only an unknown one
-    /// is the usage error.
+    /// The gawk long option <paramref name="name"/> (no leading <c>--</c>, no <c>=value</c>) names, as getopt_long
+    /// resolves it: an exact name, else the one option it is a prefix of (<c>sand</c> → <c>sandbox</c>). Null when it
+    /// names none or is ambiguous (<c>p</c>: posix, pretty-print, profile, …) — gawk's usage error either way.
     /// </summary>
-    internal static bool IsGawkOption(string arg)
+    internal static string? ResolveGawkLong(string name)
     {
-        if (!arg.StartsWith("--", StringComparison.Ordinal)) return arg.Length > 1 && GawkShortOptions.Contains(arg[1]);
-        var name = arg.AsSpan(2);
-        int eq = name.IndexOf('=');
-        if (eq >= 0) name = name[..eq];
-        if (name.IsEmpty) return false;
+        if (name.Length == 0) return null;
+        string? found = null;
         foreach (var o in GawkLongOptions)
-            if (o.AsSpan().StartsWith(name, StringComparison.Ordinal)) return true;
-        return false;
+        {
+            if (o == name) return o;
+            if (!o.StartsWith(name, StringComparison.Ordinal)) continue;
+            if (found is not null) return null; // ambiguous
+            found = o;
+        }
+        return found;
+    }
+
+    /// <summary>The outcome of scanning awk's argv (<see cref="ScanOptions"/>). Pure data.</summary>
+    internal sealed class AwkOptions
+    {
+        public string? FieldSeparator;
+        public readonly List<string> Assignments = new();
+        public readonly List<string> ProgramFiles = new();
+        public string? ProgramText;
+        public readonly List<string> Files = new();
+        public bool Sandbox;
+        public bool Help;
+        public bool Version;
+        /// <summary>A gawk option ps-bash does not implement, as GNU names it (<c>-P</c>, <c>--posix</c>): refused, exit 2.</summary>
+        public string? Unsupported;
+        /// <summary>gawk's usage error (status 1): the usage text on stderr, after <see cref="UsageMessage"/> when set.</summary>
+        public bool Usage;
+        public string? UsageMessage;
+        /// <summary>Non-fatal diagnostics (an unknown <c>-W name</c> is ignored with a warning).</summary>
+        public readonly List<string> Warnings = new();
+
+        public void AddOperand(string arg)
+        {
+            if (ProgramFiles.Count == 0 && ProgramText == null) ProgramText = arg;
+            else Files.Add(arg);
+        }
+
+        public bool Stopped => Unsupported is not null || Usage || Help || Version;
+    }
+
+    /// <summary>
+    /// Scan awk's argv as gawk 5.2's getopt does (<c>F:f:v:W;bcCd::D::e:E:ghi:Il:L::nNo::Op::MPrSstVYZ:</c>): short
+    /// options bundle (<c>-Sf prog</c>, <c>-vx=1</c>), a value is the rest of the word or the next word, long options
+    /// take a unique prefix and <c>=value</c> or the next word, <c>-W name[=value]</c> is <c>--name[=value]</c>, and
+    /// option parsing ends at <c>--</c> or the first operand (the program text, or the first file when <c>-f</c> gave
+    /// the program; POSIX). Implemented: <c>-F -f -v -S/--sandbox -h -V</c>. Every other gawk option stops the scan as
+    /// <see cref="AwkOptions.Unsupported"/> — never an operand. REGRESSION: <c>awk --sandbox -f p.awk</c> dropped
+    /// <c>--sandbox</c> and ran <c>system()</c>; <c>awk -P 'prog'</c> took <c>-P</c> as the program text.
+    /// </summary>
+    internal static AwkOptions ScanOptions(string[] args)
+    {
+        var o = new AwkOptions();
+        bool optionsEnded = false;
+        for (int i = 0; i < args.Length && !o.Stopped; i++)
+        {
+            string arg = args[i];
+            if (optionsEnded) { o.AddOperand(arg); continue; }
+            if (arg == "--") { optionsEnded = true; continue; }
+            if (arg.Length < 2 || arg[0] != '-') { optionsEnded = true; o.AddOperand(arg); continue; }
+            if (arg[1] == '-') { LongOption(o, args, ref i, arg.Substring(2), fromW: false); continue; }
+
+            for (int j = 1; j < arg.Length && !o.Stopped; j++)
+            {
+                char c = arg[j];
+                if (c is 'F' or 'f' or 'v' or 'W')
+                {
+                    string? value = j + 1 < arg.Length ? arg.Substring(j + 1) : i + 1 < args.Length ? args[++i] : null;
+                    if (value is null) { o.Usage = true; o.UsageMessage = $"awk: option requires an argument -- {c}"; break; }
+                    switch (c)
+                    {
+                        case 'F': o.FieldSeparator = ProcessEscapes(value); break;
+                        case 'f': o.ProgramFiles.Add(value); break;
+                        case 'v': o.Assignments.Add(value); break;
+                        default: LongOption(o, args, ref i, value, fromW: true); break;
+                    }
+                    break; // the value took the rest of the word
+                }
+                if (c == 'S') o.Sandbox = true;
+                else if (c == 'h') o.Help = true;
+                else if (c == 'V') o.Version = true;
+                else if (GawkShortOptions.Contains(c)) o.Unsupported = "-" + c;
+                else o.Usage = true; // not a gawk option: usage text, status 1 (REGRESSION: `awk -Q` ran `-Q` as the program)
+            }
+        }
+        return o;
+    }
+
+    /// <summary>One long option <paramref name="body"/> (<c>name[=value]</c>), from <c>--body</c> or <c>-W body</c>.</summary>
+    private static void LongOption(AwkOptions o, string[] args, ref int i, string body, bool fromW)
+    {
+        int eq = body.IndexOf('=');
+        string name = eq < 0 ? body : body.Substring(0, eq);
+        string? value = eq < 0 ? null : body.Substring(eq + 1);
+        if (ResolveGawkLong(name) is not { } option)
+        {
+            // gawk: an unknown `-W name` is a warning and ignored; an unknown or ambiguous `--name` the usage error.
+            if (fromW) o.Warnings.Add($"awk: option `-W {body}' unrecognized, ignored");
+            else o.Usage = true;
+            return;
+        }
+        switch (option)
+        {
+            case "file":
+            case "field-separator":
+            case "assign":
+                value ??= i + 1 < args.Length ? args[++i] : null;
+                if (value is null) { o.Usage = true; o.UsageMessage = $"awk: option '--{option}' requires an argument"; return; }
+                if (option == "file") o.ProgramFiles.Add(value);
+                else if (option == "assign") o.Assignments.Add(value);
+                else o.FieldSeparator = ProcessEscapes(value);
+                return;
+            case "sandbox":
+                if (value is not null) { o.Usage = true; o.UsageMessage = "awk: option '--sandbox' doesn't allow an argument"; return; }
+                o.Sandbox = true;
+                return;
+            case "help": o.Help = true; return;
+            case "version": o.Version = true; return;
+            default: o.Unsupported = "--" + option; return;
+        }
     }
 
     /// <summary>gawk 5.2's usage text (<c>usage()</c>), which it writes to stderr for an unknown option.</summary>
@@ -156,94 +267,36 @@ public sealed class InvokeBashAwkCommand : BashCmdlet
         "\tawk '{ sum += $1 }; END { print sum }' file\n" +
         "\tawk -F: '{ print $1 }' /etc/passwd";
 
-    /// <summary>gawk's long value options, joined to the short letter the scan handles (<c>--file=f</c> → <c>-ff</c>).</summary>
-    private static readonly PsBash.Cmdlets.Args.LongOptionAlias[] LongValueOptions =
-    {
-        new("--file", 'f'),
-        new("--field-separator", 'F'),
-        new("--assign", 'v'),
-    };
-
     protected override void BeginProcessing()
     {
         var args = Arguments ?? Array.Empty<string>();
 
         FileSystemHelpers.SetLastExitCode(this, 0);
         if (FileSystemHelpers.TryHandleVersion(this, "awk", args)) { _halt = true; return; }
-        if (Array.IndexOf(args, "--help") >= 0)
+        if (Array.IndexOf(args, "--help") >= 0) { ShowHelp(); return; }
+
+        var opts = ScanOptions(args);
+        foreach (var w in opts.Warnings) FileSystemHelpers.WriteStderr(this, w);
+        if (opts.Unsupported is { } unsupported)
         {
-            foreach (var line in InvokeCommand.InvokeScript("param($n) Show-BashHelp $n", "awk"))
-                WriteObject(line);
+            FileSystemHelpers.WriteBashError(this, $"awk: option '{unsupported}' is recognized but not supported by ps-bash");
+            FileSystemHelpers.SetLastExitCode(this, 2);
             _halt = true;
             return;
         }
+        // An option gawk does not have (or an ambiguous prefix, a missing value) is its usage error: the usage text
+        // on stderr, status 1 — never the program text. REGRESSION: `awk --bogus` ran `--bogus` as the program.
+        if (opts.Usage) { UsageError(opts.UsageMessage); return; }
+        if (opts.Help) { ShowHelp(); return; }
+        if (opts.Version) { FileSystemHelpers.TryHandleVersion(this, "awk", new[] { "--version" }); _halt = true; return; }
 
-        string? fieldSep = null;
+        string? fieldSep = opts.FieldSeparator;
         var varAssignments = new List<string>();
-        var programFiles = new List<string>();
-        string? programText = null;
-        var files = new List<string>();
-        bool pastDoubleDash = false;
-        bool optionsEnded = false;
-
         if (V != null) varAssignments.AddRange(V);
-
-        for (int i = 0; i < args.Length; i++)
-        {
-            string arg = args[i];
-
-            if (pastDoubleDash || optionsEnded) { AddOperand(arg, ref programText, programFiles, files); continue; }
-            if (arg == "--") { pastDoubleDash = true; continue; }
-            // POSIX: option parsing ends at the first operand (the program text, or the first
-            // file when -f supplied the program). `awk '{print}' -v x=1` names a FILE `-v`.
-            if (arg.Length == 0 || arg[0] != '-' || arg == "-") { optionsEnded = true; AddOperand(arg, ref programText, programFiles, files); continue; }
-            // gawk's long spellings (`--file=F`, `--file F`, `--field-separator=:`, `--assign x=1`) become the joined
-            // short form handled below.
-            if (PsBash.Cmdlets.Args.LongOptionAliases.Join(args, ref i, LongValueOptions) is { } joined) arg = joined;
-
-            if (arg == "-F")
-            {
-                if (i + 1 < args.Length) fieldSep = ProcessEscapes(args[++i]);
-                continue;
-            }
-            if (arg.Length > 2 && arg.StartsWith("-F", StringComparison.Ordinal))
-            {
-                fieldSep = ProcessEscapes(arg.Substring(2));
-                continue;
-            }
-            if (arg == "-v")
-            {
-                if (i + 1 < args.Length) varAssignments.Add(args[++i]);
-                continue;
-            }
-            if (arg.Length > 2 && arg.StartsWith("-v", StringComparison.Ordinal))
-            {
-                varAssignments.Add(arg.Substring(2));
-                continue;
-            }
-            if (arg == "-f")
-            {
-                if (i + 1 < args.Length) programFiles.Add(args[++i]);
-                continue;
-            }
-            if (arg.Length > 2 && arg.StartsWith("-f", StringComparison.Ordinal))
-            {
-                programFiles.Add(arg.Substring(2));
-                continue;
-            }
-
-            // An option gawk does not have is its usage error: the usage text on stderr, status 1 — never the
-            // program text. REGRESSION: `awk --bogus` ran `--bogus` as the program (a syntax error, status 2).
-            if (!IsGawkOption(arg))
-            {
-                FileSystemHelpers.WriteStderr(this, GawkUsage);
-                FileSystemHelpers.SetLastExitCode(this, 1);
-                _halt = true;
-                return;
-            }
-
-            AddOperand(arg, ref programText, programFiles, files);
-        }
+        varAssignments.AddRange(opts.Assignments);
+        var programFiles = opts.ProgramFiles;
+        string? programText = opts.ProgramText;
+        var files = opts.Files;
 
         // Program text: -f files concatenated, else the first non-flag operand.
         if (programFiles.Count > 0)
@@ -274,13 +327,8 @@ public sealed class InvokeBashAwkCommand : BashCmdlet
             programText = sb.ToString();
         }
 
-        if (programText == null)
-        {
-            FileSystemHelpers.WriteBashError(this, "awk: usage: awk [options] program [file ...]");
-            FileSystemHelpers.SetLastExitCode(this, 2);
-            _halt = true;
-            return;
-        }
+        // gawk with no program: its usage text on stderr, status 1.
+        if (programText == null) { UsageError(null); return; }
 
         AwkProgram program;
         try
@@ -297,6 +345,7 @@ public sealed class InvokeBashAwkCommand : BashCmdlet
 
         var machine = new AwkMachine(program, line => WriteObject(BashRuntime.NewBashObject(line + "\n")))
         {
+            Sandbox = opts.Sandbox,
             // The error stream, not Console.Error: inside the host that bypassed 2> f and 2>&1.
             WriteStderr = text => FileSystemHelpers.WriteStderrBytes(this, text),
         };
@@ -376,7 +425,14 @@ public sealed class InvokeBashAwkCommand : BashCmdlet
             _stdinBuffer.AddRange(SplitRecords(InputObject));
             return;
         }
-        if (!_stdinMode || machine.Exited) return;
+        // Input this run will never read: file operands (mode 3 without a getline on `-`), a program of BEGIN rules only
+        // (gawk reads nothing then), or an `exit` already taken. Stop the producer, as gawk's exit gives it SIGPIPE,
+        // instead of draining it: `yes | awk 'BEGIN{print 1}'` never ended.
+        if ((!_stdinMode && !NamesStdin(_files)) || machine.Exited || _program is { Main.Count: 0, End.Count: 0 })
+        {
+            StopUpstream();
+            return;
+        }
 
         Guarded(() =>
         {
@@ -386,12 +442,43 @@ public sealed class InvokeBashAwkCommand : BashCmdlet
                 if (machine.Exited) break;
             }
         });
+        if (machine.Exited) StopUpstream();
     }
+
+    private bool _stoppedUpstream; // the end phase ran from ProcessRecord, before the stop
+
+    /// <summary>
+    /// Finish the run (file operands, END, output pipes, flush, status: <see cref="EndProcessing"/>), then stop the
+    /// commands before awk. The end phase runs FIRST because PowerShell never completes the command that raised the
+    /// stop (Select-Object -First needs nothing more), so EndProcessing would not run after it.
+    /// </summary>
+    private void StopUpstream()
+    {
+        if (!_stoppedUpstream)
+        {
+            _stoppedUpstream = true;
+            RunEndPhase();
+        }
+        if (!_ending) UpstreamStop.Throw(this); // in EndProcessing the producer has finished already
+    }
+
+    private bool _ending;
+
+    /// <summary>A `-` / `/dev/stdin` operand may reach the pipeline through the device layer: never stop it then.</summary>
+    private static bool NamesStdin(List<string>? files) =>
+        files is not null && files.Exists(f => f == "-" || PsBash.Core.DevicePath.Classify(f, OperatingSystem.IsWindows(), out _) == PsBash.Core.DeviceKind.Stdin);
 
     protected override void EndProcessing()
     {
-
+        if (_stoppedUpstream) return; // already finished, in StopUpstream
+        _ending = true;
         if (_lines.Flush() is { } last) { InputObject = last; ProcessInputRecord(); }
+        if (_stoppedUpstream) return; // that last piece stopped the producer and finished the run
+        RunEndPhase();
+    }
+
+    private void RunEndPhase()
+    {
         if (_machine is null || _program is null) return;
         var machine = _machine;
         var program = _program;
@@ -508,17 +595,25 @@ public sealed class InvokeBashAwkCommand : BashCmdlet
         catch (System.Text.RegularExpressions.RegexMatchTimeoutException)
         {
             _machine?.Flush();
-            FileSystemHelpers.WriteBashError(this, "awk: regular expression match timed out");
-            FileSystemHelpers.SetLastExitCode(this, 2);
+            RegexTimeout.Report(this, "awk", 2);
             _halt = true;
             return false;
         }
     }
 
-    private static void AddOperand(string arg, ref string? programText, List<string> programFiles, List<string> files)
+    private void ShowHelp()
     {
-        if (programFiles.Count == 0 && programText == null) programText = arg;
-        else files.Add(arg);
+        foreach (var line in InvokeCommand.InvokeScript("param($n) Show-BashHelp $n", "awk"))
+            WriteObject(line);
+        _halt = true;
+    }
+
+    /// <summary>gawk's usage error: <paramref name="message"/> (when any), then the usage text, on stderr; status 1.</summary>
+    private void UsageError(string? message)
+    {
+        FileSystemHelpers.WriteStderr(this, message is null ? GawkUsage : message + "\n" + GawkUsage);
+        FileSystemHelpers.SetLastExitCode(this, 1);
+        _halt = true;
     }
 
     /// <summary>

@@ -1,0 +1,100 @@
+---
+title: Upgrading ps-bash from 0.14 to 0.15
+description: "The breaking changes in ps-bash 0.15 (PowerShell aliases, exported-only nested shells, forward-slash paths and five more) and how to fix scripts."
+---
+
+import { Aside } from '@astrojs/starlight/components';
+
+Version 0.15 moved several behaviors to what bash does. The CHANGELOG lists eight breaking
+changes for 0.15.0, plus two command changes in the same release that can break a script. The
+three most likely to affect an existing script come first, each with the old and new behavior
+and the fix. The other five, the two command changes and the changes in 0.15.1 to 0.15.6 that
+can affect a script are listed briefly at the end.
+The full list of changes per release is in the
+[CHANGELOG](https://github.com/standardbeagle/ps-bash/blob/main/CHANGELOG.md).
+
+## PowerShell aliases no longer run in bash code
+
+Bash code used to resolve PowerShell's built-in aliases (about 135 of them) before
+functions and programs. Now `gci`, `iex`, `r` and `write` behave as in bash: a function or
+a program on `PATH` with that name runs, otherwise the command is not found (exit 127).
+`where` runs `where.exe`.
+
+```bash
+gci            # 0.14: ran Get-ChildItem.        0.15: gci: command not found (127)
+iex 'echo x'   # 0.14: evaluated it as PowerShell. 0.15: not found (127)
+```
+
+**Fix:** use the bash command (`ls`) or the full cmdlet name (`Get-ChildItem`). This applies
+to bash code only; importing the module into your own PowerShell session adds the bash
+command aliases (`ls`, `cat`, …) and leaves PowerShell's other aliases alone.
+
+## Nested shells see only exported variables
+
+```bash
+x=1
+sh -c 'echo "[$x]"'    # 0.14: [1]   0.15: []
+export x
+sh -c 'echo "[$x]"'    # [1]
+```
+
+This holds for nested shells (`sh -c`, `bash script.sh`), programs started with `2>&1`,
+`&>` or `|&`, and for `env`, `printenv` and `compgen -e`.
+
+**Fix:** `export NAME`, or pass it to one command with `NAME=v cmd`.
+
+<Aside type="caution">
+Not yet covered: a program started without a stderr merge (`prog args`, also inside
+`$( )`, `xargs` or `find -exec`) still inherits unexported variables. Do not rely on an
+unexported variable staying out of a child's environment; see
+[Running Untrusted Shell Text](/ps-bash/guides/policy/).
+</Aside>
+
+## Paths use forward slashes on Windows
+
+Every path ps-bash hands a script is `C:/Users/x` instead of `C:\Users\x`: `$PWD`,
+`$OLDPWD`, `~`, `$HOME`, `mktemp`, `realpath`, `readlink`, `type`, `which`, `$0` and glob
+results. The drive letter stays; ps-bash never prints `/c/Users/x`.
+
+```bash
+echo "$PWD"          # 0.14: C:\Users\x\proj   0.15: C:/Users/x/proj
+echo "${PWD##*/}"    # 0.14: the whole path    0.15: proj
+```
+
+**Fix:** a script that matched or split on `\` in one of these values needs `/`. Input is
+unchanged: to ps-bash's own commands, `C:/x`, `C:\x`, `/c/x` and `/mnt/c/x` name the same file, and `PATH` keeps its
+Windows form with `;` between entries.
+
+## Other breaking changes
+
+- **Background jobs.** A job's output appears as the job runs, not at `wait`. An in-process
+  job reads its own copy of the shell's variables, taken at the `&`:
+  `x=a; { sleep .3; echo $x; } & x=b; wait` prints `a`.
+- **`set -e` and `exit` in subshells.** `set -e` ends a pipe stage at its failing command
+  (`{ echo one; false; echo two; } | cat` prints `one`). `exit` in a function called from a
+  pipe stage, `( )` or `$( )` ends only that subshell.
+- **Stopping a command ends its process tree.** Ctrl+C, `timeout` and a pipeline stop end the
+  command's whole tree, including a child the script left running with `&`. A `setsid` child
+  survives. A program started plainly (`prog args`) is still stopped alone.
+- **`readlink` and `realpath` fail as GNU does.** `readlink FILE` on a file that is not a link
+  prints nothing and exits 1, and `realpath nosuch/x` fails. Both used to print a path.
+- **No second glob.** Commands no longer expand a pattern in an operand the shell has already
+  expanded: `head 'two-*'` opens a file named `two-*`.
+- **`env NAME` runs NAME.** As in GNU, `env NAME` runs `NAME` as a command; it used to print
+  the variable. Use `printenv NAME`.
+- **`mktemp app.XXXXXX` creates the file in the current directory,** as GNU does. It used to go
+  to the temp folder. Use `mktemp -t app.XXXXXX` or `mktemp --tmpdir app.XXXXXX` for that.
+
+## Changes in 0.15.1 to 0.15.6 that can affect a script
+
+- **0.15.1: an option a command does not have is an error.** Every command rejects an unknown
+  option with GNU's message instead of ignoring it.
+- **0.15.1: a pipe stage is a subshell.** `cd`, `source`, `set`, `umask` and the other state
+  builtins in a pipe stage no longer change the caller.
+- **0.15.2: on Windows, `path`, `tmp`, `temp`, `home` and `os` are their own variables.** A
+  lowercase spelling of a reserved name no longer reads or writes `PATH`, `TMP` and the rest.
+- **0.15.5: a bare command name never runs a program from the working directory,** in the
+  interactive shell and under `nohup` too, as in bash. Run it as `./prog`.
+- **0.15.5: a Windows batch file gets each argument as literal text.** `npm`, `npx` and other
+  `.cmd`/`.bat` programs no longer see `&`, `|`, `<`, `>`, `^` or `%NAME%` in an argument as
+  `cmd.exe` syntax, and an argument containing a line break is refused.

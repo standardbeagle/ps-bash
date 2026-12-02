@@ -1,14 +1,9 @@
 ---
-title: "Math & Sequences"
-description: "seq, expr, shuf, and yes commands for numeric sequences, expression evaluation, shuffling, and repeated output in PowerShell."
-head:
-  - tag: meta
-    attrs:
-      name: keywords
-      content: powershell seq, powershell expr, powershell shuf, powershell yes, powershell number sequence, bash seq powershell, bash expr powershell, powershell arithmetic, powershell random lines
+title: "seq, expr, shuf and yes in PowerShell"
+description: "GNU-style seq, expr, shuf and yes for PowerShell and bash scripts on Windows: numeric sequences, expression evaluation with GNU precedence, shuffling."
+sidebar:
+  label: "Math & Sequences"
 ---
-
-import { Aside, Tabs, TabItem } from '@astrojs/starlight/components';
 
 `seq` generates numeric sequences, `expr` evaluates an arithmetic or string expression, `shuf` shuffles lines, and `yes` repeats a line until its reader stops.
 
@@ -34,18 +29,13 @@ seq [OPTION]... FIRST INCREMENT LAST
 
 ### Behavior
 
-- Integer operands give integer output. If any operand has a decimal point, every value is printed with the largest number of decimal places among the operands (`seq 0 0.25 1` prints `0.00 ... 1.00`).
+- As in GNU, the values are printed with as many fraction digits as FIRST or INCREMENT is written with, whichever has more (`seq 0 0.25 1` prints `0.00 ... 1.00`, `seq 1.0 3` prints `1.0 2.0 3.0`); LAST never adds digits (`seq 1 3.00` prints `1 2 3`). `-w` pads decimal sequences too (`seq -w 1 0.5 10` prints `01.0 ... 10.0`).
 - Values are generated lazily: `seq 1 100000000 | head -1` computes one value.
 - `FIRST > LAST` with a positive increment prints nothing.
 
-### Differences from GNU
-
-- `-w` pads integer sequences only; GNU also pads decimal sequences (`00.5`).
-- A non-numeric operand is not reported with GNU's `invalid floating point argument` message.
-
 ### Exit status
 
-0 on success. An explicit zero increment prints `seq: invalid Zero increment value: '0'` and exits 1. No operand (`seq: missing operand`) or a fourth one (`seq: extra operand ‘4’`) also prints `Try 'seq --help' for more information.` and exits 1.
+0 on success. A non-numeric operand prints `seq: invalid floating point argument: ‘abc’`, and an explicit zero increment prints `seq: invalid Zero increment value: ‘0’`. Both are followed by `Try 'seq --help' for more information.` and exit 1. No operand (`seq: missing operand`) or a fourth one (`seq: extra operand ‘4’`) also prints `Try 'seq --help' for more information.` and exits 1.
 
 ### Properties
 
@@ -53,7 +43,7 @@ Without `-s`, each value is a `PsBash.SeqOutput` object:
 
 | Property | Type | Description |
 |----------|------|-------------|
-| `Value` | long or double | The number (the text itself when `-f` makes it non-numeric) |
+| `Value` | long or double | The number: a long when the text has no fraction digits, else a double (the text itself when `-f` makes it non-numeric) |
 | `Index` | int | Zero-based position in the sequence |
 | `BashText` | string | The printed text (with `-w` padding or `-f` formatting) |
 

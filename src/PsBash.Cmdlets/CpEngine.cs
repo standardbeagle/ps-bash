@@ -20,6 +20,9 @@ internal sealed class CpEngine
     private readonly string _cwd;
     private string? _rootDevice;
 
+    /// <summary><c>--preserve=links</c>: source inode (with more than one name) → the first copy made of it.</summary>
+    private readonly Dictionary<string, string> _copiedInodes = new(StringComparer.Ordinal);
+
     public CpEngine(CpPlan plan, CpPreserve preserve, Func<string, bool> confirm, Action<string> say,
         Action<string> error, string cwd, Func<string, string?>? deviceOf = null)
     {
@@ -191,8 +194,24 @@ internal sealed class CpEngine
         }
         else
         {
-            if (_plan.Force) FileSystemHelpers.ClearReadOnly(dest);
-            CopyFile(src, dest, _preserve);
+            // --preserve=links: a second name of an inode already copied becomes a hard link to that copy (GNU).
+            string? inodeKey = _preserve.Links ? MultiLinkKey(src) : null;
+            if (inodeKey is not null && _copiedInodes.TryGetValue(inodeKey, out var firstCopy) && File.Exists(firstCopy))
+            {
+                if (File.Exists(dest) || FileSystemHelpers.IsReparsePoint(dest)) FileSystemHelpers.DeleteFileForce(dest);
+                var reason = FileLinks.TryCreateHardLink(dest, firstCopy);
+                if (reason is not null)
+                {
+                    _error($"cp: cannot create hard link '{destDisplay}' to '{BashPath.ToShell(firstCopy)}': {reason}");
+                    return false;
+                }
+            }
+            else
+            {
+                if (_plan.Force) FileSystemHelpers.ClearReadOnly(dest);
+                CopyFile(src, dest, _preserve);
+                if (inodeKey is not null) _copiedInodes[inodeKey] = dest;
+            }
         }
 
         if (say) _say(Line());
@@ -329,6 +348,10 @@ internal sealed class CpEngine
 
     // ───────────── bytes and attributes ─────────────
 
+    /// <summary>The identity of <paramref name="src"/>'s inode when it has more than one name, else null (a
+    /// single-name file can never meet itself again in the walk).</summary>
+    private static string? MultiLinkKey(string src) => FileIdentity.MultiLinkKey(src);
+
     /// <summary>
     /// Copies one file and then applies the requested attribute policy (see <see cref="CpPreserve"/>). The
     /// destination's prior Unix mode is captured BEFORE the copy because <see cref="File.Copy(string, string, bool)"/>
@@ -349,7 +372,7 @@ internal sealed class CpEngine
     /// semantics: preserved exactly, cleared to 0666/0777 masked by the umask, or by default the source's bits
     /// masked by the umask for a NEW file while an existing destination keeps its own; on Windows, where there
     /// are no mode bits, the read-only / hidden / archive attributes stand in. <b>Timestamps</b> are real on
-    /// every OS. Ownership, links and xattr have nothing to do.
+    /// every OS. <b>Ownership</b> and <b>xattr</b> are Unix-only and silent when refused (see <see cref="CpPreserve"/>).
     /// </summary>
     private static void ApplyAttributes(string src, string dest, bool isDir, CpPreserve preserve,
         bool destExisted, int? previousMode)
@@ -370,6 +393,10 @@ internal sealed class CpEngine
             }
             else
             {
+                // GNU order: owner first (a chown clears set-id bits), then the xattrs (they need write access,
+                // which a preserved read-only mode would take away), then the mode.
+                if (preserve.Ownership) PsBash.Core.Platform.PosixFileAttributes.TryCopyOwnership(src, dest);
+                if (preserve.Xattr) PsBash.Core.Platform.PosixFileAttributes.TryCopyAll(src, dest);
                 PlatformMode.Apply(src, dest, isDir, preserve.Mode, destExisted, previousMode);
             }
 

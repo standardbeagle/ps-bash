@@ -98,6 +98,65 @@ public class InvokeBashKillCommandTests : IClassFixture<SharedPwshFixture>
         Assert.Equal(new[] { "ran-trap", "after" }, lines);
     }
 
+    // Oracle (bash 5.2.21): `trap 'echo trapped; exit 3' USR2; echo start; kill -USR2 $$` prints start, trapped; status 3.
+    // REGRESSION: the trap's output was collected and written only after the action returned, and an action that ends
+    // with `exit` never returns, so `trapped` was lost.
+    [Fact]
+    public void Kill_SelfWithTrapThatExits_KeepsTheTrapsOutput()
+    {
+        var pwsh = _fixture.AcquireFresh();
+        pwsh.AddScript("$global:BashTrapHandlers = @{}; Invoke-BashTrap 'echo trapped; exit 3' USR2; 'start'; "
+                       + "Invoke-BashKill -USR2 ([System.Environment]::ProcessId); 'after'");
+        var output = new System.Management.Automation.PSDataCollection<System.Management.Automation.PSObject>();
+        try { pwsh.Invoke(null, output); }
+        catch (System.Management.Automation.RuntimeException) { /* the exit may surface as a stop */ }
+        pwsh.Commands.Clear();
+        var lines = output.Select(o => ((o?.Properties["BashText"]?.Value ?? o)?.ToString() ?? "").TrimEnd('\n', '\r')).ToArray();
+        Assert.Equal(new[] { "start", "trapped" }, lines);
+    }
+
+    // Oracle (bash 5.2.21, Linux): kill delivers the real signal to an ordinary process: HUP ends `sleep` with 129, STOP
+    // stops it (state T), CONT resumes it, TERM ends it with 143. REGRESSION: every one of them was Process.Kill.
+    [SkippableFact]
+    public void Kill_OrdinaryProcess_GetsTheRealSignal_OnLinux()
+    {
+        Skip.IfNot(OperatingSystem.IsLinux(), "reads /proc for the process state");
+        using (var hup = StartSleep())
+        {
+            Run($"Invoke-BashKill -HUP {hup.Id}");
+            Assert.True(hup.WaitForExit(10_000), "kill -HUP must end sleep (its default action)");
+            Assert.Equal(129, hup.ExitCode);
+        }
+        using var p = StartSleep();
+        try
+        {
+            Run($"Invoke-BashKill -STOP {p.Id}");
+            Assert.True(WaitForState(p.Id, 'T'), "kill -STOP must stop the process, not end it");
+            Assert.False(p.HasExited);
+            Run($"Invoke-BashKill -CONT {p.Id}");
+            Assert.True(WaitForState(p.Id, 'S', 'R'), "kill -CONT must resume it");
+            Run($"Invoke-BashKill -WINCH {p.Id}");
+            Assert.False(p.WaitForExit(300), "WINCH is ignored by default");
+            Run($"Invoke-BashKill -TERM {p.Id}");
+            Assert.True(p.WaitForExit(10_000));
+            Assert.Equal(143, p.ExitCode);
+        }
+        finally { try { p.Kill(); } catch (InvalidOperationException) { } }
+    }
+
+    private static Process StartSleep()
+    {
+        var psi = new ProcessStartInfo("sleep", "30") { UseShellExecute = false };
+        return Process.Start(psi)!;
+    }
+
+    private static bool WaitForState(int pid, params char[] states)
+        => SpinWait.SpinUntil(() =>
+        {
+            var stat = PsBash.Testing.PublishedFile.TryRead($"/proc/{pid}/stat");
+            return stat is not null && states.Contains(stat[stat.LastIndexOf(')') + 2]);
+        }, TimeSpan.FromSeconds(5));
+
     [Fact]
     public void Kill_SelfWithIgnoredSignal_DoesNothing()
     {

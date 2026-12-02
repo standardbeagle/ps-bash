@@ -1,24 +1,33 @@
 <Project>
   <!--
-    Shared Strata (Format-Styled) opt-in logic, imported by PsBash.Cmdlets and PsBash.Cmdlets.Tests
-    so the two can never disagree about UseStrata / StrataVersion / the feed source.
+    Shared Strata (Format-Styled / Show-Styled / gtui / avtui) package logic, imported by PsBash.Cmdlets and every
+    project that references it directly (PsBash.Cmdlets.Tests, PsBash.Canary.Tests: they restore its Strata packages
+    transitively) so they can never disagree about UseStrata / StrataVersion / the feed source.
 
-    Strata is OPTIONAL. The default build must work without it (CI has no feed).
+    Strata is ON by default: every build (dev, CI, release) restores the StandardBeagle.Strata.* packages from
+    nuget.org at the pinned StrataPublishedVersion below. Bump it when a new Strata release ships.
 
     Inputs (all overridable with -p:):
-      StrataLocalFeed  the feed directory (default ../strata/local-feed beside the ps-bash checkout;
+      StrataLocalFeed  a local feed for hacking on Strata (default ../strata/local-feed beside the ps-bash checkout;
                        from a git worktree, beside the MAIN checkout the worktree's .git file points at)
-      StrataVersion    the exact Strata.* package version. If set, discovery is skipped.
-      UseStrata        true | false. Unset = auto: ON only when a concrete version resolved.
+      StrataVersion    the exact StandardBeagle.Strata.* version. If set, discovery is skipped.
+      UseStrata        true | false. Unset = true. false compiles the Strata-backed cmdlets out.
 
     Outputs: StrataLocalFeed, StrataVersion, UseStrata, RestoreAdditionalProjectSources.
 
-    The feed (../strata/scripts/pack-local.sh) packs UNPREFIXED Strata.* ids at a MinVer-stamped
-    *-dev version. Discovery is best-effort: it reads the Strata.Css.<version>.nupkg names and picks
-    the NEWEST BY VERSION COMPARISON (never file/ordinal order: 0.10.0 sorts before 0.9.0 as text).
-    MSBuild property functions cannot sort, so it folds VersionGreaterThan over at most
-    _StrataMaxCandidates versions; with more than that, discovery declines (pass -p:StrataVersion=X).
+    Local override: ../strata/scripts/pack-local.sh packs the same StandardBeagle.Strata.* ids at a MinVer-stamped
+    version into the feed. When the feed holds a StandardBeagle.Strata.Css.<version>.nupkg, that version wins over
+    the pin and the feed is added as a restore source (nuget.org stays a source for everything else). Discovery picks
+    the NEWEST BY VERSION COMPARISON (never file/ordinal order: 0.10.0 sorts before 0.9.0 as text). MSBuild property
+    functions cannot sort, so it folds VersionGreaterThan over at most _StrataMaxCandidates versions; with more than
+    that, discovery declines and the pin applies (pass -p:StrataVersion=X). A feed holding only the old unprefixed
+    Strata.* packages is ignored. Note a local pack at a version that is also on nuget.org shares its global-packages
+    cache entry: whichever restored first wins, so pack-local from an untagged commit (MinVer adds a height).
   -->
+  <PropertyGroup>
+    <StrataPublishedVersion>0.1.0-alpha.3</StrataPublishedVersion>
+  </PropertyGroup>
+
   <!-- Feed location: sibling of the ps-bash checkout. In a git WORKTREE (e.g. .claude/worktrees/agent-X) the repo root
        is not beside strata, so its .git is a FILE ("gitdir: <main>/.git/worktrees/<name>"); resolve the MAIN
        checkout from that line and look for the sibling there. An explicit StrataLocalFeed always wins. -->
@@ -34,12 +43,12 @@
     <_StrataMaxCandidates>8</_StrataMaxCandidates>
   </PropertyGroup>
 
-  <!-- Discovery: only when no explicit version, Strata is not forced off, and the feed exists. -->
+  <!-- Local-feed discovery: only when no explicit version, Strata is not forced off, and the feed exists. -->
   <PropertyGroup Condition="'$(StrataVersion)' == '' and '$(UseStrata)' != 'false' and Exists('$(StrataLocalFeed)')">
     <!-- GetFiles returns String[] (rendered ';'-joined). Strip everything but the version. Entries that are
-         not Strata.Css.<digit>... keep their path and fail the shape check below, so they are ignored. -->
-    <_StrataCssFiles>$([System.IO.Directory]::GetFiles('$(StrataLocalFeed)', 'Strata.Css.*.nupkg'))</_StrataCssFiles>
-    <_StrataCssVersions>$([System.Text.RegularExpressions.Regex]::Replace('$(_StrataCssFiles)', '(^|(?&lt;=;))[^;]*Strata\.Css\.(?=\d)|\.nupkg(?=;|$)', ''))</_StrataCssVersions>
+         not StandardBeagle.Strata.Css.<digit>... keep their path and fail the shape check below, so they are ignored. -->
+    <_StrataCssFiles>$([System.IO.Directory]::GetFiles('$(StrataLocalFeed)', 'StandardBeagle.Strata.Css.*.nupkg'))</_StrataCssFiles>
+    <_StrataCssVersions>$([System.Text.RegularExpressions.Regex]::Replace('$(_StrataCssFiles)', '(^|(?&lt;=;))[^;]*StandardBeagle\.Strata\.Css\.(?=\d)|\.nupkg(?=;|$)', ''))</_StrataCssVersions>
     <_StrataCssCount>$(_StrataCssVersions.Split(';').Length)</_StrataCssCount>
   </PropertyGroup>
 
@@ -64,26 +73,21 @@
     <_StrataBest Condition="'$(_C7)' != '' and $([System.Text.RegularExpressions.Regex]::IsMatch('$(_C7)', '^\d+\.\d+\.\d+')) and ('$(_StrataBest)' == '' or $([MSBuild]::VersionGreaterThan('$(_C7)', '$(_StrataBest)')))">$(_C7)</_StrataBest>
 
     <StrataVersion Condition="'$(StrataVersion)' == ''">$(_StrataBest)</StrataVersion>
+    <_StrataFromLocalFeed Condition="'$(_StrataBest)' != ''">true</_StrataFromLocalFeed>
   </PropertyGroup>
 
-  <!-- Auto-enable ONLY with a concrete version AND an existing feed. An explicit UseStrata wins as given
-       (true without a version is rejected by _StrataRequireVersion below, before restore). -->
+  <!-- Default: on, at the pinned nuget.org version. The local feed is a restore source whenever it holds
+       StandardBeagle.Strata.* packages (whether the version came from discovery or from -p:StrataVersion). -->
   <PropertyGroup>
-    <UseStrata Condition="'$(UseStrata)' == '' and '$(StrataVersion)' != '' and Exists('$(StrataLocalFeed)')">true</UseStrata>
-    <UseStrata Condition="'$(UseStrata)' == ''">false</UseStrata>
+    <StrataVersion Condition="'$(StrataVersion)' == ''">$(StrataPublishedVersion)</StrataVersion>
+    <UseStrata Condition="'$(UseStrata)' == ''">true</UseStrata>
+    <_StrataFeedPackages Condition="'$(UseStrata)' == 'true' and Exists('$(StrataLocalFeed)')">$([System.IO.Directory]::GetFiles('$(StrataLocalFeed)', 'StandardBeagle.Strata.*.nupkg'))</_StrataFeedPackages>
     <!-- The feed is deliberately not in nuget.config: a missing local source is a hard NU1301 for CI. -->
-    <RestoreAdditionalProjectSources Condition="'$(UseStrata)' == 'true'">$(RestoreAdditionalProjectSources);$(StrataLocalFeed)</RestoreAdditionalProjectSources>
+    <RestoreAdditionalProjectSources Condition="'$(_StrataFeedPackages)' != ''">$(RestoreAdditionalProjectSources);$(StrataLocalFeed)</RestoreAdditionalProjectSources>
   </PropertyGroup>
 
-  <Target Name="_StrataAutoOffNotice" BeforeTargets="Restore;_GenerateRestoreGraph;CoreCompile" Condition="'$(UseStrata)' != 'true'">
-    <Message Importance="low" Text="Strata disabled (UseStrata=$(UseStrata)): feed '$(StrataLocalFeed)' exists=$([System.IO.Directory]::Exists('$(StrataLocalFeed)')), resolved StrataVersion='$(StrataVersion)'. Format-Styled is excluded; pass -p:StrataVersion=X (and -p:StrataLocalFeed=DIR) to enable." />
-  </Target>
-
-  <!-- Explicit -p:UseStrata=true that cannot be satisfied: fail clearly BEFORE restore, not with NU1015 / NU1301. -->
-  <Target Name="_StrataRequireVersion" BeforeTargets="Restore;_GenerateRestoreGraph;CollectPackageReferences" Condition="'$(UseStrata)' == 'true'">
-    <Error Condition="'$(StrataVersion)' == ''"
-           Text="UseStrata=true but no Strata version could be resolved from feed '$(StrataLocalFeed)' (no Strata.Css.&lt;version&gt;.nupkg found, or more than $(_StrataMaxCandidates) candidates). Pass -p:StrataVersion=X (and -p:StrataLocalFeed=DIR), or drop UseStrata." />
-    <Error Condition="!Exists('$(StrataLocalFeed)')"
-           Text="UseStrata=true but the Strata local feed '$(StrataLocalFeed)' does not exist. Pass -p:StrataLocalFeed=DIR, or drop UseStrata." />
+  <Target Name="_StrataSourceNotice" BeforeTargets="Restore;_GenerateRestoreGraph;CoreCompile">
+    <Message Importance="low" Condition="'$(UseStrata)' == 'true'" Text="Strata: StandardBeagle.Strata.* $(StrataVersion) (local feed '$(StrataLocalFeed)' version-from-feed=$(_StrataFromLocalFeed); pinned $(StrataPublishedVersion))." />
+    <Message Importance="low" Condition="'$(UseStrata)' != 'true'" Text="Strata disabled (UseStrata=$(UseStrata)): Format-Styled / Show-Styled / gtui / avtui are compiled out." />
   </Target>
 </Project>

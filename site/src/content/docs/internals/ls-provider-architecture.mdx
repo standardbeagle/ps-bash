@@ -1,11 +1,8 @@
 ---
-title: ls Provider Architecture
-description: How ps-bash implements bash-compatible directory listing with direct System.IO enumeration, custom provider registration, and a PowerShell provider fallback.
-head:
-  - tag: meta
-    attrs:
-      name: keywords
-      content: ps-bash ls, directory listing, System.IO enumeration, Register-BashLsProvider, bash compatible ls, Windows reserved names
+title: "Inside ls: direct enumeration vs the PowerShell provider"
+description: "Why ps-bash's ls enumerates with System.IO instead of Get-ChildItem, how reserved names like nul and con are handled, and when it falls back to the provider."
+sidebar:
+  label: "ls Provider Architecture"
 ---
 
 import { Aside } from '@astrojs/starlight/components';
@@ -69,7 +66,7 @@ A target that resolves nowhere prints `ls: cannot access 'NAME': No such file or
 | Trailing `/` on dirs | only with `-p` / `-F` | only with `-p` / `-F` |
 | `nul` in a directory | listed | listed |
 | `-a` (show hidden) | `.`-prefixed files | `.`-prefixed files, plus `Hidden` files on Windows |
-| `-R` (recursive) | all depths | all depths, symlinks not followed |
+| `-R` (recursive) | all depths; symlinked directories are listed, not entered (`-L` enters them) | all depths; symlinked directories are listed, not entered (`-L` is not supported) |
 | `-l` (long format) | permissions, owner, size | permissions, owner, size |
 
 ## Registering a custom provider

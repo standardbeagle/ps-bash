@@ -39,7 +39,19 @@ internal static class TextWidth
         return w;
     }
 
-    private static int RuneWidth(int cp)
+    /// <summary>
+    /// <c>wc -L</c>'s longest line: the widest DISPLAY width of any line, the way GNU wc measures it. A newline,
+    /// carriage return or form feed ends the column (so the CR of a CRLF line takes no cell), a tab moves to the next
+    /// multiple of 8, a control character takes none, a wide character two.
+    /// </summary>
+    public static int MaxLineWidth(string text)
+    {
+        var meter = new LineWidthMeter();
+        foreach (char c in text) meter.Add(c);
+        return meter.Peak;
+    }
+
+    internal static int RuneWidth(int cp)
     {
         if (cp == 0) return 0;
         switch (CharUnicodeInfo.GetUnicodeCategory(cp))
@@ -68,6 +80,46 @@ internal static class TextWidth
         (cp >= 0xFFE0 && cp <= 0xFFE6) ||
         (cp >= 0x1F300 && cp <= 0x1FAFF) ||
         (cp >= 0x20000 && cp <= 0x3FFFD);
+
+    /// <summary>
+    /// Streaming <c>wc -L</c> state, fed one UTF-16 unit at a time (a line may span reads): the current column and
+    /// the widest column seen so far. A surrogate pair counts as one character; a lone surrogate takes no cell.
+    /// </summary>
+    internal struct LineWidthMeter
+    {
+        private int _col, _max;
+        private char _high;
+
+        /// <summary>The longest line so far, the current (unterminated) one included.</summary>
+        public readonly int Peak => Math.Max(_max, _col);
+
+        public void Add(char c)
+        {
+            if (char.IsHighSurrogate(c)) { _high = c; return; }
+            if (char.IsLowSurrogate(c))
+            {
+                if (_high != '\0') _col += RuneWidth(char.ConvertToUtf32(_high, c));
+                _high = '\0';
+                return;
+            }
+            _high = '\0';
+            switch (c)
+            {
+                case '\n': case '\r': case '\f':
+                    if (_col > _max) _max = _col;
+                    _col = 0;
+                    return;
+                case '\t':
+                    _col += 8 - _col % 8;
+                    return;
+                case ' ':
+                    _col++;
+                    return;
+            }
+            if (c < 0x7F) { if (c >= 0x20) _col++; return; }   // printable ASCII 1, control 0
+            _col += RuneWidth(c);
+        }
+    }
 
     /// <summary>
     /// The width a column layout wraps at when stdout is not a terminal: the positive <c>COLUMNS</c>

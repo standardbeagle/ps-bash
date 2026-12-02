@@ -1,0 +1,908 @@
+---
+title: "Bash builtins in ps-bash: cd, read, trap, declare, set"
+description: "Every bash 5.2 builtin in ps-bash, from alias to wait: which options are supported, which differ from bash, and which are refused, with examples."
+sidebar:
+  label: Builtins
+---
+
+This page lists every bash builtin and what ps-bash does with it. The grammar, expansions, variables and shell
+options are in the [bash language reference](/ps-bash/reference/shell-language/). A builtin behaves as in bash
+5.2 unless its entry says otherwise: each entry lists what differs and what is not supported.
+
+The builtins below are bash 5.2's. `help -s NAME` prints the synopsis of any of them, and `type NAME` reports
+`NAME is a shell builtin`. Synopses are bash's; the text under each says what ps-bash supports. In the error
+messages shown, `script.sh` stands for the name of the script.
+
+## alias
+
+`alias [-p] [name[=value] ...]`, `unalias [-a] name [name ...]`
+
+Define, list and remove aliases. Full reference: [alias / unalias](/ps-bash/commands/system-and-environment/#alias--unalias).
+
+**Differences:** in a script that never runs `shopt -s expand_aliases`, an alias still runs: `alias` creates a
+function by that name. Bash reports `command not found` (127). With `expand_aliases` on, ps-bash expands aliases as
+text, as bash does ([shopt options](/ps-bash/reference/shell-language/#shopt-options)).
+
+## bg
+
+`bg [job_spec ...]`
+
+Resume a background job that `kill -STOP` (or `TSTP`, `TTIN`, `TTOU`) stopped, and print it as bash does
+(`[1]+ sleep 30 &`). With no operand it resumes the current job. Every job already runs in the background, so for a
+job that is not stopped `bg` prints `bg: job 1 already in background` and returns 0. A jobspec that names no job
+prints `bg: %5: no such job` and returns 1.
+
+**Differences:** only a job that runs in a host process of its own can be stopped
+([kill](#kill)). There is no `set -m` job control: [interactive shell](/ps-bash/reference/known-issues/#interactive-shell).
+
+## bind
+
+`bind [-lpsvPSVX] [-m keymap] [-f filename] [-q name] [-u name] [-r keyseq] [-x keyseq:shell-command] [keyseq:readline-function or readline-command]`
+
+Every form prints `bind: warning: line editing not enabled` and returns 0, as a non-interactive bash does. The line
+editor is ps-bash's own, not readline: [interactive shell](/ps-bash/reference/known-issues/#interactive-shell).
+
+## break
+
+`break [n]`
+
+Exit `n` enclosing `for`, `while` or `until` loops (default 1). Outside a loop it prints bash's message
+``break: only meaningful in a `for', `while', or `until' loop`` and returns 0.
+
+```bash
+for i in 1 2; do for j in a b; do [ $j = b ] && break 2; echo $i$j; done; done
+```
+
+```text
+1a
+```
+
+## builtin
+
+`builtin [shell-builtin [arg ...]]`
+
+Run a builtin even when a function of the same name exists. A name that is not a builtin prints
+`builtin: NAME: not a shell builtin` and returns 1.
+
+```bash
+echo() { builtin echo "[wrapped] $*"; }
+echo hi
+```
+
+```text
+[wrapped] hi
+```
+
+## caller
+
+`caller [expr]`
+
+Print the line number and function name (and with `expr`, the file name) of the current call.
+
+```bash
+f() { caller 0 | cut -d" " -f1,2; }; f
+```
+
+```text
+1 main
+```
+
+## cd
+
+`cd [-L|[-P [-e]] [-@]] [dir]`
+
+Change the working directory. `-`, `CDPATH`, `-L` and `-P` are supported, and `cd` with no operand goes to
+`$HOME`. `PWD` and `OLDPWD` are set. Paths print as `C:/...` on Windows: [Windows
+platform](/ps-bash/reference/known-issues/#windows-platform).
+
+**Differences:** `cd -P link` leaves `$PWD` naming the symbolic link; bash sets it to the resolved directory.
+`pwd -P` prints the resolved directory.
+
+```bash
+mkdir -p proj/src
+cd proj/src; echo "${PWD##*/}"
+cd /nonexistent; echo "rc=$?"
+```
+
+```text
+src
+script.sh: line 3: cd: /nonexistent: No such file or directory
+rc=1
+```
+
+## command
+
+`command [-pVv] command [arg ...]`
+
+Run a command, skipping functions of the same name. `-v` prints how the name resolves, `-V` describes it. For a
+ps-bash command, `command -v ls` prints `ls`: [deliberate choice](/ps-bash/reference/known-issues/#deliberate-choices).
+
+`-p` looks a program up in a default `PATH` instead of `$PATH`, both to run it and for `-v` and `-V`, so
+`command -p hostname` still finds the system program after `PATH=/nonexistent`. The default is bash's on Linux
+(`/bin:/usr/bin`) and on macOS (`/usr/bin:/bin:/usr/sbin:/sbin`). Windows has no such value; ps-bash searches its
+stock system directories: `System32`, the Windows directory, `System32\Wbem`, `System32\WindowsPowerShell\v1.0`
+and `System32\OpenSSH`.
+
+```bash
+ls() { echo "wrapped"; }
+ls; command ls -d /
+command -v cd; command -V cd
+```
+
+```text
+wrapped
+/
+cd
+cd is a shell builtin
+```
+
+## compgen
+
+`compgen [-abcdefgjksuv] [-o option] [-A action] [-G globpat] [-W wordlist] [-F function] [-C command] [-X filterpat] [-P prefix] [-S suffix] [word]`
+
+Print the completions of `word`. The options are bash's.
+
+```bash
+compgen -W "alpha beta alps" al
+```
+
+```text
+alpha
+alps
+```
+
+## complete
+
+`complete [-abcdefgjksuv] [-pr] [-DEI] [-o option] [-A action] [-G globpat] [-W wordlist] [-F function] [-C command] [-X filterpat] [-P prefix] [-S suffix] [name ...]`
+
+Define, print (`-p`) and remove (`-r`) completion specifications. The interactive shell uses them; see the
+[interactive shell guide](/ps-bash/guides/interactive-shell/).
+
+```bash
+complete -W "start stop" svc; complete -p svc
+```
+
+```text
+complete -W 'start stop' svc
+```
+
+## compopt
+
+`compopt [-o|+o option] [-DEI] [name ...]`
+
+Change options of the completion being generated. Outside a completion function it prints
+`compopt: not currently executing completion function` and returns 1, as in bash.
+
+## continue
+
+`continue [n]`
+
+Start the next iteration of the `n`th enclosing loop (default 1).
+
+```bash
+for i in 1 2 3 4; do [ $i = 2 ] && continue; [ $i = 4 ] && break; echo "$i"; done
+```
+
+```text
+1
+3
+```
+
+## declare
+
+`declare [-aAfFgiIlnrtux] [name[=value] ...]`, `declare -p [-aAfFilnrtux] [name ...]`. `typeset` is the same
+command.
+
+Set attributes and values. Supported: `-a`, `-A`, `-i`, `-l`, `-u`, `-r`, `-x`, `-n` (nameref), `-g`, `-f`, `-F`,
+`-p`, and `+x` and `+n` to remove an attribute.
+
+**Differences:**
+
+- `declare +i name` does not remove the integer attribute; later assignments are still evaluated.
+- `declare +r name` removes the read-only attribute and returns 0. Bash refuses with `declare: name: readonly variable`.
+- `-t` is accepted and dropped (`declare -p` shows `--`).
+- An indexed array with `-i` does not evaluate its elements (see [Arrays](/ps-bash/reference/shell-language/#arrays)).
+
+```bash
+declare -i n=6*7; echo "$n"
+declare -l lower=MiXeD; declare -u upper=MiXeD; echo "$lower $upper"
+declare -A port=([http]=80 [https]=443)
+declare -p port
+declare -n ref=n; ref=1; echo "$n"
+```
+
+```text
+42
+mixed MIXED
+declare -A port=([https]="443" [http]="80" )
+1
+```
+
+## dirs
+
+`dirs [-clpv] [+N] [-N]`
+
+Print the directory stack. `-c` clears it, `-l` prints full paths, `-p` one per line, `-v` one per line with
+indices. See [pushd](#pushd).
+
+## disown
+
+`disown [-h] [-ar] [jobspec ... | pid ...]`
+
+Not supported: every form prints `disown: current: no such job` (or `disown: %1: no such job`) and returns 1.
+
+## echo
+
+`echo [-neE] [arg ...]`
+
+Full reference: [echo](/ps-bash/commands/output/#echo). `shopt -s xpg_echo` has no effect.
+
+## enable
+
+`enable [-a] [-dnps] [-f filename] [name ...]`
+
+Lists builtins (`enable`, `enable -a`) and reports a name that is not one. It does not disable or load builtins:
+`enable -n echo` returns 0 and `echo` stays a builtin.
+
+## eval
+
+`eval [arg ...]`
+
+Join the arguments with spaces and run the result in the current shell.
+
+```bash
+var=color; color=blue
+eval "echo \$$var"
+eval "a=1; b=2"; echo "$a $b"
+```
+
+```text
+blue
+1 2
+```
+
+## exec
+
+`exec [-cl] [-a name] [command [argument ...]] [redirection ...]`
+
+With a command, replace the shell (or subshell) with it; `-a name` sets its `$0`. With only redirections, apply them
+to the rest of the shell. Descriptors 3 and up, and `{var}` names, work as in bash.
+
+**Differences:** `exec` on descriptors 0, 1 and 2 is partly supported: [known
+issue](/ps-bash/reference/known-issues/#exec-on-stdin-stdout-or-stderr-is-only-partly-supported). `exec -c` does not
+clear the environment.
+
+```bash
+exec 3> fd3.txt
+echo "via fd 3" >&3
+exec 3>&-
+cat fd3.txt
+(exec echo "replaced subshell"; echo not-reached)
+```
+
+```text
+via fd 3
+replaced subshell
+```
+
+## exit
+
+`exit [n]`
+
+Exit the shell (or subshell) with status `n`, default the last command's status. The status is taken modulo 256.
+
+```bash
+bash -c "exit 7"; echo "$?"
+(exit 300); echo "$?"
+```
+
+```text
+7
+44
+```
+
+## export
+
+`export [-fn] [name[=value] ...]`, `export -p`
+
+Mark variables for the environment of child processes. `-n` removes the mark; `-p` lists exported variables.
+
+**Differences:** `export -f fn` does not pass the function to a child shell; `bash -c fn` reports
+`fn: command not found`. A program started as plain `prog args` also sees unexported variables: [known
+issue](/ps-bash/reference/known-issues/#a-program-started-as-plain-prog-args-inherits-unexported-variables).
+
+```bash
+export GREETING=hi
+bash -c "echo \$GREETING"
+export -n GREETING
+bash -c "echo \${GREETING-unset}"
+```
+
+```text
+hi
+unset
+```
+
+## false
+
+`false`
+
+Return 1. See [true](#true).
+
+## fc
+
+`fc [-e ename] [-lnr] [first] [last]`, `fc -s [pat=rep] [command]`
+
+List history (`-l`, `-n`, `-r`) and re-run entries (`fc -s`, `fc -e -`). Opening an editor is refused with
+`fc: opening an editor is not supported`, status 1: [interactive shell](/ps-bash/reference/known-issues/#interactive-shell).
+In a script, history must first be turned on with `set -o history`.
+
+```bash
+set -o history
+echo first
+fc -s first=again
+```
+
+```text
+first
+echo again
+again
+```
+
+## fg
+
+`fg [job_spec]`
+
+Wait for the job, printing its command first as bash does. A stopped job is resumed first. There is no terminal to
+hand the job:
+[interactive shell](/ps-bash/reference/known-issues/#interactive-shell).
+
+## getopts
+
+`getopts optstring name [arg ...]`
+
+Parse options from the positional parameters (or from `arg`). `OPTIND`, `OPTARG`, a leading `:` for silent errors,
+and `local OPTIND` in a function all work.
+
+```bash
+parse() {
+  local OPTIND opt
+  while getopts "vo:" opt; do
+    case $opt in
+      v) echo verbose ;;
+      o) echo "output=$OPTARG" ;;
+      *) return 2 ;;
+    esac
+  done
+  shift $((OPTIND - 1))
+  echo "operands: $*"
+}
+parse -v -o out.txt a b
+parse -x
+```
+
+```text
+verbose
+output=out.txt
+operands: a b
+illegal option -- x
+```
+
+Bash starts the last line with the script name: `script.sh: illegal option -- x`.
+
+## hash
+
+`hash [-lr] [-p pathname] [-dt] [name ...]`
+
+`hash -r` empties the table and `hash` with no operand reports `hash: hash table empty`.
+
+**Differences:** `hash NAME` for a program on `PATH` prints `hash: NAME: not found` and returns 1, so `hash -t`
+and `hash -l` have nothing to report. Bash records the program's path.
+
+## help
+
+`help [-dms] [pattern ...]`
+
+Print the synopsis (`-s`), the one-line description (`-d`) or both. The long text is not included: [known
+issue](/ps-bash/reference/known-issues/#help-name-prints-only-the-synopsis).
+
+```bash
+help -s pwd; help -d cd
+```
+
+```text
+pwd: pwd [-LP]
+cd - Change the shell working directory.
+```
+
+## history
+
+`history [-c] [-d offset] [n]`, `history -anrw [filename]`, `history -ps arg [arg...]`
+
+Show and change the history list. In a script, turn history on first with `set -o history`; the interactive shell
+keeps it on. `-s` adds an entry, `-p` performs history expansion on its arguments, `-c` clears.
+
+```bash
+set -o history
+echo one >/dev/null
+echo two >/dev/null
+history 2
+```
+
+```text
+    2  echo two >/dev/null
+    3  history 2
+```
+
+## jobs
+
+`jobs [-lnprs] [jobspec ...]`, `jobs -x command [args]`
+
+List background jobs. A job that `kill -STOP` suspended is listed as `Stopped` until `kill -CONT`, `bg` or `fg`
+resumes it.
+
+**Differences:** the line format differs from bash's (`[1]	Running	1000	bash-bg` where bash prints
+`[1]+  Running                    sleep 1 &`), the pid is synthetic, and a finished job stays listed until a builtin
+reports it: [interactive shell](/ps-bash/reference/known-issues/#interactive-shell).
+
+## kill
+
+`kill [-s sigspec | -n signum | -sigspec] pid | jobspec ...`, `kill -l [sigspec]`
+
+Send a signal. Signal numbers are Linux's on every OS. What the signal does depends on the target
+([full table](/ps-bash/commands/processes-and-jobs/#behavior)):
+
+- **An ordinary process** (any PID that is not a job or a ps-bash shell) gets the real signal on Linux and macOS,
+  through `kill(2)`. Windows has no signals: `STOP`, `TSTP`, `TTIN` and `TTOU` suspend the process, `CONT`
+  resumes it, `CHLD`, `URG` and `WINCH` do nothing, and every other signal ends it.
+- **A background job** (`%N`, or its `$!`) ends on every signal except `0`, `CHLD`, `URG`, `WINCH` and the stop
+  family. `STOP`, `TSTP`, `TTIN` and `TTOU` suspend a job that runs in a host process of its own, and `CONT`
+  resumes it. A job that runs in the shell's own process cannot be suspended: `kill` reports
+  `Operation not supported`, returns 1, and the job keeps running
+  ([known issue](/ps-bash/reference/known-issues/#kill--stop-cannot-stop-a-job-that-runs-in-the-shells-own-process)).
+- **`$$` or another ps-bash shell** gets the signal as a message to the script: a `trap` runs, or the script ends
+  with 128+N ([shared host](/ps-bash/reference/known-issues/#running-in-a-shared-host)).
+
+```bash
+kill -l 9; kill -l TERM; kill -l 143
+sleep 5 & kill -s KILL $!; wait $! 2>/dev/null; echo "status $?"
+```
+
+```text
+KILL
+15
+TERM
+status 137
+```
+
+## let
+
+`let arg [arg ...]`
+
+Evaluate each argument as an arithmetic expression. The status is 1 when the last one evaluates to 0.
+
+```bash
+let x=2+3 "y = x * 4"; echo "$x $y"
+let "z = 0"; echo "status $?"
+```
+
+```text
+5 20
+status 1
+```
+
+## local
+
+`local [option] name[=value] ...`
+
+Create variables visible only in the function and the functions it calls (dynamic scope). Takes the `declare`
+options.
+
+**Differences:** `local -` (save and restore the `set` options) is refused with `local: command not found`, so a
+`set` inside the function stays in effect after it returns. `local` may shadow a global made `readonly`; bash
+refuses with `local: R: readonly variable`.
+
+```bash
+x=outer
+show() { echo "show sees $x"; }
+f() { local x=inner; show; }
+f; echo "$x"
+```
+
+```text
+show sees inner
+outer
+```
+
+## logout
+
+`logout [n]`
+
+At the interactive prompt, exits the shell like `exit`. In a script or `-c` string it prints
+``logout: not login shell: use `exit'`` and returns 1, as bash does in a non-login shell.
+
+## mapfile
+
+`mapfile [-d delim] [-n count] [-O origin] [-s count] [-t] [-u fd] [-C callback] [-c quantum] [array]`.
+`readarray` is the same command.
+
+Read lines from stdin into an indexed array (default `MAPFILE`). `-d`, `-n`, `-O`, `-s`, `-t` and `-u 0` are
+supported.
+
+**Differences:** `-C callback` is accepted but the callback is not called. `-u N` for a descriptor opened with
+`exec N< file` reads nothing; redirect stdin instead (`mapfile -t arr < file`).
+
+```bash
+printf "alpha\nbeta\ngamma\n" > list.txt
+mapfile -t lines < list.txt
+echo "${#lines[@]} ${lines[2]}"
+readarray -t -s 1 -n 1 second < list.txt
+echo "${second[@]}"
+```
+
+```text
+3 gamma
+beta
+```
+
+## popd
+
+`popd [-n] [+N | -N]`
+
+Remove the top directory from the stack and change to the new top. `-n` changes the stack only. With an empty
+stack it prints `popd: directory stack empty` and returns 1. See [pushd](#pushd).
+
+## printf
+
+`printf [-v var] format [arguments]`
+
+Full reference: [printf](/ps-bash/commands/output/#printf).
+
+```bash
+printf "%-6s|%5.2f|%x\n" name 3.14159 255
+printf -v padded "%03d" 7; echo "$padded"
+```
+
+```text
+name  | 3.14|ff
+007
+```
+
+## pushd
+
+`pushd [-n] [+N | -N | dir]`
+
+Push a directory onto the stack and change to it; with no operand, swap the top two. The stack is in `DIRSTACK`;
+see also [dirs](#dirs) and [popd](#popd).
+
+**Differences:** `pushd +N` and `pushd -N` return 0 without rotating the stack.
+
+Run from a directory named `demo`:
+
+```bash
+mkdir -p one two
+pushd one >/dev/null; pushd ../two >/dev/null
+dirs -v | sed "s|[~/].*/||"
+popd >/dev/null; echo "${PWD##*/}"
+```
+
+```text
+ 0  two
+ 1  one
+ 2  demo
+one
+```
+
+## pwd
+
+`pwd [-LP]`
+
+Print the current directory. `-L` (the default) prints the path as `cd` reached it, and `-P` resolves symbolic
+links. On Windows the path has the shell form, `C:/Users/you/project`. Full reference:
+[pwd](/ps-bash/commands/file-listing/#pwd).
+
+## read
+
+`read [-ers] [-a array] [-d delim] [-i text] [-n nchars] [-N nchars] [-p prompt] [-t timeout] [-u fd] [name ...]`
+
+Read a line from stdin, split it on `IFS`, and assign the fields. With no name the line goes to `REPLY`.
+Supported: `-r`, `-a`, `-d`, `-n`, `-N`, `-p`, `-s`, `-u`. At end of input the status is 1.
+
+**Differences:**
+
+- `-e` is refused (`read: invalid option -- 'e'`, status 2), and `-i text` fails with a PowerShell binding error.
+  Bash accepts both and, reading from a pipe, ignores them.
+- `-t timeout` does not time out: `read` waits for the input to end and returns 1, where bash returns a status
+  above 128 after the timeout.
+- `-N` strips trailing whitespace from what it read (`read -N 4 b <<< "x y z"` gives `x y`; bash gives `x y `).
+
+```bash
+while IFS=: read -r user _ uid _; do echo "$user=$uid"; done <<EOF
+root:x:0:0
+daemon:x:1:1
+EOF
+read -r -a words <<< "one two three"; echo "${#words[@]} ${words[1]}"
+```
+
+```text
+root=0
+daemon=1
+3 two
+```
+
+## readonly
+
+`readonly [-aAf] [name[=value] ...]`, `readonly -p`
+
+Mark variables read-only. Assigning to one prints `NAME: readonly variable` and returns 1, and the script goes on,
+as in bash. With `set -o posix` the script exits with status 1, as bash's does.
+
+**Differences:** `readonly -f fn` does not protect the function; a later definition replaces it.
+
+## return
+
+`return [n]`
+
+Return from a function or a sourced file with status `n`, default the last command's. Elsewhere it prints
+``return: can only `return' from a function or sourced script`` and returns 2.
+
+```bash
+check() { [ "$1" -gt 0 ] || return 1; echo positive; }
+check 5; check -1; echo "rc=$?"
+```
+
+```text
+positive
+rc=1
+```
+
+## set
+
+`set [-abefhkmnptuvxBCEHPT] [-o option-name] [--] [-] [arg ...]`
+
+Set shell options and positional parameters. Which options are supported, accepted or refused is in
+[set options](/ps-bash/reference/shell-language/#set-options).
+
+```bash
+set -- a "b c"
+echo "$# $2"
+set -o pipefail
+false | true; echo "pipefail: $?"
+set +o pipefail
+set -u; echo "${maybe-default}"; set +u
+```
+
+```text
+2 b c
+pipefail: 1
+default
+```
+
+## shift
+
+`shift [n]`
+
+Shift the positional parameters left by `n` (default 1).
+
+**Differences:** shifting past the end prints `shift: cannot shift past end of positional parameters` whether or
+not `shift_verbose` is set. Bash prints nothing unless it is set. The status, 1, matches.
+
+```bash
+set -- a b c d
+shift 2; echo "$*"
+```
+
+```text
+c d
+```
+
+## shopt
+
+`shopt [-pqsu] [-o] [optname ...]`
+
+Set (`-s`), unset (`-u`), print (`-p`) or test (`-q`) shell options; `-o` addresses the `set -o` options. Which
+options take effect is in [shopt options](/ps-bash/reference/shell-language/#shopt-options).
+
+```bash
+shopt -s nullglob extglob
+shopt -p dotglob
+shopt -q globstar || echo "globstar is off"
+```
+
+```text
+shopt -u dotglob
+globstar is off
+```
+
+## source
+
+`source filename [arguments]`. `.` is the same command.
+
+Read and run a file in the current shell. Arguments become the positional parameters while it runs; without them
+it sees the caller's. `return` ends the file. A file name ending in `.ps1` is dot-sourced as PowerShell: [shared
+host](/ps-bash/reference/known-issues/#running-in-a-shared-host).
+
+```bash
+printf 'greet() { echo "hello $1"; }\n' > lib.sh
+source ./lib.sh
+greet world
+printf 'echo "args: $*"; return 3\n' > args.sh
+. ./args.sh x y; echo "rc=$?"
+```
+
+```text
+hello world
+args: x y
+rc=3
+```
+
+## suspend
+
+`suspend [-f]`
+
+Prints `suspend: cannot suspend: no job control` and returns 1.
+
+## test
+
+`test [expr]`, `[ expr ]`
+
+Evaluate a conditional expression: the file tests (`-e`, `-f`, `-d`, `-L`, `-r`, `-w`, `-x`, `-s`, `-nt`, `-ot`,
+`-ef`, ...), string tests (`-z`, `-n`, `=`, `!=`, `<`, `>`), integer comparisons (`-eq`, `-lt`, ...), `-v name`,
+`-o optname`, `!`, `-a`, `-o` and parentheses. On Windows the permission tests use the read-only attribute and the
+file extension: [Windows platform](/ps-bash/reference/known-issues/#windows-platform). See
+[Bash Conditional Expressions](https://www.gnu.org/software/bash/manual/bash.html#Bash-Conditional-Expressions).
+
+```bash
+f=/etc/hostname
+if [ -r "$f" ] && [[ $f == /etc/* ]]; then echo readable; fi
+[ 10 -lt 9 ]; echo "status $?"
+```
+
+```text
+readable
+status 1
+```
+
+## times
+
+`times`
+
+Print the user and system times of the shell and of its children, two lines.
+
+## trap
+
+`trap [-lp] [[arg] signal_spec ...]`
+
+Run a command on a signal or on `EXIT`, `ERR`, `DEBUG` or `RETURN`. `trap -p` prints the traps, `trap - SIG`
+resets one, `trap '' SIG` ignores one.
+
+**Differences:**
+
+- A trapped signal runs at the next top-level statement: [known
+  issue](/ps-bash/reference/known-issues/#a-trapped-signal-runs-at-the-next-top-level-statement).
+- `trap -l` prints the trappable names (`EXIT ERR INT TERM HUP QUIT PIPE ALRM USR1 USR2`), not bash's numbered
+  signal table. `kill -l` prints the table.
+- In a `DEBUG` trap, `$BASH_COMMAND` is empty.
+
+```bash
+cleanup() { echo "cleanup ran"; }
+trap cleanup EXIT
+trap -p EXIT
+trap "echo caught USR1" USR1
+kill -USR1 $$
+echo done
+```
+
+```text
+trap -- 'cleanup' EXIT
+caught USR1
+done
+cleanup ran
+```
+
+## true
+
+`true`, `false`, `:`
+
+`true` and `:` return 0; `false` returns 1. `:` expands its arguments and ignores them.
+
+## type
+
+`type [-afptP] name [name ...]`
+
+Describe how each name would run. `-t` prints one word (`alias`, `keyword`, `function`, `builtin`, `file`), `-p`
+and `-P` print a path, `-a` lists every match. A ps-bash command is reported as `ls is ls`, with no path:
+[deliberate choice](/ps-bash/reference/known-issues/#deliberate-choices).
+
+```bash
+f() { :; }
+type -t f cd if ls nosuch; echo "rc=$?"
+type cd if
+```
+
+```text
+function
+builtin
+keyword
+file
+rc=1
+cd is a shell builtin
+if is a shell keyword
+```
+
+## ulimit
+
+`ulimit [-SHabcdefiklmnpqrstuvxPRT] [limit]`
+
+Report and set resource limits. Values set are kept by the shell and reported back; they are not applied to
+processes it starts.
+
+```bash
+ulimit -n 100; ulimit -n
+```
+
+```text
+100
+```
+
+## umask
+
+`umask [-p] [-S] [mode]`
+
+Report or set the file-creation mask, in octal or symbolic form. On Windows only the owner-write bit maps to a
+file attribute: [Windows platform](/ps-bash/reference/known-issues/#windows-platform).
+
+```bash
+umask 027; umask; umask -S; umask -p
+```
+
+```text
+0027
+u=rwx,g=rx,o=
+umask 0027
+```
+
+## unset
+
+`unset [-f] [-v] [-n] [name ...]`
+
+Remove variables (`-v`, the default), functions (`-f`), or a nameref itself (`-n`). `unset 'arr[i]'` removes one
+element.
+
+```bash
+x=1 arr=(a b c)
+unset x "arr[1]"
+echo "${x-unset} ${!arr[@]}"
+```
+
+```text
+unset 0 2
+```
+
+## wait
+
+`wait [-fn] [-p var] [id ...]`
+
+`wait ID` waits for that job and returns its status (with several ids, the last one's). Bare `wait` waits for
+every job and returns 0, whatever the jobs returned, so it cannot tell you a job failed: save `$!` and wait for
+that id. `-n` waits for the next job to finish and returns its status. An id that is not a child prints
+`wait: pid N is not a child of this shell` and returns 127; that includes a job a bare `wait` already collected,
+as in bash.
+
+**Differences:** `-p var` is not supported: it prints `wait: var: no such job` and returns 127. A killed job's
+report shows a synthetic pid: [known issue](/ps-bash/reference/known-issues/#the-report-for-a-killed-job-shows-a-synthetic-pid).
+
+```bash
+sleep 0.2 & pid=$!
+(exit 3) & st=$!
+wait "$st"; echo "job status $?"
+wait "$pid"; echo "sleep status $?"
+(exit 3) & st=$!
+wait; echo "bare wait status $?"
+```
+
+```text
+job status 3
+sleep status 0
+bare wait status 0
+```

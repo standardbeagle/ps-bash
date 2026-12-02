@@ -1,8 +1,4 @@
 using System.Management.Automation;
-using Strata.Core;
-using Strata.Css;
-using Strata.Interaction;
-using Strata.Properties.Styling;
 
 namespace PsBash.Cmdlets;
 
@@ -10,18 +6,21 @@ namespace PsBash.Cmdlets;
 /// Interactive counterpart to <see cref="FormatStyledCommand"/>: renders a pipeline of objects as a
 /// full-screen, navigable list where each row expands to a detail block, driven by the same Strata
 /// stylesheets (<c>fs</c> / <c>procsvc</c> / <c>object</c> / <c>error</c>) through Strata's Spectre
-/// projection and a <see cref="Console.ReadKey(bool)"/> loop (see <see cref="StyledInteractiveSession"/>).
+/// projection and a single-key loop (see <see cref="StyledInteractiveSession"/>).
 /// </summary>
 /// <remarks>
-/// <para><b>Headless</b> (redirected stdin/stdout — tests, CI, pipes): builds the styled tree and
-/// emits a one-line summary; no interactive loop. <b>Interactive</b> (a real terminal): runs the
-/// navigable viewer in process, exactly as the <c>browse</c> workbench does, so it shares the host's
-/// line-reader terminal path and exits cleanly.</para>
+/// <para><b>Not a terminal</b> (stdout piped, captured or redirected — <c>| cat</c>, <c>$(…)</c>, <c>&gt; f</c> — or
+/// stdin not the terminal, or no console at all: tests, CI, <c>ps-bash -c</c>): the viewer does not open and the
+/// objects pass through unchanged, as <c>less</c> passes text through when its output is not a terminal. Data is never
+/// swallowed (<see cref="TuiList.WhyNotInteractive(PSCmdlet, bool)"/>). <b>A terminal</b>: the navigable viewer runs
+/// in process and gives the terminal back on q / Esc / Ctrl+C, an error or a pipeline stop.</para>
 /// </remarks>
 [Cmdlet(VerbsCommon.Show, "Styled")]
-[OutputType(typeof(string))]
+[OutputType(typeof(PSObject))]
 public sealed class ShowStyledCommand : BashCmdlet
 {
+    private readonly CancellationTokenSource _stop = new();
+
     /// <summary>The stylesheet name (<c>fs</c>, <c>procsvc</c>, <c>object</c>, <c>error</c>, …), inline CSS, or a .pcss/.css path. Omitted → auto-picked from the first row's kind.</summary>
     [Parameter(Position = 0)]
     [Alias("Style", "Stylesheet")]
@@ -50,6 +49,8 @@ public sealed class ShowStyledCommand : BashCmdlet
         }
     }
 
+    protected override void StopProcessing() => _stop.Cancel();
+
     /// <inheritdoc/>
     protected override void EndProcessing()
     {
@@ -58,40 +59,95 @@ public sealed class ShowStyledCommand : BashCmdlet
             return;
         }
 
-        var styleName = string.IsNullOrEmpty(Css)
-            ? StyledStyles.AutoStyleForKind(StyledInteractiveSession.KindOf(_rows[0]))
-            : Css!;
-
-        // Headless (redirected I/O): build the view tree once, emit a summary, no interactive loop.
-        if (Console.IsOutputRedirected || Console.IsInputRedirected)
+        if (TuiList.WhyNotInteractive(this, viewsPipelineInput: true) is not null)
         {
-            EmitHeadlessSummary(styleName);
+            // Not a terminal: pass the objects through, so `Show-Styled | cat` and `$(… | Show-Styled)` keep the data.
+            foreach (var row in _rows)
+            {
+                WriteObject(row);
+            }
+
             return;
         }
 
-        // A real terminal: run the navigable viewer in process. If there is no usable terminal after
-        // all, fall back to the summary so data is never lost.
-        if (StyledInteractiveSession.RunInteractive(_rows, styleName, ClassProperty, Property) < 0)
+        // A sheet path resolves against the CURRENT LOCATION (`Show-Styled ..\x.pcss`), not the process directory: read
+        // it here and hand the viewer the CSS text.
+        string styleName;
+        try
         {
-            EmitHeadlessSummary(styleName);
+            styleName = string.IsNullOrEmpty(Css)
+                ? StyledStyles.AutoStyleForKind(StyledInteractiveSession.KindOf(_rows[0]))
+                : StylesheetText(SessionState.Path, Css!);
         }
+        catch (StyledSheetException ex)
+        {
+            FileSystemHelpers.WriteBashError(this, $"Show-Styled: {ex.Message}");
+            return;
+        }
+
+        StyledInteractiveSession.RunInteractive(_rows, styleName, ClassProperty,
+            SummaryProperties(_rows, StyledRenderer.SplitProperties(Property)), _stop.Token);
     }
 
-    /// <summary>Build the styled tree once and write a one-line summary (no interactive loop).</summary>
-    private void EmitHeadlessSummary(string styleName)
+    /// <summary>
+    /// The stylesheet argument for the viewer: inline CSS and sheet names unchanged; a path (resolved against
+    /// <paramref name="path"/>'s current location) read to its CSS text. A path-looking value that does not exist is
+    /// an error rather than a sheet name.
+    /// </summary>
+    internal static string StylesheetText(PathIntrinsics path, string value)
     {
-        var css = StyledInteractiveSession.ResolveCss(styleName);
-        var registry = StylingProperties.CreateRegistry();
-        LayoutProperties.RegisterAll(registry);
-        InteractionProperties.RegisterAll(registry);
-        var stylesheet = new CssStylesheetParser(new CssSelectorLanguage(), registry).Parse(css);
-        var cascade = new Cascade(registry);
+        if (value.Contains('{') || value.Contains('\n'))
+        {
+            return value;
+        }
 
-        var surface = StyledInteractiveSession.BuildSurface(_rows, ClassProperty, Property);
-        // Compute the cascade so the summary path exercises the real stylesheet (surfacing CSS errors).
-        _ = cascade.Compute(surface, stylesheet);
-        WriteObject(
-            $"Show-Styled (headless): style '{styleName}', {surface.ChildNodes.Count} rows. " +
-            "Run in a real terminal for the interactive viewer.");
+        string? resolved = null;
+        try
+        {
+            resolved = path.GetUnresolvedProviderPathFromPSPath(BashRuntime.MapPath(value));
+        }
+        catch (Exception ex) when (ex is System.Management.Automation.DriveNotFoundException or ProviderNotFoundException or ItemNotFoundException
+                                       or NotSupportedException or ArgumentException or PSInvalidOperationException)
+        {
+            // Not a provider path: a sheet name.
+        }
+
+        if (resolved is not null && File.Exists(resolved))
+        {
+            return BashFileSystem.ReadAllTextRaw(resolved);
+        }
+
+        if (value.Contains('/') || value.Contains('\\')
+            || value.EndsWith(".pcss", StringComparison.OrdinalIgnoreCase) || value.EndsWith(".css", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new StyledSheetException($"{value}: No such file or directory");
+        }
+
+        return value;
     }
+
+    /// <summary>
+    /// The columns of the viewer's one-line summary: <paramref name="property"/> when given; else, for rows with no
+    /// <c>Name</c> (git status/log rows, ping replies), the first row's <c>DefaultDisplayPropertySet</c>; else null (the
+    /// viewer shows <c>Name</c>). Without this, a row with no <c>Name</c> was a blank line.
+    /// </summary>
+    internal static string[]? SummaryProperties(IReadOnlyList<PSObject> rows, string[]? property)
+    {
+        if (property is { Length: > 0 })
+        {
+            return property;
+        }
+
+        if (rows.Count == 0 || rows[0].Properties["Name"] is not null)
+        {
+            return null;
+        }
+
+        var names = StyledRenderer.DefaultDisplayProperties(rows[0])
+                    ?? rows[0].Properties.Where(p => p.IsGettable && p.Name is not "class" and not "BashText")
+                        .Select(p => p.Name).Take(4).ToArray();
+        return names.Length > 0 ? names : null;
+    }
+
+    protected override void DisposeResources() => _stop.Dispose();
 }

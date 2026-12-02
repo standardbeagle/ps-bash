@@ -225,6 +225,19 @@ public class PlatformDependencyGuardTests
         Assert.Equal(SystemTools.PosixShell, SystemTools.HostShellCandidates[^1]);
     }
 
+    /// <summary>`command -p`'s default PATH is bash's confstr(_CS_PATH): glibc `/bin:/usr/bin`, macOS/BSD
+    /// `/usr/bin:/bin:/usr/sbin:/sbin` (`getconf PATH`); Windows uses its stock system PATH entries.</summary>
+    [Fact]
+    public void DefaultPathFor_IsConfstrCsPath()
+    {
+        Assert.Equal(["/bin", "/usr/bin"], SystemTools.DefaultPathFor(windows: false, linux: true, "", ""));
+        Assert.Equal(["/usr/bin", "/bin", "/usr/sbin", "/sbin"], SystemTools.DefaultPathFor(windows: false, linux: false, "", ""));
+        var win = SystemTools.DefaultPathFor(windows: true, linux: false, @"C:\Windows\system32", @"C:\Windows");
+        Assert.Equal(@"C:\Windows\system32", win[0]);
+        Assert.Equal(@"C:\Windows", win[1]);
+        Assert.All(win.Skip(2), d => Assert.StartsWith(@"C:\Windows\system32", d, StringComparison.Ordinal));
+    }
+
     [Fact]
     public void Find_TakesTheFirstDirectoryThatHasTheTool_NullWhenNone()
     {

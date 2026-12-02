@@ -30,6 +30,8 @@
   <ItemGroup Condition="'$(UseStrata)' != 'true'">
     <Compile Remove="FormatStyledCommandTests.cs" />
     <Compile Remove="MediaStyleSheetTests.cs" />
+    <Compile Remove="TuiListViewTests.cs" />
+    <Compile Remove="StyledShellPipelineTests.cs" />
   </ItemGroup>
 
   <ItemGroup>

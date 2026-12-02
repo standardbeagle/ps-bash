@@ -244,6 +244,8 @@ public sealed class InvokeBashDuCommand : BashCmdlet
         }
 
         long grandTotal = 0;
+        // GNU du counts a file with several hard links once, at the first name it meets (across all operands).
+        var seenLinks = new HashSet<string>(StringComparer.Ordinal);
 
         foreach (var target in operands)
         {
@@ -283,135 +285,16 @@ public sealed class InvokeBashDuCommand : BashCmdlet
 
             if (rootItem is FileInfo fi)
             {
-                long sizeBytes = fi.Length;
+                if (FileIdentity.MultiLinkKey(fi.FullName) is { } key && !seenLinks.Add(key)) continue;
+                long sizeBytes = DuWalk.ApparentSize(fi);
                 grandTotal += sizeBytes;
                 WriteObject(NewEntry(sizeBytes, BashPath.ToShell(target), 0, false, mode));
 
                 continue;
             }
 
-            var rootDir = (DirectoryInfo)rootItem;
-            // Oracle: rootDepth = count of segments of root path (after trimming trailing sep).
-            char[] seps = { Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar };
-            int rootDepth = resolvedRoot.TrimEnd(seps)
-                .Split(new[] { '\\', '/' }).Length;
-
-            // Collect root + all subdirectories (-Force -Recurse equivalent)
-            var allDirs = new List<DirectoryInfo> { rootDir };
-            try
-            {
-                foreach (var sub in rootDir.EnumerateDirectories(
-                             "*", SearchOption.AllDirectories))
-                {
-                    // --exclude prunes a matching directory (and its subtree:
-                    // any descendant carries the excluded segment in its rel path).
-                    if (IsSegmentExcluded(sub.FullName, resolvedRoot, excludeWild)) continue;
-                    allDirs.Add(sub);
-                }
-            }
-            catch { /* matches -ErrorAction SilentlyContinue */ }
-
-            // Per-directory file size sum (files directly inside)
-            var dirSizes = new Dictionary<string, long>(StringComparer.Ordinal);
-            foreach (var d in allDirs)
-            {
-                long total = 0;
-                try
-                {
-                    foreach (var f in d.EnumerateFiles())
-                    {
-                        if (IsSegmentExcluded(f.FullName, resolvedRoot, excludeWild)) continue;
-                        total += f.Length;
-                    }
-                }
-                catch { }
-                dirSizes[d.FullName] = total;
-            }
-
-            // Bottom-up accumulation: deepest-first sort by full-name length
-            var accumSizes = new Dictionary<string, long>(StringComparer.Ordinal);
-            var sortedDirs = allDirs
-                .OrderByDescending(d => d.FullName.Length)
-                .ToList();
-            foreach (var d in sortedDirs)
-            {
-                long total = dirSizes[d.FullName];
-                try
-                {
-                    foreach (var sd in d.EnumerateDirectories())
-                    {
-                        if (accumSizes.TryGetValue(sd.FullName, out var sub))
-                        {
-                            total += sub;
-                        }
-                    }
-                }
-                catch { }
-                accumSizes[d.FullName] = total;
-            }
-
-            // Build directory entries
-            var entries = new List<PSObject>();
-            foreach (var d in allDirs)
-            {
-                int itemDepth = d.FullName.Split(new[] { '\\', '/' }).Length - rootDepth;
-                if (itemDepth > maxDepth) continue;
-                if (summarize && !string.Equals(d.FullName, resolvedRoot, StringComparison.Ordinal)) continue;
-
-                long sizeBytes = accumSizes[d.FullName];
-                string displayPath = BuildDisplayPath(target, resolvedRoot, d.FullName);
-                entries.Add(NewEntry(sizeBytes, displayPath, itemDepth, false, mode));
-            }
-
-            // Individual file entries with -a. Enumerate lazily rather than
-            // materializing every file in the tree into a List first — the
-            // per-file entries already accumulate into `entries` (which the
-            // trailing Sort-Object needs), so the intermediate FileInfo list
-            // was a redundant full copy of the whole subtree.
-            if (allFiles)
-            {
-                // Manual enumeration so an IO error mid-walk stops silently
-                // (the oracle's AddRange-in-try swallowed it) while the per-file
-                // body below is NOT wrapped in that catch.
-                IEnumerator<FileInfo>? fileEnum = null;
-                try { fileEnum = rootDir.EnumerateFiles("*", SearchOption.AllDirectories).GetEnumerator(); }
-                catch { fileEnum = null; }
-
-                while (fileEnum != null)
-                {
-                    FileInfo f;
-                    try
-                    {
-                        if (!fileEnum.MoveNext()) break;
-                        f = fileEnum.Current;
-                    }
-                    catch
-                    {
-                        break;
-                    }
-
-                    if (IsSegmentExcluded(f.FullName, resolvedRoot, excludeWild)) continue;
-                    int fileDepth = f.FullName.Split(new[] { '\\', '/' }).Length - rootDepth;
-                    if (fileDepth > maxDepth) continue;
-                    if (summarize) continue;
-
-                    long sizeBytes = f.Length;
-                    string displayPath = BuildDisplayPath(target, resolvedRoot, f.FullName);
-                    entries.Add(NewEntry(sizeBytes, displayPath, fileDepth, false, mode));
-                }
-                fileEnum?.Dispose();
-            }
-
-            // Sort by Path (oracle: Sort-Object { $_.Path })
-            foreach (var e in entries.OrderBy(o => (string)o.Properties["Path"].Value, StringComparer.Ordinal))
-            {
-                WriteObject(e);
-            }
-
-            if (accumSizes.TryGetValue(resolvedRoot, out var rootBytes))
-            {
-                grandTotal += rootBytes;
-            }
+            var walk = new DuWalk(this, target, resolvedRoot, allFiles, summarize, maxDepth, mode, excludeWild, seenLinks);
+            grandTotal += walk.Directory((DirectoryInfo)rootItem, 0);
         }
 
         if (showTotal)
@@ -421,37 +304,80 @@ public sealed class InvokeBashDuCommand : BashCmdlet
     }
 
     /// <summary>
-    /// True when any path segment of <paramref name="fullName"/> below
-    /// <paramref name="root"/> matches a <c>--exclude</c> glob. Checking every
-    /// segment (not just the basename) means an excluded directory prunes its
-    /// whole subtree, matching GNU <c>du --exclude</c>.
+    /// One operand's walk, in GNU's order: POST-order (a directory's line follows every line under it), the entries of
+    /// a directory taken by name (ordinal; GNU takes readdir order, which no two file systems share), files and
+    /// subdirectories interleaved under <c>-a</c>. REGRESSION: entries were sorted by whole path, so a directory came
+    /// BEFORE its subdirectories (<c>. ./src ./tests</c> instead of <c>./src ./tests .</c>), and a hard-linked file
+    /// counted once per name.
     /// </summary>
-    private static bool IsSegmentExcluded(string fullName, string root, List<WildcardPattern> pats)
+    private sealed class DuWalk
     {
-        if (pats.Count == 0) return false;
-        // Runs once per directory and once per file in the walk, so avoid the
-        // per-call string[] that String.Split allocates: scan segment boundaries
-        // manually below root and materialize a segment only to test it (the
-        // WildcardPattern API takes a string), short-circuiting on first match.
-        int i = (fullName.Length > root.Length
-                 && fullName.StartsWith(root, StringComparison.Ordinal))
-            ? root.Length : 0;
-        int n = fullName.Length;
-        while (i < n)
+        private readonly InvokeBashDuCommand _cmd;
+        private readonly string _target, _root;
+        private readonly bool _allFiles, _summarize;
+        private readonly int _maxDepth;
+        private readonly DuSizeMode _mode;
+        private readonly List<WildcardPattern> _exclude;
+        private readonly HashSet<string> _seenLinks;
+
+        public DuWalk(InvokeBashDuCommand cmd, string target, string root, bool allFiles, bool summarize, int maxDepth,
+            DuSizeMode mode, List<WildcardPattern> exclude, HashSet<string> seenLinks)
         {
-            while (i < n && (fullName[i] == '\\' || fullName[i] == '/')) i++;
-            int segStart = i;
-            while (i < n && fullName[i] != '\\' && fullName[i] != '/') i++;
-            if (i > segStart)
+            _cmd = cmd; _target = target; _root = root; _allFiles = allFiles; _summarize = summarize;
+            _maxDepth = maxDepth; _mode = mode; _exclude = exclude; _seenLinks = seenLinks;
+        }
+
+        /// <summary>Walks <paramref name="dir"/>, writes its lines (children first), returns its total in bytes.</summary>
+        public long Directory(DirectoryInfo dir, int depth)
+        {
+            if (_cmd.Stopping) return 0;
+            long total = 0;
+            FileSystemInfo[] children;
+            try { children = dir.GetFileSystemInfos(); }
+            catch (Exception ex) when (!FileSystemHelpers.IsPipelineStop(ex)) { children = Array.Empty<FileSystemInfo>(); }
+            Array.Sort(children, (x, y) => string.CompareOrdinal(x.Name, y.Name));
+
+            foreach (var child in children)
             {
-                string seg = fullName.Substring(segStart, i - segStart);
-                foreach (var w in pats)
+                if (IsExcluded(child.Name)) continue;
+                bool isLink = child.LinkTarget is not null;
+                if (child is DirectoryInfo sub && !isLink)
                 {
-                    if (w.IsMatch(seg)) return true;
+                    total += Directory(sub, depth + 1);
+                    continue;
                 }
+                // A file (or a symlink, never followed): a hard-linked file counts once, and is listed once.
+                if (FileIdentity.MultiLinkKey(child.FullName) is { } key && !_seenLinks.Add(key)) continue;
+                long size = ApparentSize(child);
+                total += size;
+                if (_allFiles && !_summarize && depth + 1 <= _maxDepth)
+                    _cmd.WriteObject(_cmd.NewEntry(size, BuildDisplayPath(_target, _root, child.FullName), depth + 1, false, _mode));
+            }
+
+            if (depth == 0 || (!_summarize && depth <= _maxDepth))
+                _cmd.WriteObject(_cmd.NewEntry(total, BuildDisplayPath(_target, _root, dir.FullName), depth, false, _mode));
+            return total;
+        }
+
+        private bool IsExcluded(string name)
+        {
+            foreach (var w in _exclude) if (w.IsMatch(name)) return true;
+            return false;
+        }
+
+        /// <summary>A file's apparent size; a symlink's is the length of its target text (what lstat reports).</summary>
+        internal static long ApparentSize(FileSystemInfo item)
+        {
+            try
+            {
+                if (item.LinkTarget is { } target) return PsBash.Core.RawBytes.GetByteCount(target);
+                return item is FileInfo f ? f.Length : 0;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                return 0;
             }
         }
-        return false;
     }
 
     private static bool AllDigits(string s, int start)

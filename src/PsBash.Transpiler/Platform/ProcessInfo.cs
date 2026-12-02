@@ -214,6 +214,45 @@ public static partial class ProcessInfo
         return members;
     }
 
+    /// <summary>
+    /// Live descendants of <paramref name="pid"/> (children, their children, ...), by parent-pid links, POSIX only
+    /// (Windows: a Job Object holds the tree; empty here). Zombies excluded. A snapshot: a process started after it is
+    /// not in it. Empty when enumeration fails.
+    /// </summary>
+    public static List<int> Descendants(int pid)
+    {
+        var result = new List<int>();
+        if (pid <= 0) return result;
+        try
+        {
+            var children = new Dictionary<int, List<int>>();
+            void Link(int child, int parent)
+            {
+                if (!children.TryGetValue(parent, out var list)) children[parent] = list = new List<int>();
+                list.Add(child);
+            }
+            if (OperatingSystem.IsLinux())
+            {
+                foreach (var p in LinuxPids())
+                    if (TryReadProcStat(p, out var stat) && !stat.IsZombie) Link(p, stat.ParentPid);
+            }
+            else if (OperatingSystem.IsMacOS())
+            {
+                foreach (var p in MacPids())
+                    if (TryReadBsdInfo(p, out var info) && !info.IsZombie) Link(p, info.ParentPid);
+            }
+            var queue = new Queue<int>();
+            queue.Enqueue(pid);
+            var seen = new HashSet<int> { pid };
+            while (queue.Count > 0)
+                if (children.TryGetValue(queue.Dequeue(), out var kids))
+                    foreach (var k in kids)
+                        if (seen.Add(k)) { result.Add(k); queue.Enqueue(k); }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or EntryPointNotFoundException or DllNotFoundException) { }
+        return result;
+    }
+
     /// <summary>Real uid of <paramref name="pid"/> (Linux <c>/proc/{pid}/status</c> <c>Uid:</c>, macOS <c>pbi_ruid</c>);
     /// false when unknown or on Windows.</summary>
     public static bool TryGetRealUid(int pid, out uint uid)

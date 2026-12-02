@@ -20,7 +20,7 @@ supposed to have a private copy of is shared or missing:
 | Parent changes `x` after launching | job still sees the old value | **job sees the new value** |
 | Job calls a shell function | works | **fails**: "f is not recognized" (pool runspace never saw it) |
 | `{ x=1; } \| cat` | `x` unchanged | **changed** (same mechanism, pipeline stages) |
-| `$!`, `kill %1`, `kill $!` | real pid, real signal | synthetic id 1000+, `PowerShell.Stop()` |
+| `$!`, `kill %1`, `kill $!` | real pid, real signal | synthetic id 1000+, `PowerShell.Stop()`; `kill -STOP` family is refused (`Operation not supported`), the job runs on. A process job (§11) is frozen by STOP/TSTP/TTIN/TTOU and resumed by CONT/`bg`/`fg` (`BashJobProcess.Signal`, `IpcWorker.SuspendOwnedHost`) |
 | Job output | live, interleaved | live and interleaved for a job whose output is the shell's own (§12); **buffered until `wait`** for a job under a redirect, pipe, capture, function, or eval |
 | `wait`/`$?` | job's status | job's status (patched) |
 | `cmd &` then script/`-c` ends | job keeps running | **killed** (`Remove-BashBgState` at runspace discard) |

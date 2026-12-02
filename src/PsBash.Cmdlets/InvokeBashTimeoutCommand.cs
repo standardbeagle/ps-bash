@@ -55,9 +55,10 @@ public sealed class InvokeBashTimeoutCommand : BashCmdlet
         // `timeout 5 prog 2>&1`: the merge is the command's own, so a program gets ONE pipe for stdout and stderr
         // (Invoke-BashNative; docs/specs/stdio-messaging.md §4) instead of two read back in a racing order.
         bool joined = StderrMerge.JoinsStdout(this);
-        // `timeout 5 prog 2>f`: the nested pipeline's stderr comes back as error records and leaves through this
-        // cmdlet's error stream, where the redirect downstream sees it (a nested program wrote to the host's stderr).
-        bool splitStderr = !joined && StderrMerge.Redirected(this);
+        // The nested pipeline's stderr comes back as error records and leaves through this cmdlet's error stream, where
+        // a redirect downstream (`timeout 5 prog 2>f`) sees it. Always, not only under a redirect: unredirected, the
+        // records stayed in the nested pipeline's own error stream and were dropped (`timeout 8 cat nofile` said nothing).
+        bool splitStderr = !joined;
         try
         {
             string line = string.Join(" ", o.Command.Select(ShellQuote));
@@ -76,9 +77,13 @@ public sealed class InvokeBashTimeoutCommand : BashCmdlet
             return;
         }
 
+        // Captured with `2>&1 | Invoke-BashKeepStderr` (InnerCommand.ErrorCapture), not MergeMyResults: a bare merge reads
+        // as a bash `2>&1` to a program the script spawns (StderrMerge.JoinsStdout), which then got ONE pipe for fd 1 and
+        // 2, so its stderr came back as stdout (`timeout 20 bash -c '…'` printed the inner launcher's PSBASH_DEBUG line on
+        // stdout). The KeepStderr stage marks the merge as a capture: the child keeps two pipes, its stderr returns as
+        // error records, and the loop below re-writes them on this cmdlet's error stream.
         using var ps = PowerShell.Create(RunspaceMode.CurrentRunspace);
-        ps.AddScript(script, useLocalScope: true);
-        if (splitStderr) ps.Commands.Commands[0].MergeMyResults(System.Management.Automation.Runspaces.PipelineResultTypes.Error, System.Management.Automation.Runspaces.PipelineResultTypes.Output);
+        ps.AddScript(splitStderr ? ". {\n" + script + "\n} 2>&1 | Invoke-BashKeepStderr" : script, useLocalScope: true);
         var budget = o.Duration > TimeSpan.Zero ? new PipelineBudget(ps, o.Duration) : null;
         bool timedOut = false;
         try
