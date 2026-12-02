@@ -77,16 +77,20 @@ internal sealed class StyledRenderer
 
     private readonly StyledRenderOptions _o;
     private readonly Action<string> _emit;
+    private readonly Action<string>? _warn;
     private readonly List<Item> _sample = new();
     private readonly StringBuilder _sb = new();
     private readonly Dictionary<string, (string Kind, string[] Hierarchy)> _kinds = new(StringComparer.Ordinal);
     private Plan? _plan;
     private StyledSheet? _sheet;
 
-    public StyledRenderer(StyledRenderOptions options, Action<string> emit)
+    /// <param name="warn">Told each of the sheet's problems, once, before the first row is emitted; the sheet renders
+    /// without the dropped parts.</param>
+    public StyledRenderer(StyledRenderOptions options, Action<string> emit, Action<string>? warn = null)
     {
         _o = options;
         _emit = emit;
+        _warn = warn;
     }
 
     /// <summary>True once any record has been taken (the input was not empty).</summary>
@@ -358,6 +362,7 @@ internal sealed class StyledRenderer
         if (_o.UserCss is not null) sources.Add((StyledSheet.Label(_o.UserCssLabel), _o.UserCss));
         else sources.Add(($"'{AutoSheet}'", _o.ResolveSheet(AutoSheet!)));
         _sheet = StyledSheet.Parse(sources);
+        foreach (var problem in _sheet.Problems) _warn?.Invoke(problem);
     }
 
     private static long FsSize(PSObject row)

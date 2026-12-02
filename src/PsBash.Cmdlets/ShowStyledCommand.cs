@@ -85,14 +85,12 @@ public sealed class ShowStyledCommand : BashCmdlet
             return;
         }
 
-        // The viewer parses its sheet itself; a bad one is an error here, before the screen is taken (Strata would
-        // otherwise drop the bad declaration without a word).
-        var problems = StyledSheet.Check(StyledSheet.Label(string.IsNullOrEmpty(Css) ? styleName : Css),
-            StyledInteractiveSession.ResolveCss(styleName));
-        if (problems.Count > 0)
+        // The viewer parses its sheet itself and drops a bad declaration or rule without a word: say what it dropped
+        // here, before the screen is taken, and view with the rest.
+        foreach (var problem in StyledSheet.Check(StyledSheet.Label(string.IsNullOrEmpty(Css) ? styleName : Css),
+                     StyledInteractiveSession.ResolveCss(styleName)))
         {
-            FileSystemHelpers.WriteBashError(this, $"Show-Styled: {string.Join("\n", problems)}");
-            return;
+            FileSystemHelpers.WriteStderr(this, $"Show-Styled: warning: {problem}");
         }
 
         StyledInteractiveSession.RunInteractive(_rows, styleName, ClassProperty,

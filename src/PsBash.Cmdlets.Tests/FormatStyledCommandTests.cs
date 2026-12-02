@@ -626,31 +626,32 @@ public class FormatStyledCommandTests : IClassFixture<SharedPwshFixture>
     }
 
     [Fact]
-    public void BadDeclaration_IsAnErrorWithItsSheetLineAndColumn()
+    public void BadDeclaration_WarnsWithItsSheetLineAndColumn_AndRendersWithTheRest()
     {
-        // Strata no longer throws on a bad sheet (it recovers and reports diagnostics); Format-Styled keeps its
-        // contract — a bad stylesheet is an error, status 1 — and now says where each problem is.
+        // Strata recovers from a bad sheet (it drops the bad declaration and reports it); Format-Styled says where each
+        // problem is, one warning per problem, and renders with what is left: status 0.
         var pwsh = _fixture.AcquireFresh();
         var result = pwsh.AddScript(
             "@([pscustomobject]@{ Name='Alpha' }) | Format-Styled \"PSCustomObject { color: red; }\nPSCustomObject { colr: blue; bold: x; }\" -Property Name; $global:LASTEXITCODE").Invoke();
 
-        var error = Assert.Single(pwsh.Streams.Error).ToString();
-        var lines = error.Split('\n');
-        Assert.Equal(2, lines.Length);
-        Assert.StartsWith("Format-Styled: stylesheet (inline):2:18: Unknown property 'colr'", lines[0]);
-        Assert.StartsWith("stylesheet (inline):2:30: Unknown property 'bold'", lines[1]);
-        Assert.Equal("1", Assert.Single(result)?.ToString());
+        var warnings = pwsh.Streams.Error.Select(e => e.ToString()).ToList();
+        Assert.Equal(2, warnings.Count);
+        Assert.StartsWith("Format-Styled: warning: stylesheet (inline):2:18: Unknown property 'colr'", warnings[0]);
+        Assert.StartsWith("Format-Styled: warning: stylesheet (inline):2:30: Unknown property 'bold'", warnings[1]);
+        var lines = result.Select(r => r?.ToString() ?? "").ToList();
+        Assert.Contains(lines, l => l.Contains("Alpha"));
+        Assert.Equal("0", lines[^1]);
     }
 
     [Fact]
     public void UnclosedRuleInUserSheet_IsLocatedInThatSheet()
     {
         // Each source is parsed alone: a missing '}' in the user's sheet is reported against it, never the built-in.
-        var ex = Assert.Throws<StyledSheetException>(() =>
-            StyledSheet.Parse(new[] { ("'table'", "PSCustomObject { color: red; }"), ("'user'", ".x { color: blue") }));
+        var sheet = StyledSheet.Parse(new[] { ("'table'", "PSCustomObject { color: red; }"), ("'user'", ".x { color: blue") });
 
-        Assert.StartsWith("stylesheet 'user':1:4: ", ex.Message);
-        Assert.DoesNotContain("'table'", ex.Message);
+        var problem = Assert.Single(sheet.Problems);
+        Assert.StartsWith("stylesheet 'user':1:4: ", problem);
+        Assert.DoesNotContain("'table'", problem);
     }
 
     [Fact]
@@ -664,7 +665,7 @@ public class FormatStyledCommandTests : IClassFixture<SharedPwshFixture>
             pwsh.AddScript($"@([pscustomobject]@{{ Name='Alpha' }}) | Format-Styled '{path}' -Property Name").Invoke();
 
             var error = Assert.Single(pwsh.Streams.Error).ToString();
-            Assert.Equal($"Format-Styled: stylesheet '{path}':3:3: Unknown property 'colr'", error);
+            Assert.Equal($"Format-Styled: warning: stylesheet '{path}':3:3: Unknown property 'colr'", error);
         }
         finally
         {

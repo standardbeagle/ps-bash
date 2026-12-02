@@ -72,7 +72,8 @@ public sealed class FormatStyledCommand : BashCmdlet
         {
             _renderer = CreateRenderer(this, Css, Property, ClassProperty,
                 List.IsPresent ? StyledLayout.List : Table.IsPresent ? StyledLayout.Table : StyledLayout.Auto,
-                Color, MyInvocation.BoundParameters.ContainsKey(nameof(Width)) ? Width : null, WriteObject);
+                Color, MyInvocation.BoundParameters.ContainsKey(nameof(Width)) ? Width : null, WriteObject,
+                problem => FileSystemHelpers.WriteStderr(this, $"Format-Styled: warning: {problem}"));
         }
         catch (StyledSheetException ex)
         {
@@ -126,10 +127,11 @@ public sealed class FormatStyledCommand : BashCmdlet
     /// <summary>
     /// A renderer for <paramref name="cmdlet"/>'s output: the user's sheet resolved (a path against the current
     /// location), colour and depth from the terminal and the environment, the width from the terminal or
-    /// <c>$COLUMNS</c>. Throws <see cref="StyledSheetException"/> for a sheet that cannot be read.
+    /// <c>$COLUMNS</c>. Throws <see cref="StyledSheetException"/> for a sheet that cannot be read; a sheet that reads but
+    /// has problems renders without them and tells <paramref name="warn"/> each one.
     /// </summary>
     internal static StyledRenderer CreateRenderer(PSCmdlet cmdlet, string? css, string[]? property, string classProperty,
-        StyledLayout layout, string? color, int? width, Action<string> emit)
+        StyledLayout layout, string? color, int? width, Action<string> emit, Action<string>? warn = null)
     {
         static string? Env(string name) => BashVariableStore.GetExported(name);
         bool tty = StyledColor.StdoutIsTerminal(cmdlet);
@@ -145,7 +147,7 @@ public sealed class FormatStyledCommand : BashCmdlet
             Color = StyledColor.Enabled(color, tty, Env),
             Depth = StyledColor.Depth(Env),
         };
-        return new StyledRenderer(options, emit);
+        return new StyledRenderer(options, emit, warn);
     }
 
     /// <summary>The terminal's width when the output is one; otherwise <c>$COLUMNS</c> when set; otherwise no limit.</summary>

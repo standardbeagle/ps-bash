@@ -60,9 +60,11 @@ No sheet named → the family sheet of the objects' kind when they are all one k
 (`StyledStyles.AutoStyleForKind`: fs, procsvc, error, net, git, av), else `default`. The structural sheet (`table` or
 `list`) is parsed FIRST, then the chosen sheet, so the user's rules win a tie. Each source is parsed alone first so a
 problem names its own sheet with a line and column counted in it (`stylesheet './x.pcss':3:3: …`, inline CSS
-`(inline)`), one line per problem, and never quotes a built-in. A sheet path resolves
+`(inline)`), one warning line per problem (`Format-Styled: warning: …`), and never quotes a built-in. A problem does
+not stop the render: the dropped declaration or rule is left out and the status is 0. A sheet path resolves
 against the current location (`Set-Location`, `cd`), not the process directory; a path-looking value that does not
-exist is "No such file or directory". Errors: stderr + status 1; success sets status 0.
+exist is "No such file or directory". Errors (an unreadable or missing sheet): stderr + status 1; success, with or
+without warnings, sets status 0.
 
 Selectors that depend on a cell's position or siblings (`:first-child`, `+`, `~`) or on property values
 (`[CPU > 50]`) do not match a static cell (styles are per signature). Project a `class` property instead.
