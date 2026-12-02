@@ -6,6 +6,14 @@ the most recent releases to stay under the PSGallery ReleaseNotes size cap; this
 file is the complete history. See also the GitHub releases:
 https://github.com/standardbeagle/ps-bash/releases
 
+## Unreleased
+
+**Styled output.** Strata 0.1.0-alpha.4. A bad stylesheet names each problem by sheet, line and column, one per line
+(`Format-Styled: stylesheet (inline):1:5: Unknown property 'colour'`), and `Show-Styled` checks its sheet before it takes
+the screen. Every CSS named colour and `rgb()` in CSS Color 4 syntax are accepted. Strata's own fixes come with it:
+selectors match as browsers do (combinators backtrack, `:has()` is anchored at its element), `#1234` selects by a numeric
+id, and control and bidi characters in data never reach the terminal.
+
 ## v0.15.7
 
 **Speed.** ls, find, stat, ps and the same-file check of cp, mv, ln and tar no longer start a process per entry. Owner, group, link count, blocks and times come from `lstat(2)` in-process, and user and group names from a cache filled by `getpwuid_r`/`getgrgid_r`. ls over 10,000 entries went from about 11 s to 0.25 s on Linux; stat over 2,000 files from about 30 s to 0.44 s; the same-file check over 1,000 pairs from 17.7 s to 35 ms; `ps aux` from 1.9 s to 54 ms. On Windows, ls enumerates a directory in batches and opens a file only when `-l` shows its link count. Custom ls providers and `Get-BashFileInfo` read owners in-process too.

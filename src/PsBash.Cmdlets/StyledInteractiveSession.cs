@@ -363,7 +363,8 @@ public static class StyledInteractiveSession
             var registry = StylingProperties.CreateRegistry();
             LayoutProperties.RegisterAll(registry);
             InteractionProperties.RegisterAll(registry);
-            _stylesheet = new CssStylesheetParser(new CssSelectorLanguage(), registry).Parse(css);
+            // The viewer checked the sheet already (StyledSheet.Check); a recovered sheet still renders.
+            _stylesheet = new CssStylesheetParser(new CssSelectorLanguage(), registry).Parse(css).Stylesheet;
             _cascade = new Cascade(registry);
             _label = label;
             _key = key;

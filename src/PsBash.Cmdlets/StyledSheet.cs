@@ -64,29 +64,42 @@ internal sealed class StyledSheet
     }
 
     /// <summary>
-    /// Parse <paramref name="sources"/> (in cascade order: later wins) into one sheet. Each source is parsed ON ITS OWN
-    /// first, so an error names the sheet it is in and an unclosed rule in a user's sheet cannot swallow the built-in
-    /// one after it (whose comments then showed up in the message).
+    /// Parse <paramref name="sources"/> (in cascade order: later wins) into one sheet. Strata parses each source ON ITS
+    /// OWN (<see cref="CssSource"/>), so a problem names the sheet it is in, with a line and column counted in that sheet,
+    /// and an unclosed rule in a user's sheet cannot swallow the built-in one after it.
+    /// <para>
+    /// Strata recovers from a CSS error (the bad declaration or rule is dropped, the rest applies) and reports it as a
+    /// diagnostic; a styled cmdlet's contract is that a bad stylesheet is an ERROR (stderr, status 1), so every problem
+    /// becomes one <see cref="StyledSheetException"/>, one line per problem:
+    /// <c>stylesheet './x.pcss':2:8: Unknown property 'colr'</c>.
+    /// </para>
     /// </summary>
     public static StyledSheet Parse(IReadOnlyList<(string Label, string Css)> sources)
     {
         var registry = CreateRegistry();
-        var parser = new CssStylesheetParser(new CssSelectorLanguage(), registry);
-        foreach (var (label, css) in sources)
+        var result = new CssStylesheetParser(new CssSelectorLanguage(), registry)
+            .Parse(sources.Select(s => new CssSource(s.Css, SourceName(s.Label))));
+        if (result.Diagnostics.Count > 0)
         {
-            try
-            {
-                parser.Parse(css);
-            }
-            catch (Exception ex) when (ex is FormatException or InvalidOperationException or ArgumentException)
-            {
-                throw new StyledSheetException($"stylesheet {label}: {ex.Message}", ex);
-            }
+            throw new StyledSheetException(string.Join("\n", result.Diagnostics.Select(d => d.ToString())));
         }
 
-        var joined = string.Join("\n", sources.Select(s => s.Css));
-        return new StyledSheet(registry, parser.Parse(joined), sources.Any(x => HasIdSelector(x.Css)));
+        return new StyledSheet(registry, result.Stylesheet, sources.Any(x => HasIdSelector(x.Css)));
     }
+
+    /// <summary>The problems in one sheet, worded as <see cref="Parse"/> words them (for the interactive viewer, which
+    /// parses its sheet itself); empty for a clean sheet.</summary>
+    public static IReadOnlyList<string> Check(string label, string css)
+        => new CssStylesheetParser(new CssSelectorLanguage(), CreateRegistry())
+            .Parse(css, SourceName(label)).Diagnostics.Select(d => d.ToString()).ToList();
+
+    /// <summary>How a problem names the sheet the user gave: a file or sheet name quoted (<c>'./x.pcss'</c>), inline CSS as
+    /// <c>(inline)</c> rather than the whole CSS text (whose line numbers the location already counts).</summary>
+    public static string Label(string? userValue)
+        => userValue is null || userValue.Contains('{') || userValue.Contains('\n') ? "(inline)" : $"'{userValue}'";
+
+    // Strata's CssDiagnostic.ToString() is "source:line:column: message".
+    private static string SourceName(string label) => $"stylesheet {label}";
 
     /// <summary>
     /// The style of a node of kind chain <paramref name="hierarchy"/> (most derived first, namespaces stripped) with the

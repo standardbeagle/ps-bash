@@ -209,7 +209,7 @@ A sheet that does not parse, or a file that does not exist, is an error, and the
 
 ```text
 $ seq 2 | Format-Styled "X { colour: red }"; echo $?
-Format-Styled: stylesheet 'X { colour: red }': Unknown property 'colour'. Register a descriptor via IPropertyRegistry.
+Format-Styled: stylesheet (inline):1:5: Unknown property 'colour'
 1
 $ seq 2 | Format-Styled ./nope.pcss; echo $?
 Format-Styled: ./nope.pcss: No such file or directory

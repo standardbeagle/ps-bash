@@ -25,7 +25,7 @@
     cache entry: whichever restored first wins, so pack-local from an untagged commit (MinVer adds a height).
   -->
   <PropertyGroup>
-    <StrataPublishedVersion>0.1.0-alpha.3</StrataPublishedVersion>
+    <StrataPublishedVersion>0.1.0-alpha.4</StrataPublishedVersion>
   </PropertyGroup>
 
   <!-- Feed location: sibling of the ps-bash checkout. In a git WORKTREE (e.g. .claude/worktrees/agent-X) the repo root

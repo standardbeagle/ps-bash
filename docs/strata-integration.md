@@ -78,7 +78,10 @@ Parameters:
 
 Selectors match each row by `Kind` (type name, namespace stripped), `#id` (the `Id`, else `Name`, property) and
 `.class`. Output is one string per line (LF only), so `head`, `grep` and `wc -l` work on it. Control characters in
-the data are replaced with `?`. A bad stylesheet is an error (`Format-Styled: ...`, exit 1), not silent defaults.
+the data are replaced with `?`. A bad stylesheet is an error (exit 1), not silent defaults: every problem is named by
+sheet, line and column, one per line (`Format-Styled: stylesheet './x.pcss':3:3: Unknown property 'colr'`; inline
+CSS is `(inline)`). Strata itself recovers from a bad declaration and only reports it, so ps-bash turns its
+diagnostics into the error (`StyledSheet.Parse`).
 
 ## Default and customizable stylesheets
 
@@ -113,8 +116,9 @@ Get-Process | Format-Styled              # now green+bold
 $env:PSBASH_STYLE_PATH = "$PWD/.styles"
 ```
 
-**Colors**: the 16 ANSI names (`black red green yellow blue magenta cyan white` + `bright*`),
-`transparent`, or `#rrggbb` hex (note: `silver`, `purple`, etc. are not recognized).
+**Colors**: the 16 ANSI names (`black red green yellow blue magenta cyan white` + `bright*`, keeping their terminal
+palette values), every CSS named colour (`orange`, `purple`, `rebeccapurple`, …, case-insensitive), `transparent`,
+or `#rgb`/`#rgba`/`#rrggbb` hex.
 Hex colours are written as truecolor when `COLORTERM`/`WT_SESSION` say so, as the nearest 256-colour index when
 `TERM` contains `256color`, and as the nearest of the 16 otherwise.
 **Properties** the static renderer applies: `color`, `background`, `font-weight: bold`, `font-style: italic`,
