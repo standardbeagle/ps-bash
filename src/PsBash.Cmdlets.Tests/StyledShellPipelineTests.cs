@@ -349,6 +349,34 @@ public class StyledShellPipelineTests : IClassFixture<SharedPwshFixture>
         Assert.Contains(lines, l => Regex.IsMatch(l, "\u001b\\[(1;)?" + sgr + "ma\u001b\\[0m"));
     }
 
+    // Each depth checked with a stand-in environment, so the codes for every terminal are pinned whatever the box
+    // running the tests sets in TERM / COLORTERM / WT_SESSION.
+    [SkippableTheory]
+    [InlineData(null, null, null, "Standard16")]
+    [InlineData("dumb", null, null, "Standard16")]
+    [InlineData("xterm-256color", null, null, "Ansi256")]
+    [InlineData("xterm-256color", "truecolor", null, "TrueColor")]
+    [InlineData("dumb", "24bit", null, "TrueColor")]
+    [InlineData(null, null, "{guid}", "TrueColor")]
+    public void Depth_FollowsTermColortermAndWindowsTerminal(string? term, string? colorTerm, string? wt, string expected)
+    {
+        Skip.IfNot(StrataBuild.Enabled, StrataBuild.SkipReason);
+        var env = new Dictionary<string, string?> { ["TERM"] = term, ["COLORTERM"] = colorTerm, ["WT_SESSION"] = wt };
+        Assert.Equal(expected, StyledColor.Depth(n => env.GetValueOrDefault(n)).ToString());
+    }
+
+    [SkippableTheory]
+    [InlineData("Standard16", "\u001b[96m")]          // nearest of the 16: bright cyan, not white
+    [InlineData("Ansi256", "\u001b[38;5;117m")]       // xterm cube (2,4,5)
+    [InlineData("TrueColor", "\u001b[38;2;136;204;255m")]
+    public void HexColour_SgrAtEachDepth(string depth, string expected)
+    {
+        Skip.IfNot(StrataBuild.Enabled, StrataBuild.SkipReason);
+        var style = new StyledCellStyle(new Strata.Properties.Styling.ColorValue(0x88, 0xcc, 0xff), null,
+            false, false, false, false, false);
+        Assert.Equal(expected, StyledColor.Sgr(style, Enum.Parse<StyledColorDepth>(depth)));
+    }
+
     // ── Sheets chosen by the kind of object ──────────────────────────────────────────────────────────────────
 
     private const string PingRows = """
