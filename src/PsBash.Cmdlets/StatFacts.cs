@@ -85,7 +85,7 @@ internal sealed class StatFacts
     public string BashText = string.Empty;
 
     /// <summary><c>%f</c>: the raw <c>st_mode</c>, file-type bits included.</summary>
-    public ulong RawMode => (ulong)Mode | Type switch
+    public ulong RawMode => (ulong)(uint)Mode | Type switch
     {
         'd' => 0x4000UL,
         'l' => 0xA000UL,

@@ -223,8 +223,10 @@ public class PosixStatTests
             Assert.Equal(1UL, reg.LinkCount);
             Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.GroupRead, reg.Permissions);
 
-            // st_blocks / st_ctim agree with GNU stat's %b (512-byte units) and %Z.
-            var gnu = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("stat", ["-c", "%b %Z", file])
+            // st_blocks / st_ctim agree with the system stat's %b (512-byte units) and ctime epoch:
+            // GNU `-c '%b %Z'`, BSD/macOS `-f '%b %c'` (BSD stat has no -c).
+            string[] statArgs = OperatingSystem.IsMacOS() ? ["-f", "%b %c", file] : ["-c", "%b %Z", file];
+            var gnu = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("stat", statArgs)
                 { RedirectStandardOutput = true, StandardOutputEncoding = System.Text.Encoding.UTF8 })!;
             var fields = gnu.StandardOutput.ReadToEnd().Trim().Split(' ');
             Assert.True(gnu.WaitForExit(10_000));
