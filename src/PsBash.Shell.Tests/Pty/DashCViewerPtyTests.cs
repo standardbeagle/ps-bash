@@ -12,7 +12,7 @@ namespace PsBash.Shell.Tests.Pty;
 [Collection("PtyHarness")]
 public class DashCViewerPtyTests
 {
-    private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan Timeout = PsBash.Testing.HangGuard.Limit; // a hang guard only
 
     private const string ViewerFooter = @"j/k move[^\n]*q quit";
 

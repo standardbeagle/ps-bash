@@ -106,7 +106,7 @@ public class WindowsFileLockersTests
         }
         finally
         {
-            try { child?.Kill(entireProcessTree: true); child?.WaitForExit(5000); } catch { }
+            try { child?.Kill(entireProcessTree: true); child?.WaitForExit(PsBash.Testing.HangGuard.LimitMs); } catch { }
             try { Directory.Delete(dir, recursive: true); } catch { }
         }
     }

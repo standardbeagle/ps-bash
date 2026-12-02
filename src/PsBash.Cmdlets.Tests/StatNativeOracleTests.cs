@@ -56,7 +56,7 @@ public class StatNativeOracleTests : IDisposable, IClassFixture<SharedPwshFixtur
         using var p = Process.Start(psi)!;
         var err = p.StandardError.ReadToEndAsync();
         var o = p.StandardOutput.ReadToEnd();
-        p.WaitForExit(10_000);
+        p.WaitForExit(PsBash.Testing.HangGuard.LimitMs);
         return (o, err.Result, p.ExitCode);
     }
 

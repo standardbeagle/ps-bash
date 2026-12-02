@@ -12,8 +12,13 @@ namespace PsBash.Core.Tests.Runtime.Ipc;
 /// </summary>
 public class PostExitCancelTests
 {
-    /// <summary>Serves <paramref name="prefix"/>, then blocks (honouring cancellation) as a host that never closes.</summary>
-    private sealed class OpenEndedStream(byte[] prefix) : Stream
+    /// <summary>
+    /// Serves <paramref name="prefix"/>, then blocks (honouring cancellation) as a host that never closes. The first
+    /// read past the prefix cancels <paramref name="cancelWhenDrained"/>: the reader has consumed every frame served
+    /// and is now waiting, which is exactly where the idle timer fired. An event, not a timer, so no box is too slow
+    /// for the cancel to land after the frames.
+    /// </summary>
+    private sealed class OpenEndedStream(byte[] prefix, CancellationTokenSource cancelWhenDrained) : Stream
     {
         private int _pos;
         public override bool CanRead => true;
@@ -36,6 +41,7 @@ public class PostExitCancelTests
                 _pos += n;
                 return n;
             }
+            cancelWhenDrained.Cancel();
             await Task.Delay(Timeout.Infinite, ct).ConfigureAwait(false);
             return 0;
         }
@@ -50,10 +56,9 @@ public class PostExitCancelTests
         await using var ms = new MemoryStream();
         await HostProtocol.WriteResponseLineAsync(ms, "step 5");
         await HostProtocol.WriteExitAsync(ms, 0);
-        var stream = new OpenEndedStream(ms.ToArray());
-
-        // Fires after EXIT was read but well inside the post-EXIT sentinel window: the idle timer of the bug.
-        using var idle = new CancellationTokenSource(TimeSpan.FromMilliseconds(300));
+        // Fires after EXIT was read, while the reader waits for the post-EXIT sentinel: the idle timer of the bug.
+        using var idle = new CancellationTokenSource();
+        var stream = new OpenEndedStream(ms.ToArray(), idle);
         var lines = new List<string>();
         var code = await HostProtocol.ReadResponseAsync(stream, (line, _) => lines.Add(line), idle.Token);
 
@@ -66,9 +71,8 @@ public class PostExitCancelTests
     {
         await using var ms = new MemoryStream();
         await HostProtocol.WriteResponseLineAsync(ms, "step 1");
-        var stream = new OpenEndedStream(ms.ToArray());
-
-        using var idle = new CancellationTokenSource(TimeSpan.FromMilliseconds(300));
+        using var idle = new CancellationTokenSource();
+        var stream = new OpenEndedStream(ms.ToArray(), idle);
         await Assert.ThrowsAnyAsync<OperationCanceledException>(
             () => HostProtocol.ReadResponseAsync(stream, (_, _) => { }, idle.Token));
     }

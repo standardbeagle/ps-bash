@@ -252,7 +252,7 @@ public class GitTuiModelTests
         using var p = Process.Start(psi)!;
         var stdout = p.StandardOutput.ReadToEnd();
         p.StandardError.ReadToEnd();
-        p.WaitForExit(15000);
+        p.WaitForExit(PsBash.Testing.HangGuard.LimitMs);
         return stdout;
     }
 
@@ -278,7 +278,7 @@ public class GitTuiModelTests
                 RedirectStandardError = true, StandardErrorEncoding = System.Text.Encoding.UTF8,
             });
             if (p is null) return false;
-            p.WaitForExit(5000);
+            p.WaitForExit(PsBash.Testing.HangGuard.LimitMs);
             return p.ExitCode == 0;
         }
         catch
