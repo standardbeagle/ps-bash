@@ -43,7 +43,21 @@ public class FindPredicateTests : IClassFixture<SharedPwshFixture>, IDisposable
 
     public void Dispose()
     {
+        InvokeBashFindCommand.NowInDirectory.TryRemove(Path.TrimEndingDirectorySeparator(_dir), out _);
         try { Directory.Delete(_dir, recursive: true); } catch { /* best-effort */ }
+    }
+
+    /// <summary>
+    /// The instant ages are measured from, fixed for this test's directory: find run in it uses this "now", and
+    /// <see cref="Age"/> sets times back from it. Without it the ages drifted with the run (a loaded Windows gate took
+    /// 20 s over the -mmin checks and crossed a minute boundary 20 s away).
+    /// </summary>
+    private DateTime _ref;
+
+    private void FreezeNow()
+    {
+        _ref = DateTime.Now;
+        Assert.True(InvokeBashFindCommand.NowInDirectory.TryAdd(Path.TrimEndingDirectorySeparator(_dir), _ref));
     }
 
 #pragma warning disable CA1416
@@ -74,8 +88,9 @@ public class FindPredicateTests : IClassFixture<SharedPwshFixture>, IDisposable
 
     private void Age(string rel, TimeSpan age)
     {
-        File.SetLastWriteTimeUtc(P(rel), DateTime.UtcNow - age);
-        _atimes.Set(P(rel), DateTime.UtcNow - age);
+        var now = _ref == default ? DateTime.UtcNow : _ref.ToUniversalTime();
+        File.SetLastWriteTimeUtc(P(rel), now - age);
+        _atimes.Set(P(rel), now - age);
     }
 
     /// <summary>A directory link: a junction on Windows (no privilege), a symlink elsewhere.</summary>
@@ -164,6 +179,7 @@ public class FindPredicateTests : IClassFixture<SharedPwshFixture>, IDisposable
     [Fact]
     public void Mmin_FollowsTheGnuWindow_CeilForEqual_RealValueForGtLt()   // oracle ages 30/70/100/130/190 s
     {
+        FreezeNow();
         Directory.CreateDirectory(P("t"));
         foreach (var a in new[] { 30, 70, 100, 130, 190 }) { File.WriteAllText(P($"t/f{a}"), "x"); Age($"t/f{a}", TimeSpan.FromSeconds(a)); }
         string S(string x) => Words(Sorted($"t '-type' f {x}").Select(Path.GetFileName)!);
@@ -182,6 +198,7 @@ public class FindPredicateTests : IClassFixture<SharedPwshFixture>, IDisposable
     [Fact]
     public void Mtime_DaysAreRoundedDown_AndFractionsWork()   // oracle ages 1h 23h 25h 47.8h 50h
     {
+        FreezeNow();
         Directory.CreateDirectory(P("t"));
         foreach (var h in new[] { 3600, 82800, 90000, 172000, 180000 }) { File.WriteAllText(P($"t/d{h}"), "x"); Age($"t/d{h}", TimeSpan.FromSeconds(h)); }
         string S(string x) => Words(Sorted($"t '-type' f {x}").Select(Path.GetFileName)!);

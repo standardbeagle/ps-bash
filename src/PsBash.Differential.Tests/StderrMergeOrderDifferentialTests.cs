@@ -50,7 +50,7 @@ public class StderrMergeOrderDifferentialTests
         "command PROG",
         "printf '' | xargs PROG",
         "find \"$d\" -maxdepth 0 -exec PROG \\;",
-        "timeout 120 PROG",
+        $"timeout {PsBash.Testing.HangGuard.Seconds} PROG",
     ];
 
     /// <summary>The merge forms. <c>CHILD</c> is replaced by the child command.</summary>

@@ -34,16 +34,22 @@ public static class HostDrain
     /// sidecar names now, or null when there is none) are test seams; <paramref name="report"/> sees each result as it
     /// is settled.
     /// </summary>
-    public static async Task<IReadOnlyList<Result>> DrainAsync(
+    public static Task<IReadOnlyList<Result>> DrainAsync(
         IReadOnlyList<Target> targets, TimeSpan deadline, TimeSpan poll, Func<int, bool> isAlive,
         Func<Target, int?> ownerPid, Action<Result>? report, CancellationToken ct)
+        => DrainAsync(targets, deadline, poll, isAlive, ownerPid, report, ct, static () => DateTime.UtcNow);
+
+    /// <summary>As above, with the clock the deadline is read from (tests: a deadline that passes on an event).</summary>
+    internal static async Task<IReadOnlyList<Result>> DrainAsync(
+        IReadOnlyList<Target> targets, TimeSpan deadline, TimeSpan poll, Func<int, bool> isAlive,
+        Func<Target, int?> ownerPid, Action<Result>? report, CancellationToken ct, Func<DateTime> utcNow)
     {
         var results = new List<Result>();
         var pending = new List<Target>(targets);
         var unanswered = new HashSet<Target>();
         // Hosts held for their dependents: claimed, so no launcher's command starts on them and no launcher retires them.
         var held = new Dictionary<Target, HostRetire.Claim>();
-        var stopAt = DateTime.UtcNow + deadline;
+        var stopAt = utcNow() + deadline;
         try
         {
             while (true)
@@ -88,7 +94,7 @@ public static class HostDrain
                         pending.RemoveAt(i);
                     }
                 }
-                if (pending.Count == 0 || DateTime.UtcNow >= stopAt) break;
+                if (pending.Count == 0 || utcNow() >= stopAt) break;
                 await Task.Delay(poll, ct).ConfigureAwait(false);
             }
         }

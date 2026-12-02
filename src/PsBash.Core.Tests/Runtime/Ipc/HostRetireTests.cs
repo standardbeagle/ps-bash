@@ -143,8 +143,12 @@ public sealed class HostRetireTests
             return pid != 104;
         }
 
+        // The deadline passes on an EVENT, not on the wall clock: only once 101 was retired (after its command ended
+        // mid-drain) does the clock jump past it, so "102 is still busy at the deadline" never races a slow retire.
+        var start = DateTime.UtcNow;
+        DateTime Clock() => Shut(finishes) ? start + TimeSpan.FromDays(1) : start;
         var results = await HostDrain.DrainAsync(targets, TimeSpan.FromSeconds(2), TimeSpan.FromMilliseconds(100),
-            IsAlive, t => t.Pid == 103 ? 999 : t.Pid, report: null, CancellationToken.None);
+            IsAlive, t => t.Pid == 103 ? 999 : t.Pid, report: null, CancellationToken.None, Clock);
 
         var byPid = results.ToDictionary(r => r.Target.Pid, r => r.State);
         Assert.Equal(HostDrain.State.Retired, byPid[101]);
@@ -160,7 +164,7 @@ public sealed class HostRetireTests
 
     private static async Task WaitForAsync(Func<bool> condition)
     {
-        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(20);
+        var deadline = DateTime.UtcNow + HangGuard.Limit;
         while (!condition())
         {
             Assert.True(DateTime.UtcNow < deadline, "condition never held");
@@ -185,7 +189,7 @@ public sealed class HostRetireTests
             new HostDrain.Target(202, "unix", dependent.Endpoint, AnchorPid: 201),
         };
 
-        var drain = HostDrain.DrainAsync(targets, TimeSpan.FromSeconds(30), TimeSpan.FromMilliseconds(50),
+        var drain = HostDrain.DrainAsync(targets, HangGuard.Limit, TimeSpan.FromMilliseconds(50),
             pid => pid == 201 ? !Shut(anchor) : !Shut(dependent), t => t.Pid, report: null, CancellationToken.None);
 
         await WaitForAsync(() => anchor.Events.Contains("started:" + HostRetire.HoldBody));

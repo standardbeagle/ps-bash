@@ -8,19 +8,23 @@ namespace PsBash.Shell.Tests;
 /// </summary>
 public class InteractiveShellHarnessBoundTests
 {
+    /// <summary>What a start is bounded by when nothing longer is asked for: the larger of the harness default and the
+    /// hang guard (a start bound is only a hang guard; it never fails a slow start).</summary>
+    private static TimeSpan Floor => InteractiveShellHarness.DefaultStartTimeout > PsBash.Testing.HangGuard.Limit
+        ? InteractiveShellHarness.DefaultStartTimeout : PsBash.Testing.HangGuard.Limit;
+
     [Fact]
-    public void StartBound_ShorterRequest_IsTheDefault()
-        => Assert.Equal(InteractiveShellHarness.DefaultStartTimeout,
-            InteractiveShellHarness.StartBound(InteractiveShellHarness.DefaultStartTimeout - TimeSpan.FromSeconds(1)));
+    public void StartBound_ShorterRequest_IsTheFloor()
+        => Assert.Equal(Floor, InteractiveShellHarness.StartBound(InteractiveShellHarness.DefaultStartTimeout - TimeSpan.FromSeconds(1)));
 
     [Fact]
     public void StartBound_LongerRequest_IsKept()
     {
-        var longer = InteractiveShellHarness.DefaultStartTimeout + TimeSpan.FromSeconds(30);
+        var longer = Floor + TimeSpan.FromSeconds(30);
         Assert.Equal(longer, InteractiveShellHarness.StartBound(longer));
     }
 
     [Fact]
-    public void StartBound_NoRequest_IsTheDefault()
-        => Assert.Equal(InteractiveShellHarness.DefaultStartTimeout, InteractiveShellHarness.StartBound(null));
+    public void StartBound_NoRequest_IsTheFloor()
+        => Assert.Equal(Floor, InteractiveShellHarness.StartBound(null));
 }

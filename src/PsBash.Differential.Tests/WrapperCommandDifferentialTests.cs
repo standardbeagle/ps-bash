@@ -44,7 +44,7 @@ public class WrapperCommandDifferentialTests
     public Task TimeAndTimeout_FeedTheirPipe_ByteForByte()
         => Eq("cd \"$(mktemp -d)\" || exit; echo y | time cat 2>/dev/null; echo \"rc=$?\"; "
             + "echo w | time sh -c 'read l; echo got $l; exit 2' 2>/dev/null; echo \"rc=$?\"; printf a | time wc -c 2>/dev/null; "
-            + "printf a | timeout 5 wc -c; printf 'a\\n\\n' | timeout 5 wc -l; printf 'q\\n' | timeout 5 sh -c 'cat; exit 3'; echo \"rc=$?\"; "
+            + $"printf a | timeout {PsBash.Testing.HangGuard.Seconds} wc -c; printf 'a\\n\\n' | timeout {PsBash.Testing.HangGuard.Seconds} wc -l; printf 'q\\n' | timeout {PsBash.Testing.HangGuard.Seconds} sh -c 'cat; exit 3'; echo \"rc=$?\"; "
             + "echo u | command time cat 2>/dev/null; echo v | env time -p cat 2>/dev/null; echo \"rc=$?\"");
     // Class: nohup always detached and returned 0 at once, so a foreground `nohup CMD` lost CMD's status and output
     // (`x=$(nohup echo hi)` was empty and a nohup.out appeared). Primitive: only `nohup CMD &` detaches (the emitter's

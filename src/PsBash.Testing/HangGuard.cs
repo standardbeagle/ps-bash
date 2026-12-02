@@ -16,6 +16,9 @@ public static class HangGuard
     /// <summary>Same as <see cref="Limit"/>, in milliseconds, for APIs that take an int.</summary>
     public static int LimitMs => (int)Limit.TotalMilliseconds;
 
+    /// <summary>Same as <see cref="Limit"/>, in whole seconds, for a script's <c>timeout N</c> that ends a hang.</summary>
+    public static int Seconds => (int)Limit.TotalSeconds;
+
     /// <summary>Spins until <paramref name="condition"/> holds; false only when it never did within <see cref="Limit"/>.</summary>
     public static bool SpinUntil(Func<bool> condition) => SpinWait.SpinUntil(condition, Limit);
 
