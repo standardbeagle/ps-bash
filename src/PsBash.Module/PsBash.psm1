@@ -3076,12 +3076,25 @@ function Stop-BashBgJob {
         `kill $!` / `kill %N` for a background job of the in-process table. $Spec is the synthetic id or a
         %N jobspec (%% / %+ / % = the newest). Returns $true when the job exists (kill -0 probes only).
         A terminating signal stops the job and records 128+signal so `wait` reports it (143 for TERM).
+        The stop family (STOP 19, TSTP 20, TTIN 21, TTOU 22) freezes a job in a host process of its own and CONT (18)
+        thaws it (`jobs` shows Stopped). A job in this shell's own process cannot be frozen: a stop signal returns
+        'NotSupported' (kill reports it) and the job runs on. A stop never ends a job (docs/specs/background-jobs.md §11).
     #>
     param([string]$Spec, [int]$Signal = 15, [bool]$Probe = $false)
     $job = Find-BashBgJob $Spec
     if ($null -eq $job) { return $false }
-    # SIGCONT / SIGWINCH do not end a job; a finished job is a zombie that kill still finds.
-    if ($Probe -or $Signal -in 18, 28 -or $job.Done -or $job.AsyncResult.IsCompleted) { return $true }
+    # SIGWINCH does not end a job; a finished job is a zombie that kill still finds.
+    if ($Probe -or $Signal -eq 28 -or $job.Done -or $job.AsyncResult.IsCompleted) { return $true }
+    if ($Signal -in 18, 19, 20, 21, 22) {
+        # A job in its own host (PsBash.Host.Runtime.BashJobProcess) suspends and resumes its whole process tree.
+        if ($null -ne $job.PowerShell -and $job.PowerShell.PSObject.Methods['Signal']) {
+            if ($job.PowerShell.Signal($Signal) -or $Signal -eq 18) { return $true }
+            return 'NotSupported'
+        }
+        # In-process: never stopped, so CONT has nothing to resume.
+        if ($Signal -eq 18) { return $true }
+        return 'NotSupported'
+    }
     $job.ExitCode = 128 + $Signal
     # wait reports a job a signal ended (Write-BashBgSignalReport).
     $job | Add-Member -NotePropertyName Signal -NotePropertyValue $Signal -Force
@@ -3406,7 +3419,7 @@ function Invoke-BashJobs {
     $all = @($script:BashBgJobs)
     foreach ($job in $all) {
         if ($pidsOnly) { New-BashObject -BashText "$($job.Id)`n"; continue }
-        $status = if ($job.AsyncResult.IsCompleted) { 'Done' } else { 'Running' }
+        $status = if ($job.AsyncResult.IsCompleted) { 'Done' } elseif (Test-BashBgJobStopped $job) { 'Stopped' } else { 'Running' }
         # [N] is the job's number (%N), which stays its own while earlier jobs leave the table.
         New-BashObject -BashText "[$(Get-BashJobNumber $job $all)]`t$status`t$($job.Id)`tbash-bg`n"
     }
@@ -3441,6 +3454,8 @@ function Invoke-BashFg {
     # bash prints the job's command as written on stdout, then waits for the job; the job's status is fg's.
     $name = if ($target.PSObject.Properties['Text'] -and $target.Text) { $target.Text } else { 'bash-bg' }
     Emit-BashLine -Text ($name + "`n")
+    # A stopped job runs again in the foreground (bash sends it SIGCONT).
+    if (Test-BashBgJobStopped $target) { [void]$target.PowerShell.Resume() }
     if (-not $target.AsyncResult.IsCompleted) { [void]$target.AsyncResult.AsyncWaitHandle.WaitOne() }
     Complete-BashBgJob -Job $target
     Write-BashBgSignalReport -Job $target
@@ -3466,7 +3481,43 @@ function Invoke-BashBg {
     $Arguments = [string[]]$args
     if ($Arguments -contains '--help') { return Show-BashHelp 'bg' }
 
-    Write-BashError -Message 'bg: job control not supported (processes run asynchronously)'
+    # Every job already runs asynchronously; bg resumes a job `kill -STOP` froze (bash sends it SIGCONT and prints
+    # `[N]+ command &`). The job comes from the jobspec resolver kill/wait/fg use; no operand is the current job.
+    $specs = if ($Arguments.Count -gt 0) { $Arguments } else { @('%+') }
+    $global:LASTEXITCODE = 0
+    $all = @($script:BashBgJobs)
+    $failed = $false
+    foreach ($spec in $specs) {
+        $s = if ($spec -match '^\d+$') { "%$spec" } else { $spec }
+        $target = if ($s.StartsWith('%')) { Find-BashBgJob $s } else { $null }
+        if ($null -eq $target) {
+            $shown = if ($Arguments.Count -gt 0) { $spec } else { 'current' }
+            Write-BashError -Message "bg: ${shown}: no such job"
+            $failed = $true
+            continue
+        }
+        $num = Get-BashJobNumber $target $all
+        if (-not (Test-BashBgJobStopped $target)) {
+            Write-BashHostStderr ("bg: job $num already in background")
+            continue
+        }
+        [void]$target.PowerShell.Resume()
+        $name = if ($target.PSObject.Properties['Text'] -and $target.Text) { $target.Text.Trim() } else { 'bash-bg' }
+        Emit-BashLine -Text ("[$num]+ $name &`n")
+    }
+    $global:LASTEXITCODE = if ($failed) { 1 } else { 0 }
+}
+
+function Test-BashBgJobStopped {
+    <#
+    .SYNOPSIS
+        True when $Job is a job in a host process of its own that `kill -STOP` (or TSTP/TTIN/TTOU) froze and nothing
+        has resumed yet. An in-process job is never stopped (Stop-BashBgJob).
+    #>
+    param($Job)
+    $ps = $Job.PowerShell
+    if ($null -eq $ps -or -not $ps.PSObject.Properties['Stopped']) { return $false }
+    return [bool]$ps.Stopped
 }
 
 # --- shift ---
@@ -3880,13 +3931,13 @@ Set-Alias -Name 'tracert'    -Value 'Invoke-BashTraceroute' -Force -Scope Global
 Set-Alias -Name 'traceroute' -Value 'Invoke-BashTraceroute' -Force -Scope Global -Option AllScope
 # psgit: structured git viewer. Deliberately NOT aliased to `git` — native git stays interactive.
 Set-Alias -Name 'psgit'      -Value 'Invoke-BashGit'        -Force -Scope Global -Option AllScope
-# gtui: interactive git-status TUI (Strata-gated; resolves only when the styling cmdlets are built).
+# gtui: interactive git-status TUI (Strata-gated; a build without Strata answers "not included in this build", exit 127).
 Set-Alias -Name 'gtui'       -Value 'Invoke-BashGitTui'     -Force -Scope Global -Option AllScope
 # psav: ffmpeg wrapper (screenshots / demo GIFs / clips / screen recordings) emitting typed objects.
 # Deliberately NOT aliased to `ffmpeg` — the native binary stays available and fully interactive.
 Set-Alias -Name 'psav'       -Value 'Invoke-BashFfmpeg'     -Force -Scope Global -Option AllScope
 Set-Alias -Name 'psffmpeg'   -Value 'Invoke-BashFfmpeg'     -Force -Scope Global -Option AllScope
-# avtui: interactive media gallery (Strata-gated; resolves only when the styling cmdlets are built).
+# avtui: interactive media gallery (Strata-gated; a build without Strata answers "not included in this build", exit 127).
 Set-Alias -Name 'avtui'      -Value 'Invoke-BashFfmpegTui'  -Force -Scope Global -Option AllScope
 Set-Alias -Name 'alias'    -Value 'Invoke-BashAlias'    -Force -Scope Global -Option AllScope
 Set-Alias -Name 'unalias'  -Value 'Invoke-BashAlias'    -Force -Scope Global -Option AllScope
@@ -4316,9 +4367,35 @@ function Invoke-BrowseAction {
 # PTY-11: full-screen browse workbench driven by single-key navigation.
 #
 # Reads keys with [Console]::ReadKey($true) (no Enter, no echo) and repaints
-# only the cells that change (cursor mark + selection mark) using ANSI cursor
-# movement instead of a per-keystroke Clear-Host — the per-keystroke full redraw
-# was the original "ll | browse never-ending scroll" bug.
+# only the cells that change (cursor mark + selection mark + the position line)
+# using ANSI cursor movement instead of a per-keystroke Clear-Host — the
+# per-keystroke full redraw was the original "ll | browse never-ending scroll"
+# bug. The list is a viewport: it shows as many rows as the terminal has lines
+# (header and position line aside) and scrolls to keep the cursor on screen, so
+# every object is reachable; only the rows on screen are ever rendered (a row's
+# text is built once, on first display), so a 10,000-object browse opens as
+# fast as a 10-object one. The terminal size is polled while waiting for a key,
+# so a resize redraws at once. Ctrl+C is read as a key (quit), and the finally
+# block gives the terminal back on every exit path.
+function Read-BrowseLine {
+    # A one-line prompt read with ReadKey: Read-Host is not implemented by the
+    # ps-bash host ("Specified method is not supported."). Enter accepts, Esc /
+    # Ctrl+C cancels ($null), Backspace edits.
+    param([string]$Prompt)
+    [Console]::Write("$Prompt`: ")
+    $sb = [System.Text.StringBuilder]::new()
+    while ($true) {
+        $k = [Console]::ReadKey($true)
+        if ($k.Key -eq [ConsoleKey]::Enter) { [Console]::Write("`r`n"); return $sb.ToString() }
+        if ($k.Key -eq [ConsoleKey]::Escape -or $k.KeyChar -eq [char]3) { [Console]::Write("`r`n"); return $null }
+        if ($k.Key -eq [ConsoleKey]::Backspace) {
+            if ($sb.Length -gt 0) { [void]$sb.Remove($sb.Length - 1, 1); [Console]::Write("`b `b") }
+            continue
+        }
+        if ($k.KeyChar -ge ' ') { [void]$sb.Append($k.KeyChar); [Console]::Write($k.KeyChar) }
+    }
+}
+
 function Invoke-BrowseInteractive {
     [CmdletBinding()]
     param([Parameter(Mandatory)][object[]]$Objects)
@@ -4333,121 +4410,194 @@ function Invoke-BrowseInteractive {
         return
     }
 
+    $count = $Objects.Count
     $current = 0
+    $top = 0
     $selected = New-Object 'System.Collections.Generic.HashSet[int]'
-    $maxRows = [Math]::Min($Objects.Count - 1, 14)
+    $rowCache = @{}
+    $esc = [char]27
 
-    # ESC[<row>;<col>H is 1-based. The header occupies terminal row 1, so list
-    # item with 0-based index $i lives on terminal row ($i + 2).
-    $rowOf = { param($i) $i + 2 }
+    $size = {
+        $w = 80; $h = 24
+        try { $w = [Console]::WindowWidth; $h = [Console]::WindowHeight } catch { }
+        if ($w -le 0) { $w = 80 }
+        if ($h -le 0) { $h = 24 }
+        , @($w, $h)
+    }
+    $dims = & $size
+    $width = $dims[0]; $height = $dims[1]
+    # Header on terminal row 1, the list from row 2, the position line last.
+    $page = { [Math]::Max(1, $height - 2) }
 
-    # Render one list row's text (without the leading cursor/mark cells).
-    $rowText = {
-        param($i)
-        $row = ConvertTo-BrowseRow -InputObject $Objects[$i] -Index $i -SelectedIndex @($selected)
-        "{0,3} {1}" -f $row.Index, $row.Display
+    # One screen line: control characters shown escaped, cut to the width.
+    $fit = {
+        param([string]$text, [int]$max)
+        $text = [regex]::Replace($text, '[\x00-\x1f\x7f]', { param($m) switch ([int][char]$m.Value) { 10 { '\n' } 13 { '\r' } 9 { '\t' } default { '\x{0:x2}' -f [int][char]$m.Value } } })
+        if ($max -lt 1) { return '' }
+        if ($text.Length -gt $max) { $text = $text.Substring(0, [Math]::Max(0, $max - 1)) + '~' }
+        $text
     }
 
+    # A row's text, built once (ConvertTo-BrowseRow resolves the adapter).
+    $rowText = {
+        param($i)
+        if (-not $rowCache.ContainsKey($i)) {
+            $row = ConvertTo-BrowseRow -InputObject $Objects[$i] -Index $i
+            $rowCache[$i] = "{0,3} {1}" -f $row.Index, $row.Display
+        }
+        $rowCache[$i]
+    }
+
+    # ESC[<row>;<col>H is 1-based. Item $i lives on terminal row ($i - $top + 2).
+    $rowOf = { param($i) $i - $top + 2 }
+    $lastVisible = { [Math]::Min($count - 1, $top + (& $page) - 1) }
+
+    $positionLine = {
+        $last = & $lastVisible
+        $pos = if ($top -gt 0 -or $last -lt $count - 1) { "[{0}/{1} rows {2}-{3}]" -f ($current + 1), $count, ($top + 1), ($last + 1) } else { "[{0}/{1}]" -f ($current + 1), $count }
+        & $fit "$pos  PgUp/PgDn page, Home/End, Esc quit" ($width - 1)
+    }
+    $paintPosition = { [Console]::Write(("$esc[{0};1H{1}$esc[K" -f $height, (& $positionLine))) }
+
     # Repaint just the two leading cells (cursor '>' + selection mark '*') for
-    # one row, leaving the rest of the line untouched. ESC[<r>;1H homes the
-    # cursor to column 1 of that row.
+    # one row, leaving the rest of the line untouched.
     $paintCell = {
         param($i)
         $cursor = if ($i -eq $current) { '>' } else { ' ' }
         $mark   = if ($selected.Contains($i)) { '*' } else { ' ' }
-        [Console]::Write(("`e[{0};1H{1}{2}" -f (& $rowOf $i), $cursor, $mark))
+        [Console]::Write(("$esc[{0};1H{1}{2}" -f (& $rowOf $i), $cursor, $mark))
     }
 
-    # Full-screen draw: clear, header, every list row. Used on entry, on resize,
-    # and after an action whose output scrolled the screen.
+    # Full-screen draw: clear, header, the rows on screen, the position line.
+    # Used on entry, on scroll, on resize, and after an action's output.
     $drawAll = {
-        [Console]::Write("`e[2J`e[H")
-        [Console]::Write("browse: $($Objects.Count) object(s). Commands: n/p move, s select, i inspect, a action, e exec, q quit")
-        for ($i = 0; $i -le $maxRows; $i++) {
+        [Console]::Write("$esc[2J$esc[H")
+        [Console]::Write((& $fit "browse: $count object(s). Commands: n/p move, s select, i inspect, a action, e exec, q quit" ($width - 1)))
+        $last = & $lastVisible
+        for ($i = $top; $i -le $last; $i++) {
             $cursor = if ($i -eq $current) { '>' } else { ' ' }
             $mark   = if ($selected.Contains($i)) { '*' } else { ' ' }
-            [Console]::Write(("`e[{0};1H{1}{2} {3}" -f (& $rowOf $i), $cursor, $mark, (& $rowText $i)))
+            [Console]::Write(("$esc[{0};1H{1}{2} {3}" -f (& $rowOf $i), $cursor, $mark, (& $fit (& $rowText $i) ($width - 4))))
         }
-        # Park the cursor below the list so action output appends cleanly.
-        [Console]::Write(("`e[{0};1H" -f (& $rowOf ($maxRows + 1))))
+        & $paintPosition
     }
 
-    & $drawAll
-    $lastWidth  = [Console]::WindowWidth
-    $lastHeight = [Console]::WindowHeight
-
-    while ($true) {
-        # SIGWINCH handling: the launcher forwards the resize to the host's PTY
-        # (PTY-5 SignalForwarder), which updates Console's window metrics. Browse
-        # observes the change by polling them each loop and repaints its layout.
-        if ([Console]::WindowWidth -ne $lastWidth -or [Console]::WindowHeight -ne $lastHeight) {
-            $lastWidth  = [Console]::WindowWidth
-            $lastHeight = [Console]::WindowHeight
-            & $drawAll
-        }
-
-        $key = [Console]::ReadKey($true)
-        $ch = $key.KeyChar
-
-        # Arrow keys map onto n/p navigation.
-        if ($key.Key -eq [ConsoleKey]::DownArrow) { $ch = 'n' }
-        elseif ($key.Key -eq [ConsoleKey]::UpArrow) { $ch = 'p' }
-
-        switch -CaseSensitive ($ch) {
-            'q' { [Console]::Write(("`e[{0};1H" -f (& $rowOf ($maxRows + 1)))); return }
-            'n' {
-                if ($current -lt $maxRows) {
-                    $prev = $current
-                    $current++
-                    & $paintCell $prev
-                    & $paintCell $current
-                }
-            }
-            'p' {
-                if ($current -gt 0) {
-                    $prev = $current
-                    $current--
-                    & $paintCell $prev
-                    & $paintCell $current
-                }
-            }
-            's' {
-                if ($selected.Contains($current)) { [void]$selected.Remove($current) }
-                else { [void]$selected.Add($current) }
+    # Move the cursor; scroll (full redraw) only when it leaves the screen.
+    # Dot-sourced (". $moveTo n"): it assigns $current / $top / $drawnTop in
+    # this function's scope, which "&" (a child scope) would not.
+    $moveTo = {
+        param([int]$target)
+        $target = [Math]::Max(0, [Math]::Min($count - 1, $target))
+        if ($target -ne $current) {
+            $prev = $current
+            $current = $target
+            $rows = & $page
+            if ($current -lt $top) { $top = $current }
+            elseif ($current -gt $top + $rows - 1) { $top = $current - $rows + 1 }
+            if ($top -ne $drawnTop) {
+                & $drawAll
+                $drawnTop = $top
+            } else {
+                & $paintCell $prev
                 & $paintCell $current
+                & $paintPosition
             }
-            'i' {
-                $binding = New-BrowseBinding -Objects $Objects -CurrentIndex $current -SelectedIndex @($selected)
-                [Console]::Write(("`e[{0};1H" -f (& $rowOf ($maxRows + 1))))
-                Invoke-BrowseAction -Name 'inspect' -Current $binding.Current -Items $binding.Items | Format-List | Out-Host
-                Write-Host 'press any key to continue'
-                [void][Console]::ReadKey($true)
-                & $drawAll
-            }
-            'a' {
-                [Console]::Write(("`e[{0};1H" -f (& $rowOf ($maxRows + 1))))
-                $name = Read-Host 'action name'
-                if ($name) {
-                    $binding = New-BrowseBinding -Objects $Objects -CurrentIndex $current -SelectedIndex @($selected)
-                    Invoke-BrowseAction -Name $name -Current $binding.Current -Items $binding.Items | Out-Host
-                    Write-Host 'press any key to continue'
-                    [void][Console]::ReadKey($true)
-                }
-                & $drawAll
-            }
-            'e' {
-                [Console]::Write(("`e[{0};1H" -f (& $rowOf ($maxRows + 1))))
-                $cmd = Read-Host 'exec command'
-                if ($cmd) {
-                    $binding = New-BrowseBinding -Objects $Objects -CurrentIndex $current -SelectedIndex @($selected)
-                    Invoke-BrowseCommand -Command $cmd -Current $binding.Current -Items $binding.Items | Out-Host
-                    Write-Host 'press any key to continue'
-                    [void][Console]::ReadKey($true)
-                }
-                & $drawAll
-            }
-            default { } # ignore unmapped keys
         }
+    }
+
+    # Park the cursor on the line below the list for action output / the prompt.
+    $park = { [Console]::Write(("$esc[{0};1H$esc[K" -f $height)) }
+
+    $hadCtrlC = $false
+    try { $hadCtrlC = [Console]::TreatControlCAsInput; [Console]::TreatControlCAsInput = $true } catch { }
+    try {
+        & $drawAll
+        $drawnTop = $top
+
+        while ($true) {
+            # Wait for a key, redrawing at once when the terminal changes size.
+            while (-not [Console]::KeyAvailable) {
+                $dims = & $size
+                if ($dims[0] -ne $width -or $dims[1] -ne $height) {
+                    $width = $dims[0]; $height = $dims[1]
+                    $rows = & $page
+                    if ($current -gt $top + $rows - 1) { $top = $current - $rows + 1 }
+                    if ($top -gt 0 -and $top + $rows -gt $count) { $top = [Math]::Max(0, $count - $rows) }
+                    & $drawAll
+                    $drawnTop = $top
+                }
+                Start-Sleep -Milliseconds 25
+            }
+
+            $key = [Console]::ReadKey($true)
+            $ch = $key.KeyChar
+            if ($ch -eq [char]3) { & $park; return }   # Ctrl+C read as a key: quit
+
+            $act = switch ($key.Key) {
+                ([ConsoleKey]::DownArrow) { 'n' }
+                ([ConsoleKey]::UpArrow)   { 'p' }
+                ([ConsoleKey]::Escape)    { 'q' }
+                ([ConsoleKey]::PageDown)  { 'pgdn' }
+                ([ConsoleKey]::PageUp)    { 'pgup' }
+                ([ConsoleKey]::Home)      { 'home' }
+                ([ConsoleKey]::End)       { 'end' }
+                default { [string]$ch }
+            }
+
+            switch -CaseSensitive ($act) {
+                'q'    { & $park; return }
+                'n'    { . $moveTo ($current + 1) }
+                'j'    { . $moveTo ($current + 1) }
+                'p'    { . $moveTo ($current - 1) }
+                'k'    { . $moveTo ($current - 1) }
+                'pgdn' { . $moveTo ($current + (& $page)) }
+                'pgup' { . $moveTo ($current - (& $page)) }
+                'home' { . $moveTo 0 }
+                'end'  { . $moveTo ($count - 1) }
+                's' {
+                    if ($selected.Contains($current)) { [void]$selected.Remove($current) }
+                    else { [void]$selected.Add($current) }
+                    & $paintCell $current
+                }
+                'i' {
+                    $binding = New-BrowseBinding -Objects $Objects -CurrentIndex $current -SelectedIndex @($selected)
+                    & $park
+                    Invoke-BrowseAction -Name 'inspect' -Current $binding.Current -Items $binding.Items | Format-List | Out-Host
+                    Write-Host 'press any key to continue'
+                    [void][Console]::ReadKey($true)
+                    & $drawAll
+                }
+                'a' {
+                    & $park
+                    $name = Read-BrowseLine -Prompt 'action name'
+                    if ($name) {
+                        $binding = New-BrowseBinding -Objects $Objects -CurrentIndex $current -SelectedIndex @($selected)
+                        try { Invoke-BrowseAction -Name $name -Current $binding.Current -Items $binding.Items | Out-Host }
+                        catch { Write-Host "$_" }
+                        Write-Host 'press any key to continue'
+                        [void][Console]::ReadKey($true)
+                    }
+                    & $drawAll
+                }
+                'e' {
+                    & $park
+                    $cmd = Read-BrowseLine -Prompt 'exec command'
+                    if ($cmd) {
+                        $binding = New-BrowseBinding -Objects $Objects -CurrentIndex $current -SelectedIndex @($selected)
+                        try { Invoke-BrowseCommand -Command $cmd -Current $binding.Current -Items $binding.Items | Out-Host }
+                        catch { Write-Host "$_" }
+                        Write-Host 'press any key to continue'
+                        [void][Console]::ReadKey($true)
+                    }
+                    & $drawAll
+                }
+                default { } # ignore unmapped keys
+            }
+        }
+    }
+    finally {
+        try { [Console]::TreatControlCAsInput = $hadCtrlC } catch { }
+        try { [Console]::CursorVisible = $true } catch { }
     }
 }
 

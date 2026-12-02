@@ -109,6 +109,31 @@ public class InvokeBashTimeoutCommandTests : IClassFixture<SharedPwshFixture>
     public void Run_UsageError_Is125()
         => Run("Invoke-BashTimeout abc true").AssertFailed(125, "timeout: invalid time interval");
 
+    /// <summary>
+    /// REGRESSION: with stderr NOT redirected the nested pipeline's error records stayed in its own error stream and
+    /// were dropped, so `timeout 8 cat nofile` printed nothing (only `2&gt;err.txt` captured the message). GNU timeout
+    /// leaves the child's stderr on the script's.
+    /// </summary>
+    [Theory]
+    [InlineData("Invoke-BashTimeout 8 cat psbash-no-such-file", 1, "cat: psbash-no-such-file: No such file or directory")]
+    [InlineData("Invoke-BashTimeout 8 awk '{print}' psbash-no-such-file", 2, "psbash-no-such-file")]
+    public void Run_ChildStderr_ReachesTheCallersStderr(string script, int exit, string message)
+        => Run(script).AssertFailed(exit, message);
+
+    /// <summary>
+    /// REGRESSION: a PROGRAM's stderr stays stderr. Capturing the nested pipeline's errors with a bare merge made the
+    /// program look like `prog 2&gt;&amp;1` (StderrMerge.JoinsStdout), so it got one pipe for fd 1 and 2 and its stderr
+    /// came back on stdout (`timeout 20 bash -c …` printed the inner launcher's debug line on stdout). A real program
+    /// by path: `sh` alone is ps-bash's own and spawns nothing.
+    /// </summary>
+    [SkippableFact]
+    public void Run_ProgramStderr_StaysOffStdout()
+    {
+        Skip.IfNot(File.Exists("/bin/sh"), "needs a POSIX /bin/sh program");
+        var r = Run("Invoke-BashTimeout 8 /bin/sh -c 'echo out; echo err >&2; exit 3'").AssertFailed(3, "err");
+        Assert.Equal("out", r.Stdout.TrimEnd('\n'));
+    }
+
     [Fact]
     public void Run_InjectionInTheOperand_StaysALiteralArgument()
         => Run("Invoke-BashTimeout 10 echo '$(exit 9); `id`'").AssertSuccess();

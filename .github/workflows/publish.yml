@@ -482,7 +482,13 @@ jobs:
           $cmdletsBin = Get-ChildItem -Path ./src/PsBash.Cmdlets/bin/Release -Directory |
               Sort-Object Name -Descending | Select-Object -First 1
           if (-not $cmdletsBin) { throw "PsBash.Cmdlets build output not found under bin/Release/" }
-          $runtimeDlls = foreach ($dll in @('PsBash.Cmdlets.dll', 'PsBash.Transpiler.dll', 'Parlot.dll')) {
+          # Strata (Format-Styled / Show-Styled / gtui / avtui) is built in from nuget.org (src/Strata.props), so
+          # its assemblies ship too: the same set PsBash.Core embeds for the extracted module (PsBash.Core.csproj).
+          $strataDlls = @(Get-ChildItem -Path $cmdletsBin.FullName -Filter 'Strata.*.dll' | ForEach-Object Name)
+          if ($strataDlls.Count -eq 0) { throw "No Strata.*.dll in $($cmdletsBin.FullName): the release must include Strata (UseStrata)" }
+          $deps = @('PsBash.Cmdlets.dll', 'PsBash.Transpiler.dll', 'Parlot.dll',
+                    'Spectre.Console.dll', 'Yoga.Net.dll', 'System.Reactive.dll') + $strataDlls
+          $runtimeDlls = foreach ($dll in $deps) {
             $src = Join-Path $cmdletsBin.FullName $dll
             if (-not (Test-Path $src)) { throw "Expected runtime dependency $dll not found at $src" }
             $src

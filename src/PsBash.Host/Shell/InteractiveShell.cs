@@ -1274,9 +1274,23 @@ public static class InteractiveShell
         }
         if (_lineEditor is not null) _lineEditor.BackgroundOutput = jobOutput;
         var prompt = await BuildPromptAsync(worker);
-        var line = _lineEditor is not null
-            ? await _lineEditor.ReadLineAsync(prompt)
-            : Console.ReadLine();
+        string? line;
+        // At the prompt Ctrl+C is a KEY for the line editor (drop the line, fresh prompt), not SIGINT: as a signal it
+        // never reached the editor, and it cancelled the per-prompt token the NEXT command then ran with (that command
+        // printed only ^C). The signal comes back for the command, which Ctrl+C interrupts.
+        bool controlCAsKey = _lineEditor is not null && SetTreatControlCAsInput(true);
+        _atPrompt = true;
+        try
+        {
+            line = _lineEditor is not null
+                ? await _lineEditor.ReadLineAsync(prompt)
+                : Console.ReadLine();
+        }
+        finally
+        {
+            _atPrompt = false;
+            if (controlCAsKey) SetTreatControlCAsInput(false);
+        }
         if (line is null)
             return null;
 
@@ -1654,6 +1668,15 @@ public static class InteractiveShell
     }
 
     private static CancellationTokenSource? _currentCts;
+
+    // True while the prompt reads a line (ReadInputAsync): a Ctrl+C then is the editor's, never the next command's.
+    private static volatile bool _atPrompt;
+
+    private static bool SetTreatControlCAsInput(bool value)
+    {
+        try { Console.TreatControlCAsInput = value; return true; }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException or PlatformNotSupportedException) { return false; }
+    }
     private static volatile bool _suspendCancel;
 
     [DllImport("kernel32.dll")]
@@ -1715,14 +1738,21 @@ public static class InteractiveShell
     private static void OnCancelKeyPress(object? sender, ConsoleCancelEventArgs e)
     {
         e.Cancel = true;
-        if (_suspendCancel) return;
+        if (_suspendCancel || _atPrompt) return; // at the prompt nothing runs: the line editor handles Ctrl+C
         // Snapshot the field once — the prompt loop swaps it on another thread — and
         // tolerate a dispose race: a CTS that was disposed between our read and the
         // Cancel() call is already finished, so there is nothing left to cancel.
         // Without this guard the ObjectDisposedException surfaced on the CancelKeyPress
         // thread as an unhandled exception and killed the shell process.
         var cts = _currentCts;
-        try { cts?.Cancel(); }
-        catch (ObjectDisposedException) { /* raced the per-prompt CTS swap — nothing to cancel */ }
+        if (cts is null) return;
+        // Off the signal thread: Cancel() runs the worker's registration, a synchronous PowerShell Stop() that waits for
+        // the pipeline to wind down — and a native command's end is noticed through SIGCHLD, which the runtime handles
+        // on the same signal machinery this handler blocks. Returning at once also lets a second Ctrl+C through.
+        ThreadPool.UnsafeQueueUserWorkItem(static c =>
+        {
+            try { c.Cancel(); }
+            catch (ObjectDisposedException) { /* raced the per-prompt CTS swap — nothing to cancel */ }
+        }, cts, preferLocal: false);
     }
 }

@@ -442,13 +442,81 @@ public class InvokeBashFfmpegCommandTests : IClassFixture<SharedPwshFixture>
         try
         {
             var pwsh = _fixture.AcquireFresh();
-            var result = pwsh.AddScript($"Invoke-BashFfmpeg shot '{file}' --count 3 --dry-run").Invoke();
+            var result = pwsh.AddScript($"Invoke-BashFfmpeg shot '{file}' --count 3").Invoke();
 
             Assert.Empty(result);
             Assert.True(pwsh.HadErrors);
             Assert.Contains("--at", string.Join("; ", pwsh.Streams.Error.Select(e => e.ToString())));
         }
         finally { Delete(file); }
+    }
+
+    [Fact]
+    public void DryRun_MultiShot_ProbesNothing_PlansPlaceholderSeeks()
+    {
+        // Regression: `shot --count N --dry-run` ran ffprobe to place the shots (and failed on an unprobeable
+        // clip). The clip here is 4 garbage bytes, so any probe would fail: N planned rows prove none ran.
+        var file = NewTempFile("clip.mp4");
+        try
+        {
+            var rows = Run($"Invoke-BashFfmpeg shot '{file}' --count 3 --dry-run");
+
+            Assert.Equal(3, rows.Count);
+            for (int i = 0; i < 3; i++)
+            {
+                Assert.Equal("planned", Prop(rows[i], "Status"));
+                Assert.Contains($"-ss <t{i + 1}>", Prop(rows[i], "Command"));
+                Assert.Contains("computed at run time", Prop(rows[i], "Detail"));
+            }
+        }
+        finally { Delete(file); }
+    }
+
+    [Fact]
+    public void DryRun_Sheet_ProbesNothing()
+    {
+        var file = NewTempFile("clip.mp4");
+        try
+        {
+            var row = Assert.Single(Run($"Invoke-BashFfmpeg sheet '{file}' --dry-run"));
+            Assert.Contains("fps=<tiles/duration>", Prop(row, "Command"));
+            Assert.Contains("computed at run time", Prop(row, "Detail"));
+        }
+        finally { Delete(file); }
+    }
+
+    [Fact]
+    public void DryRun_Frames_CreatesNoOutputDirectory()
+    {
+        // Regression: `frames --dry-run` made its output directory before planning.
+        var file = NewTempFile("clip.mp4");
+        var outDir = Path.Combine(Path.GetDirectoryName(file)!, "frames-out");
+        try
+        {
+            var row = Assert.Single(Run($"Invoke-BashFfmpeg frames '{file}' --out '{outDir}' --dry-run"));
+            Assert.Equal("planned", Prop(row, "Status"));
+            Assert.False(Directory.Exists(outDir), "--dry-run created the output directory");
+        }
+        finally { Delete(file); }
+    }
+
+    [Fact]
+    public void ExitZero_WithoutTheOutputFile_IsAFailure()
+    {
+        // Regression: Emit reported Status ok / exit 0 whenever ffmpeg exited 0, without looking for the file.
+        var dir = Path.Combine(Path.GetTempPath(), "psbash-avout-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var present = Path.Combine(dir, "a.png");
+            File.WriteAllBytes(present, new byte[] { 1 });
+            var absent = Path.Combine(dir, "b.png");
+            Assert.Null(InvokeBashFfmpegCommand.MissingOutputReason(new[] { present }));
+            Assert.Equal($"ffmpeg exited 0 but did not write {absent}", InvokeBashFfmpegCommand.MissingOutputReason(new[] { present, absent }));
+            Assert.Equal("ffmpeg wrote no output", InvokeBashFfmpegCommand.MissingOutputReason(Array.Empty<string>()));
+            Assert.Equal("ffmpeg wrote no output", InvokeBashFfmpegCommand.MissingOutputReason(new string?[] { null }));
+        }
+        finally { try { Directory.Delete(dir, true); } catch { } }
     }
 
     [Fact]

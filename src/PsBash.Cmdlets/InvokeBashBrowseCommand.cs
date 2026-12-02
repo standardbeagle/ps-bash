@@ -24,14 +24,14 @@ namespace PsBash.Cmdlets;
 /// <c>ScriptBlock</c> construction; user tokens flow only via <c>$args</c>,
 /// never via concatenation, per Directive 12).
 ///
-/// As a non-interactive enhancement, when <c>Out-GridView</c> is loaded
-/// (Windows desktop sessions only) the list path can be routed through it
-/// for an ad-hoc graphical browser; otherwise the cmdlet emits one
-/// <c>PsBash.BrowseRow</c> PSObject per input. This Out-GridView dispatch
-/// is gated by a <c>Get-Command</c> availability check and never invoked
-/// implicitly when stdin is redirected (i.e. in tests / pipelines), so the
-/// SDK-runspace observable shape always matches the psm1 oracle's
-/// <c>ConvertTo-BrowseRow</c> emission byte for byte.
+/// browse never opens <c>Out-GridView</c>: in the ps-bash host (a plain .NET
+/// process, no WPF) its window thread died with an unhandled
+/// <c>TypeLoadException</c> the cmdlet could not catch, and the workbench never
+/// drew. The terminal workbench is the same on every OS; pipe to
+/// <c>Out-GridView</c> yourself in a Windows pwsh for a grid. When stdin or
+/// stdout is not the terminal (<c>browse | cat</c>, <c>$(… | browse)</c>,
+/// tests), the cmdlet emits one <c>PsBash.BrowseRow</c> PSObject per input,
+/// matching the psm1 oracle's <c>ConvertTo-BrowseRow</c> emission.
 ///
 /// Flags: <c>--help</c> only. The psm1 oracle's <c>-Inspect N</c> /
 /// <c>-Select N[]</c> / <c>-Action NAME</c> / <c>-Exec CMD</c> /
@@ -134,16 +134,12 @@ public sealed class InvokeBashBrowseCommand : BashCmdlet
             return;
         }
 
-        // Default dispatch matches the oracle: if stdin is a real terminal
-        // and the user did NOT pass --list, hand off to the single-key
-        // workbench; otherwise emit one BrowseRow per object.
-        if (IsInteractiveDispatch(List.IsPresent, args, Console.IsInputRedirected))
+        // Default dispatch matches the oracle: if stdin and stdout are the
+        // terminal and the user did NOT pass --list, hand off to the
+        // single-key workbench; otherwise emit one BrowseRow per object.
+        if (IsInteractiveDispatch(List.IsPresent, args, Console.IsInputRedirected)
+            && TuiList.WhyNotInteractive(this, viewsPipelineInput: true) is null)
         {
-            // Optional Out-GridView enhancement: only when the cmdlet is
-            // actually present (Windows desktop with the GridView module).
-            // Never fired from a redirected-stdin / SDK / pipeline path.
-            if (TryOutGridView()) return;
-
             // Hand off to the psm1 interactive workbench.
             InvokeCommand.InvokeScript(
                 "param($objs) Invoke-BrowseInteractive -Objects $objs",
@@ -172,33 +168,6 @@ public sealed class InvokeBashBrowseCommand : BashCmdlet
     /// </summary>
     internal static bool IsInteractiveDispatch(bool listSwitch, string[] args, bool inputRedirected)
         => !inputRedirected && !listSwitch && Array.IndexOf(args, "--list") < 0;
-
-    private bool TryOutGridView()
-    {
-        // Probe for Out-GridView availability without throwing. The script
-        // body is a closed string — no user input enters it.
-        var probe = InvokeCommand.InvokeScript(
-            "[bool](Get-Command Out-GridView -ErrorAction SilentlyContinue)");
-        if (probe == null || probe.Count == 0) return false;
-        var b = probe[0]?.BaseObject;
-        if (b is not bool present || !present) return false;
-
-        // Out-GridView is only useful in interactive Windows desktop
-        // sessions; never fire when stdin is redirected.
-        if (Console.IsInputRedirected) return false;
-
-        try
-        {
-            InvokeCommand.InvokeScript(
-                "param($input) $input | Out-GridView -Title 'browse'",
-                (object)_objects.ToArray());
-            return true;
-        }
-        catch
-        {
-            return false;
-        }
-    }
 
     private void EmitFromScript(string script, params object?[] args)
     {

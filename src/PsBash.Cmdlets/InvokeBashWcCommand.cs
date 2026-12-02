@@ -251,7 +251,7 @@ public sealed class InvokeBashWcCommand : BashCmdlet
 
     // Cross-record state: a word / line may span an unterminated record boundary.
     private bool _inWord;
-    private int _curLine;
+    private TextWidth.LineWidthMeter _lineWidth;
 
     private void AccumulateStream(string text)
     {
@@ -265,21 +265,13 @@ public sealed class InvokeBashWcCommand : BashCmdlet
             prev = c;
             bool isLow = char.IsLowSurrogate(c);
             if (!isLow) _totalChars++;
-            if (c == '\n')
-            {
-                _totalLines++;
-                if (_curLine > _maxLine) _maxLine = _curLine;
-                _curLine = 0;
-            }
-            else if (!isLow)
-            {
-                _curLine++;
-            }
+            if (c == '\n') _totalLines++;
+            _lineWidth.Add(c);   // -L: display width (a CR, tab, wide character are not one cell each)
 
             if (c is ' ' or '\t' or '\n' or '\r') _inWord = false;
             else if (!_inWord) { _totalWords++; _inWord = true; }
         }
-        if (_curLine > _maxLine) _maxLine = _curLine; // a final unterminated line still counts for -L
+        if (_lineWidth.Peak > _maxLine) _maxLine = _lineWidth.Peak; // a final unterminated line still counts for -L
     }
 
     /// <summary>Unicode code points (scalar values) in a string — a surrogate
@@ -456,7 +448,7 @@ public sealed class InvokeBashWcCommand : BashCmdlet
     {
         var counts = (_totalLines, _totalWords, _totalBytes, _totalChars, _maxLine);
         _totalLines = _totalWords = _totalBytes = _totalChars = _maxLine = 0;
-        _inWord = false; _curLine = 0;
+        _inWord = false; _lineWidth = default;
         return counts;
     }
 
@@ -526,8 +518,7 @@ public sealed class InvokeBashWcCommand : BashCmdlet
         int lines = 0;
         int words = 0;
         int chars = 0;     // code points, including newlines (GNU -m)
-        int maxLine = 0;   // longest line in code points, excluding the newline
-        int curLine = 0;
+        var lineWidth = new TextWidth.LineWidthMeter();   // -L: longest line in display columns (GNU)
         bool inWord = false;
         var buffer = new char[16384];
         int read;
@@ -544,16 +535,8 @@ public sealed class InvokeBashWcCommand : BashCmdlet
                 bool isLow = char.IsLowSurrogate(c);
                 if (!isLow) chars++;
 
-                if (c == '\n')
-                {
-                    lines++;
-                    if (curLine > maxLine) maxLine = curLine;
-                    curLine = 0;
-                }
-                else if (!isLow)
-                {
-                    curLine++;
-                }
+                if (c == '\n') lines++;
+                lineWidth.Add(c);
 
                 bool isWordChar = c is not (' ' or '\t' or '\n' or '\r');
                 if (isWordChar)
@@ -570,10 +553,8 @@ public sealed class InvokeBashWcCommand : BashCmdlet
                 }
             }
         }
-        // A final line without a trailing newline still counts toward -L.
-        if (curLine > maxLine) maxLine = curLine;
-
-        return (lines, words, chars, maxLine);
+        // Peak includes a final line without a trailing newline.
+        return (lines, words, chars, lineWidth.Peak);
     }
 
     private int _fileWidth = 1;

@@ -44,8 +44,11 @@ internal static class ShellSignalTraps
         if (action is null) return false;
         if (action.Length == 0) return true;
         string name = InvokeBashTrapCommand.NormalizeSignal(signal.ToString(System.Globalization.CultureInfo.InvariantCulture)) ?? "TERM";
-        foreach (var obj in cmdlet.InvokeCommand.InvokeScript(InvokeBashTrapCommand.TranspileAction(action, name)))
-            cmdlet.WriteObject(obj);
+        // The action's output goes to this cmdlet's output AS IT IS WRITTEN (PipelineResultTypes.Output), never collected
+        // and replayed after the action returns: an action that ends with `exit` never returns, so a collected
+        // `echo trapped` was lost (`trap 'echo trapped; exit 3' USR2; kill -USR2 $$` printed nothing; bash prints it).
+        cmdlet.InvokeCommand.InvokeScript(InvokeBashTrapCommand.TranspileAction(action, name), true,
+            PipelineResultTypes.Output, null);
         return true;
     }
 

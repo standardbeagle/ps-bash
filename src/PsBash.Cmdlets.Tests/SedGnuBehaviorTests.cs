@@ -226,9 +226,39 @@ public class SedGnuBehaviorTests : IClassFixture<SharedPwshFixture>, IDisposable
     [Fact]
     public void AcceptedNoOps_DoNotChangeTheOutput()
     {
-        foreach (var flag in new[] { "-u", "-b", "--posix", "--sandbox", "--follow-symlinks", "--unbuffered", "--binary" })
+        foreach (var flag in new[] { "-u", "-b", "--posix", "--follow-symlinks", "--unbuffered", "--binary" })
             Assert.Equal(new[] { "b2" }, Run($"Invoke-BashSed '-n' '{flag}' '2p' {_a}").AssertSuccess().Lines);
         Assert.Equal(new[] { "b2" }, Run($"Invoke-BashSed '-n' '-l' '5' '2p' {_a}").AssertSuccess().Lines);
+    }
+
+    [Fact]
+    public void Sandbox_AllowsAScriptWithoutERW()
+    {
+        Assert.Equal(new[] { "b2" }, Run($"Invoke-BashSed '-n' '--sandbox' '2p' {_a}").AssertSuccess().Lines);
+    }
+
+    [Fact]
+    public void Sandbox_RefusesW_BeforeAnyFileIsWritten()
+    {
+        string o = Path.Combine(_dir, "o.txt");
+        Run($"Invoke-BashSed '--sandbox' 'w {o}' {_a}")
+            .AssertFailed(1, "sed: -e expression #1, char 1: e/r/w commands disabled in sandbox mode");
+        Assert.False(File.Exists(o));
+    }
+
+    [Fact]
+    public void Sandbox_RefusesE_InSecondExpression()
+    {
+        Run($"Invoke-BashSed '--sandbox' '-e' 'p' '-e' 's/a/echo x/e' {_a}")
+            .AssertFailed(1, "sed: -e expression #2, char 12: e/r/w commands disabled in sandbox mode");
+    }
+
+    [Fact]
+    public void Sandbox_ScriptFile_NamesFileAndLine()
+    {
+        var s = F("s.sed", "p\nr x\n");   // F returns the path single-quoted for the script
+        Run($"Invoke-BashSed '--sandbox' '-f' {s} {_a}")
+            .AssertFailed(1, $"sed: file {Path.Combine(_dir, "s.sed")} line 2: e/r/w commands disabled in sandbox mode");
     }
 
     // ---- direct PowerShell calls: bare flags through the proxy, in original order ----

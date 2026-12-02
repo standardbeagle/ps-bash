@@ -298,7 +298,7 @@ public sealed class InvokeBashRmCommand : BashCmdlet
 
             // An operand made only of slashes IS the root (POSIX: `//` is the root too, and on Windows
             // the path APIs would read it as an unreachable UNC prefix and fail to find it at all).
-            if (recursive && rootPolicy != RmRootPolicy.None && display.Length > 0 && display.All(c => c == '/'))
+            if (recursive && rootPolicy != RmRootPolicy.None && RmRootPolicyResolver.IsAllSlashes(display))
             {
                 FileSystemHelpers.WriteBashError(this, RmRootPolicyResolver.DangerousMessage(display));
                 hadError = true;
@@ -340,9 +340,7 @@ public sealed class InvokeBashRmCommand : BashCmdlet
                 // --preserve-root (the default): a RECURSIVE removal of the root is refused with GNU's
                 // two-line message. --no-preserve-root skips this, but the protected-path guard below
                 // still refuses the root (a deliberate ps-bash difference: nothing here can delete C:\ or /).
-                bool isRoot = (string.IsNullOrEmpty(normalized) && !string.IsNullOrEmpty(pathRoot))
-                    || (!string.IsNullOrEmpty(normalizedRoot)
-                        && string.Equals(normalized, normalizedRoot, StringComparison.OrdinalIgnoreCase));
+                bool isRoot = RmRootPolicyResolver.IsRootPath(resolvedFull);
                 if (recursive && isRoot && rootPolicy != RmRootPolicy.None)
                 {
                     FileSystemHelpers.WriteBashError(this, RmRootPolicyResolver.DangerousMessage(display));

@@ -63,8 +63,9 @@ internal sealed class GrepStyle
     {
         bool tty;
         var o = env("PSBASH_GREP_TTY")?.Trim();
-        if (o is { Length: > 0 }) tty = o is "1" or "true" or "yes" or "on";
-        else tty = env("PSBASH_PTY_ATTACHED")?.Trim() is "1" or "true" or "yes" or "on";
+        // Same tri-state as PSBASH_RG_TTY: set and non-blank decides (1/true/yes/on in any case), else the PTY hand-off.
+        if (o is { Length: > 0 }) tty = BashRuntime.IsTruthyConfigValue(o);
+        else tty = BashRuntime.IsTruthyConfigValue(env("PSBASH_PTY_ATTACHED"));
         var term = env("TERM");
         return tty && !string.IsNullOrEmpty(term) && term != "dumb";
     }

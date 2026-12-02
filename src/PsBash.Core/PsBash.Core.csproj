@@ -106,8 +106,8 @@
                         WithCulture="false" />
     </ItemGroup>
     <!-- Format-Styled (Strata) runtime deps. These exist in the cmdlets bin only
-         when the cmdlets were built with UseStrata=true (the local feed is
-         present); CI builds match nothing here and embed only the DLL above.
+         when the cmdlets were built with UseStrata=true (the default: Strata comes from
+         nuget.org, src/Strata.props); a UseStrata=false build matches nothing here.
          Embedding them next to PsBash.Cmdlets.dll lets ModuleExtractor lay them
          down together so the cmdlet's LoadFrom context resolves them at runtime
          (without this, Format-Styled fails: "Could not load Strata.Abstractions").
@@ -120,8 +120,8 @@
          qualified %(_StrataDep.Filename) metadata keeps the per-file LogicalName
          batching from cross-contaminating the cmdlets-DLL item above. -->
     <ItemGroup>
-      <!-- Strata deps exist only in UseStrata=true builds (the local feed is present). In CI /
-           release (UseStrata=false) they are absent, so the single-file includes MUST be guarded
+      <!-- Strata deps exist only in UseStrata=true builds (the default). In a
+           UseStrata=false build they are absent, so the single-file includes MUST be guarded
            with Exists() — an explicit (non-wildcard) Include is created even when the file is
            missing, and CSC then fails with CS1566 "Error reading resource … could not find file".
            The Strata.*.dll glob is already safe (empty when nothing matches). This is what broke

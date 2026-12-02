@@ -51,11 +51,42 @@ internal static class FileSystemHelpers
         string resolved;
         try { resolved = cmdlet.SessionState.Path.GetUnresolvedProviderPathFromPSPath(psPath); }
         catch (System.Management.Automation.DriveNotFoundException) { return psPath; }
+        catch (ArgumentException) when (ClimbsPastRoot(cmdlet, psPath) is { } clamped)
+        {
+            // POSIX: `..` of the root is the root, so `/../../etc/x` is /etc/x and `../../../..` from any
+            // directory ends at `/` (C:\ on Windows). PowerShell refuses such a path ("referred to an item that
+            // was outside the base"), which escaped the cmdlet's per-file handling: `chmod 644 /../x` printed
+            // PowerShell's text and exited 0. .NET's GetFullPath clamps at the root like the kernel.
+            resolved = clamped;
+        }
         // A diagnostic names the operand as typed (OperandDisplay). Without this, a message about an operand under the
         // working directory fell to OperandDisplay's cwd-stripping guess: `cat "$PWD/x"` and `cat ./x` both said
         // `cat: x: ...` where GNU says `cat: /full/x` and `cat: ./x`.
         OperandDisplay.Remember(cmdlet, resolved, typed);
         return resolved;
+    }
+
+    /// <summary>
+    /// A filesystem path that climbs above its root (<c>/..</c>, <c>../../..</c> past <c>/</c>), resolved with the
+    /// root as its own parent; null when <paramref name="psPath"/> does not climb past the root, the current location
+    /// is not a filesystem one, or the path is not a filesystem path (then the original refusal stands).
+    /// </summary>
+    internal static string? ClimbsPastRoot(PSCmdlet cmdlet, string psPath)
+    {
+        if (!psPath.Contains("..", StringComparison.Ordinal)) return null;
+        string cwd;
+        try
+        {
+            var loc = cmdlet.SessionState.Path.CurrentLocation;
+            if (loc.Provider.Name != "FileSystem") return null;
+            cwd = loc.ProviderPath;
+        }
+        catch { return null; }
+        // A PowerShell drive-qualified path other than a Windows drive letter (`HKLM:\..`) is not ours to clamp.
+        int colon = psPath.IndexOf(':');
+        if (colon >= 0 && !(colon == 1 && OperatingSystem.IsWindows())) return null;
+        try { return System.IO.Path.GetFullPath(psPath, cwd); }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException) { return null; }
     }
 
     /// <summary>

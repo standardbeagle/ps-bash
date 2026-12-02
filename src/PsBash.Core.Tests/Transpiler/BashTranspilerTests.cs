@@ -1098,6 +1098,25 @@ public class BashTranspilerUnixPathsTests
         Assert.Contains("Invoke-BashCat C:\\Users\\andyb\\foo.log", result);
     }
 
+    /// <summary>
+    /// REGRESSION: with PSBASH_UNIX_PATHS=1 `ls -d /c/Windows` printed `C:\Windows`: the emitter rewrote the operand, so
+    /// ls echoed the rewritten form; with it off ls prints `/c/Windows` (the operand as typed, as bash does). A command
+    /// that maps a drive operand itself and names its operands in its output now gets the literal unchanged.
+    /// </summary>
+    [Theory]
+    [InlineData("ls -d /c/Windows", "/c/Windows")]
+    [InlineData("ls /mnt/c/Users", "/mnt/c/Users")]
+    [InlineData("du -s /c/x", "/c/x")]
+    [InlineData("find /c/src -name x", "/c/src")]
+    [InlineData("grep -r pat /c/src", "/c/src")]
+    public void Transpile_DriveOperandOfACommandThatPrintsItsOperands_StaysAsTyped_WhenUnixPathsOn(string bash, string operand)
+    {
+        using var env = ProcessEnv.Set("PSBASH_UNIX_PATHS", "1");
+        var result = BashTranspiler.Transpile(bash);
+        Assert.Contains("'" + operand + "'", result);
+        Assert.DoesNotContain(":\\", result);
+    }
+
     [Fact]
     public void MsysDrivePathInCommandOperand_PreservedLiteral_WhenUnixPathsOff()
     {

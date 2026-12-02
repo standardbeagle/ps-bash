@@ -159,14 +159,34 @@ internal static class FileIdentity
     }
 
     /// <summary>
-    /// Hard-link count of an existing path on Windows (<c>nNumberOfLinks</c> of an open handle; NTFS reports 1
-    /// for a directory — unlike a Linux directory, which counts <c>.</c> and each subdirectory). Always false on
-    /// Unix, where <c>ls</c> reads <c>stat %h</c> in the same call that fetches the owner.
+    /// The identity of a file that has OTHER hard links (link count &gt; 1; the link itself, not followed): equal for
+    /// every name of one file, null for a file with a single name or when unreadable. What <c>du</c> uses to count a
+    /// hard-linked file once and <c>cp --preserve=links</c> to re-link the copies.
+    /// </summary>
+    public static string? MultiLinkKey(string path)
+    {
+        if (!OperatingSystem.IsWindows())
+            return PsBash.Core.Platform.PosixStat.TryLStat(path, out var s) && s.LinkCount > 1 ? $"{s.Device}:{s.Inode}" : null;
+        return TryGetLinkCount(path, out var n) && n > 1 && TryGetInode(path, out var ino)
+            ? $"{Path.GetPathRoot(Path.GetFullPath(path))}:{ino}"
+            : null;
+    }
+
+    /// <summary>
+    /// Hard-link count of an existing path (the link itself, not followed): <c>st_nlink</c> of <c>lstat</c> on
+    /// Unix (<see cref="PsBash.Core.Platform.PosixStat"/>; a directory counts <c>.</c> and each subdirectory), and
+    /// <c>nNumberOfLinks</c> of an open handle on Windows (NTFS reports 1 for a directory). False when unreadable.
     /// </summary>
     public static bool TryGetLinkCount(string path, out uint count)
     {
         count = 0;
-        if (!OperatingSystem.IsWindows() || string.IsNullOrEmpty(path)) return false;
+        if (string.IsNullOrEmpty(path)) return false;
+        if (!OperatingSystem.IsWindows())
+        {
+            if (!PsBash.Core.Platform.PosixStat.TryLStat(path, out var st) || st.LinkCount == 0) return false;
+            count = (uint)st.LinkCount;
+            return true;
+        }
         try
         {
             using var handle = CreateFileW(path, 0, ShareAll, IntPtr.Zero, OpenExisting, BackupSemantics, IntPtr.Zero);

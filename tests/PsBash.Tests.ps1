@@ -1661,7 +1661,7 @@ Describe 'Invoke-BashStat' {
         $result = @(Invoke-BashStat -t $statFile)
         $result.Count | Should -Be 1
         $fields = $result[0].BashText.TrimEnd("`n") -split ' '
-        $fields.Count | Should -Be 14
+        $fields.Count | Should -Be 16
         $fields[0] | Should -BeLike '*file.txt'
         $fields[1] | Should -Be '11'
     }

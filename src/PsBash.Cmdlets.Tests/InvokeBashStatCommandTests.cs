@@ -208,16 +208,35 @@ public class InvokeBashStatCommandTests : IDisposable, IClassFixture<SharedPwshF
     // ===================== -t terse one-line =====================
 
     [Fact]
-    public void TerseMode_EmitsFourteenSpaceSepFields()
+    public void TerseMode_EmitsSixteenSpaceSepFields()
     {
+        // Oracle (GNU coreutils 9.4): -t = "%n %s %b %f %u %g %D %i %h %t %T %X %Y %Z %W %o"
+        //   proj/top 1 8 81b4 1000 1000 830 3462475 1 0 0 1796073212 1796073212 1796073212 1796073212 4096
         var f = Mk("terse.txt", "xy");
         var results = Run($"Invoke-BashStat -t 'terse.txt'");
         var bashText = ((string?)results[0].Properties["BashText"]?.Value)?.TrimEnd('\n');
         Assert.NotNull(bashText);
         var fields = bashText!.Split(' ');
-        Assert.Equal(14, fields.Length);
+        Assert.Equal(16, fields.Length);
         Assert.Equal("terse.txt", fields[0]);
         Assert.Equal("2", fields[1]); // size
+        Assert.Matches("^[0-9]+$", fields[14]);   // %W birth time, epoch seconds (0 when unknown)
+        Assert.Equal("4096", fields[15]);         // %o optimal I/O block
+    }
+
+    // ===================== link count =====================
+
+    [Fact]
+    public void LinkCount_HardLinkedFile_IsTwo_InObjectFormatAndDefault()
+    {
+        // Oracle (GNU coreutils 9.4): `touch h1; ln h1 h2; stat -c %h h1` = 2, default block `Links: 2`.
+        var h1 = Mk("h1", "x");
+        TestHardLink.Create(Path.Combine(_tmpDir, "h2"), h1);
+        var r = Run("Invoke-BashStat 'h1'");
+        Assert.Equal(2, (int)r[0].Properties["LinkCount"].Value);
+        Assert.Contains("Links: 2", (string)r[0].Properties["BashText"].Value);
+        var c = Run("Invoke-BashStat -c '%h' 'h1'");
+        Assert.Equal("2", ((string)c[0].Properties["BashText"].Value).TrimEnd('\n'));
     }
 
     // ===================== Multi-operand =====================

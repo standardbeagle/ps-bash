@@ -180,6 +180,12 @@ public static class StdinReaders
         bool patternGiven = false;
         bool explicitStdin = false;
         bool endOfOptions = false;
+        // grep -r / -R / --recursive / -d recurse: no file operand means `.`, never stdin (GNU grep 2.11+).
+        bool isGrep = name is "grep" or "egrep" or "fgrep";
+        bool recursive = false;
+        // awk's program operand (the first positional without -f), and whether it was a static word.
+        bool sawProgram = false;
+        string? awkProgram = null;
 
         for (int i = 0; i < args.Count; i++)
         {
@@ -188,7 +194,11 @@ public static class StdinReaders
             {
                 // `-`, or the same stdin by its device name (`cat /dev/stdin`, `cat /dev/fd/0`).
                 if (word == "-" || DevicePath.Classify(word, windows: false, out _) == DeviceKind.Stdin) explicitStdin = true;
-                else if (word is null || endOfOptions || !IsObsoleteCount(word)) positionals++;
+                else if (word is null || endOfOptions || !IsObsoleteCount(word))
+                {
+                    if (positionals == 0) { sawProgram = true; awkProgram = word; }
+                    positionals++;
+                }
                 continue;
             }
 
@@ -196,6 +206,8 @@ public static class StdinReaders
 
             if (word[1] == '-')
             {
+                if (isGrep && (word is "--recursive" or "--dereference-recursive" || word == "--directories=recurse"))
+                    recursive = true;
                 if (word.Contains('=')) { patternGiven |= word.StartsWith("--regexp=", StringComparison.Ordinal) || word.StartsWith("--file=", StringComparison.Ordinal) || word.StartsWith("--expression=", StringComparison.Ordinal); continue; }
                 if (LongValueOptions.Contains(word))
                 {
@@ -208,17 +220,147 @@ public static class StdinReaders
             // short-flag bundle: scan letters; a value letter takes the rest or the next word.
             for (int c = 1; c < word.Length; c++)
             {
+                if (isGrep && word[c] is 'r' or 'R') recursive = true;
                 if (valueLetters.IndexOf(word[c]) < 0) continue;
                 if (patternLetters.IndexOf(word[c]) >= 0) patternGiven = true;
+                string? value = c == word.Length - 1 ? (i + 1 < args.Count ? args[i + 1] : null) : word[(c + 1)..];
+                if (isGrep && word[c] == 'd' && value == "recurse") recursive = true;
                 if (c == word.Length - 1) i++; // value is the next word
                 break;                         // otherwise the rest of the word is the value
             }
         }
 
+        // gawk reads no input at all for a program of BEGIN rules only (operands, even `-`, are never opened).
+        if (name == "awk" && !patternGiven && sawProgram && awkProgram is not null && AwkProgramIsBeginOnly(awkProgram))
+            return false;
         if (explicitStdin) return true;
         int filePositionals = positionals;
         if (PatternCommands.Contains(name) && !patternGiven && filePositionals > 0) filePositionals--;
-        return filePositionals == 0;
+        return filePositionals == 0 && !recursive;
+    }
+
+    /// <summary>
+    /// True when the awk program is PROVEN to read no input: BEGIN rules and function definitions only (no main rule, no
+    /// END, no BEGINFILE/ENDFILE, no <c>@include</c>) and no <c>getline</c> anywhere (a plain <c>getline</c> in BEGIN
+    /// reads the main input). A purely lexical scan of the top level -- strings, regex literals and comments are skipped
+    /// so a brace inside them is not a block end. Anything it cannot place (an unterminated string or regex, an unbalanced
+    /// block, any other top-level item) is "may read": a wrong "reads" only costs the old behaviour.
+    /// </summary>
+    internal static bool AwkProgramIsBeginOnly(string program)
+    {
+        if (program.Contains("getline", StringComparison.Ordinal)) return false;
+        int i = 0, n = program.Length;
+        bool sawBegin = false;
+        while (true)
+        {
+            // Between items: blanks, newlines, `;`, comments.
+            while (i < n)
+            {
+                char c = program[i];
+                if (c is ' ' or '\t' or '\r' or '\n' or ';') { i++; continue; }
+                if (c == '\\' && i + 1 < n && program[i + 1] is '\n' or '\r') { i += 2; continue; }
+                if (c == '#') { while (i < n && program[i] != '\n') i++; continue; }
+                break;
+            }
+            if (i >= n) return sawBegin;
+
+            if (IsAwkKeywordAt(program, i, "BEGIN"))
+            {
+                i += 5;
+                SkipAwkBlanks(program, ref i, newlines: true);
+                if (i >= n || program[i] != '{' || !SkipAwkBlock(program, ref i)) return false;
+                sawBegin = true;
+                continue;
+            }
+            int kw = IsAwkKeywordAt(program, i, "function") ? 8 : IsAwkKeywordAt(program, i, "func") ? 4 : 0;
+            if (kw > 0)
+            {
+                i += kw;
+                SkipAwkBlanks(program, ref i, newlines: false);
+                int nameStart = i;
+                while (i < n && (char.IsAsciiLetterOrDigit(program[i]) || program[i] == '_')) i++;
+                if (i == nameStart) return false;
+                SkipAwkBlanks(program, ref i, newlines: false);
+                if (i >= n || program[i] != '(') return false;
+                int close = program.IndexOf(')', i);
+                if (close < 0) return false;
+                i = close + 1;
+                SkipAwkBlanks(program, ref i, newlines: true);
+                if (i >= n || program[i] != '{' || !SkipAwkBlock(program, ref i)) return false;
+                continue;
+            }
+            return false; // a main rule, END, BEGINFILE, @include, or something unrecognised
+        }
+    }
+
+    private static bool IsAwkKeywordAt(string s, int i, string keyword) =>
+        string.CompareOrdinal(s, i, keyword, 0, keyword.Length) == 0
+        && (i + keyword.Length >= s.Length || !(char.IsAsciiLetterOrDigit(s[i + keyword.Length]) || s[i + keyword.Length] == '_'));
+
+    private static void SkipAwkBlanks(string s, ref int i, bool newlines)
+    {
+        while (i < s.Length && (s[i] is ' ' or '\t' || (newlines && s[i] is '\r' or '\n'))) i++;
+    }
+
+    /// <summary>Skip a balanced <c>{ … }</c> starting at <paramref name="i"/>; false when it does not close cleanly.</summary>
+    private static bool SkipAwkBlock(string s, ref int i)
+    {
+        int depth = 0;
+        char prev = '{'; // the last significant character: decides whether `/` starts a regex or divides
+        while (i < s.Length)
+        {
+            char c = s[i];
+            switch (c)
+            {
+                case '{': depth++; i++; prev = c; continue;
+                case '}':
+                    depth--; i++; prev = c;
+                    if (depth == 0) return true;
+                    continue;
+                case '"':
+                    if (!SkipAwkDelimited(s, ref i, '"')) return false;
+                    prev = '"';
+                    continue;
+                case '#':
+                    while (i < s.Length && s[i] != '\n') i++;
+                    continue;
+                case '/':
+                    // After an operand (name, number, `)`, `]`, a string, `$`-field digits) it divides; elsewhere it opens a regex.
+                    if (char.IsAsciiLetterOrDigit(prev) || prev is '_' or ')' or ']' or '"' or '.')
+                    {
+                        i++; prev = c; continue;
+                    }
+                    if (!SkipAwkDelimited(s, ref i, '/')) return false;
+                    prev = '"';
+                    continue;
+                case ' ' or '\t' or '\r':
+                    i++; continue;
+                default:
+                    i++; prev = c; continue;
+            }
+        }
+        return false;
+    }
+
+    /// <summary>Skip a string or regex literal opened at <paramref name="i"/>; a newline or the end of text inside it fails.</summary>
+    private static bool SkipAwkDelimited(string s, ref int i, char close)
+    {
+        bool inBracket = false; // a regex bracket expression may hold an unescaped `/`
+        for (i++; i < s.Length; i++)
+        {
+            char c = s[i];
+            if (c == '\\') { i++; continue; }
+            if (c is '\n' or '\r') return false;
+            if (close == '/')
+            {
+                if (c == '[') inBracket = true;
+                else if (c == ']') inBracket = false;
+                else if (c == '/' && !inBracket) { i++; return true; }
+                continue;
+            }
+            if (c == close) { i++; return true; }
+        }
+        return false;
     }
 
     // `head 5` / `tail +5`: the legacy ps-bash count shorthand is not a file operand.

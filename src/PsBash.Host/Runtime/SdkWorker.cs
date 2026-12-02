@@ -482,16 +482,18 @@ public sealed class SdkWorker : IWorker, ICompletionWorker
         // Strata-backed Format-Styled cmdlet instead of PowerShell's Out-String formatter. ps-bash's
         // own Invoke-Bash* text output (the BashText fast-path) is untouched — only PowerShell object
         // output is styled. Unset/any other value → stock formatting, so golden/differential suites
-        // (which never set it) are unaffected. Read once per invocation for a stable decision.
-        var styledMode = Environment.GetEnvironmentVariable("PSBASH_DEFAULT_FORMAT")?.Trim();
-        bool styledDefault =
-            string.Equals(styledMode, "styled", StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(styledMode, "interactive", StringComparison.OrdinalIgnoreCase);
+        // (which never set it) are unaffected. Read at each flush, not when the invocation starts, so
+        // `export PSBASH_DEFAULT_FORMAT=styled; cmd` styles cmd's output; a prefix assignment
+        // (`PSBASH_DEFAULT_FORMAT=styled cmd`) is restored before the end-of-pipeline flush and does not.
+        string? StyledMode() => Environment.GetEnvironmentVariable("PSBASH_DEFAULT_FORMAT")?.Trim();
+        bool StyledDefault(string? mode) =>
+            string.Equals(mode, "styled", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(mode, "interactive", StringComparison.OrdinalIgnoreCase);
         // `interactive` upgrades the default to the full-screen Show-Styled viewer, but only with a
         // real terminal — under `-c`/pipe/SDK (redirected) it degrades to the static styled string so
         // non-interactive output is never a blocking full-screen UI.
-        bool interactiveDefault =
-            string.Equals(styledMode, "interactive", StringComparison.OrdinalIgnoreCase) &&
+        bool InteractiveDefault(string? mode) =>
+            string.Equals(mode, "interactive", StringComparison.OrdinalIgnoreCase) &&
             !Console.IsOutputRedirected && !Console.IsInputRedirected;
 
         // Render the buffer via Format-Styled (one ANSI string). Like TryFormatViaRunspace this
@@ -550,13 +552,14 @@ public sealed class SdkWorker : IWorker, ICompletionWorker
         {
             if (formatBuffer.Count == 0) return;
 
-            if (interactiveDefault && TryShowInteractive(formatBuffer))
+            var mode = StyledMode();
+            if (InteractiveDefault(mode) && TryShowInteractive(formatBuffer))
             {
                 formatBuffer.Clear();
                 return;
             }
 
-            if (styledDefault && TryFormatViaStyled(formatBuffer))
+            if (StyledDefault(mode) && TryFormatViaStyled(formatBuffer))
             {
                 formatBuffer.Clear();
                 return;
@@ -745,7 +748,7 @@ public sealed class SdkWorker : IWorker, ICompletionWorker
                 // A stop the script itself asked for (`kill $$`: the cmdlet records 128+signal via
                 // SetShouldExit, then stops the pipeline) carries its status; any other stop is the
                 // SIGINT convention.
-                return _host.ShouldExit ? _host.ExitCode : 130;
+                return _host.ShouldExit ? _host.ExitCode : RecordInterrupted();
             }
             catch (System.Management.Automation.ExitException ex)
             {
@@ -824,7 +827,7 @@ public sealed class SdkWorker : IWorker, ICompletionWorker
             }
 
             if (_ps.InvocationStateInfo.State == System.Management.Automation.PSInvocationState.Stopped)
-                return 130;
+                return RecordInterrupted();
 
             // Match shell launcher semantics: use $LASTEXITCODE, not HadErrors.
             // HadErrors fires on Write-Error even with -ErrorAction SilentlyContinue;
@@ -1058,6 +1061,18 @@ public sealed class SdkWorker : IWorker, ICompletionWorker
         {
             return "";
         }
+    }
+
+    /// <summary>
+    /// A pipeline stopped by Ctrl+C ends with status 130 (128 + SIGINT), and that is <c>$?</c> for the next command
+    /// too: the stop interrupted whatever would have set <c>$LASTEXITCODE</c>, so it is set here (the REPL reads it).
+    /// </summary>
+    private int RecordInterrupted()
+    {
+        const int Interrupted = 130;
+        try { _ps.Runspace.SessionStateProxy.SetVariable("global:LASTEXITCODE", Interrupted); }
+        catch (Exception) { /* the runspace is closing: nothing reads it */ }
+        return Interrupted;
     }
 
     public ValueTask DisposeAsync()

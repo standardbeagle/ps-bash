@@ -26,7 +26,7 @@ namespace PsBash.Cmdlets;
 /// <item><c>--printf=FORMAT</c> — like <c>-c</c> but escape sequences in the
 /// format are expanded (<c>\n</c> / <c>\t</c> / <c>\\</c>) and no trailing
 /// newline is appended.</item>
-/// <item><c>-t</c> — terse one-line format (14 space-separated fields).</item>
+/// <item><c>-t</c> — terse one-line format (16 space-separated fields, GNU order).</item>
 /// <item>No flag — default multi-line "File: ..." block.</item>
 /// </list>
 ///
@@ -266,7 +266,8 @@ public sealed class InvokeBashStatCommand : BashCmdlet
             {
                 entry.BashText = string.Format(
                     CultureInfo.InvariantCulture,
-                    "{0} {1} {2} {3} {4} {5} {6} {7} {8} {9} {10} {11} {12} {13}\n",
+                    // GNU %n %s %b %f %u %g %D %i %h %t %T %X %Y %Z %W %o — 16 fields.
+                    "{0} {1} {2} {3} {4} {5} {6} {7} {8} {9} {10} {11} {12} {13} {14} {15}\n",
                     entry.Operand,
                     entry.SizeBytes,
                     entry.Blocks,
@@ -280,7 +281,9 @@ public sealed class InvokeBashStatCommand : BashCmdlet
                     "0",
                     entry.AtimeEpoch,
                     entry.MtimeEpoch,
-                    "0");
+                    "0",
+                    entry.BirthEpoch,
+                    IoBlockSize);
             }
             else
             {
@@ -369,6 +372,8 @@ public sealed class InvokeBashStatCommand : BashCmdlet
                     case 'd': sb.Append(entry.Device); i += 2; continue;
                     case 'Y': sb.Append(entry.MtimeEpoch); i += 2; continue;
                     case 'h': sb.Append(entry.LinkCount); i += 2; continue;
+                    case 'W': sb.Append(entry.BirthEpoch); i += 2; continue;
+                    case 'o': sb.Append(IoBlockSize); i += 2; continue;
                     case '%': sb.Append('%'); i += 2; continue;
                     default:
                         sb.Append(fmt[i]);
@@ -404,6 +409,8 @@ public sealed class InvokeBashStatCommand : BashCmdlet
         public long MtimeEpoch;
         public DateTime AccessTime;
         public long AtimeEpoch;
+        /// <summary>Birth time (<c>%W</c>); 0 when the file system does not record one, as in GNU.</summary>
+        public long BirthEpoch;
         public string BashText = string.Empty;
     }
 
@@ -464,6 +471,13 @@ public sealed class InvokeBashStatCommand : BashCmdlet
             entry.Device = drive - 'A';
         }
 
+        try
+        {
+            var birth = item.CreationTimeUtc;
+            entry.BirthEpoch = birth.Year > 1970 ? new DateTimeOffset(birth).ToUnixTimeSeconds() : 0;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { entry.BirthEpoch = 0; }
+
         // Permission string + mode → octal.
         var info = BuildFileInfo(item);
         entry.Permissions = info.Permissions;
@@ -483,6 +497,9 @@ public sealed class InvokeBashStatCommand : BashCmdlet
 
         return entry;
     }
+
+    /// <summary><c>%o</c>, the optimal I/O transfer size hint (<c>st_blksize</c>): 4096 on the file systems ps-bash meets.</summary>
+    private const int IoBlockSize = 4096;
 
     private static string ComputeOctalPerms(System.IO.FileSystemInfo item, string permissionString)
     {
@@ -582,7 +599,7 @@ public sealed class InvokeBashStatCommand : BashCmdlet
             }
         }
 
-        info.LinkCount = 1;
+        info.LinkCount = FileIdentity.TryGetLinkCount(item.FullName, out var links) ? (int)links : 1;
         return info;
     }
 

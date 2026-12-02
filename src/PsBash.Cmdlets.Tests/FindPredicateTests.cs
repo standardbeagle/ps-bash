@@ -662,6 +662,46 @@ public class FindPredicateTests : IClassFixture<SharedPwshFixture>, IDisposable
         Assert.Equal(new[] { "./a.txt" }, Sorted(". '-name' a.txt '-xdev' '-print'"));
     }
 
+    // -xdev on one filesystem changes nothing: every entry of the fixture tree is still reached.
+    [Fact]
+    public void Xdev_SameFilesystem_WalksEverything() =>
+        Assert.Equal(Sorted(". '-type' f"), Sorted(". '-xdev' '-type' f"));
+
+    [Theory]
+    [InlineData("2049", "2049", false)]
+    [InlineData("2049", "4", true)]          // e.g. / (ext4) vs /proc (procfs); on Windows two volume serials
+    [InlineData(null, "4", false)]           // the starting point's device unknown: no crossing
+    [InlineData("2049", null, false)]        // the entry's device unknown: entered
+    public void Xdev_CrossesDevice_Decision(string? root, string? entry, bool crosses) =>
+        Assert.Equal(crosses, InvokeBashFindCommand.CrossesDevice(root, entry));
+
+    // Oracle (GNU find 4.9, beagle-ab): `find / -maxdepth 2 -xdev -path '/proc/*'` prints nothing and
+    // `find / -maxdepth 1 -xdev -name proc` prints /proc — the mount point is evaluated, never entered.
+    // REGRESSION: -xdev/-mount were accepted no-ops, so the walk went into /proc (and every other mount).
+    [SkippableFact]
+    [Trait("Platform", "Linux")]
+    public void Xdev_DoesNotEnterAnotherFilesystem_ButListsTheMountPoint()
+    {
+        Skip.IfNot(OperatingSystem.IsLinux(), "/proc is a separate filesystem on Linux only");
+        var rootDev = FileIdentity.TryGetDeviceId("/");
+        var procDev = FileIdentity.TryGetDeviceId("/proc");
+        Skip.If(rootDev is null || procDev is null || rootDev == procDev, "/proc is not mounted on its own device here");
+
+        var inside = CmdResult.Run(_fixture.AcquireFresh(),
+            "Invoke-BashFind / '-maxdepth' 2 '-xdev' '-path' '/proc/*' 2>$null | ForEach-Object { $_.BashText.TrimEnd([char]10) }");
+        Assert.Empty(inside.Lines);
+        var withoutXdev = CmdResult.Run(_fixture.AcquireFresh(),
+            "Invoke-BashFind /proc '-maxdepth' 1 '-name' self 2>$null | ForEach-Object { $_.BashText.TrimEnd([char]10) }");
+        Assert.Equal(new[] { "/proc/self" }, withoutXdev.Lines);   // the walk does reach it when allowed
+        var mountPoint = CmdResult.Run(_fixture.AcquireFresh(),
+            "Invoke-BashFind / '-maxdepth' 1 '-mount' '-name' proc 2>$null | ForEach-Object { $_.BashText.TrimEnd([char]10) }");
+        Assert.Equal(new[] { "/proc" }, mountPoint.Lines);
+        // A starting point that is itself the other filesystem is walked: -xdev compares against the start.
+        var fromProc = CmdResult.Run(_fixture.AcquireFresh(),
+            "Invoke-BashFind /proc '-maxdepth' 1 '-xdev' '-name' self 2>$null | ForEach-Object { $_.BashText.TrimEnd([char]10) }");
+        Assert.Equal(new[] { "/proc/self" }, fromProc.Lines);
+    }
+
     [Fact]
     public void DirLinks_P_H_L_Follow()   // oracle: lt/dl -> d2
     {
@@ -718,5 +758,27 @@ public class FindPredicateTests : IClassFixture<SharedPwshFixture>, IDisposable
             $"Set-Location {Q(_dir)}; Invoke-BashFind . '-name' '*.txt' '-print' | Select-Object -First 1 | ForEach-Object {{ $_.BashText }}");
         r.AssertSuccess();
         Assert.Single(r.Lines);
+    }
+
+    // The typed FindEntry is the same stat as -printf/ls (one source): mode string, link count, owner and group agree
+    // with `-printf '%M %n %u %g'` — on Windows the object used to say current-user/`lrw-r--r--`/1 while -printf said
+    // None/`lrwxrwxrwx`/the NTFS count; on Unix LinkCount was hard-coded 1.
+    [Fact]
+    public void FindEntry_ModeLinksOwnerGroup_AgreeWithPrintf()
+    {
+        TestHardLink.Create(P("hl2"), P("a.txt"));
+        bool link = true;
+        try { File.CreateSymbolicLink(P("sl"), P("a.txt")); } catch { link = false; }
+        string names = link ? "'a.txt' 'hl2' 'sl' 'sub'" : "'a.txt' 'hl2' 'sub'";
+        var printf = CmdResult.Run(_fixture.AcquireFresh(),
+            $"Set-Location {Q(_dir)}; Invoke-BashFind {names} '-maxdepth' '0' '-printf' '%M %n %u %g\\n' | ForEach-Object {{ $_.BashText.TrimEnd([char]10) }}")
+            .AssertSuccess().Lines.Where(l => l.Length > 0).ToArray();
+        var objs = CmdResult.Run(_fixture.AcquireFresh(),
+            $"Set-Location {Q(_dir)}; Invoke-BashFind {names} '-maxdepth' '0' | ForEach-Object {{ \"$($_.Permissions) $($_.LinkCount) $($_.Owner) $($_.Group)\" }}")
+            .AssertSuccess().Lines.ToArray();
+        Assert.Equal(printf, objs);
+        Assert.StartsWith("-rw", objs[0]);
+        Assert.Equal("2", objs[0].Split(' ')[1]);   // a.txt has a second name
+        if (link) Assert.StartsWith("lrwxrwxrwx", objs[2]);
     }
 }

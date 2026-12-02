@@ -20,6 +20,30 @@ public class BareTmpFileTestTests
         Assert.Contains("MapPath", ps);
     }
 
+    /// <summary>
+    /// REGRESSION (Windows, PSBASH_UNIX_PATHS off): `[ -d /c/Windows ]` and `[[ -d /c/Windows ]]` were false while
+    /// `test -d /c/Windows` was true: the emitter only maps a drive path under PSBASH_UNIX_PATHS, and the bracket forms
+    /// skipped the runtime map for every literal. A literal MSYS / WSL drive path now goes through it like `test`'s.
+    /// </summary>
+    [Theory]
+    [InlineData("[ -d /c/Windows ]")]
+    [InlineData("[[ -d /c/Windows ]]")]
+    [InlineData("[ -f /mnt/c/Windows/win.ini ]")]
+    [InlineData("[[ -e /d ]] && echo y")]
+    public void Transpile_FileTestOnAUnixDrivePath_GoesThroughTheRuntimePathPolicy(string bash)
+    {
+        var ps = BashTranspiler.Transpile(bash);
+        Assert.Contains("MapPath", ps);
+    }
+
+    [Theory]
+    [InlineData("[ -d /usr/bin ]")]
+    [InlineData("[[ -f /etc/hosts ]]")]
+    public void Transpile_FileTestOnAPosixPath_IsLeftAlone(string bash)
+    {
+        Assert.DoesNotContain("MapPath", BashTranspiler.Transpile(bash));
+    }
+
     [Fact]
     public void Transpile_FileTestOnAnOrdinaryLiteral_IsLeftAlone()
     {

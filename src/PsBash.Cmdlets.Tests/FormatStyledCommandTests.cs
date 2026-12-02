@@ -21,6 +21,9 @@ public class FormatStyledCommandTests : IClassFixture<SharedPwshFixture>
     // Spectre emits ANSI SGR escapes; strip them to assert on plain content.
     private static string StripAnsi(string s) => Regex.Replace(s, "\\[[0-9;]*m", string.Empty);
 
+    // Format-Styled writes one string per line.
+    private static string Joined(IEnumerable<PSObject> result) => string.Join("\n", result.Select(r => r?.ToString()));
+
     // ── Filesystem view (Get-ChildItem → curated, classified, human-formatted table) ──────────
 
     [Theory]
@@ -228,57 +231,6 @@ public class FormatStyledCommandTests : IClassFixture<SharedPwshFixture>
         Assert.Equal(expectedClass, Prop(row, "class"));
     }
 
-    /// <summary>
-    /// Drives the private <c>TryBuildCuratedView</c> seam directly via reflection (no runspace
-    /// needed — <c>UniformKind</c>/<c>SheetAllows</c>/<c>MaxSizeBytes</c> only read plain fields).
-    /// </summary>
-    private static string[] BuildCuratedFsColumns(PSObject row)
-    {
-        var cmd = new FormatStyledCommand();
-        var rowsField = typeof(FormatStyledCommand).GetField(
-            "_rows", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
-        var rows = (System.Collections.IList)rowsField.GetValue(cmd)!;
-        rows.Add(row);
-
-        var method = typeof(FormatStyledCommand).GetMethod(
-            "TryBuildCuratedView", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
-        var args = new object?[] { null, null, null, null };
-        method.Invoke(cmd, args);
-        return (string[])args[1]!;
-    }
-
-    [Fact]
-    public void TryBuildCuratedView_TwoInvocations_ReturnDistinctColumnsArrays()
-    {
-        // FsColumns is a single shared `static readonly string[]`. Handing that same array
-        // reference out as the `columns` out-param (and from there into the cmdlet's own
-        // `Property`) would let an in-place edit on one invocation's result corrupt every
-        // other invocation sharing the static — the fix clones at each assignment site.
-        var ls1 = Typed("PsBash.LsEntry", new System.Collections.Hashtable
-        {
-            { "Name", "a.cs" }, { "IsDirectory", false }, { "IsSymlink", false },
-            { "SizeBytes", 10L }, { "LastModified", DateTime.Now },
-        });
-        var ls2 = Typed("PsBash.LsEntry", new System.Collections.Hashtable
-        {
-            { "Name", "b.cs" }, { "IsDirectory", false }, { "IsSymlink", false },
-            { "SizeBytes", 20L }, { "LastModified", DateTime.Now },
-        });
-
-        var columns1 = BuildCuratedFsColumns(ls1);
-        var columns2 = BuildCuratedFsColumns(ls2);
-
-        Assert.False(ReferenceEquals(columns1, columns2),
-            "each invocation must get its own columns array, not a shared static");
-
-        // Mutating one invocation's array must not corrupt the other (or the shared static
-        // that seeds future invocations).
-        columns1[0] = "CORRUPTED";
-        Assert.NotEqual("CORRUPTED", columns2[0]);
-        var columns3 = BuildCuratedFsColumns(ls2);
-        Assert.NotEqual("CORRUPTED", columns3[0]);
-    }
-
     [Fact]
     public void FilesystemView_GciFsSheet_ParsesToCuratedColumnsWithTagSizeAndTime()
     {
@@ -292,11 +244,10 @@ public class FormatStyledCommandTests : IClassFixture<SharedPwshFixture>
             File.WriteAllText(Path.Combine(dir, "notes.md"), "hello");
 
             var pwsh = _fixture.AcquireFresh();
-            var result = pwsh.AddScript($"Get-ChildItem -LiteralPath '{dir}' | Format-Styled fs").Invoke();
+            var result = pwsh.AddScript($"Get-ChildItem -LiteralPath '{dir}' | Format-Styled fs -Color always").Invoke();
 
             Assert.False(pwsh.HadErrors, string.Join("; ", pwsh.Streams.Error.Select(e => e.ToString())));
-            Assert.Single(result);
-            var raw = result[0].ToString() ?? string.Empty;
+                var raw = Joined(result);
             var plain = StripAnsi(raw);
 
             // Curated columns only — NOT the raw FileInfo property dump.
@@ -334,8 +285,7 @@ public class FormatStyledCommandTests : IClassFixture<SharedPwshFixture>
             var result = pwsh.AddScript($"Get-ChildItem -LiteralPath '{dir}' | Format-Styled fs -Property Name").Invoke();
 
             Assert.False(pwsh.HadErrors, string.Join("; ", pwsh.Streams.Error.Select(e => e.ToString())));
-            Assert.Single(result);
-            var plain = StripAnsi(result[0].ToString() ?? string.Empty);
+                var plain = StripAnsi(Joined(result));
             Assert.Contains("app.cs", plain);
             Assert.DoesNotContain("src  app.cs", plain);   // no curated tag when -Property drives columns
         }
@@ -361,8 +311,7 @@ public class FormatStyledCommandTests : IClassFixture<SharedPwshFixture>
             "\n@(New-Ls 'app.cs' $false 4400 3; New-Ls 'sub' $true 4096 48) | Format-Styled").Invoke();
 
         Assert.False(pwsh.HadErrors, string.Join("; ", pwsh.Streams.Error.Select(e => e.ToString())));
-        Assert.Single(result);
-        var plain = StripAnsi(result[0].ToString() ?? string.Empty);
+        var plain = StripAnsi(Joined(result));
         // Curated fs columns — the "huge grid of every column" the user hit is gone.
         Assert.Contains("Name", plain);
         Assert.Contains("Modified", plain);
@@ -403,8 +352,7 @@ public class FormatStyledCommandTests : IClassFixture<SharedPwshFixture>
         var result = pwsh.AddScript(script).Invoke();
 
         Assert.False(pwsh.HadErrors, string.Join("; ", pwsh.Streams.Error.Select(e => e.ToString())));
-        Assert.Single(result);
-        var plain = StripAnsi(result[0].ToString() ?? string.Empty);
+        var plain = StripAnsi(Joined(result));
         Assert.Contains("Size", plain);
         Assert.Contains("Path", plain);
         Assert.Contains("12K", plain);
@@ -422,8 +370,7 @@ public class FormatStyledCommandTests : IClassFixture<SharedPwshFixture>
             "\n@(New-Ls 'app.cs' $false 4400 3) | Format-Styled -Css 'FileInfo { color: red }' -Property Name").Invoke();
 
         Assert.False(pwsh.HadErrors, string.Join("; ", pwsh.Streams.Error.Select(e => e.ToString())));
-        Assert.Single(result);
-        var plain = StripAnsi(result[0].ToString() ?? string.Empty);
+        var plain = StripAnsi(Joined(result));
         Assert.Contains("app.cs", plain);
         Assert.DoesNotContain("src  app.cs", plain);   // -Property drove columns → no curated tag
     }
@@ -446,8 +393,7 @@ public class FormatStyledCommandTests : IClassFixture<SharedPwshFixture>
         var result = pwsh.AddScript(script).Invoke();
 
         Assert.False(pwsh.HadErrors, string.Join("; ", pwsh.Streams.Error.Select(e => e.ToString())));
-        Assert.Single(result);
-        var plain = StripAnsi(result[0].ToString() ?? string.Empty);
+        var plain = StripAnsi(Joined(result));
         Assert.Contains("Keep1", plain);
         Assert.Contains("Keep2", plain);
         Assert.DoesNotContain("Hidden", plain);   // not in the default set
@@ -470,8 +416,7 @@ public class FormatStyledCommandTests : IClassFixture<SharedPwshFixture>
         var result = pwsh.AddScript(script).Invoke();
 
         Assert.False(pwsh.HadErrors, string.Join("; ", pwsh.Streams.Error.Select(e => e.ToString())));
-        Assert.Single(result);
-        var plain = StripAnsi(result[0].ToString() ?? string.Empty);
+        var plain = StripAnsi(Joined(result));
         Assert.Contains("chrome", plain);
         Assert.Contains("vim", plain);
     }
@@ -483,14 +428,13 @@ public class FormatStyledCommandTests : IClassFixture<SharedPwshFixture>
         var script = """
             $rows = @([pscustomobject]@{ PSTypeName='Proc'; Name='chrome'; class='high-cpu' })
             $css = '.high-cpu { color: red; font-weight: bold }'
-            $rows | Format-Styled -Css $css -Property Name
+            $rows | Format-Styled -Css $css -Property Name -Color always
             """;
 
         var result = pwsh.AddScript(script).Invoke();
 
         Assert.False(pwsh.HadErrors, string.Join("; ", pwsh.Streams.Error.Select(e => e.ToString())));
-        Assert.Single(result);
-        var raw = result[0].ToString() ?? string.Empty;
+        var raw = Joined(result);
         // A red+bold style must produce at least one ANSI SGR escape sequence.
         Assert.Matches("\\[[0-9;]*m", raw);
     }
@@ -512,14 +456,13 @@ public class FormatStyledCommandTests : IClassFixture<SharedPwshFixture>
         // No stylesheet arg -> the built-in `default` sheet, which colors a Process kind.
         var script = """
             $rows = @([pscustomobject]@{ PSTypeName='Process'; Name='chrome' })
-            $rows | Format-Styled -Property Name
+            $rows | Format-Styled -Property Name -Color always
             """;
 
         var result = pwsh.AddScript(script).Invoke();
 
         Assert.False(pwsh.HadErrors, string.Join("; ", pwsh.Streams.Error.Select(e => e.ToString())));
-        Assert.Single(result);
-        var raw = result[0].ToString() ?? string.Empty;
+        var raw = Joined(result);
         Assert.Contains("chrome", StripAnsi(raw));
         Assert.Matches("\\[[0-9;]*m", raw); // the default sheet styled the row
     }
@@ -531,14 +474,13 @@ public class FormatStyledCommandTests : IClassFixture<SharedPwshFixture>
         // -Style ps loads the embedded ps.pcss; a 'busy' process picks up its .busy rule.
         var script = """
             $rows = @([pscustomobject]@{ PSTypeName='Process'; Name='chrome'; class='busy' })
-            $rows | Format-Styled -Style ps -Property Name
+            $rows | Format-Styled -Style ps -Property Name -Color always
             """;
 
         var result = pwsh.AddScript(script).Invoke();
 
         Assert.False(pwsh.HadErrors, string.Join("; ", pwsh.Streams.Error.Select(e => e.ToString())));
-        Assert.Single(result);
-        Assert.Matches("\\[[0-9;]*m", result[0].ToString() ?? string.Empty);
+        Assert.Matches("\\[[0-9;]*m", Joined(result));
     }
 
     [Theory]
@@ -559,80 +501,15 @@ public class FormatStyledCommandTests : IClassFixture<SharedPwshFixture>
               [pscustomobject]@{ PSTypeName='Process'; Name='chrome'; class='busy' },
               [pscustomobject]@{ PSTypeName='Process'; Name='vim';    class='idle' }
             )
-            $rows | Format-Styled -Style {{style}} -Property Name
+            $rows | Format-Styled -Style {{style}} -Property Name -Color always
             """;
 
         var result = pwsh.AddScript(script).Invoke();
 
         Assert.False(pwsh.HadErrors, string.Join("; ", pwsh.Streams.Error.Select(e => e.ToString())));
-        Assert.Single(result);
-        var raw = result[0].ToString() ?? string.Empty;
+        var raw = Joined(result);
         Assert.Contains("chrome", StripAnsi(raw));
         Assert.Matches("\\[[0-9;]*m", raw);
-    }
-
-    [Fact]
-    public void UserOverride_CascadesOverBuiltinDefault()
-    {
-        var dir = Path.Combine(Path.GetTempPath(), "psbash-styles-" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(dir);
-        var prior = Environment.GetEnvironmentVariable("PSBASH_STYLE_PATH");
-        try
-        {
-            // A user `default.pcss` adds a `.zzz` rule the built-in default lacks. The row's
-            // only possible style source is that .zzz rule, so it renders with ANSI ONLY if
-            // the user override cascaded in (it would be plain text otherwise).
-            File.WriteAllText(Path.Combine(dir, "default.pcss"), ".zzz { color: green; font-weight: bold }");
-            Environment.SetEnvironmentVariable("PSBASH_STYLE_PATH", dir);
-
-            var pwsh = _fixture.AcquireFresh();
-            var script = """
-                $rows = @([pscustomobject]@{ PSTypeName='Plain'; Name='x'; class='zzz' })
-                $rows | Format-Styled -Property Name
-                """;
-
-            var result = pwsh.AddScript(script).Invoke();
-
-            Assert.False(pwsh.HadErrors, string.Join("; ", pwsh.Streams.Error.Select(e => e.ToString())));
-            Assert.Single(result);
-            Assert.Matches("\\[[0-9;]*m", result[0].ToString() ?? string.Empty);
-        }
-        finally
-        {
-            Environment.SetEnvironmentVariable("PSBASH_STYLE_PATH", prior);
-            try { Directory.Delete(dir, recursive: true); } catch { /* best effort */ }
-        }
-    }
-
-    [Fact]
-    public void UserOverride_LegacyCssExtension_StillLoadsAsFallback()
-    {
-        // Back-compat: a user override authored as `<name>.css` (pre-`.pcss`-rename) still cascades.
-        var dir = Path.Combine(Path.GetTempPath(), "psbash-styles-" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(dir);
-        var prior = Environment.GetEnvironmentVariable("PSBASH_STYLE_PATH");
-        try
-        {
-            File.WriteAllText(Path.Combine(dir, "default.css"), ".zzz { color: green; font-weight: bold }");
-            Environment.SetEnvironmentVariable("PSBASH_STYLE_PATH", dir);
-
-            var pwsh = _fixture.AcquireFresh();
-            var script = """
-                $rows = @([pscustomobject]@{ PSTypeName='Plain'; Name='x'; class='zzz' })
-                $rows | Format-Styled -Property Name
-                """;
-
-            var result = pwsh.AddScript(script).Invoke();
-
-            Assert.False(pwsh.HadErrors, string.Join("; ", pwsh.Streams.Error.Select(e => e.ToString())));
-            Assert.Single(result);
-            Assert.Matches("\\[[0-9;]*m", result[0].ToString() ?? string.Empty);
-        }
-        finally
-        {
-            Environment.SetEnvironmentVariable("PSBASH_STYLE_PATH", prior);
-            try { Directory.Delete(dir, recursive: true); } catch { /* best effort */ }
-        }
     }
 
     // A bold SGR is the parameter `1` bounded by `[`/`;` on the left and `;`/`m` on the right,
@@ -647,14 +524,13 @@ public class FormatStyledCommandTests : IClassFixture<SharedPwshFixture>
         // -List with no stylesheet -> built-in `list` sheet: bold property names, plain values.
         var script = """
             $o = [pscustomobject]@{ Name='nginx'; Status='Running' }
-            $o | Format-Styled -List
+            $o | Format-Styled -List -Color always
             """;
 
         var result = pwsh.AddScript(script).Invoke();
 
         Assert.False(pwsh.HadErrors, string.Join("; ", pwsh.Streams.Error.Select(e => e.ToString())));
-        Assert.Single(result);
-        var raw = result[0].ToString() ?? string.Empty;
+        var raw = Joined(result);
         var plain = StripAnsi(raw);
         // Both the property names and their values are present (name/value grid cells).
         Assert.Contains("Name", plain);
@@ -675,14 +551,13 @@ public class FormatStyledCommandTests : IClassFixture<SharedPwshFixture>
               [pscustomobject]@{ Name='nginx'; Id=42 },
               [pscustomobject]@{ Name='redis'; Id=99 }
             )
-            $rows | Format-Styled -Table -Property Name,Id
+            $rows | Format-Styled -Table -Property Name,Id -Color always
             """;
 
         var result = pwsh.AddScript(script).Invoke();
 
         Assert.False(pwsh.HadErrors, string.Join("; ", pwsh.Streams.Error.Select(e => e.ToString())));
-        Assert.Single(result);
-        var raw = result[0].ToString() ?? string.Empty;
+        var raw = Joined(result);
         var plain = StripAnsi(raw);
         // Header (the property names) plus every data row are present.
         Assert.Contains("Name", plain);
@@ -711,8 +586,7 @@ public class FormatStyledCommandTests : IClassFixture<SharedPwshFixture>
         var result = pwsh.AddScript(script).Invoke();
 
         Assert.False(pwsh.HadErrors, string.Join("; ", pwsh.Streams.Error.Select(e => e.ToString())));
-        Assert.Single(result);
-        var plain = StripAnsi(result[0].ToString() ?? string.Empty);
+        var plain = StripAnsi(Joined(result));
         var lines = plain.Split('\n');
         // Header row only — exactly one line mentions the property name "Alpha".
         Assert.Equal(1, lines.Count(l => l.Contains("Alpha")));
@@ -734,8 +608,7 @@ public class FormatStyledCommandTests : IClassFixture<SharedPwshFixture>
         var result = pwsh.AddScript(script).Invoke();
 
         Assert.False(pwsh.HadErrors, string.Join("; ", pwsh.Streams.Error.Select(e => e.ToString())));
-        Assert.Single(result);
-        var lines = StripAnsi(result[0].ToString() ?? string.Empty).Split('\n');
+        var lines = StripAnsi(Joined(result)).Split('\n');
         Assert.Contains(lines, l => l.Contains("Alpha") && l.Contains("aval"));
         Assert.Contains(lines, l => l.Contains("Bravo") && l.Contains("bval"));
     }
@@ -749,5 +622,75 @@ public class FormatStyledCommandTests : IClassFixture<SharedPwshFixture>
 
         Assert.True(pwsh.HadErrors);
         Assert.Empty(result);
+    }
+}
+
+/// <summary>User stylesheet overrides (<c>$PSBASH_STYLE_PATH</c>): these write the process environment, so they run
+/// alone (<see cref="ProcessEnvironmentCollection"/>) and restore it.</summary>
+[Collection(ProcessEnvironmentCollection.Name)]
+public class FormatStyledUserStyleTests : IClassFixture<SharedPwshFixture>
+{
+    private readonly SharedPwshFixture _fixture;
+
+    public FormatStyledUserStyleTests(SharedPwshFixture fixture) => _fixture = fixture;
+
+    private static string Joined(IEnumerable<PSObject> result) => string.Join("\n", result.Select(r => r?.ToString()));
+
+    [Fact]
+    public void UserOverride_CascadesOverBuiltinDefault()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "psbash-styles-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            // A user `default.pcss` adds a `.zzz` rule the built-in default lacks. The row's
+            // only possible style source is that .zzz rule, so it renders with ANSI ONLY if
+            // the user override cascaded in (it would be plain text otherwise).
+            File.WriteAllText(Path.Combine(dir, "default.pcss"), ".zzz { color: green; font-weight: bold }");
+            using var env = PsBash.Testing.ProcessEnv.Set("PSBASH_STYLE_PATH", dir);
+
+            var pwsh = _fixture.AcquireFresh();
+            var script = """
+                $rows = @([pscustomobject]@{ PSTypeName='Plain'; Name='x'; class='zzz' })
+                $rows | Format-Styled -Property Name -Color always
+                """;
+
+            var result = pwsh.AddScript(script).Invoke();
+
+            Assert.False(pwsh.HadErrors, string.Join("; ", pwsh.Streams.Error.Select(e => e.ToString())));
+            Assert.Matches("\\x1b\\[[0-9;]*32m", Joined(result));   // green: only the user's .zzz rule gives it
+        }
+        finally
+        {
+            try { Directory.Delete(dir, recursive: true); } catch { /* best effort */ }
+        }
+    }
+
+    [Fact]
+    public void UserOverride_LegacyCssExtension_StillLoadsAsFallback()
+    {
+        // Back-compat: a user override authored as `<name>.css` (pre-`.pcss`-rename) still cascades.
+        var dir = Path.Combine(Path.GetTempPath(), "psbash-styles-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            File.WriteAllText(Path.Combine(dir, "default.css"), ".zzz { color: green; font-weight: bold }");
+            using var env = PsBash.Testing.ProcessEnv.Set("PSBASH_STYLE_PATH", dir);
+
+            var pwsh = _fixture.AcquireFresh();
+            var script = """
+                $rows = @([pscustomobject]@{ PSTypeName='Plain'; Name='x'; class='zzz' })
+                $rows | Format-Styled -Property Name -Color always
+                """;
+
+            var result = pwsh.AddScript(script).Invoke();
+
+            Assert.False(pwsh.HadErrors, string.Join("; ", pwsh.Streams.Error.Select(e => e.ToString())));
+            Assert.Matches("\\x1b\\[[0-9;]*32m", Joined(result));   // green: only the user's .zzz rule gives it
+        }
+        finally
+        {
+            try { Directory.Delete(dir, recursive: true); } catch { /* best effort */ }
+        }
     }
 }

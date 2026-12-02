@@ -211,6 +211,42 @@ public class InvokeBashCommandCommandTests : IClassFixture<SharedPwshFixture>
         Assert.Equal("ls", RunLines("Invoke-BashCommand '-pv' ls")[0]);
     }
 
+    /// <summary>
+    /// `command -p` searches the default PATH (bash: confstr(_CS_PATH), `/bin:/usr/bin` on glibc), not $PATH. It was
+    /// accepted and ignored, so `command -pv getconf` printed the $PATH hit (`/usr/bin/getconf` on a PATH listing
+    /// /usr/bin first; bash on glibc prints `/bin/getconf`). getconf: a program ps-bash has no command of its own for.
+    /// </summary>
+    [SkippableFact]
+    public void Command_DashP_LooksAProgramUpInTheDefaultPath()
+    {
+        Skip.If(OperatingSystem.IsWindows(), "getconf is a Unix program");
+        var expected = PsBash.Core.ExecutableLookup.Find("getconf", PsBash.Core.Platform.SystemTools.DefaultPathDirectories);
+        Skip.If(expected is null, "no getconf in the default PATH");
+
+        Assert.Equal(expected, RunLines("Invoke-BashCommand '-pv' getconf")[0].TrimEnd('\n'));
+        var (lines, exit) = RunAndCaptureExit("Invoke-BashCommand '-p' getconf '-a'");
+        Assert.Equal(0, exit);
+        Assert.NotEmpty(lines);
+    }
+
+    [Fact]
+    public void Command_DashP_MissingProgram_IsCommandNotFound()
+    {
+        var (lines, exit) = RunAndCaptureExit("Invoke-BashCommand '-p' 'psbash-no-such-prog-x'");
+        Assert.Equal(127, exit);
+        Assert.Empty(lines);
+        var (vlines, vexit) = RunAndCaptureExit("Invoke-BashCommand '-pv' 'psbash-no-such-prog-x'");
+        Assert.Equal(1, vexit);
+        Assert.Empty(vlines);
+    }
+
+    [Fact]
+    public void Command_DashP_PsBashCommandStillRuns()
+    {
+        // bash: `command -p echo x` runs the builtin; the runtime's own commands answer before any PATH.
+        Assert.Equal("ls", RunLines("Invoke-BashCommand '-pv' ls")[0]);
+    }
+
     [Fact]
     public void Command_DashV_BashFunction_EmitsName()
     {

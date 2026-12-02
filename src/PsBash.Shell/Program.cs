@@ -222,7 +222,7 @@ if (shellArgs.ScriptPath is not null)
         if (compactOutput)
             Environment.SetEnvironmentVariable("PSBASH_COMPACT_COMMAND", $"{shellArgs.ScriptPath} {string.Join(' ', shellArgs.ScriptArgs)}");
         var ps1Preamble = BuildPositionalPreamble(shellArgs.ScriptPath, shellArgs.ScriptArgs);
-        var escapedPath = PsBash.Core.Parser.PsBuild.EscapeForSingleQuote(shellArgs.ScriptPath);
+        var escapedPath = PsBash.Core.Parser.PsBuild.EscapeForSingleQuote(ScriptFile.Ps1DotSourcePath(shellArgs.ScriptPath));
         return await HostFailureGuard.RunAsync(async () =>
         {
             await using IWorker ps1Worker = await workerFactory();
@@ -434,6 +434,8 @@ if (shellArgs.Command is null)
     psi.ArgumentList.Add($"--launcher-pid={Environment.ProcessId}");
     foreach (var flag in shellArgs.InteractiveHostFlags()) psi.ArgumentList.Add(flag);
 
+    // Ctrl+C / Ctrl+\ are the host's (it interrupts its command); the waiting launcher must not die of them.
+    using var waitSignals = ForegroundWaitSignals.Install();
     using var hostProc = System.Diagnostics.Process.Start(psi);
     if (hostProc is null)
     {
@@ -504,10 +506,18 @@ if (shellArgs.Interactive && shellArgs.Command is not null)
     if (Environment.GetEnvironmentVariable("PS2") is null) Environment.SetEnvironmentVariable("PS2", "> ");
 }
 
+// A full-screen viewer (gtui, Show-Styled, …) on a real terminal runs in a host on this launcher's own stdio, not in
+// the daemon whose stdio is pipes (TerminalCommandProtocol; DEMOS.md R12). Not for a session, compact output or --ps.
+string? terminalHost = !shellArgs.RawPowerShell && !compactOutput && !pipedInteractive
+    && !Console.IsInputRedirected && !Console.IsOutputRedirected
+    && !SessionCommands.IsStatefulSessionActive()
+    && PsBash.Core.Runtime.TerminalCommandProtocol.MayRunViewer(bashCommand)
+    ? ResolveHostBinary()
+    : null;
 // Reach the host while the command transpiles: endpoint resolution, the warm-host check and a cold spawn do not
 // depend on the transpiled text (a nested `bash -c` paid them one after the other). Awaited inside HostFailureGuard
 // below, so a host failure still surfaces there; a parse error exits without waiting for it.
-var commandWorker = Task.Run(workerFactory);
+Task<IWorker>? earlyWorker = terminalHost is null ? Task.Run(workerFactory) : null;
 
 string? pwshCommand;
 bool forwardStdin = false;
@@ -603,6 +613,16 @@ void Stamp(string phase)
         Console.Error.WriteLine($"[ps-bash-timing] {phase}: {(DateTime.Now - System.Diagnostics.Process.GetCurrentProcess().StartTime).TotalMilliseconds:F0} ms");
 }
 Stamp("transpiled");
+if (terminalHost is not null && pwshCommand is not null
+    && BuildInvocationCwdPreamble().Length + pwshCommand.Length <= PsBash.Core.Runtime.TerminalCommandProtocol.MaxCommandLength)
+{
+    var rcTerminal = await RunOnTerminalHostAsync(terminalHost, BuildInvocationCwdPreamble() + pwshCommand,
+        CaptureLauncherEnvironment(dashC: !pipedInteractive && !stdinScript));
+    if (debug) Console.Error.WriteLine($"[ps-bash] exit:       {rcTerminal} (terminal host)");
+    return rcTerminal;
+}
+Task<IWorker> commandWorker = earlyWorker ?? Task.Run(workerFactory);
+
 int exitCode = await HostFailureGuard.RunAsync(async () =>
 {
     await using IWorker worker = await commandWorker;
@@ -824,6 +844,28 @@ static string ResolveLauncherVersion()
         return plus >= 0 ? info[..plus] : info;
     }
     return asm.GetName().Version?.ToString(3) ?? "0.0.0";
+}
+
+// Run one transpiled command in a host spawned on this launcher's stdio (TerminalCommandProtocol) and return its status.
+static async Task<int> RunOnTerminalHostAsync(string hostBinary, string pwshCommand,
+    IReadOnlyList<KeyValuePair<string, string>> environment)
+{
+    var psi = new System.Diagnostics.ProcessStartInfo(hostBinary) { UseShellExecute = false };
+    psi.ArgumentList.Add(PsBash.Core.Runtime.TerminalCommandProtocol.Argument);
+    psi.ArgumentList.Add($"--launcher-pid={Environment.ProcessId}");
+    psi.Environment.Clear();
+    foreach (var (name, value) in environment) psi.Environment[name] = value;
+    psi.Environment[PsBash.Core.Runtime.TerminalCommandProtocol.CommandVariable] = pwshCommand;
+    // Ctrl+C / Ctrl+\ are the host's: it stops the command; the waiting launcher must not die of them.
+    using var waitSignals = ForegroundWaitSignals.Install();
+    using var host = System.Diagnostics.Process.Start(psi);
+    if (host is null)
+    {
+        await Console.Error.WriteLineAsync($"ps-bash: failed to start host process '{hostBinary}'.");
+        return 1;
+    }
+    await host.WaitForExitAsync();
+    return host.ExitCode;
 }
 
 static string? ResolveHostBinary()

@@ -66,6 +66,123 @@ public class ChmodTests : IDisposable, IClassFixture<SharedPwshFixture>
     [InlineData("ERR chmod: --reference is not supported by ps-bash", "--reference=x", "a")]
     public void Plan_ScansArgv(string expected, params string[] argv) => Assert.Equal(expected, Scan(argv));
 
+    // ───────────── --preserve-root (oracle: GNU coreutils 9.4 on beagle-ab) ─────────────
+    // REGRESSION: --preserve-root was accepted and ignored, so `chmod -R --preserve-root MODE /` walked the whole root.
+
+    [Theory]
+    [InlineData(false)]                                                  // GNU chmod's default: --no-preserve-root
+    [InlineData(true, "--preserve-root")]
+    [InlineData(true, "--preserve")]                                     // unique prefix
+    [InlineData(false, "--no-preserve-root")]
+    [InlineData(false, "--preserve-root", "--no-preserve-root")]         // last wins
+    [InlineData(true, "--no-pres", "--preserve-root")]
+    public void Plan_PreserveRoot_LastWins(bool expected, params string[] opts)
+    {
+        var p = InvokeBashChmodCommand.Plan(opts.Concat(new[] { "-R", "u+r", "d" }).ToArray());
+        Assert.Null(p.Error);
+        Assert.Equal(expected, p.PreserveRoot);
+    }
+
+    [Theory]
+    [InlineData("ERR chmod: option '--preserve-root' doesn't allow an argument", "--preserve-root=all", "644", "a")]
+    [InlineData("ERR chmod: option '--re' is ambiguous; possibilities: '--recursive' '--reference'", "--re", "644", "a")]
+    [InlineData("R=1 v=0 c=0 f=0 mode=644 files=[a]", "--recur", "644", "a")]
+    public void Plan_LongOptionPrefixes(string expected, params string[] argv) => Assert.Equal(expected, Scan(argv));
+
+    [Theory]
+    [InlineData("/", "chmod: it is dangerous to operate recursively on '/'")]
+    [InlineData("//", "chmod: it is dangerous to operate recursively on '//' (same as '/')")]
+    [InlineData("///", "chmod: it is dangerous to operate recursively on '/'")]
+    public void DangerousMessage_IsGnuChmodWording(string operand, string firstLine) =>
+        Assert.Equal(firstLine + "\nchmod: use --no-preserve-root to override this failsafe",
+            RmRootPolicyResolver.DangerousMessage(operand, "chmod"));
+
+    [Fact]
+    public void IsRootPath_RootsOnly()
+    {
+        var root = Path.GetPathRoot(Path.GetTempPath())!; // `/` or `C:\`
+        Assert.True(RmRootPolicyResolver.IsRootPath(root));
+        Assert.True(RmRootPolicyResolver.IsRootPath(Path.GetFullPath(Path.Combine(_tmp, "..", "..", "..", "..", "..", "..", "..", ".."))));
+        Assert.False(RmRootPolicyResolver.IsRootPath(_tmp));
+        if (OperatingSystem.IsWindows()) Assert.True(RmRootPolicyResolver.IsRootPath(@"\\srv\share"));
+    }
+
+    [Fact]
+    public void Chmod_RecursivePreserveRoot_OnRoot_Refuses_AndStillDoesTheRest()
+    {
+        File.WriteAllText(P("a"), "x");
+        // `a-w` would show up on `a`; the root itself must not be walked (the refusal comes before any lookup).
+        InTmp("Invoke-BashChmod -R --preserve-root a-w / a")
+            .AssertFailed(1, "chmod: it is dangerous to operate recursively on '/'",
+                "chmod: use --no-preserve-root to override this failsafe");
+        if (OperatingSystem.IsWindows()) Assert.True(new FileInfo(P("a")).IsReadOnly);
+#pragma warning disable CA1416
+        else Assert.Equal(0, (int)File.GetUnixFileMode(P("a")) & 0x92);
+#pragma warning restore CA1416
+    }
+
+    [Fact]
+    public void Chmod_RecursivePreserveRoot_OnDriveRootSpelledAsPath_Refuses()
+    {
+        // `/usr/..` on Linux, `C:/` on Windows: the root by its full path, not by its text.
+        var root = Path.GetPathRoot(Path.GetTempPath())!;
+        string operand = OperatingSystem.IsWindows() ? root.Replace('\\', '/') : _tmp + string.Concat(Enumerable.Repeat("/..", _tmp.Trim('/').Split('/').Length)); // exactly back to `/`
+        InTmp($"Invoke-BashChmod -R --preserve-root u+r '{operand}'")
+            .AssertFailed(1, "chmod: it is dangerous to operate recursively on", "(same as '/')");
+    }
+
+    // `..` of the root is the root (GNU: `chmod 600 /../..$PWD/f` changes f, status 0). PowerShell refused such a
+    // path ("referred to an item that was outside the base"), and chmod reported it yet exited 0.
+    private string PastRoot(string full)
+    {
+        var root = Path.GetPathRoot(full)!;
+        string rest = full.Substring(root.Length).Replace('\\', '/');
+        return root.Replace('\\', '/').TrimEnd('/') + "/../../../" + rest;
+    }
+
+    [Fact]
+    public void Chmod_PathClimbingPastRoot_IsTheRootsChild()
+    {
+        File.WriteAllText(P("a"), "x");
+        InTmp($"Invoke-BashChmod 600 '{PastRoot(P("a"))}'").AssertSuccess();
+        if (!OperatingSystem.IsWindows())
+            Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(P("a")));
+    }
+
+    [Fact]
+    public void Chmod_RelativePathClimbingPastRoot_IsTheRootsChild()
+    {
+        File.WriteAllText(P("a"), "x");
+        string up = string.Concat(Enumerable.Repeat("../", 40));
+        string rest = P("a").Substring(Path.GetPathRoot(P("a"))!.Length).Replace('\\', '/');
+        InTmp($"Invoke-BashChmod 600 '{up}{rest}'").AssertSuccess();
+        if (!OperatingSystem.IsWindows())
+            Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(P("a")));
+    }
+
+    [Fact]
+    public void Chmod_MissingPathClimbingPastRoot_IsNoSuchFile_Status1()
+    {
+        string operand = PastRoot(P("nonexist-q/x"));
+        InTmp($"Invoke-BashChmod 644 '{operand}'")
+            .AssertFailed(1, $"chmod: cannot access '{operand}': No such file or directory");
+    }
+
+    [Fact]
+    public void Chmod_RecursivePreserveRoot_RootSpelledPastItself_Refuses()
+    {
+        string root = Path.GetPathRoot(_tmp)!.Replace('\\', '/').TrimEnd('/') + "/../..";
+        InTmp($"Invoke-BashChmod -R --preserve-root u+r '{root}'")
+            .AssertFailed(1, $"chmod: it is dangerous to operate recursively on '{root}'", "(same as '/')");
+    }
+
+    [Fact]
+    public void Chmod_NonRecursivePreserveRoot_IsNoRefusal()
+    {
+        File.WriteAllText(P("a"), "x");
+        InTmp("Invoke-BashChmod --preserve-root u+r a").AssertSuccess();
+    }
+
     [Theory]
     [InlineData(0x1ED, "0755 (rwxr-xr-x)")]
     [InlineData(0x1A4, "0644 (rw-r--r--)")]

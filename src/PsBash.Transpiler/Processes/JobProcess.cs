@@ -190,6 +190,18 @@ public sealed partial class JobProcess : IDisposable
 
     public bool Resume() => ChangeRunState(suspend: false);
 
+    /// <summary>
+    /// Freeze (<paramref name="suspend"/>) or thaw ONE process this process did not start as a job (<c>kill -STOP pid</c>):
+    /// SIGSTOP/SIGCONT on POSIX, <c>NtSuspendProcess</c>/<c>NtResumeProcess</c> on Windows. False when it could not be
+    /// reached (gone, no access).
+    /// </summary>
+    public static bool SuspendProcess(int pid, bool suspend)
+    {
+        if (OperatingSystem.IsWindows()) return SetSuspendedWindows(pid, suspend);
+        return PsBash.Core.Platform.OsSignals.Send(pid,
+            suspend ? PsBash.Core.Platform.OsSignals.SIGSTOP : PsBash.Core.Platform.OsSignals.SIGCONT) == 0;
+    }
+
     private bool ChangeRunState(bool suspend)
     {
         lock (_gate)

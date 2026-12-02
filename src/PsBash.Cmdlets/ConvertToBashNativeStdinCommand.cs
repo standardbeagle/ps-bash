@@ -20,6 +20,13 @@ namespace PsBash.Cmdlets;
 /// exactly as <see cref="EnterBashNativeStdinCommand"/> does it, because the emitter cannot know what a name
 /// resolves to.
 /// </para>
+/// <para>
+/// One exception: ps-bash's OWN cmdlets (any cmdlet implemented in PsBash.Cmdlets — <c>Format-Styled</c>,
+/// <c>Show-Styled</c>, …, reached by name or alias) take the records UNCHANGED, objects and all, exactly as a mapped
+/// <c>Invoke-Bash*</c> stage does. They read records, not lines, so <c>ls -la | Format-Styled</c> styles the
+/// <c>LsEntry</c> objects instead of a column of line lengths. Spec: <c>emitter-strategy.md</c> §Objects between
+/// stages.
+/// </para>
 /// </summary>
 [Cmdlet(VerbsData.ConvertTo, "BashNativeStdin")]
 [OutputType(typeof(byte[]), typeof(string))]
@@ -36,6 +43,7 @@ public sealed class ConvertToBashNativeStdinCommand : BashCmdlet
     private bool _native;
     private bool _bashFunction;
     private bool _standIn;
+    private bool _own;
 
     protected override void BeginProcessing()
     {
@@ -53,15 +61,37 @@ public sealed class ConvertToBashNativeStdinCommand : BashCmdlet
         }
         catch { _standIn = false; }
         if (_standIn) return;
+        _own = IsOwnCmdlet(this, Name);
+        if (_own) return;
         // A function the transpiler emitted (it saves $global:BashPositional first) reads its input with bash
         // commands, which understand an unterminated record; a hand-written PowerShell function gets plain strings.
         _bashFunction = InvokeCommand.GetCommand(Name, CommandTypes.Function) is FunctionInfo fn
             && fn.Definition.Contains("$global:BashPositional", StringComparison.Ordinal);
     }
 
+    /// <summary>True when <paramref name="name"/> resolves (directly or through an alias) to a cmdlet ps-bash
+    /// implements: it reads pipeline records itself and gets them as they are.</summary>
+    internal static bool IsOwnCmdlet(PSCmdlet cmdlet, string name)
+    {
+        try
+        {
+            CommandInfo? info = cmdlet.InvokeCommand.GetCommand(name, CommandTypes.Alias | CommandTypes.Cmdlet | CommandTypes.Function);
+            for (int hops = 0; info is AliasInfo alias && hops < 8; hops++)
+            {
+                info = alias.ResolvedCommand;
+            }
+
+            return info is CmdletInfo ci && ci.ImplementingType?.Assembly == typeof(BashCmdlet).Assembly;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
     protected override void ProcessRecord()
     {
-        if (_standIn)
+        if (_standIn || _own)
         {
             WriteObject(InputObject);
             return;
