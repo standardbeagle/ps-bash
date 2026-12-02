@@ -337,8 +337,16 @@ public class StyledShellPipelineTests : IClassFixture<SharedPwshFixture>
         var lines = RunPs("""
             [pscustomobject]@{ PSTypeName = 'Proc'; Name = 'a' } | Format-Styled 'Proc { color: #88ccff }' -Color always -Table
             """);
-        // Not white (37): the nearest of the 16 is bright cyan (96).
-        Assert.Contains(lines, l => Regex.IsMatch(l, "\u001b\\[(1;)?96ma\u001b\\[0m"));
+        // The depth follows TERM/COLORTERM/WT_SESSION, read as the cmdlet reads them (module mode: every variable
+        // counts as exported). 16 colours: the nearest is bright cyan (96), not white (37); 256: an xterm index;
+        // truecolor: the exact RGB.
+        string sgr = StyledColor.Depth(Environment.GetEnvironmentVariable) switch
+        {
+            StyledColorDepth.TrueColor => "38;2;136;204;255",
+            StyledColorDepth.Ansi256 => "38;5;(?!(?:7|15|231|255)m)[0-9]+",
+            _ => "96",
+        };
+        Assert.Contains(lines, l => Regex.IsMatch(l, "\u001b\\[(1;)?" + sgr + "ma\u001b\\[0m"));
     }
 
     // ── Sheets chosen by the kind of object ──────────────────────────────────────────────────────────────────
