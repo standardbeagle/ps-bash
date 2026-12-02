@@ -17,12 +17,11 @@ namespace PsBash.Cmdlets;
 /// <item>Forms: <c>seq LAST</c> / <c>seq FIRST LAST</c> / <c>seq FIRST INCR LAST</c>.</item>
 /// <item><c>-s SEP</c> / <c>--separator=SEP</c> / <c>--separator SEP</c> —
 /// joined output (single emitted string, no per-value object).</item>
-/// <item><c>-w</c> / <c>--equal-width</c> — zero-pad to the width of the
-/// larger of <c>|first|</c> / <c>|last|</c> (integer mode only, matching the
-/// oracle).</item>
-/// <item>Decimal-place handling: when any operand contains a <c>.</c>, the
-/// max-decimal-places across operands determines the <c>FN</c> format
-/// (invariant culture). Otherwise output is a long integer.</item>
+/// <item><c>-w</c> / <c>--equal-width</c> — zero-pad to the wider end point as
+/// written (GNU <c>%0W.Pf</c>).</item>
+/// <item>Precision (GNU <c>scan_arg</c>/<c>get_default_format</c>): the fraction digits
+/// of FIRST and INCREMENT as written, never LAST's; <c>Value</c> is a long when that
+/// precision is 0, else a double.</item>
 /// <item>Loop termination uses a <c>±1e-9</c> epsilon to match the oracle's
 /// floating-point comparison.</item>
 /// </list>
@@ -118,7 +117,7 @@ public sealed class InvokeBashSeqCommand : BashCmdlet
             // -f can make the text non-numeric ("n1"); the typed Value then falls back to the text.
             object value = !double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out double parsed)
                 ? text
-                : isInteger ? (long)Math.Round(parsed) : parsed;
+                : isInteger ? (object)(long)Math.Round(parsed) : parsed;   // (object): a long:double conditional is a double
             obj.Properties.Add(new PSNoteProperty("Value", value));
             obj.Properties.Add(new PSNoteProperty("Index", j));
             obj.Properties.Add(new PSNoteProperty("BashText", text));
@@ -236,66 +235,127 @@ internal static class SeqCore
             return Status.ZeroIncrement;
         }
 
-        isInteger = (first == Math.Floor(first))
-            && (increment == Math.Floor(increment))
-            && (last == Math.Floor(last));
-
-        int decPlaces = 0;
-        if (!isInteger)
+        // GNU get_default_format: the precision is the larger of FIRST's and INCREMENT's as WRITTEN (`1.0` has one
+        // fraction digit; the default 1 has none); LAST's never adds digits. REGRESSION: `seq 1.0 3` printed 1 2 3
+        // (the values are integral), GNU prints 1.0 2.0 3.0.
+        var firstArg = operands.Count >= 2 ? ScanOperand(operands[0]) : DefaultOperand;
+        var stepArg = operands.Count >= 3 ? ScanOperand(operands[1]) : DefaultOperand;
+        var lastArg = ScanOperand(operands[^1]);
+        int prec = Math.Max(firstArg.Precision, stepArg.Precision);
+        string fmt;
+        if (prec == AutoPrecision || lastArg.Precision == AutoPrecision)
         {
-            foreach (var op in operands)
-            {
-                int dotPos = op.IndexOf('.');
-                if (dotPos >= 0)
-                {
-                    int dp = op.Length - dotPos - 1;
-                    if (dp > decPlaces) { decPlaces = dp; }
-                }
-            }
+            fmt = "%g";
+            isInteger = false;
         }
-
-        int padWidth = 0;
-        if (equalWidth && isInteger)
+        else if (equalWidth)
         {
-            // GNU: the widest of the end points AS PRINTED, a minus sign included (`seq -w -3 2`: -3 … 00 01 02).
-            padWidth = Math.Max(((long)Math.Round(first)).ToString(CultureInfo.InvariantCulture).Length,
-                ((long)Math.Round(last)).ToString(CultureInfo.InvariantCulture).Length);
+            // -w: as wide as the wider end point, each widened to the shared precision (with room for the '.').
+            int firstWidth = firstArg.Width + (prec - firstArg.Precision);
+            int lastWidth = lastArg.Width + (prec - lastArg.Precision);
+            if (lastArg.Precision > 0 && prec == 0) lastWidth--;
+            if (lastArg.Precision == 0 && prec > 0) lastWidth++;
+            if (firstArg.Precision == 0 && prec > 0) firstWidth++;
+            int width = Math.Max(firstWidth, lastWidth);
+            fmt = "%0" + width.ToString(CultureInfo.InvariantCulture) + "." + prec.ToString(CultureInfo.InvariantCulture) + "f";
+            isInteger = prec == 0;
+        }
+        else
+        {
+            fmt = "%." + prec.ToString(CultureInfo.InvariantCulture) + "f";
+            isInteger = prec == 0;
         }
 
         // Everything that can fail (operand parse, zero increment) has been decided above, so
         // errors surface at the same moment as before; only the value loop is deferred.
-        var generated = Enumerate(first, increment, last, isInteger, equalWidth, padWidth, decPlaces);
+        var generated = Enumerate(first, increment, last, fmt);
         values = format is null ? generated : generated.Select(v => FormatValue(format, double.Parse(v, CultureInfo.InvariantCulture)));
         return Status.Ok;
     }
 
+    /// <summary>The precision of an operand whose digits cannot be counted (a hex float): output falls back to <c>%g</c>.</summary>
+    private const int AutoPrecision = int.MaxValue;
+
+    /// <summary>An operand's printed width and fraction digits as written (GNU seq.c <c>scan_arg</c>).</summary>
+    private readonly record struct OperandShape(int Width, int Precision);
+
+    /// <summary>The implicit FIRST / INCREMENT of 1: one digit wide, no fraction.</summary>
+    private static readonly OperandShape DefaultOperand = new(1, 0);
+
+    private static OperandShape ScanOperand(string raw)
+    {
+        // Leading blanks and '+' are not printed, so they take no width.
+        int start = 0;
+        while (start < raw.Length && (char.IsWhiteSpace(raw[start]) || raw[start] == '+')) start++;
+        string arg = raw[start..];
+
+        int width = 0;
+        int precision = AutoPrecision;
+        int dot = arg.IndexOf('.');
+        if (dot < 0 && arg.IndexOf('p') < 0) precision = 0;
+
+        bool finite = double.TryParse(arg, NumberStyles.Float, CultureInfo.InvariantCulture, out double v) && double.IsFinite(v);
+        if (arg.IndexOfAny(new[] { 'x', 'X' }) < 0 && finite)
+        {
+            int fractionLen = 0;
+            width = arg.Length;
+            if (dot >= 0)
+            {
+                int end = arg.IndexOfAny(new[] { 'e', 'E' }, dot + 1);
+                fractionLen = (end < 0 ? arg.Length : end) - (dot + 1);
+                precision = fractionLen;
+                width += fractionLen == 0 ? -1                                        // "#."  -> "#"
+                    : (dot == 0 || !char.IsAsciiDigit(arg[dot - 1])) ? 1 : 0;        // ".#" / "-.#" -> "0.#"
+            }
+            int e = arg.IndexOf('e');
+            if (e < 0) e = arg.IndexOf('E');
+            if (e >= 0)
+            {
+                long exponent = LeadingLong(arg, e + 1);
+                precision += exponent < 0 ? (int)Math.Min(-exponent, int.MaxValue - (long)precision) : -(int)Math.Min(precision, exponent);
+                width -= arg.Length - e;                                            // the e... part is not printed
+                if (exponent < 0)
+                {
+                    if (dot >= 0) { if (e == dot + 1) width++; }
+                    else width++;
+                    exponent = -exponent;
+                }
+                else
+                {
+                    if (dot >= 0 && precision == 0 && fractionLen > 0) width--;      // no '.' printed any more
+                    exponent -= Math.Min(fractionLen, exponent);
+                }
+                width += (int)Math.Min(exponent, int.MaxValue / 2);
+            }
+        }
+        return new OperandShape(width, precision);
+    }
+
+    // strtol from index i: optional sign, then digits; 0 when none.
+    private static long LeadingLong(string s, int i)
+    {
+        bool neg = false;
+        if (i < s.Length && s[i] is '+' or '-') { neg = s[i] == '-'; i++; }
+        long n = 0;
+        for (; i < s.Length && char.IsAsciiDigit(s[i]); i++) n = Math.Min(n * 10 + (s[i] - '0'), int.MaxValue);
+        return neg ? -n : n;
+    }
+
     /// <summary>The value loop, lazily: <c>seq 1 100000000 | head -1</c> formats one value.</summary>
-    private static IEnumerable<string> Enumerate(
-        double first, double increment, double last,
-        bool isInteger, bool equalWidth, int padWidth, int decPlaces)
+    private static IEnumerable<string> Enumerate(double first, double increment, double last, string fmt)
     {
         bool ascending = increment > 0;
         int index = 0;
         double current = first;
-        string fmt = "F" + decPlaces.ToString(CultureInfo.InvariantCulture);
+        // The common shapes skip the printf interpreter: "%.0f" (integers) and "%.Nf".
+        string? fixedFmt = fmt.StartsWith("%.", StringComparison.Ordinal) && fmt.EndsWith('f') ? "F" + fmt[2..^1] : null;
 
         while ((ascending && current <= (last + 1e-9))
                || (!ascending && current >= (last - 1e-9)))
         {
-            string formatted;
-            if (isInteger)
-            {
-                long intVal = (long)Math.Round(current);
-                formatted = (equalWidth && padWidth > 0)
-                    ? (intVal < 0 ? "-" : "") + Math.Abs(intVal).ToString(CultureInfo.InvariantCulture)
-                        .PadLeft(padWidth - (intVal < 0 ? 1 : 0), '0')
-                    : intVal.ToString(CultureInfo.InvariantCulture);
-            }
-            else
-            {
-                formatted = current.ToString(fmt, CultureInfo.InvariantCulture);
-            }
-            yield return formatted;
+            yield return fixedFmt == "F0" ? ((long)Math.Round(current)).ToString(CultureInfo.InvariantCulture)
+                : fixedFmt is not null ? current.ToString(fixedFmt, CultureInfo.InvariantCulture)
+                : FormatValue(fmt, current);
             index++;
             current = first + (increment * index);
             if (increment == 0) break;

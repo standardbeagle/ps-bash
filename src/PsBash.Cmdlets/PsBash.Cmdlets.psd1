@@ -113,7 +113,7 @@ CmdletsToExport = @(
     # so it ships even without the styling cmdlets; piping to Show-Styled/Format-Styled git colours it.
     'Invoke-BashGit',
     # Interactive git-status TUI (gtui): navigate + stage/unstage via the Strata Show-Styled loop.
-    # Strata-gated (compiled out without the styling cmdlets), like Show-Styled.
+    # Strata-gated: without the styling cmdlets a stand-in reports "not included in this build" (exit 127).
     'Invoke-BashGitTui',
     # ffmpeg as task-shaped subcommands (psav): probe/shot/frames/sheet/gif/clip/record emit typed
     # PsBash.MediaInfo / PsBash.MediaArtifact objects; `psav raw --` passes through to native ffmpeg.
@@ -123,7 +123,7 @@ CmdletsToExport = @(
     'Invoke-BashCd',
     'Invoke-BashFfmpeg',
     # Interactive media gallery (avtui): probe + capture stills/GIFs/clips via the Strata Show-Styled
-    # loop. Strata-gated (compiled out without the styling cmdlets), like Show-Styled.
+    # loop. Strata-gated: without the styling cmdlets a stand-in reports "not included in this build" (exit 127).
     'Invoke-BashFfmpegTui',
     # Bash arithmetic evaluator backing $(( )) / (( )). Integer (Int64) C-operator
     # semantics (** , / truncating, bitwise/shift, 1/0 comparisons & logicals,

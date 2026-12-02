@@ -373,7 +373,11 @@ public sealed class InvokeBashTarCommand : BashCmdlet
         if (!stdio) archiveFile = FileSystemHelpers.ProviderPath(this, archiveFile!);
         if (!string.IsNullOrEmpty(changeDir))
         {
+            string typedDir = changeDir;
             changeDir = FileSystemHelpers.ProviderPath(this, changeDir);
+            // GNU chdirs to -C DIR and never creates it: `tar -xf a.tar -C out` with no `out` is
+            // `tar: out: Cannot open: No such file or directory` + the not-recoverable line, exit 2.
+            if (plan.Mode != OptCreate && ChangeDirFails(typedDir, changeDir)) return;
         }
 
         // -a/--auto-compress: pick the filter from the archive extension. Only
@@ -596,7 +600,7 @@ public sealed class InvokeBashTarCommand : BashCmdlet
         Stream? tarStream = null;
         TarWriter? writer = null;
         ByteRecordEmitter? emitter = null;
-        bool hadError = false;
+        bool hadError = false, fatal = false;
         string? archiveFull = null;
         try
         {
@@ -634,6 +638,8 @@ public sealed class InvokeBashTarCommand : BashCmdlet
                 {
                     // -C DIR before this operand: members are taken relative to DIR (GNU tar).
                     string dirResolved = FileSystemHelpers.ProviderPath(this, srcDir);
+                    // A missing -C DIR ends the run (GNU: Cannot open + not recoverable, exit 2; the archive so far stays).
+                    if (ChangeDirFails(srcDir, dirResolved)) { fatal = true; break; }
                     resolved = Path.GetFullPath(Path.Combine(dirResolved, src));
                 }
                 if (!File.Exists(resolved) && !Directory.Exists(resolved))
@@ -692,11 +698,26 @@ public sealed class InvokeBashTarCommand : BashCmdlet
             emitter?.Finish();
         }
 
-        if (hadError)
+        if (hadError && !fatal)
         {
             FileSystemHelpers.WriteStderr(this, FailureStatusLine);
             FileSystemHelpers.SetLastExitCode(this, 2);
         }
+    }
+
+    /// <summary>
+    /// GNU's fatal <c>-C DIR</c> check: DIR must be an existing directory (tar chdirs, it never creates it).
+    /// Reports <c>tar: DIR: Cannot open: No such file or directory</c> (or <c>Not a directory</c>) and the
+    /// not-recoverable line, exit 2, and returns true.
+    /// </summary>
+    private bool ChangeDirFails(string typed, string resolved)
+    {
+        if (Directory.Exists(resolved)) return false;
+        string why = File.Exists(resolved) ? "Not a directory" : "No such file or directory";
+        FileSystemHelpers.WriteBashError(this, $"tar: {typed}: Cannot open: {why}");
+        FileSystemHelpers.WriteStderr(this, NotRecoverableLine);
+        FileSystemHelpers.SetLastExitCode(this, 2);
+        return true;
     }
 
     private static bool IsArchiveItself(string path, string? archiveFull)

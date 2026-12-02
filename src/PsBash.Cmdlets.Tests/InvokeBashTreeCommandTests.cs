@@ -217,6 +217,20 @@ public class InvokeBashTreeCommandTests : IClassFixture<SharedPwshFixture>, IDis
         Assert.Contains(lines, l => l.EndsWith("real.txt"));
     }
 
+    // tree(1) prints the root operand exactly as given: `tree .` = `.`, `tree src/` = `src/` (not the folder's name).
+    [Theory]
+    [InlineData(".", ".")]
+    [InlineData("proj", "proj")]
+    [InlineData("proj/", "proj/")]
+    [InlineData("./proj", "./proj")]
+    public void Tree_RootLine_IsTheOperandAsGiven(string operand, string expected)
+    {
+        Directory.CreateDirectory(Path.Combine(_tmpDir, "proj", "src"));
+        string cwd = operand == "." ? Path.Combine(_tmpDir, "proj") : _tmpDir;
+        var lines = Run($"Set-Location -LiteralPath '{Esc(cwd)}'; Invoke-BashTree '{operand}'");
+        Assert.Equal(expected, lines[0]);
+    }
+
     [Fact]
     public void Tree_Root_EmitsTypedTreeEntryWithBashText()
     {

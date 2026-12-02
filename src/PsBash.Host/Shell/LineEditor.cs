@@ -366,8 +366,8 @@ internal sealed class LineEditor
                 continue;
             }
 
-            // Ctrl-C — caller handles SIGINT via CancelKeyPress; we just clear the line
-            if (key.Key == ConsoleKey.C && key.Modifiers == ConsoleModifiers.Control)
+            // Ctrl-C — a key at the prompt (the shell sets TreatControlCAsInput while it reads): clear the line
+            if ((key.Key == ConsoleKey.C && key.Modifiers == ConsoleModifiers.Control) || key.KeyChar == '\x03')
             {
                 // Erase the whole (possibly wrapped) region, reprint the abandoned line with
                 // a trailing ^C, then drop to a fresh prompt.

@@ -13,7 +13,7 @@ bash flags to PowerShell parameters in the emitter.
 ## The Bash tool IS ps-bash (dogfood)
 
 The Bash tool runs `~/.local/bin/bash.exe` = the **installed release, not your build**. If
-`echo $BASH_VERSION` shows `4.4.x` it silently fell back to Git Bash (setup: `docs/agent-setup.md`).
+`echo $BASH_VERSION` shows `4.4.x` it silently fell back to Git Bash (setup: `site/src/content/docs/agents/setup.mdx`).
 - Not WSL, not Git Bash: `$PATH` is a Windows path string; distro-only tools need `wsl.exe -d Ubuntu-24.04`.
 - `PSBASH_UNIX_PATHS=1`: `/c/…`, `/mnt/c/…` operands become `C:\…`; `/home/x` is not rewritten.
 - Its cwd is separate from the PowerShell tool's — use absolute paths across tools.

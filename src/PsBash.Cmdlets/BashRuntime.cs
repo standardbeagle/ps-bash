@@ -162,9 +162,13 @@ public static class BashRuntime
     /// configure the host at all. <c>BashVariableStoreGuardTests</c> enforces the split,
     /// and the name is what lets it tell the two apart through a parameter.</para>
     /// </summary>
-    public static bool IsHostConfigTruthy(string name)
+    public static bool IsHostConfigTruthy(string name) => IsTruthyConfigValue(Environment.GetEnvironmentVariable(name));
+
+    /// <summary>The host-setting truth test on a value already read: <c>1</c>, <c>true</c>, <c>yes</c> or <c>on</c> in
+    /// any case, surrounding blanks ignored.</summary>
+    public static bool IsTruthyConfigValue(string? raw)
     {
-        var value = Environment.GetEnvironmentVariable(name)?.Trim();
+        var value = raw?.Trim();
         return value is not null
             && (value.Equals("1", StringComparison.OrdinalIgnoreCase)
                 || value.Equals("true", StringComparison.OrdinalIgnoreCase)

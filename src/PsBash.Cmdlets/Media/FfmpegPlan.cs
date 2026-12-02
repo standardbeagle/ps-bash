@@ -53,10 +53,15 @@ internal static class FfmpegPlan
     /// difference between a screenshot in 0.1s and one in 20s on a long recording.
     /// </summary>
     public static AvPlan Shot(string input, double at, string output, int width = 0)
+        => Shot(input, AvTime.Format(at), output, width, at);
+
+    /// <summary>A still at a seek given as text: a timecode, or a <c>--dry-run</c> placeholder (<c>&lt;t1&gt;</c>) for a
+    /// sample point only known once the clip has been probed.</summary>
+    public static AvPlan Shot(string input, string seek, string output, int width = 0, double? at = null)
     {
         var args = new List<string>(Common)
         {
-            "-ss", AvTime.Format(at),
+            "-ss", seek,
             "-i", input,
         };
         AddVideoFilter(args, ScaleFilter(width, evenHeight: false));
@@ -86,14 +91,15 @@ internal static class FfmpegPlan
     /// into one image. The sampling rate is derived from the clip's duration so the tiles span the
     /// whole thing rather than the first few seconds.
     /// </summary>
-    public static AvPlan Sheet(string input, int columns, int rows, double durationSeconds, string output, int width = 0)
+    public static AvPlan Sheet(string input, int columns, int rows, double durationSeconds, string output, int width = 0,
+        string? fpsText = null)
     {
         var tiles = Math.Max(1, columns * rows);
         var span = durationSeconds > 0.1 ? durationSeconds : tiles;
         var fps = tiles / span;
         var args = new List<string>(Common) { "-i", input };
         AddVideoFilter(args, Chain(
-            "fps=" + Num(fps),
+            "fps=" + (fpsText ?? Num(fps)),
             ScaleFilter(width == 0 ? 320 : width, evenHeight: false),
             $"tile={columns}x{rows}"));
         args.Add("-frames:v");
@@ -288,6 +294,53 @@ internal static class FfmpegPlan
         var dir = directory ?? Path.GetDirectoryName(input);
         var name = stem + suffix + extension;
         return string.IsNullOrEmpty(dir) ? name : Path.Combine(dir, name);
+    }
+
+    /// <summary>
+    /// The first name that does not exist yet: <paramref name="path"/> itself, then <c>stem-2.ext</c>,
+    /// <c>stem-3.ext</c>… (<c>clip-demo.mp4</c> → <c>clip-demo-2.mp4</c>). <c>avtui</c> writes every capture through it,
+    /// so a keystroke never replaces an earlier capture or any other file. <paramref name="exists"/> is injectable for
+    /// tests; it defaults to "a file or a directory is there".
+    /// </summary>
+    public static string FreeOutput(string path, Func<string, bool>? exists = null)
+    {
+        exists ??= p => File.Exists(p) || Directory.Exists(p);
+        if (!exists(path))
+        {
+            return path;
+        }
+
+        var dir = Path.GetDirectoryName(path);
+        var stem = Path.GetFileNameWithoutExtension(path);
+        var ext = Path.GetExtension(path);
+        for (var n = 2; n < 10_000; n++)
+        {
+            var name = stem + "-" + n.ToString(CultureInfo.InvariantCulture) + ext;
+            var candidate = string.IsNullOrEmpty(dir) ? name : Path.Combine(dir, name);
+            if (!exists(candidate))
+            {
+                return candidate;
+            }
+        }
+
+        throw new IOException($"no free output name for {path}");
+    }
+
+    /// <summary>
+    /// The same plan with ffmpeg's <c>-y</c> (overwrite) turned into <c>-n</c> (never overwrite: fail if the output
+    /// exists). For a caller that chose a free name (<see cref="FreeOutput"/>), this closes the race where a file
+    /// appears at that name before ffmpeg opens it.
+    /// </summary>
+    public static AvPlan NoClobber(AvPlan plan)
+    {
+        var args = plan.Arguments.ToList();
+        var y = args.IndexOf("-y");
+        if (y >= 0 && y < Common.Length)
+        {
+            args[y] = "-n";
+        }
+
+        return plan with { Arguments = args };
     }
 
     /// <summary>Evenly spaced sample points across a clip, biased inside the ends (never frame 0 or EOF).</summary>

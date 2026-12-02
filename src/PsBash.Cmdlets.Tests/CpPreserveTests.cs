@@ -10,8 +10,9 @@ namespace PsBash.Cmdlets.Tests;
 /// command-line order, so the LAST one naming an attribute wins. Every expectation below was checked
 /// against GNU coreutils 9.4 (<c>wsl bash</c>). What maps where: timestamps are real on every OS;
 /// mode is the Unix permission bits (or, on Windows, the read-only attribute — the only part of a
-/// mode Windows has); ownership, links and xattr are accepted and have nothing to do here (no error,
-/// like GNU on a filesystem that cannot hold them); <c>context</c> requested by name is GNU's
+/// mode Windows has); links re-link the copies of a hard-linked source on every OS; ownership
+/// (lchown; a refused give-away is silent, the group still kept when permitted) and xattr are real on
+/// Unix and have nothing to do on Windows (no error, like GNU on a filesystem that cannot hold them); <c>context</c> requested by name is GNU's
 /// "SELinux-enabled kernel" error, and <c>all</c> silently skips it.
 /// </summary>
 public class CpPreserveTests : IDisposable, IClassFixture<SharedPwshFixture>
@@ -246,6 +247,81 @@ public class CpPreserveTests : IDisposable, IClassFixture<SharedPwshFixture>
 
         Assert.Equal(0x1B6, (int)File.GetUnixFileMode(P("e1")));  // untouched, as GNU
         Assert.Equal(0x124, (int)File.GetUnixFileMode(P("e2")));  // --preserve=mode applies the source's
+    }
+
+    // Oracle (GNU coreutils 9.4): `mkdir s; echo a > s/x; ln s/x s/y; cp -a s d; stat -c '%i %h' d/x d/y` = one inode, 2 links.
+    [Theory]
+    [InlineData("'-a'")]
+    [InlineData("'-r' '--preserve=links'")]
+    public void Links_HardLinkedSources_StayOneInodeInTheCopy(string flags)
+    {
+        Directory.CreateDirectory(P("t"));
+        File.WriteAllText(P("t/x"), "a\n");
+        TestHardLink.Create(P("t/y"), P("t/x"));
+        InTmp($"Invoke-BashCp {flags} t d").AssertSuccess();
+        Assert.True(FileIdentity.TryGetLinkCount(P("d/x"), out var n) && n == 2, "d/x should have 2 names");
+        Assert.True(FileIdentity.SameEntryNotFollowing(P("d/x"), P("d/y")), "d/x and d/y should be one inode");
+    }
+
+    [Fact]
+    public void Links_NotPreservedByDefault_EachNameIsItsOwnCopy()
+    {
+        Directory.CreateDirectory(P("t"));
+        File.WriteAllText(P("t/x"), "a\n");
+        TestHardLink.Create(P("t/y"), P("t/x"));
+        InTmp("Invoke-BashCp '-r' t d").AssertSuccess();
+        Assert.False(FileIdentity.SameEntryNotFollowing(P("d/x"), P("d/y")));
+    }
+
+    [SkippableTheory]
+    [InlineData("'-a'")]
+    [InlineData("'--preserve=xattr'")]
+    public void Unix_Xattr_UserAttributesAreCopied(string flags)
+    {
+        Skip.If(OperatingSystem.IsWindows(), "extended attributes are a Unix feature here");
+        var value = new byte[] { (byte)'b', (byte)'a', (byte)'r' };
+        Skip.IfNot(PsBash.Core.Platform.PosixFileAttributes.TrySet(P("s"), "user.foo", value),
+            "this filesystem does not take user xattrs");
+        InTmp($"Invoke-BashCp {flags} s d").AssertSuccess();
+        Assert.Equal(value, PsBash.Core.Platform.PosixFileAttributes.TryGet(P("d"), "user.foo"));
+        InTmp("Invoke-BashCp s plain").AssertSuccess();
+        // GNU: a plain copy carries no xattrs. macOS: the system copy (copyfile) carries them, as macOS's own cp
+        // does (docs/specs/intentional-differences.md).
+        if (!OperatingSystem.IsMacOS())
+            Assert.Null(PsBash.Core.Platform.PosixFileAttributes.TryGet(P("plain"), "user.foo"));
+    }
+
+    // GNU cp -p/-a as non-root: the uid cannot be given away (EPERM, silent), but the group is kept when the caller
+    // belongs to it. A source in a supplementary group keeps that group; a default copy gets the caller's primary group.
+    [SkippableFact]
+    public void Unix_Ownership_GroupIsPreserved_EpermIsSilent()
+    {
+        Skip.If(OperatingSystem.IsWindows(), "Unix ownership");
+        Assert.True(PsBash.Core.Platform.PosixStat.TryStat(P("s"), out var st));
+        var groups = RunTool("id", "-G").Split(' ', StringSplitOptions.RemoveEmptyEntries).Select(uint.Parse)
+            .Where(g => g != st.Gid).ToList();
+        Skip.If(groups.Count == 0, "the test user has no supplementary group");
+        RunTool("chgrp", groups[0].ToString(), P("s"));
+        InTmp("Invoke-BashCp '-a' s owned; Invoke-BashCp s plain").AssertSuccess();
+        Assert.True(PsBash.Core.Platform.PosixStat.TryStat(P("owned"), out var o));
+        Assert.True(PsBash.Core.Platform.PosixStat.TryStat(P("plain"), out var pl));
+        Assert.Equal(groups[0], o.Gid);
+        Assert.Equal(st.Uid, o.Uid);
+        Assert.NotEqual(groups[0], pl.Gid);
+    }
+
+    private static string RunTool(string tool, params string[] args)
+    {
+        var psi = new System.Diagnostics.ProcessStartInfo(tool)
+        {
+            RedirectStandardOutput = true, RedirectStandardError = true,
+            StandardOutputEncoding = System.Text.Encoding.UTF8, StandardErrorEncoding = System.Text.Encoding.UTF8,
+        };
+        foreach (var a in args) psi.ArgumentList.Add(a);
+        using var p = System.Diagnostics.Process.Start(psi)!;
+        string o = p.StandardOutput.ReadToEnd();
+        p.WaitForExit(10000);
+        return o.Trim();
     }
 #pragma warning restore CA1416
 }

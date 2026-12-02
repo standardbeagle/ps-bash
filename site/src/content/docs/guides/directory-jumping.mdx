@@ -1,35 +1,32 @@
 ---
-title: "Jump Anywhere: z and zi"
-description: "ps-bash's zoxide-style smart cd. z jumps to the directory you most likely mean, ranked by frecency (frequency + recency), with Tab completion and ghost-text previews sourced from the same data."
-head:
-  - tag: meta
-    attrs:
-      name: keywords
-      content: zoxide powershell, smart cd, z jump directory, frecency, ps-bash z, bash cd powershell
+title: "Jump to frequent directories with z and zi"
+description: "Use ps-bash's built-in zoxide-style z and zi commands to cd by keyword, ranked by frecency (frequency and recency), with Tab completion for directories."
 ---
 
-import { Tabs, TabItem, Card, CardGrid, Aside, Badge, Steps } from '@astrojs/starlight/components';
+import { Card, CardGrid, Aside } from '@astrojs/starlight/components';
 
-Stop typing `cd ../../../projects/whatever/src`. After you've visited a directory once,
-**`z whatever`** takes you straight there. ps-bash ships a built-in, zoxide-faithful
-"smart cd" — no plugin, no separate binary, no `eval "$(zoxide init)"`.
+After you have visited a directory once, **`z whatever`** takes you back to it from anywhere,
+instead of `cd ../../../projects/whatever/src`. The interactive shell has this built in,
+modeled on [zoxide](https://github.com/ajeetdsouza/zoxide): there is no plugin to install and
+no `eval "$(zoxide init)"` line to add.
 
 ```bash
-z core        # jump to the highest-ranked dir matching "core"
+z core        # jump to the highest-ranked dir whose name contains "core"
 z ps src      # keywords match in order; last one must hit the final path segment
 zi core       # interactive: pick from a numbered list of matches
 z             # no args → cd ~
 ```
 
 <Aside type="note">
-`z`/`zi` are part of the **interactive `ps-bash` shell** only. They're a prompt-side
-rewrite to `cd`, not a cmdlet — so `ps-bash -c "z foo"` is a documented v1 gap.
+`z` and `zi` exist only at the **interactive `ps-bash` prompt**. The shell rewrites the line
+to a `cd` before running it; there is no `z` command or cmdlet, so `z` does not work in
+`ps-bash -c` or in a script.
 </Aside>
 
 ## What "frecency" means
 
-Every directory you `cd` into is scored by a blend of how **often** and how **recently**
-you visit it — the same algorithm zoxide uses.
+Every directory you `cd` into is scored by how **often** and how **recently** you visit it,
+using zoxide's ranking rules.
 
 <CardGrid>
   <Card title="Frequency" icon="bars">
@@ -44,31 +41,30 @@ you visit it — the same algorithm zoxide uses.
     dropped. The database ages itself — it never grows without bound.
   </Card>
   <Card title="Self-healing" icon="approve-check">
-    Directories that no longer exist are skipped and pruned the moment a query touches
-    them. Deleted a project? It quietly disappears from your jump list.
+    Directories that no longer exist are skipped and removed from the database when a query
+    reaches them, so a deleted project drops out of the jump list.
   </Card>
 </CardGrid>
 
-The store is a tiny SQLite database (`frecency.db`) living beside your history at
+The store is a small SQLite database (`frecency.db`) living beside your history at
 `{PSBASH_HOME}/.psbash/`, in WAL mode for safe concurrent access.
 
 ## How matching works
 
-Keywords match **in order** and **case-insensitively** anywhere in the path, with one
-rule that makes results feel intentional: the **last** keyword must match the **final
-path component**.
+Keywords match **in order** and **case-insensitively** anywhere in the path, with one extra
+rule: the **last** keyword must match the **final path component**.
 
 ```bash
 # Visited: ~/work/core/ps-bash, ~/work/core/strata, ~/work/api/core-svc
 
-z core          # → ~/work/core/ps-bash  (highest frecency in /core)
-z ps            # → ~/work/core/ps-bash  ("ps" hits the leaf "ps-bash")
+z core          # → ~/work/api/core-svc  (the only leaf that contains "core")
+z core ps       # → ~/work/core/ps-bash  ("core" in a parent, then leaf "ps-bash")
 z work strata   # → ~/work/core/strata   ("work" then leaf "strata")
 z nope          # → ps-bash: z: no match for 'nope'
 ```
 
-If you pass something that's already a real path, `z` just hands it to `cd` unchanged —
-so `z` is always a safe superset of `cd`.
+If the argument is already an existing directory, `z` passes it to `cd` unchanged, so
+`z ../src` behaves like `cd ../src`.
 
 ## `zi` — interactive pick
 
@@ -77,9 +73,8 @@ match first, and reads your selection. It needs no `fzf`:
 
 ```text
 ps-bash$ zi core
-  1  /home/me/work/core/ps-bash
-  2  /home/me/work/core/strata
-  3  /home/me/personal/core-utils
+  1  /home/me/work/api/core-svc
+  2  /home/me/personal/core-utils
 select> 2
 ```
 
@@ -89,8 +84,7 @@ with no keyword and nothing tracked yet, `ps-bash: zi: no directories tracked ye
 
 ## Tab completion and ghost text, from the same data
 
-The frecency store doesn't just power `z` — it feeds completion and inline previews for
-`cd`, `z`, and `zi` alike.
+The same frecency data feeds Tab completion and the inline gray preview for `cd`, `z` and `zi`.
 
 | You type… | You get… |
 |-----------|----------|
@@ -100,21 +94,23 @@ The frecency store doesn't just power `z` — it feeds completion and inline pre
 | `z co` (ghost) | Completes the keyword to the matched basename (re-resolved via frecency) |
 
 <Aside type="tip">
-Completion for jump commands is **local** — it runs during the runspace warmup window,
-so it never waits on a round-trip. Literal-path tokens (`cd ./src`) defer to ordinary
-path completion, so the two never fight.
+Completion for jump commands reads the local database and does not query the PowerShell
+runspace, so it works even while the shell is still starting. A token that looks like a path
+(`cd ./src`) gets ordinary path completion instead.
 </Aside>
 
-## It records *every* directory change
+## Every directory change is recorded
 
-Because the visit is recorded from the shell's post-command cwd sync — not from parsing
-your command — frecency captures **every** way you change directories: `cd`, `pushd`/`popd`,
+The shell records a visit when the working directory differs after a command finishes; it
+does not parse your command line. So frecency captures **every** way you change directories: `cd`, `pushd`/`popd`,
 `z` itself, even a `cd` buried inside a script you ran. The write is awaited on an actual
 change, so a `z` issued immediately after a `cd` already sees the new visit.
 
-This also means `z` composes with everything else in the shell: the jump flows through the
-normal `cd` path, so `$OLDPWD`, `cd -`, and your [chpwd hooks](/ps-bash/guides/interactive-shell/#prompt--chpwd-hooks)
-(direnv, fnm, …) all fire exactly as they would for a hand-typed `cd`.
+A `z` jump runs the normal `cd`, so `$OLDPWD` and `cd -` behave as they do for a typed `cd`.
+The `ps-bash` shell has no chpwd hooks; its `PROMPT_COMMAND` sees the new directory at the next
+prompt. [chpwd hooks](/ps-bash/guides/interactive-shell/#prompt-and-chpwd-hooks) (direnv, fnm, …)
+exist only in PowerShell with the module, which has no `z`; there they fire for a `cd` or
+`Set-Location`.
 
 ## Where it lives
 

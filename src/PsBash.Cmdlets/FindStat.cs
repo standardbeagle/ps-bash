@@ -10,13 +10,19 @@ namespace PsBash.Cmdlets;
 /// The stat(2)-shaped facts <c>find</c> needs about one entry (<c>-perm -user -uid -links -inum -ctime -printf -ls</c>),
 /// read lazily and once per visited item. .NET exposes only part of stat, so the rest comes from the platform:
 /// <list type="bullet">
-/// <item><b>Unix</b>: one bounded <c>stat -c</c> child (<see cref="BashRuntime.RunChildProcess"/>) for mode, uid/gid and
-/// names, inode, link count, blocks and ctime; times/size from the .NET info object.</item>
+/// <item><b>Unix</b>: <c>stat(2)</c>/<c>lstat(2)</c> in-process (<see cref="PsBash.Core.Platform.PosixStat"/>) for mode,
+/// uid/gid, inode, link count, blocks, ctime and size, names from the per-id cache
+/// (<see cref="PsBash.Core.Platform.AccountNames"/>); times from the .NET info object. A bounded <c>stat</c> child
+/// (<see cref="BashRuntime.RunChildProcess"/>) answers only where that cannot (a libc layout ps-bash does not decode).
+/// It used to answer for every entry: a process per visited file made <c>find -ls</c>, <c>ls -c</c> and <c>ls -n</c>
+/// over a 10,000-entry directory take 10+ s (a spawn is 1-15 ms; WSL is the slow end).</item>
 /// <item><b>Windows</b> (documented mapping, GNU has no equivalent): mode is synthesised (directory 0755, file 0644, 0755
 /// for an executable extension, read-only clears the write bits, link 0777); owner/group are the owner / primary-group
 /// SIDs of the ACL (user name = account name without the domain; <c>uid</c>/<c>gid</c> = the SID's last sub-authority);
 /// inode = NTFS file index; link count = <c>nNumberOfLinks</c>; ctime = NTFS ChangeTime; birth time = CreationTime;
-/// device = volume serial of the drive root.</item>
+/// device = volume serial of the drive root. Inode and ctime come from the listing of the entry's directory, read
+/// once for the whole directory (<see cref="WindowsDirCache"/>); link count and owner from ONE handle to the entry
+/// (<see cref="PsBash.Core.Platform.WindowsFileFacts"/>). They were four opens per entry.</item>
 /// </list>
 /// </summary>
 internal sealed class FindStat
@@ -63,7 +69,9 @@ internal sealed class FindStat
     /// Read the stat of <paramref name="eff"/> (the entry as find sees it: the link target under <c>-L</c>/<c>-H</c>, else the
     /// entry itself); <paramref name="item"/> is the lstat view and supplies the type letter and link target.
     /// </summary>
-    internal static FindStat Read(FileSystemInfo item, FileSystemInfo eff, bool following)
+    /// <param name="dirs">The caller's directory listings (Windows): one per command, so an entry's inode and ctime
+    /// come from its directory's listing instead of a handle each. Null reads every entry on its own.</param>
+    internal static FindStat Read(FileSystemInfo item, FileSystemInfo eff, bool following, WindowsDirCache? dirs = null)
     {
         var s = new FindStat();
         bool linkItem = IsLinkEntry(item);
@@ -88,7 +96,7 @@ internal sealed class FindStat
         s.Size = len;
         s.BlocksK = s.TypeChar == 'l' ? 0 : isDir ? 4 : (len + 4095) / 4096 * 4;
 
-        if (OperatingSystem.IsWindows()) ReadWindows(s, eff, following, linkItem && !resolved);
+        if (OperatingSystem.IsWindows()) ReadWindows(s, eff, following, linkItem && !resolved, dirs);
         else ReadUnix(s, eff, following);
         return s;
     }
@@ -98,7 +106,7 @@ internal sealed class FindStat
     private static readonly Dictionary<string, (string Name, bool Known)> SidNames = new();
 
     [System.Runtime.Versioning.SupportedOSPlatform("windows")]
-    private static void ReadWindows(FindStat s, FileSystemInfo eff, bool following, bool linkLeaf)
+    private static void ReadWindows(FindStat s, FileSystemInfo eff, bool following, bool linkLeaf, WindowsDirCache? dirs)
     {
         bool isDir = s.TypeChar == 'd';
         bool readOnly = (eff.Attributes & FileAttributes.ReadOnly) != 0;
@@ -108,10 +116,40 @@ internal sealed class FindStat
         if (isDir) s.Mode = readOnly ? 0x16D : 0x1ED;                                       // 0555/0755
 
         string path = eff.FullName;
+        bool followed = following && !linkLeaf;
         s.Device = DriveSerial(path);
-        if (FileIdentity.TryGetInode(path, out var inode)) s.Inode = inode;
-        if (!isDir && FileIdentity.TryGetLinkCount(path, out var n)) s.Nlink = Math.Max(1u, n);
-        TryChangeTime(path, following && !linkLeaf, s);
+
+        // The directory listing describes the entry itself: right for anything but a link being followed, whose
+        // facts are its target's.
+        if (dirs?.Lookup(path) is { } listed && (!followed || (listed.Attributes & 0x400) == 0))
+        {
+            s.Inode = listed.FileId;
+            if (listed.ChangeTime != default) s.Ctime = listed.ChangeTime.ToLocalTime();
+        }
+        else
+        {
+            if (FileIdentity.TryGetInode(path, out var inode)) s.Inode = inode;
+            TryChangeTime(path, followed, s);
+        }
+
+        // Link count and owner: what no listing carries, from one handle (the ACL read behind GetAccessControl was
+        // an open of its own).
+        if (PsBash.Core.Platform.WindowsFileFacts.TryReadHandleFacts(path, wantOwner: true, followLink: true,
+                out var links, out var ownerSid, out var groupSid))
+        {
+            if (!isDir) s.Nlink = Math.Max(1u, links);
+            if (ownerSid is not null)
+            {
+                s.OwnerSid = ownerSid; s.Uid = LastSubAuthority(ownerSid);
+                (s.UserName, s.UserKnown) = SidName(ownerSid);
+                if (groupSid is not null)
+                {
+                    s.GroupSid = groupSid; s.Gid = LastSubAuthority(groupSid);
+                    (s.GroupName, s.GroupKnown) = SidName(groupSid);
+                }
+                return;
+            }
+        }
         try
         {
             FileSystemSecurity sec = eff is DirectoryInfo di
@@ -120,12 +158,12 @@ internal sealed class FindStat
             if (sec.GetOwner(typeof(SecurityIdentifier)) is SecurityIdentifier o)
             {
                 s.OwnerSid = o.Value; s.Uid = LastSubAuthority(o.Value);
-                var (name, known) = SidName(o); s.UserName = name; s.UserKnown = known;
+                var (name, known) = SidName(o.Value); s.UserName = name; s.UserKnown = known;
             }
             if (sec.GetGroup(typeof(SecurityIdentifier)) is SecurityIdentifier g)
             {
                 s.GroupSid = g.Value; s.Gid = LastSubAuthority(g.Value);
-                var (name, known) = SidName(g); s.GroupName = name; s.GroupKnown = known;
+                var (name, known) = SidName(g.Value); s.GroupName = name; s.GroupKnown = known;
             }
         }
         catch
@@ -140,21 +178,22 @@ internal sealed class FindStat
         return i >= 0 && long.TryParse(sid.AsSpan(i + 1), NumberStyles.None, CultureInfo.InvariantCulture, out var v) ? v : 0;
     }
 
+    /// <summary>The account name of a SID (<c>S-1-…</c>), without its domain; looked up once per SID per process.</summary>
     [System.Runtime.Versioning.SupportedOSPlatform("windows")]
-    private static (string Name, bool Known) SidName(SecurityIdentifier sid)
+    private static (string Name, bool Known) SidName(string sid)
     {
         lock (SidNames)
         {
-            if (SidNames.TryGetValue(sid.Value, out var hit)) return hit;
+            if (SidNames.TryGetValue(sid, out var hit)) return hit;
             (string, bool) r;
             try
             {
-                var acct = ((NTAccount)sid.Translate(typeof(NTAccount))).Value;
+                var acct = ((NTAccount)new SecurityIdentifier(sid).Translate(typeof(NTAccount))).Value;
                 int bs = acct.LastIndexOf('\\');
                 r = (bs >= 0 ? acct.Substring(bs + 1) : acct, true);
             }
             catch { r = ("", false); }
-            SidNames[sid.Value] = r;
+            SidNames[sid] = r;
             return r;
         }
     }
@@ -192,9 +231,48 @@ internal sealed class FindStat
 
     // ───────────── Unix ─────────────
 
+    /// <summary>
+    /// The stat child's facts from <c>stat(2)</c> (<paramref name="following"/>) or <c>lstat(2)</c> in-process. False
+    /// (nothing written) when this libc's layout is not decoded or the path cannot be inspected: the caller asks the
+    /// <c>stat</c> tool. An id with no passwd/group entry stays numeric, as stat's <c>UNKNOWN</c> did.
+    /// </summary>
+    internal static bool TryReadNative(FindStat s, string path, bool following)
+    {
+        var ok = following
+            ? PsBash.Core.Platform.PosixStat.TryStat(path, out var st)
+            : PsBash.Core.Platform.PosixStat.TryLStat(path, out st);
+        if (!ok) return false;
+        s.Mode = (int)(st.Mode & 0xFFF);
+        s.TypeChar = (st.Mode & 0xF000) switch { 0x4000 => 'd', 0xA000 => 'l', 0x1000 => 'p', 0xC000 => 's', 0x2000 => 'c', 0x6000 => 'b', _ => 'f' };
+        s.Uid = st.Uid; s.Gid = st.Gid;
+        s.UserKnown = PsBash.Core.Platform.AccountNames.TryUserName(st.Uid, out var user);
+        s.UserName = user ?? "";
+        s.GroupKnown = PsBash.Core.Platform.AccountNames.TryGroupName(st.Gid, out var group);
+        s.GroupName = group ?? "";
+        s.Inode = st.Inode;
+        s.Nlink = (uint)Math.Min(st.LinkCount, uint.MaxValue);
+        s.BlocksK = st.Blocks512 / 2;
+        s.Ctime = st.ChangeTime;
+        s.Device = st.Device;
+        s.Size = st.Size;
+        return true;
+    }
+
     [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
     private static void ReadUnix(FindStat s, FileSystemInfo eff, bool following)
     {
+        if (TryReadNative(s, eff.FullName, following)) return;
+        // The stat tool only where no struct stat layout is decoded. With one, a failed lstat means the entry cannot
+        // be inspected (gone since the walk listed it, no permission), and a child would only fail the same way -
+        // after a spawn per such entry.
+        if (PsBash.Core.Platform.PosixStat.Current != PsBash.Core.Platform.StatLayout.Unsupported)
+        {
+            if (s.Mode == 0)
+            {
+                try { s.Mode = (int)eff.UnixFileMode; } catch { s.Mode = 0x1A4; }
+            }
+            return;
+        }
         try
         {
             // The OS's own stat (BSD on macOS even when Homebrew's GNU stat is first on PATH): the format flags
@@ -268,6 +346,9 @@ internal sealed class FindStat
 
     private static void ReadUnixCtimeOnly(FileSystemInfo info, FindStat s)
     {
+        if (PsBash.Core.Platform.PosixStat.TryStat(info.FullName, out var st)) { s.Ctime = st.ChangeTime; return; }
+        // A decoded layout that failed: the path cannot be inspected, and a stat child would fail the same way.
+        if (PsBash.Core.Platform.PosixStat.Current != PsBash.Core.Platform.StatLayout.Unsupported) return;
         try
         {
             var psi = new System.Diagnostics.ProcessStartInfo(PsBash.Core.Platform.SystemTools.Resolve("stat")) { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };

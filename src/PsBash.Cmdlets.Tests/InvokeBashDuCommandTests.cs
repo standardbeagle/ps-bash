@@ -60,6 +60,54 @@ public class InvokeBashDuCommandTests : IClassFixture<SharedPwshFixture>, IDispo
         File.WriteAllBytes(path, buf);
     }
 
+    private void MakeProj()
+    {
+        // proj/src/a/f (6 bytes), proj/tests/t (5000 bytes), proj/top (1 byte)
+        Directory.CreateDirectory(Path.Combine(_tmpDir, "proj", "src", "a"));
+        Directory.CreateDirectory(Path.Combine(_tmpDir, "proj", "tests"));
+        WriteBytes(Path.Combine(_tmpDir, "proj", "src", "a", "f"), 6);
+        WriteBytes(Path.Combine(_tmpDir, "proj", "tests", "t"), 5000);
+        WriteBytes(Path.Combine(_tmpDir, "proj", "top"), 1);
+    }
+
+    private static string[] Paths(System.Management.Automation.PSObject[] r)
+        => r.Select(o => (string)o.Properties["Path"].Value).ToArray();
+
+    // Oracle (GNU coreutils 9.4, `cd proj; du -h -c -d 1 .`): ./src ./tests . total — a directory follows its contents.
+    [Fact]
+    public void Du_PostOrder_DirectoryAfterItsSubdirectories()
+    {
+        MakeProj();
+        var r = Run("Set-Location proj; Invoke-BashDu -h -c -d 1 .");
+        Assert.Equal(new[] { "./src", "./tests", ".", "total" }, Paths(r));
+    }
+
+    // Oracle (`du -a .`): ./src/a/f ./src/a ./src ./tests/t ./tests ./top . — files interleave with dirs, post-order.
+    [Fact]
+    public void Du_All_PostOrder_FilesAndDirectoriesInterleaved()
+    {
+        MakeProj();
+        var r = Run("Set-Location proj; Invoke-BashDu -a .");
+        Assert.Equal(new[] { "./src/a/f", "./src/a", "./src", "./tests/t", "./tests", "./top", "." }, Paths(r));
+        // Each byte is counted once: the root is the sum of the three files, the total line equals the root.
+        var root = r.Single(o => (string)o.Properties["Path"].Value == ".");
+        Assert.Equal(5007L, (long)root.Properties["SizeBytes"].Value);
+        var t = Run("Set-Location proj; Invoke-BashDu -a -c .");
+        Assert.Equal(5007L, (long)t[^1].Properties["SizeBytes"].Value);
+    }
+
+    // GNU du counts a hard-linked file once (the second name is skipped entirely).
+    [Fact]
+    public void Du_All_HardLinkedFile_CountedOnce()
+    {
+        Directory.CreateDirectory(Path.Combine(_tmpDir, "hl"));
+        WriteBytes(Path.Combine(_tmpDir, "hl", "a"), 3000);
+        TestHardLink.Create(Path.Combine(_tmpDir, "hl", "b"), Path.Combine(_tmpDir, "hl", "a"));
+        var r = Run("Invoke-BashDu -a -b hl");
+        Assert.Equal(new[] { "hl/a", "hl" }, Paths(r));
+        Assert.Equal(3000L, (long)r[^1].Properties["SizeBytes"].Value);
+    }
+
     [Fact]
     public void Du_SingleFile_EmitsOneEntryWithFilePath()
     {

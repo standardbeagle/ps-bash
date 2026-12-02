@@ -604,8 +604,8 @@ passes its pipeline to `$input` only, so the emitter builds the sharing itself
   `cat head tail wc sort uniq cut nl rev tac fold paste join comm base64 md5sum … less more` when
   there is no file operand (value-taking flags like `head -n 2`, `sort -k 2` are skipped, a lone
   `-` always feeds); `grep sed awk rg jq yq` when the only positional is the pattern/program (or
-  `-e`/`-f` supplied it); builtins (`echo printf cd test …`) and file mutators never. A command
-  that is not a ps-bash command nor a builtin is wrapped in `PsBuild.NativeStdinScope`:
+  `-e`/`-f` supplied it), except a recursive grep (`-r`, `-R`, `--recursive`, `-d recurse`), which searches `.`; builtins (`echo printf cd test …`) and file mutators never. A command
+  that is not a ps-bash command nor a builtin (also as `command PROG`) is wrapped in `PsBuild.NativeStdinScope`:
   `Enter-BashNativeStdin NAME` — when NAME resolves to an application (not a function/alias) — makes an
   OS pipe the PROCESS stdin and pumps the shared stdin into it (`NativeStdinBridge`);
   `Exit-BashNativeStdin` restores it, cancels the pump and puts the unread bytes back in front. The
@@ -1043,10 +1043,9 @@ general fallback path (`EmitSimple`) and the mapped passthrough path
    when NAME resolves to an application at run time each record becomes its exact
    bytes (`NativeStdinBridge.RecordBytes`, written raw and streamed because a
    `byte[]` is the one object PowerShell does not format); a function, alias or
-   cmdlet of that name — and any builtin or computed command word — keeps
-   `ForEach-Object { Get-BashText $_ } | ` (`Get-BashText` is identity on a string
-   and on any object with no `BashText`), so the rule is safe for every non-mapped
-   pipe target. The same stage follows a heredoc / here-string
+   cmdlet of that name gets each record's TEXT (`Get-BashText`: an object with no
+   `BashText` is stringified), and a builtin or computed command word keeps
+   `ForEach-Object { Get-BashText $_ } | `. The same stage follows a heredoc / here-string
    (`TryEmitHereDoc`) and a `< file` (`TryEmitInputRedirect`).
    A `< file` is a byte stream, so every input redirect — simple command,
    subshell, brace group, `while read` loop source — reads the file with
@@ -1091,6 +1090,24 @@ general fallback path (`EmitSimple`) and the mapped passthrough path
 
 Note: standalone commands are also mapped via `EmitSimple` (see Section 2.2),
 so mapping applies to both pipe targets and standalone invocations.
+
+### Objects between stages
+
+The rule for what a pipe stage receives, decided at run time by what its name resolves to:
+
+| Stage | Receives | Why |
+|---|---|---|
+| a mapped command (`head`, `grep`, … → `Invoke-Bash*`) | the records unchanged | ps-bash's own; it reads records |
+| any other cmdlet implemented in `PsBash.Cmdlets` (`Format-Styled`, `Show-Styled`, …), by name or alias | the records unchanged | ps-bash's own; it reads records (`ConvertToBashNativeStdinCommand.IsOwnCmdlet`) |
+| a foreign cmdlet or a hand-written PowerShell function (`Select-Object`, `Sort-Object`) | each record's text | bash semantics: a pipe carries text (core-concepts "Where objects become text") |
+| a transpiled bash function | each record's bytes, the unterminated mark kept | its commands read lines |
+| a program | each record's exact bytes | bash pipes bytes |
+
+So `ls -la | Format-Styled` styles the `LsEntry` objects (the old converter made every record a string: one `Length`
+column of line lengths), while `ls -la | Select-Object -First 2` still sees two lines. The emitter is unchanged: it
+emits `ConvertTo-BashNativeStdin 'NAME' |` before every non-mapped stage whose word could be a program; the converter
+passes records through for ps-bash's own cmdlets. Tests: `Cmdlets.Tests/StyledShellPipelineTests`
+(`Converter_OwnCmdlet_ReceivesTheObjectUnchanged`, `Converter_ForeignCmdlet_StillReceivesText`, the `Shell_*` cases).
 
 ### Fused-pipeline lane (PERF phase 2)
 

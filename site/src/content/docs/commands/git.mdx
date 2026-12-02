@@ -1,0 +1,294 @@
+---
+title: "psgit: git status, log and diff as PowerShell objects"
+description: "psgit runs git and returns status, log, branches, tags, remotes, stashes and diff stats as typed PowerShell objects to filter and sort without parsing."
+sidebar:
+  label: "Git: psgit"
+---
+
+import { Aside } from '@astrojs/starlight/components';
+
+`psgit` runs `git` and returns the output of its query subcommands as objects. It does not replace `git`:
+the name `git` still runs the real program, which stays interactive for commits, rebases and pushes. `psgit`
+needs `git` on `PATH`.
+
+```powershell
+psgit status | Where-Object State -eq modified | ForEach-Object Path   # modified files, no text parsing
+psgit log -n 20 | Where-Object Author -eq 'You'                         # your recent commits
+psgit branch | Where-Object { -not $_.Remote } | ForEach-Object Name    # local branch names
+psgit diff | Sort-Object Added -Descending                             # files with the most added lines
+```
+
+## Syntax
+
+```text
+psgit [SUBCOMMAND] [ARG]...
+```
+
+## Subcommands
+
+| Subcommand | Alias | git command run | Returns |
+|---|---|---|---|
+| `status` | `st` | `git status --porcelain=v1 --branch ARG...` | `PsBash.GitStatusEntry`, one per file plus a branch row |
+| `log` | `lg` | `git log --no-color --date=relative --pretty=format:… ARG...` | `PsBash.GitCommit` |
+| `branch` | `br` | `git branch --no-color --all --format=… ARG...` | `PsBash.GitBranch` |
+| `tag` | | `git tag --list --format=…` | `PsBash.GitTag` |
+| `remote` | | `git remote -v` | `PsBash.GitRemote`, one per remote |
+| `stash list` | | `git stash list --format=…` | `PsBash.GitStash` |
+| `diff` | | `git diff --numstat --no-color ARG...` | `PsBash.GitDiffStat`, one per file |
+| (none) | | `git status --short --branch` | text lines |
+| anything else | | `git ARG...` unchanged | text lines |
+
+Your arguments go to git after the ones `psgit` adds, so `psgit log -n 5 main` and `psgit diff --cached` work
+as they do with `git`. The subcommands fall back to running git unchanged, and return text, in these cases:
+
+- `log` with `--oneline`, `--graph`, `--pretty`, `--format`, `-p`, `--patch`, `--stat` or `--shortstat`.
+- `diff` with `-p` or `--patch`.
+- `branch` with a branch name or with `-d`, `-D`, `-m`, `-M`, `-c`, `-C`, `--delete`, `--move` or
+  `--edit-description`, so `psgit branch new-feature` creates a branch.
+- `tag` with a tag name or with `-a`, `-d`, `-s`, `-m`, `-f`, `--delete` or `--annotate`.
+- `remote` with any word that is not a flag, such as `remote add` or `remote set-url`.
+- `stash` followed by anything other than `list`.
+
+`log` returns the 50 most recent commits unless you give `-n`, `--max-count` or a count such as `-5`.
+`tag`, `remote` and `stash list` do not pass flags on: `psgit tag --sort=-refname` lists the tags in git's
+default order.
+
+Every object has a `BashText` property with a one-line text form, and a `class` property holding a short state
+word that styled views use for color. The full property list of each type is in
+[Object types](/ps-bash/reference/object-types/#git-objects-from-psgit).
+
+## Examples
+
+The output below comes from a scratch repository on Windows: two commits on `main`, a `feature/login` branch,
+a lightweight tag `v0.1.0`, an annotated tag `v0.2.0`, and a remote `origin` whose `main` is one commit behind.
+
+### status
+
+| Property | Meaning |
+|---|---|
+| `State` | `branch`, `added`, `modified`, `deleted`, `renamed`, `copied`, `typechange`, `untracked`, `conflict` or `changed` |
+| `Path` | The file path. On the branch row, the branch header git prints, such as `main...origin/main [ahead 1]` |
+| `Index`, `Work` | The two status letters from `git status --porcelain`, or empty for a space |
+| `Staged` | `True` when the change is in the index |
+
+The first object is always the branch row, with `State` set to `branch`. On a clean repository `psgit status`
+still returns that one object:
+
+```powershell
+psgit status | Select-Object State, Path, Staged
+(psgit status).Count
+(psgit status | Where-Object State -ne branch).Count
+```
+
+```text
+State  Path                         Staged
+-----  ----                         ------
+branch main...origin/main [ahead 1]  False
+
+1
+0
+```
+
+To count or test changed files, filter out the branch row first, as the last line does.
+
+After editing `app.sh`, creating `notes.txt`, and staging a new `draft.txt`:
+
+```powershell
+psgit status | Format-Table State, Path, Index, Work, Staged
+```
+
+```text
+State     Path                         Index Work Staged
+-----     ----                         ----- ---- ------
+branch    main...origin/main [ahead 1]             False
+modified  app.sh                             M     False
+added     draft.txt                    A            True
+untracked notes.txt                    ?     ?     False
+```
+
+```powershell
+psgit status | Where-Object State -eq modified | ForEach-Object Path
+```
+
+```text
+app.sh
+```
+
+### diff
+
+`psgit diff` returns one object per file with `Path`, `Added`, `Deleted` (line counts, `Int32`) and `Binary`.
+For a binary file `Binary` is `True` and both counts are 0. Arguments such as `--cached` or a commit range go to
+`git diff`:
+
+```powershell
+psgit diff
+psgit diff --cached | Select-Object Path, Added, Deleted
+```
+
+```text
+Added Deleted Path
+----- ------- ----
+    1       0 app.sh
+
+Path      Added Deleted
+----      ----- -------
+draft.txt     1       0
+```
+
+### log
+
+A `PsBash.GitCommit` has `Hash`, `ShortHash`, `Author`, `Date` and `Subject`. `Date` is the relative date git
+prints (`3 seconds ago`, `2 weeks ago`), a string.
+
+```powershell
+psgit log
+psgit log -n 1 | Select-Object Hash, Date, Subject
+```
+
+```text
+ShortHash Date          Author Subject
+--------- ----          ------ -------
+9fa7899   5 seconds ago You    Print a second line
+551765e   5 seconds ago You    Add app.sh
+
+Hash                                     Date          Subject
+----                                     ----          -------
+9fa7899d77fb3019e749f3954e543ba41b659e45 3 seconds ago Print a second line
+```
+
+With an output-shaping flag, `psgit log` runs `git log` unchanged and returns its text:
+
+```powershell
+psgit log --oneline
+```
+
+```text
+9fa7899 Print a second line
+551765e Add app.sh
+```
+
+### branch
+
+`psgit branch` lists local and remote-tracking branches (`git branch --all`). A `PsBash.GitBranch` has
+`Current` and `Remote` (`Boolean`), `Name`, `Upstream`, `Tip` (short commit hash) and `Subject` (the tip
+commit's subject).
+
+```powershell
+psgit branch | Format-Table Current, Name, Remote, Upstream, Tip, Subject
+psgit branch | Where-Object { -not $_.Remote } | ForEach-Object Name
+```
+
+```text
+Current Name          Remote Upstream    Tip     Subject
+------- ----          ------ --------    ---     -------
+  False feature/login  False             9fa7899 Print a second line
+   True main           False origin/main 9fa7899 Print a second line
+  False origin/main     True             551765e Add app.sh
+
+feature/login
+main
+```
+
+### tag
+
+A `PsBash.GitTag` has `Name`, `Tip` and `Subject`. For a lightweight tag, `Tip` is the commit and `Subject` its
+subject. For an annotated tag, `Tip` is the tag object's hash and `Subject` is the tag message, which is why
+`v0.2.0` below shows a hash that is not a commit in the log.
+
+```powershell
+psgit tag
+```
+
+```text
+Name   Tip     Subject
+----   ---     -------
+v0.1.0 551765e Add app.sh
+v0.2.0 ba578db Second release
+```
+
+### remote
+
+`psgit remote` folds the fetch and push lines of `git remote -v` into one object per remote, with `Name`,
+`FetchUrl` and `PushUrl`.
+
+```powershell
+psgit remote
+```
+
+```text
+Name   FetchUrl                        PushUrl
+----   --------                        -------
+origin https://example.com/you/app.git https://example.com/you/app.git
+```
+
+### stash list
+
+A `PsBash.GitStash` has `Ref` and `Description`. After `git stash push -m 'wip: third line'`:
+
+```powershell
+psgit stash list
+psgit stash list | ForEach-Object Ref
+```
+
+```text
+Ref       Description
+---       -----------
+stash@{0} On main: wip: third line
+
+stash@{0}
+```
+
+### Other subcommands
+
+Any other subcommand runs `git` with your arguments and returns its output as strings:
+
+```powershell
+psgit rev-parse --abbrev-ref HEAD
+(psgit rev-parse --abbrev-ref HEAD).GetType().FullName
+```
+
+```text
+main
+System.String
+```
+
+`psgit` with no arguments runs `git status --short --branch` and returns its text.
+
+## In the ps-bash shell
+
+`psgit` is also a command in the `ps-bash` shell. There each object prints as its `BashText` line. In a
+repository with one commit on `main`:
+
+```bash
+psgit status; psgit log; psgit branch
+```
+
+```text
+## main
+ecac15b  Add a.txt  (6 seconds ago, You)
+* main
+```
+
+## Exit status
+
+`$LASTEXITCODE` in PowerShell, or `$?` in the shell, is git's exit status. When git fails, its error message
+becomes a PowerShell error (in the shell it goes to stderr) and no objects are returned:
+
+```powershell
+psgit log no-such-branch 2>$null; "status $LASTEXITCODE"
+```
+
+```text
+status 128
+```
+
+The error record's message is git's own text, here
+`fatal: ambiguous argument 'no-such-branch': unknown revision or path not in the working tree.`
+
+If `git` is not on `PATH`, `psgit` writes `psgit: git is not installed or not on PATH` and the status is 127.
+
+<Aside type="note">
+`psgit` buffers git's output and sets `GIT_TERMINAL_PROMPT=0`, so a command that would ask for a password fails
+with git's "terminal prompts disabled" message. Credential helpers and an SSH agent still work. Use `git` for
+interactive commands.
+</Aside>

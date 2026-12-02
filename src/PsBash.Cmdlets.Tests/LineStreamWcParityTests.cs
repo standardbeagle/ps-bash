@@ -51,6 +51,22 @@ public class LineStreamWcParityTests : LineStreamParityHarness
         Assert.Equal(new[] { "2" }, chars);
     }
 
+    // Oracle (GNU coreutils 9.4 wc -L = display width): CR and FF end the column (`printf 'abc\rdefgh\n' | wc -L` = 5,
+    // `printf 'abcdefghijklmnopqrstuv\r\nab\n' | wc -L` = 22), a tab advances to the next multiple of 8
+    // (`printf 'a\tb\n' | wc -L` = 9), a wide CJK character is 2 columns.
+    [Theory]
+    [InlineData("abcdefghijklmnopqrstuv\r|ab", "22")]
+    [InlineData("abc\rdefgh", "5")]
+    [InlineData("a\tb", "9")]
+    [InlineData("ab\r", "2")]
+    [InlineData("日本", "4")]
+    public void WcCore_MaxLineLength_IsDisplayWidth(string lines, string expected)
+    {
+        var input = lines.Split('|');
+        Assert.Equal(new[] { expected }, RunCore("wc", new[] { "-L" }, input));
+        AssertCoreMatchesCmdlet("wc", "Invoke-BashWc", new[] { "-L" }, input);
+    }
+
     [Theory]
     [InlineData("-x")]
     [InlineData("--bogus")]

@@ -6,26 +6,32 @@ with CSS and render them via Spectre.Console. This powers the `Format-Styled` cm
 
 ## How the dependency is wired
 
-Strata lives in the sibling repo `../strata` and is **not yet on nuget.org**. It is
-consumed as local NuGet packages:
+Strata ([standardbeagle/strata](https://github.com/standardbeagle/strata)) is packaged as
+**`StandardBeagle.Strata.*`** (the assemblies and C# namespaces stay `Strata.*`; only the package IDs carry the
+prefix). The pinned version restores from nuget.org; a local feed (below) is needed only to build against an
+unreleased Strata.
 
-1. Strata is packed into `../strata/local-feed/` by `../strata/scripts/pack-local.sh`.
-   The packages publish under the **`StandardBeagle.Strata.*`** ID prefix (the C#
-   namespaces stay `Strata.*`; only the package IDs carry the prefix). The version is
-   derived from git tags via MinVer, so the version arg to `pack-local.sh` is ignored —
-   the feed is stamped with the MinVer value (currently `0.1.0-alpha.1.2`).
-   `src/Strata.props` finds the feed automatically: `../strata/local-feed` beside the
-   checkout, or (from a git worktree, e.g. `.claude/worktrees/agent-X`) beside the MAIN checkout
-   named by the worktree's `.git` file. `-p:StrataLocalFeed=` / `-p:StrataVersion=` override;
-   with no feed (CI) Strata stays off.
-2. The csproj adds that folder as a per-project restore source (`RestoreAdditionalProjectSources`)
-   only when `UseStrata=true`; it is deliberately NOT in `nuget.config` (a missing local
-   source is a hard NU1301 error that would break CI).
-3. `src/PsBash.Cmdlets/PsBash.Cmdlets.csproj` references the Strata packages — pinned to a
-   single `$(StrataVersion)` property: `StandardBeagle.Strata.Css`,
-   `StandardBeagle.Strata.Adapters.PSObject`, `StandardBeagle.Strata.Properties.Styling`,
-   `StandardBeagle.Strata.Render.Spectre`, `StandardBeagle.Strata.Layout.Yoga`
-   (`Spectre.Console` + `ExCSS` + `Yoga.Net` flow in transitively).
+1. `src/Strata.props` pins `StrataPublishedVersion` (the nuget.org version) and
+   turns `UseStrata` on. Bump the pin when a new Strata release ships. `-p:UseStrata=false` compiles the
+   Strata-backed cmdlets (`Format-Styled`, `Show-Styled`, `gtui`, `avtui`) out; tests that need them then skip.
+2. `src/PsBash.Cmdlets/PsBash.Cmdlets.csproj` references the packages at `$(StrataVersion)`:
+   `StandardBeagle.Strata.Css`, `.Adapters.PSObject`, `.Properties.Styling`, `.Render.Spectre`,
+   `.Layout.Yoga`, `.Interaction` (`Spectre.Console`, `Yoga.Net`, `System.Reactive` flow in transitively).
+   The static `Format-Styled` renderer uses only the cascade (`Strata.Css` + `Properties.Styling`); Spectre and
+   Yoga are used by the interactive viewers.
+3. Shipping: `PsBash.Core` embeds `Strata.*.dll` and those three transitive DLLs beside
+   `PsBash.Cmdlets.dll` (ModuleExtractor lays them down together); `publish.yml` stages the same set
+   into the PSGallery module and fails if no `Strata.*.dll` is present.
+
+### Hacking on Strata (local feed override)
+
+Clone Strata beside the ps-bash checkout and pack it: `../strata/scripts/pack-local.sh` packs the same
+`StandardBeagle.Strata.*` ids into `../strata/local-feed/` at a MinVer-stamped version. When that feed
+holds a `StandardBeagle.Strata.Css.<version>.nupkg`, `src/Strata.props` uses that version instead of the pin
+and adds the feed as a per-project restore source (`RestoreAdditionalProjectSources`; deliberately NOT in
+`nuget.config`, where a missing local source is a hard NU1301). From a git worktree (e.g.
+`.claude/worktrees/agent-X`) the feed is looked up beside the MAIN checkout named by the worktree's `.git` file.
+`-p:StrataLocalFeed=` / `-p:StrataVersion=` override. Delete the feed to go back to the pinned release.
 
 ### Refreshing Strata after a change
 
@@ -37,36 +43,42 @@ dotnet nuget locals global-packages --clear    # only if the version was reused
 
 MinVer stamps the same prerelease version until a new `v*` git tag lands in `../strata`,
 so iterating on Strata internals reuses the version and NuGet may serve the cached copy.
-Clear the global-packages cache (above) after a repack, or move the `$(StrataVersion)`
-property in `PsBash.Cmdlets.csproj` to a freshly-tagged version.
+Clear the global-packages cache (above) after a repack. Pack from an untagged commit: a pack at a
+tagged commit has the same version as the (future) nuget.org release and shares its cache entry.
 
 ## Using `Format-Styled`
 
+The user-facing guide is `site/src/content/docs/guides/styled-output.mdx`; the behaviour contract is
+`docs/specs/styled-output.md`. In short:
+
 ```powershell
-# Inline CSS
+# Inline CSS (anything containing `{` or a newline is CSS, not a sheet name)
 Get-Process | Format-Styled 'Process { color: cyan }' -Property Name,Id
 
-# Stylesheet file + class projection
-Get-Process |
-  Select-Object *, @{ n='class'; e={ if ($_.CPU -gt 50) { 'busy' } } } |
-  Format-Styled samples/Format-Styled/procs.css -Property Name,Id,CPU
+# Tag rows with a class, then style the class
+Get-ChildItem -File |
+  Select-Object Name, Length, @{ n='class'; e={ if ($_.Length -gt 10000) { 'big' } } } |
+  Format-Styled '.big { color: red; font-weight: bold }' -Property Name,Length
 ```
 
 Parameters:
 
-- `-Css` (position 0, **optional**; aliases `-Style`, `-Stylesheet`): the stylesheet to
-  apply. Accepts **inline CSS** (any value containing `{` or a newline), a **`.css` file
-  path**, or the **name of a built-in / user stylesheet** (`default`, `ls`, `ps`, …).
-  **Omitted entirely → the built-in `default` stylesheet.**
-- `-InputObject` (pipeline): the objects to style.
-- `-Property`: properties to render per row, in order. Omitted → row's `ToString()`.
-- `-ClassProperty`: property supplying class labels (default `class`; space-separated
-  string or string sequence).
+- `-Css` (position 0, optional; aliases `-Style`, `-Stylesheet`): inline CSS, a `.pcss`/`.css` file path
+  (relative to the current location), or the name of a built-in / user sheet (`default`, `ls`, `ps`, `net`, ...).
+  Omitted: the family sheet for the rows' kind when every row is one known kind, else `default`.
+- `-InputObject` (pipeline): the objects to style. They stream: the first 256 rows fix the columns and widths, then
+  each row is written as it arrives.
+- `-Property`: columns, in order (a comma list or an array). Omitted: the type's default display set, else the union
+  of the rows' properties (ps-bash's own records get a curated view; text records print as their lines).
+- `-ClassProperty`: the property holding class labels (default `class`; space-separated string or string sequence).
+- `-Table` / `-List`: force a layout. Auto is a table, or a property list when the whole input is one object.
+- `-Color auto|always|never`: auto colours only at a terminal; `NO_COLOR`, `FORCE_COLOR` (0 = off) and
+  `TERM=dumb` are honoured.
+- `-Width N`: the line budget. Default `$COLUMNS`, else the terminal width, else unbounded (no truncation).
 
-Selectors match each row by `Kind` (type name, namespace stripped — e.g. `Process`),
-`Id` (`Id` then `Name` property), and `.class` labels. `NO_COLOR` disables ANSI output.
-
-The cmdlet emits a single rendered ANSI string; PowerShell prints the escapes in the host.
+Selectors match each row by `Kind` (type name, namespace stripped), `#id` (the `Id`, else `Name`, property) and
+`.class`. Output is one string per line (LF only), so `head`, `grep` and `wc -l` work on it. Control characters in
+the data are replaced with `?`. A bad stylesheet is an error (`Format-Styled: ...`, exit 1), not silent defaults.
 
 ## Default and customizable stylesheets
 
@@ -83,7 +95,7 @@ Get-Process | Format-Styled              # built-in default
 Get-Process | Format-Styled -Style ps    # built-in ps sheet
 ```
 
-**Customize** by dropping a `.css` file with the **same base name** into a user style dir.
+**Customize** by dropping a `.pcss` file (`.css` also loads) with the **same base name** into a user style dir.
 Your rules are appended *after* the built-in, so later declarations win (the CSS cascade) —
 retune one selector without recopying the whole sheet. Search order:
 
@@ -94,7 +106,7 @@ retune one selector without recopying the whole sheet. Search order:
 ```powershell
 # Make the default sheet paint processes green+bold, everything else unchanged:
 New-Item ~/.config/ps-bash/styles -ItemType Directory -Force | Out-Null
-'Process { color: green; font-weight: bold }' | Set-Content ~/.config/ps-bash/styles/default.css
+'Process { color: green; font-weight: bold }' | Set-Content ~/.config/ps-bash/styles/default.pcss
 Get-Process | Format-Styled              # now green+bold
 
 # Or keep a project-local style dir:
@@ -103,4 +115,8 @@ $env:PSBASH_STYLE_PATH = "$PWD/.styles"
 
 **Colors**: the 16 ANSI names (`black red green yellow blue magenta cyan white` + `bright*`),
 `transparent`, or `#rrggbb` hex (note: `silver`, `purple`, etc. are not recognized).
-**Properties**: `color`, `font-weight: bold`, `text-decoration: strikethrough` / `underline`.
+Hex colours are written as truecolor when `COLORTERM`/`WT_SESSION` say so, as the nearest 256-colour index when
+`TERM` contains `256color`, and as the nearest of the 16 otherwise.
+**Properties** the static renderer applies: `color`, `background`, `font-weight: bold`, `font-style: italic`,
+`text-decoration: underline | strikethrough`, `text-align: right`. Sibling, position and attribute selectors do not
+match static cells (each cell is styled on its own).

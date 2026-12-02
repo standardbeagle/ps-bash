@@ -1,912 +1,831 @@
 ---
-title: Object Types
-description: Complete reference for all 20 typed objects returned by ps-bash commands, with properties, examples, and pipeline behavior.
-head:
-  - tag: meta
-    attrs:
-      name: keywords
-      content: ps-bash types, PsBash.LsEntry, PsBash.TextOutput, powershell bash objects, typed pipeline objects, BashText bridge
+title: "PsBash object types: ls, grep and ps output properties"
+description: "Reference for every PsBash.* object ps-bash commands return in PowerShell: LsEntry, GrepMatch, PsEntry, StatEntry and more, with property types and examples."
 ---
 
 import { Aside } from '@astrojs/starlight/components';
 
-Every ps-bash command returns a typed `PSCustomObject`. Each object carries a `.BashText` property for terminal display and typed properties for programmatic access. This page documents all 20 object types.
+When you run a ps-bash command from PowerShell, you get .NET objects, not lines of text. `ls -l` returns one `PsBash.LsEntry` per file, `grep -rn` returns `PsBash.GrepMatch` objects, and `ps aux` returns `PsBash.PsEntry` objects. Each object has typed properties you can filter and sort on, plus a `BashText` property that holds the exact line bash would have printed.
 
-<Aside type="tip">
-All types include a `ToString()` method that returns `BashText`, so string interpolation and pipeline formatting work automatically.
-</Aside>
+This page lists every `PsBash.*` type a command can give you, with each property's .NET type, the commands that produce it, and a short example. The examples were run on Windows. On Linux and macOS, values such as `Owner`, `FullPath`, `Permissions` and `Inode` differ, but the property names and types do not.
 
-<Aside type="note" title="Two kinds of path property">
-Display paths are shell paths: forward slashes on Windows (`C:/src/app.ps1`, `./src/main.ps1`). That covers `find`, `du` and `tree` `Path`, `which` `Path`, and every `BashText`. `FullPath` is the native absolute path (`C:\src\app.ps1` on Windows); pass it to .NET or PowerShell APIs.
-</Aside>
-
-## Quick Reference
-
-| Command(s) | Type | Key Properties |
-|-------------|------|----------------|
-| `echo`, `printf`, `pwd`, `hostname`, `whoami`, `basename`, `dirname` | `PsBash.TextOutput` | `BashText` |
-| `ls` | `PsBash.LsEntry` | `Name`, `FullPath`, `SizeBytes`, `Permissions`, `IsDirectory` |
-| `cat` | `PsBash.CatLine` | `LineNumber`, `Content`, `FileName` |
-| `grep` (file mode) | `PsBash.GrepMatch` | `FileName`, `LineNumber`, `Line` |
-| `wc` | `PsBash.WcResult` | `Lines`, `Words`, `Bytes`, `FileName` |
-| `find` | `PsBash.FindEntry` | `Path`, `Name`, `FullPath`, `SizeBytes`, `IsDirectory` |
-| `stat` | `PsBash.StatEntry` | `Name`, `SizeBytes`, `Permissions`, `OctalPerms`, `Inode` |
-| `ps` | `PsBash.PsEntry` | `PID`, `User`, `CPU`, `Memory`, `Command` |
-| `date` | `PsBash.DateOutput` | `Year`, `Month`, `Day`, `Epoch`, `DateTime` |
-| `seq` | `PsBash.SeqOutput` | `Value`, `Index` |
-| `expr` | `PsBash.ExprOutput` | `Value` |
-| `du` | `PsBash.DuEntry` | `Size`, `SizeBytes`, `Path`, `Depth` |
-| `tree` | `PsBash.TreeEntry` | `Name`, `Path`, `Depth`, `IsDirectory` |
-| `env`, `printenv` | `PsBash.EnvEntry` | `Name`, `Value` |
-| `rg` | `PsBash.RgMatch` | `FileName`, `LineNumber`, `Line` |
-| `gzip -l` | `PsBash.GzipListOutput` | `CompressedSize`, `UncompressedSize`, `Ratio` |
-| `tar -t` | `PsBash.TarListOutput` | `Name`, `Size`, `ModifiedDate` |
-| `time` | `PsBash.TimeOutput` | `RealTime`, `Command`, `ExitCode` |
-| `which` | `PsBash.WhichOutput` | `Command`, `Path`, `Type` |
-| `alias` | `PsBash.AliasOutput` | `Name`, `Value` |
-
----
-
-## PsBash.TextOutput
-
-The base type for commands that produce plain text output. Also used as the foundation for every other type via `New-BashObject`.
-
-### Produced by
-
-`echo`, `printf`, `pwd`, `hostname`, `whoami`, `basename`, `dirname`, `file`, `md5sum`, `sha1sum`, `sha256sum`, `base64`, and various pipeline utilities in text mode.
-
-### Properties
-
-| Property | Type | Description |
-|----------|------|-------------|
-| `BashText` | `string` | Formatted output text |
-
-Some commands add extra properties to their `TextOutput` objects:
-
-**`file` command** adds `FileName` (string), `FileType` (string), and `MimeType` (string).
-
-**`md5sum` / `sha1sum` / `sha256sum`** add `Hash` (string), `FileName` (string), and `Algorithm` (string).
-
-### BashText format
-
-```text
-Hello, world!\n
-```
-
-### Example
+The examples on this page run in a `proj` folder inside a new, uniquely named folder under the temp directory. The first line stops if that folder cannot be created, and the commit gives git an identity for that one command:
 
 ```powershell
-$out = echo 'Hello, world!'
-$out.BashText          # "Hello, world!\n"
-
-$loc = pwd
-$loc.BashText          # "/home/beagle/projects"
-
-$info = file README.md
-$info.FileType         # "ASCII text"
-$info.MimeType         # "text/plain"
+$dir = Join-Path ([IO.Path]::GetTempPath()) "ps-bash-objects-$(Get-Random)"
+Set-Location (New-Item -ItemType Directory $dir -ErrorAction Stop)
+New-Item -ItemType Directory proj/src/lib | Out-Null; Set-Location proj
+Set-Content notes.txt "alpha`nbeta`ngamma`n" -NoNewline
+Set-Content README.md "# demo`n`nA small project.`n" -NoNewline
+Set-Content src/main.ps1 "function Get-Data {`n  return 42`n}`n" -NoNewline
+Set-Content src/lib/util.ps1 "function Get-Util { 'x' }`n" -NoNewline
+tar -cf ../proj.tar notes.txt src
+cp README.md ../README.copy; gzip ../README.copy
+git init -q -b main; git add .; git -c user.name=You -c user.email=you@example.com commit -qm 'Initial commit'
+Add-Content notes.txt "delta`n" -NoNewline
+# The psgit and psav examples near the end also need an empty clip.mp4:
+# New-Item clip.mp4
 ```
 
-### Pipeline bridge
+## Where you get objects
 
-Survives `grep`, `sort`, `head`, `tail`, and `tee`. Bridge commands match against `BashText` and pass the original object through.
+You get objects when PowerShell code calls the commands:
+
+- In a PowerShell session after `Import-Module PsBash`. `ls`, `grep`, `ps` and the other bash names are aliases for the `Invoke-Bash*` cmdlets.
+- In a `ps-bash -c` argument that is PowerShell rather than bash. The launcher runs it as PowerShell in the same host, where the bash names are the same cmdlets. [How it works](/ps-bash/internals/how-it-works/#stage-5-the-cmdlets) shows an example.
+
+A bash script run by `ps-bash` sees text, as it would in bash. The objects still travel between ps-bash commands inside the pipeline, which is why `ls -l | grep x | sort -k5 -n` can sort on a real size, but what reaches the script, a file or a program is the `BashText` of each object.
+
+## Quick index
+
+| Type | Emitted by | Key properties |
+|------|-----------|----------------|
+| [`System.String`](#plain-text-systemstring-and-psbashtextoutput) | `echo`, `cat FILE` (no options; piped `cat` passes the upstream object on), `sed`, `awk`, `cut`, `tr`, `basename`, `hostname`, `readlink`, `realpath` and every other text transformer | the string itself |
+| [`PsBash.TextOutput`](#plain-text-systemstring-and-psbashtextoutput) | `printf`, `echo -n`, an unterminated last line; `file`; `md5sum`, `sha1sum`, `sha256sum` | `BashText`, `NoTrailingNewline`; `Hash`, `FileType`, `MimeType` |
+| [`PsBash.PwdLine`](#psbashpwdline) | `pwd` | `BashText` |
+| [`PsBash.LsEntry`](#psbashlsentry) | `ls` | `Name`, `FullPath`, `SizeBytes`, `IsDirectory`, `Permissions`, `LastModified` |
+| [`PsBash.FindEntry`](#psbashfindentry) | `find` | `Path`, `Name`, `FullPath`, `SizeBytes`, `IsDirectory` |
+| [`PsBash.StatEntry`](#psbashstatentry) | `stat` | `SizeBytes`, `OctalPerms`, `Inode`, `Device`, `MtimeEpoch` |
+| [`PsBash.DuEntry`](#psbashduentry) | `du` | `Path`, `SizeBytes`, `Size`, `Depth`, `IsTotal` |
+| [`PsBash.TreeEntry`](#psbashtreeentry) | `tree` | `Name`, `Path`, `Depth`, `IsDirectory` |
+| [`PsBash.TarListOutput`](#psbashtarlistoutput) | `tar -t` | `Name`, `BashText` |
+| [`PsBash.GzipListOutput`](#psbashgziplistoutput) | `gzip -l` | `FileName`, `CompressedSize`, `UncompressedSize`, `Ratio` |
+| [`PsBash.MktempOutput`](#psbashmktempoutput) | `mktemp` | `Path` |
+| [`PsBash.CatLine`](#psbashcatline) | `cat` with any option except `-u` (`-n`, `-b`, `-s`, `-A`, `-E`, `-T`, `-v`, …), `head` and `tail` reading files | `LineNumber`, `Content`, `FileName` |
+| [`PsBash.GrepMatch`](#psbashgrepmatch) | `grep` reading files | `FileName`, `LineNumber`, `Line` |
+| [`PsBash.RgMatch`](#psbashrgmatch) | `rg` reading files | `FileName`, `LineNumber`, `Line` |
+| [`PsBash.WcResult`](#psbashwcresult) | `wc` | `Lines`, `Words`, `Bytes`, `Chars`, `MaxLineLength`, `FileName` |
+| [`PsBash.SeqOutput`](#psbashseqoutput) | `seq` | `Value`, `Index` |
+| [`PsBash.ExprOutput`](#psbashexproutput) | `expr` | `Value` |
+| [`PsBash.DateOutput`](#psbashdateoutput) | `date` | `DateTime`, `Epoch`, `Year` … `Second`, `DayOfWeek` |
+| [`PsBash.PsEntry`](#psbashpsentry) | `ps` | `PID`, `PPID`, `User`, `MemoryMB`, `RSS`, `Command` |
+| [`PsBash.EnvEntry`](#psbashenventry) | `env`, `printenv` | `Name`, `Value` |
+| [`PsBash.TimeOutput`](#psbashtimeoutput) | `time` | `RealTime`, `Command`, `ExitCode` |
+| [`PsBash.WhichOutput`](#psbashwhichoutput) | `which` | `Command`, `Path`, `Type` |
+| [`PsBash.TypeOutput`](#psbashtypeoutput) | `type` | `Command`, `Kind` |
+| [`PsBash.AliasOutput`](#psbashaliasoutput) | `alias` | `Name`, `Value` |
+| [`PsBash.TrapOutput`](#psbashtrapoutput) | `trap` | `Signal`, `Action` |
+| [`PsBash.PingReply`](#psbashpingreply) | `ping` | `Seq`, `Address`, `Time`, `Ttl`, `Status` |
+| [`PsBash.TraceHop`](#psbashtracehop) | `traceroute`, `tracert` | `Hop`, `Target`, `Time`, `Status` |
+| [`PsBash.Git*`](#git-objects-from-psgit) | `psgit status`, `log`, `branch`, `tag`, `remote`, `stash list`, `diff` | per type |
+| [`PsBash.MediaInfo`](#psbashmediainfo) | `psav probe` | `Duration`, `Width`, `Height`, `Fps`, `Video`, `Audio` |
+| [`PsBash.MediaArtifact`](#psbashmediaartifact) | `psav shot`, `gif`, `clip` and the other producing subcommands | `Path`, `Kind`, `Size`, `Status`, `Command` |
+
+## Filters keep the object; transformers make text
+
+Whether a typed object survives a pipeline depends on one rule. A **filter** is a command whose every output line is one of its input lines, unchanged. Filters write the original upstream object, so its type and properties pass through. A **transformer** changes the text of a line. The upstream object no longer describes that line, so a transformer writes a new text record instead.
+
+| Filters: the input object passes through | Transformers: output is text |
+|------------------------------------------|------------------------------|
+| `grep` (also with `-v`, `-i`, `-E`), `sort`, `head -n`, `tail -n`, `uniq`, `uniq -d`/`-u`/`-D`, `tac`, `shuf`, `tee`, `cat` with no options | `cut`, `sed`, `awk`, `tr`, `rev`, `nl`, `paste`, `join`, `comm`, `column`, `diff`, `grep -o`/`-n`/`-b`/`-H`/`-c`/`--color=always` and `grep -B` context lines, `uniq -c`, `head -c`, `tail -c` |
+
+`cat` with an option other than `-u` is a transformer that makes objects: each line becomes a new [`PsBash.CatLine`](#psbashcatline), and the upstream object is gone.
+
+A filter matches and sorts on each object's `BashText`, so `sort -k5 -n` reads the size column of the `ls -l` line, then reorders the `LsEntry` objects themselves:
+
+```powershell
+PS> $big = ls -l | grep -v total | sort -k5 -rn | head -n 1; $big.Name; $big.SizeBytes
+src
+4096
+PS> ls -l | grep README | Select-Object Name, SizeBytes, Permissions, LastModified
+
+Name      SizeBytes Permissions LastModified
+----      --------- ----------- ------------
+README.md        25 -rw-r--r--  11/30/2026 12:57:32 PM
+```
+
+Add one transformer and the result is a string:
+
+```powershell
+PS> ls -l | grep README | cut -c1-10 | ForEach-Object { $_.GetType().FullName; $_ }
+System.String
+-rw-r--r--
+```
+
+Two consequences are worth knowing. First, a filter only passes on what it was given: `cat notes.txt | grep beta` yields a string, because `cat` without options emits strings, while `cat -n notes.txt | grep beta` yields a `CatLine`. Second, commands mix types in one stream. `ls -l` starts with its `total` line as a plain string, so a pipeline that reads properties should drop it, either with `grep -v total` as above or with PowerShell's `Where-Object`.
+
+## Display, ToString and BashText
+
+Every type here has a `BashText` property, a `System.String` holding the text bash would print for that record, without the trailing newline. Three mechanisms use it:
+
+- **Display.** The module's format file renders most `PsBash.*` types by printing `BashText`, so `ls -l` in PowerShell looks like `ls -l` in bash. Types without a registered view use PowerShell's default formatting: `ping` and `pwd` results show as property lists or tables, and `psgit` results show a table of selected columns.
+- **Strings.** For the types that print as `BashText`, `ToString()` returns `BashText`, so `"$(ls -l notes.txt)"` and `[string](wc -l notes.txt)` give the bash text.
+- **Bytes.** When a record leaves the pipeline (terminal, file, `$( )`, a native program), ps-bash writes its `BashText` followed by a newline. A record whose `NoTrailingNewline` property is `$true` is written exactly, with no newline added.
+
+```powershell
+PS> "listing: $(ls -l notes.txt)"
+listing: -rw-r--r-- 1 you you 23 Nov 30 12:57 notes.txt
+PS> [string](wc -l notes.txt)
+4 notes.txt
+```
+
+Property sets can vary with options: `LsEntry` gains `ChangeTime` when you sort with `ls -lc`, and gains `DisplayName` when an operand is listed under the name you typed. Read optional properties defensively, for example with `$o.PSObject.Properties['ChangeTime']`.
+
+<Aside type="note" title="Two kinds of path property">
+Display paths are shell paths: forward slashes on Windows (`C:/src/app.ps1`, `./src/main.ps1`). That covers `find`, `du` and `tree` `Path`, `which` `Path`, and every `BashText`. `FullPath` (and `MktempOutput.Path`) is the native absolute path, `C:\src\app.ps1` on Windows; pass it to .NET or PowerShell APIs.
+</Aside>
+
+Some properties named `class` appear on the network, git and media types. They hold a short state word (`ok`, `timeout`, `modified`, `planned`) that the styled renderers use for color. They are safe to read but are not part of the bash output.
 
 ---
+
+## Plain text: System.String and PsBash.TextOutput
+
+Most text commands emit a plain .NET `System.String` per line. ps-bash renders it as that text plus a newline.
+
+```powershell
+PS> (echo hi).GetType().FullName
+System.String
+PS> (cat notes.txt)[0].GetType().FullName
+System.String
+```
+
+A `PsBash.TextOutput` object appears in two cases.
+
+**Exact bytes.** `printf`, `echo -n`, `find -print0` and an input file's unterminated last line emit text that must not get an added newline. The object carries `NoTrailingNewline = $true`.
+
+| Property | .NET type | Meaning |
+|----------|-----------|---------|
+| `BashText` | `String` | The exact text, including any newlines it contains |
+| `NoTrailingNewline` | `Boolean` | `$true`: write `BashText` as is, add nothing |
+| `Command` | `String` | The emitting command, when it sets one (`printf`) |
+
+```powershell
+PS> $p = printf "abc"; $p.PSObject.TypeNames[0]; $p.NoTrailingNewline
+PsBash.TextOutput
+True
+```
+
+**Text with extra fields.** `file` and the checksum commands return one `TextOutput` per file, with properties beside `BashText`:
+
+| Command | Extra properties (all `String`) |
+|---------|--------------------------------|
+| `file` | `FileName`, `FileType`, `MimeType`, `MimeEncoding` |
+| `md5sum`, `sha1sum`, `sha256sum` | `Hash`, `FileName`, `Algorithm` (`MD5`, `SHA1`, `SHA256`) |
+
+```powershell
+PS> $h = sha256sum notes.txt; $h.Algorithm; $h.Hash
+SHA256
+927c9bb49935d22cfef1df0fd954eb8011420a9b1ec2350d65647accf201bbe9
+PS> $t = file README.md; $t.FileType; $t.MimeType
+ASCII text
+text/plain
+```
+
+## PsBash.PwdLine
+
+The working directory from `pwd`, as a shell path.
+
+| Property | .NET type | Meaning |
+|----------|-----------|---------|
+| `BashText` | `String` | The directory (`C:/Users/me/src` on Windows) |
+| `Command` | `String` | Always `pwd` |
+
+<Aside type="caution">
+`PwdLine` has no display view and no `ToString()` override. In PowerShell, `pwd` shows a small table and `"$(pwd)"` gives `@{BashText=...; Command=pwd}`. Read `.BashText`, or use `(Get-Location).Path` for the native path. Inside bash scripts `$(pwd)` gives the directory as expected.
+</Aside>
+
+```powershell
+PS> Push-Location ~; (pwd).BashText; Pop-Location
+C:/Users/you
+```
 
 ## PsBash.LsEntry
 
-Represents a single file or directory entry from `ls`.
+One file or directory listed by `ls`. With `-l`, `ls` emits its `total N` line first, as a plain string.
 
-### Produced by
-
-`ls`
-
-### Properties
-
-| Property | Type | Description |
-|----------|------|-------------|
-| `Name` | `string` | File or directory name |
-| `FullPath` | `string` | Absolute path on disk |
-| `IsDirectory` | `bool` | `$true` for directories |
-| `SizeBytes` | `long` | File size in bytes (0 for directories) |
-| `Permissions` | `string` | Unix-style permission string (e.g. `-rw-r--r--`) |
-| `LinkCount` | `int` | Number of hard links |
-| `Owner` | `string` | File owner name |
-| `Group` | `string` | File group name |
-| `LastModified` | `DateTime` | Last modification timestamp |
-| `BashText` | `string` | Formatted ls output line |
-
-### BashText format
-
-```text
--rw-r--r-- 1 beagle beagle     4096 Mar 15 10:30 script.ps1
-```
-
-### Example
+| Property | .NET type | Meaning |
+|----------|-----------|---------|
+| `Name` | `String` | Entry name |
+| `FullPath` | `String` | Native absolute path |
+| `IsDirectory` | `Boolean` | `$true` for directories |
+| `IsSymlink` | `Boolean` | `$true` for symbolic links |
+| `SizeBytes` | `Int64` | File length in bytes; always `4096` for a directory |
+| `Permissions` | `String` | Mode string, for example `-rw-r--r--` |
+| `LinkCount` | `Int32` | Hard-link count |
+| `Owner`, `Group` | `String` | Owner and group names |
+| `Uid`, `Gid` | `String` | Numeric owner and group IDs; present only where the platform reports them |
+| `LastModified`, `AccessTime`, `BirthTime` | `DateTime` | Modification, access and creation times |
+| `ChangeTime` | `DateTime` | Status-change time; added only when `-c` selects it |
+| `DisplayName` | `String` | The operand as typed (`ls -d .`), when that differs from a listing name |
+| `BashText` | `String` | The line `ls` prints for this entry |
 
 ```powershell
-$files = ls -la
-$files[0].Name          # "script.ps1"
-$files[0].SizeBytes     # 4096
-$files[0].IsDirectory   # False
-$files[0].Permissions   # "-rw-r--r--"
-$files[0].LastModified  # 03/15/2026 10:30:00
+PS> ls -l
+total 12
+
+-rw-r--r-- 1 you you   23 Nov 30 12:57 notes.txt
+-rw-r--r-- 1 you you   25 Nov 30 12:57 README.md
+drwxr-xr-x 1 you you 4096 Nov 30 12:57 src
+
+PS> ls -l | Where-Object SizeBytes -gt 20 | Select-Object Name, SizeBytes
+
+Name      SizeBytes
+----      ---------
+notes.txt        23
+README.md        25
+src            4096
 ```
 
-### Pipeline bridge
-
-Survives `grep`, `sort`, `head`, `tail`, and `tee`. Filter by name and still access typed properties:
-
-```powershell
-$ps1 = ls -la | grep '.ps1'
-$ps1[0].SizeBytes       # still an integer
-```
-
----
-
-## PsBash.CatLine
-
-Represents a single line of file content from `cat`.
-
-### Produced by
-
-`cat`, `head` (file mode), `tail` (file mode)
-
-### Properties
-
-| Property | Type | Description |
-|----------|------|-------------|
-| `LineNumber` | `int` | 1-based line number in the file |
-| `Content` | `string` | Raw line content without formatting |
-| `FileName` | `string` | Source file name (empty for stdin) |
-| `BashText` | `string` | Formatted output (may include line numbers if `-n` flag used) |
-
-### BashText format
-
-```text
-     1	first line of the file
-```
-
-### Example
-
-```powershell
-$lines = cat -n myfile.txt
-$lines[0].LineNumber   # 1
-$lines[0].Content      # "first line of the file"
-$lines[0].FileName     # "myfile.txt"
-```
-
-### Pipeline bridge
-
-Survives `grep`, `sort`, `head`, `tail`, and `tee`.
-
----
-
-## PsBash.GrepMatch
-
-Represents a single match from `grep` when searching files directly. In pipeline mode, `grep` passes through the original input type instead.
-
-### Produced by
-
-`grep` (file mode only)
-
-### Properties
-
-| Property | Type | Description |
-|----------|------|-------------|
-| `FileName` | `string` | Path of the file containing the match |
-| `LineNumber` | `int` | 1-based line number of the match |
-| `Line` | `string` | Full text of the matching line |
-| `BashText` | `string` | Formatted match output |
-
-### BashText format
-
-```text
-src/main.ps1:42:function Get-Data {
-```
-
-### Example
-
-```powershell
-$matches = grep -rn 'function' src/
-$matches[0].FileName    # "src/main.ps1"
-$matches[0].LineNumber  # 42
-$matches[0].Line        # "function Get-Data {"
-```
-
-### Pipeline bridge
-
-In pipeline mode, `grep` does not produce `GrepMatch` objects. It filters the incoming objects by matching against their `BashText` and passes the original typed objects through unchanged.
-
-```powershell
-# File mode: produces GrepMatch
-grep 'pattern' file.txt
-
-# Pipeline mode: passes through LsEntry objects
-ls -la | grep '.ps1'
-```
-
----
-
-## PsBash.WcResult
-
-Represents word, line, and byte counts from `wc`.
-
-### Produced by
-
-`wc`
-
-### Properties
-
-| Property | Type | Description |
-|----------|------|-------------|
-| `Lines` | `int` | Number of lines |
-| `Words` | `int` | Number of words |
-| `Bytes` | `int` | Number of bytes |
-| `FileName` | `string` | Source file name (empty for stdin) |
-| `BashText` | `string` | Formatted count output |
-
-### BashText format
-
-```text
- 42  318 2048 myfile.txt
-```
-
-### Example
-
-```powershell
-$count = wc myfile.txt
-$count.Lines     # 42
-$count.Words     # 318
-$count.Bytes     # 2048
-$count.FileName  # "myfile.txt"
-```
-
-### Pipeline bridge
-
-Survives `grep`, `sort`, `head`, `tail`, and `tee`.
-
----
+`Where-Object` skips the `total` string because a string has no `SizeBytes`.
 
 ## PsBash.FindEntry
 
-Represents a single file or directory found by `find`.
+One path found by `find`. `-print0` and `-printf` emit `TextOutput` instead.
 
-### Produced by
-
-`find`
-
-### Properties
-
-| Property | Type | Description |
-|----------|------|-------------|
-| `Path` | `string` | Display path (relative to search root) |
-| `Name` | `string` | File or directory name |
-| `FullPath` | `string` | Absolute path on disk |
-| `IsDirectory` | `bool` | `$true` for directories |
-| `SizeBytes` | `long` | File size in bytes |
-| `Permissions` | `string` | Unix-style permission string |
-| `LinkCount` | `int` | Number of hard links |
-| `Owner` | `string` | File owner name |
-| `Group` | `string` | File group name |
-| `LastModified` | `DateTime` | Last modification timestamp |
-| `BashText` | `string` | Display path (same as `Path`) |
-
-### BashText format
-
-```text
-./src/main.ps1
-```
-
-### Example
+| Property | .NET type | Meaning |
+|----------|-----------|---------|
+| `Path` | `String` | The path as `find` prints it, relative to the starting point |
+| `Name` | `String` | Last path component |
+| `FullPath` | `String` | Native absolute path |
+| `IsDirectory` | `Boolean` | `$true` for directories |
+| `SizeBytes` | `Int64` | File length; `4096` for a directory |
+| `Permissions` | `String` | Mode string |
+| `LinkCount` | `Int32` | Always `1`, on every OS (`find -printf %n` prints the real count) |
+| `Owner`, `Group` | `String` | Owner and group names; on Windows both are the current user's name |
+| `LastModified` | `DateTime` | Modification time |
+| `BashText` | `String` | Same as `Path` |
 
 ```powershell
-$found = find . -name '*.ps1'
-$found[0].Path         # "./src/main.ps1"
-$found[0].Name         # "main.ps1"
-$found[0].SizeBytes    # 4096
-$found[0].IsDirectory  # False
+PS> find src -name "*.ps1" | Select-Object Path, Name, SizeBytes, IsDirectory
+
+Path             Name     SizeBytes IsDirectory
+----             ----     --------- -----------
+src/lib/util.ps1 util.ps1        26       False
+src/main.ps1     main.ps1        34       False
 ```
-
-### Pipeline bridge
-
-Survives `grep`, `sort`, `head`, `tail`, and `tee`.
-
----
 
 ## PsBash.StatEntry
 
-Represents detailed file metadata from `stat`.
+File metadata from `stat`. One object per operand; `BashText` is the whole multi-line report.
 
-### Produced by
-
-`stat`
-
-### Properties
-
-| Property | Type | Description |
-|----------|------|-------------|
-| `Name` | `string` | File or directory name |
-| `FullPath` | `string` | Absolute path on disk |
-| `IsDirectory` | `bool` | `$true` for directories |
-| `SizeBytes` | `long` | File size in bytes |
-| `Permissions` | `string` | Unix-style permission string (e.g. `-rw-r--r--`) |
-| `OctalPerms` | `string` | Octal permission code (e.g. `0644`) |
-| `LinkCount` | `int` | Number of hard links |
-| `Owner` | `string` | File owner name |
-| `Group` | `string` | File group name |
-| `Inode` | `long` | Inode number |
-| `Blocks` | `long` | Number of 512-byte blocks allocated |
-| `Device` | `string` | Device identifier |
-| `LastModified` | `DateTime` | Last modification timestamp |
-| `MtimeEpoch` | `long` | Modification time as Unix epoch seconds |
-| `AccessTime` | `DateTime` | Last access timestamp |
-| `AtimeEpoch` | `long` | Access time as Unix epoch seconds |
-| `BashText` | `string` | Formatted stat output |
-
-### BashText format
-
-```text
-  File: script.ps1
-  Size: 4096       Blocks: 8          IO Block: 4096   regular file
-Device: 820h/2080d Inode: 1234567     Links: 1
-Access: (0644/-rw-r--r--)  Uid: ( 1000/  beagle)   Gid: ( 1000/  beagle)
-Access: 2026-03-15 10:30:00.000000000
-Modify: 2026-03-15 10:30:00.000000000
-```
-
-### Example
+| Property | .NET type | Meaning |
+|----------|-----------|---------|
+| `Name` | `String` | Operand name |
+| `FullPath` | `String` | Native absolute path |
+| `IsDirectory` | `Boolean` | `$true` for directories |
+| `SizeBytes` | `Int64` | Size in bytes |
+| `Permissions` | `String` | Mode string |
+| `OctalPerms` | `String` | Octal mode, for example `0644` |
+| `LinkCount` | `Int32` | Always `1`, on every OS (`ls -l` shows the real count) |
+| `Owner`, `Group` | `String` | Owner and group names |
+| `Inode` | `Int64` | Inode number on Linux and macOS; `0` on Windows (`ls -i` prints the NTFS file index) |
+| `Blocks` | `Int64` | 512-byte blocks allocated |
+| `Device` | `Int64` | Device number |
+| `LastModified`, `AccessTime` | `DateTime` | Modification and access times |
+| `MtimeEpoch`, `AtimeEpoch` | `Int64` | The same times as Unix epoch seconds |
+| `BashText` | `String` | The `stat` report |
 
 ```powershell
-$info = stat myfile.txt
-$info.SizeBytes     # 4096
-$info.OctalPerms    # "0644"
-$info.Inode         # 1234567
-$info.MtimeEpoch   # 1773849000
-$info.Blocks        # 8
+PS> stat notes.txt
+
+  File: notes.txt
+  Size: 23	Blocks: 1	IO Block: 4096	regular file
+Device: 2	Inode: 0	Links: 1
+Access: (0644/-rw-r--r--)	Uid: (you)	Gid: (you)
+Modify: 2026-11-30 12:57:33.2341007 -06:00
+
+PS> $s = stat notes.txt; $s.OctalPerms; $s.Device.GetType().Name; $s.Blocks
+0644
+Int64
+1
 ```
-
-### Pipeline bridge
-
-Survives `grep`, `sort`, `head`, `tail`, and `tee`.
-
----
-
-## PsBash.PsEntry
-
-Represents a single process entry from `ps`.
-
-### Produced by
-
-`ps`
-
-### Properties
-
-| Property | Type | Description |
-|----------|------|-------------|
-| `PID` | `int` | Process ID |
-| `PPID` | `int` | Parent process ID |
-| `User` | `string` | Process owner |
-| `CPU` | `double` | CPU usage percentage |
-| `Memory` | `double` | Memory usage percentage |
-| `MemoryMB` | `double` | Memory usage in megabytes |
-| `VSZ` | `long` | Virtual memory size in KB |
-| `RSS` | `long` | Resident set size in KB |
-| `TTY` | `string` | Controlling terminal |
-| `Stat` | `string` | Process state code |
-| `Start` | `object` | Process start time |
-| `Time` | `string` | Cumulative CPU time |
-| `Command` | `string` | Command name |
-| `CommandLine` | `string` | Full command line |
-| `ProcessName` | `string` | Process name |
-| `WorkingSet` | `long` | Working set size in bytes |
-| `BashText` | `string` | Formatted ps output line |
-
-### BashText format
-
-```text
-beagle    1234  0.1  2.3  123456  45678 ?     Ss   10:30   0:01 pwsh
-```
-
-### Example
-
-```powershell
-$procs = ps aux
-$procs[0].PID          # 1234
-$procs[0].User         # "beagle"
-$procs[0].CPU          # 0.1
-$procs[0].Memory       # 2.3
-$procs[0].Command      # "pwsh"
-$procs[0].MemoryMB     # 44.6
-```
-
-### Pipeline bridge
-
-Survives `grep`, `sort`, `head`, `tail`, and `tee`.
-
----
-
-## PsBash.DateOutput
-
-Represents a parsed date/time value from `date`.
-
-### Produced by
-
-`date`
-
-### Properties
-
-| Property | Type | Description |
-|----------|------|-------------|
-| `Year` | `int` | Four-digit year |
-| `Month` | `int` | Month number (1-12) |
-| `Day` | `int` | Day of month (1-31) |
-| `Hour` | `int` | Hour (0-23) |
-| `Minute` | `int` | Minute (0-59) |
-| `Second` | `int` | Second (0-59) |
-| `Epoch` | `long` | Unix epoch seconds |
-| `DayOfWeek` | `string` | Full day name (e.g. `Wednesday`) |
-| `TimeZone` | `string` | Time zone identifier |
-| `DateTime` | `DateTimeOffset` | Full .NET DateTimeOffset value |
-| `BashText` | `string` | Formatted date string |
-
-### BashText format
-
-```text
-Wed Mar 15 10:30:00 PDT 2026
-```
-
-### Example
-
-```powershell
-$now = date
-$now.Year        # 2026
-$now.Epoch       # 1773849000
-$now.DayOfWeek   # "Wednesday"
-$now.DateTime    # System.DateTimeOffset value
-
-$epoch = date '+%s'
-```
-
-### Pipeline bridge
-
-Survives `grep`, `sort`, `head`, `tail`, and `tee`.
-
----
-
-## PsBash.SeqOutput
-
-Represents a single value in a numeric sequence from `seq`.
-
-### Produced by
-
-`seq`
-
-### Properties
-
-| Property | Type | Description |
-|----------|------|-------------|
-| `Value` | `long` or `double` | Numeric value (integer when possible, double for fractional sequences) |
-| `Index` | `int` | 0-based position in the sequence |
-| `BashText` | `string` | Formatted number string |
-
-### BashText format
-
-```text
-5
-```
-
-### Example
-
-```powershell
-$nums = seq 1 5
-$nums[0].Value   # 1
-$nums[0].Index   # 0
-$nums[4].Value   # 5
-$nums[4].Index   # 4
-```
-
-### Pipeline bridge
-
-Survives `grep`, `sort`, `head`, `tail`, and `tee`.
-
----
-
-## PsBash.ExprOutput
-
-Represents the result of an arithmetic or string expression from `expr`.
-
-### Produced by
-
-`expr`
-
-### Properties
-
-| Property | Type | Description |
-|----------|------|-------------|
-| `Value` | `long` or `string` | Result value (integer for arithmetic, string for string operations) |
-| `BashText` | `string` | Formatted result string |
-
-### BashText format
-
-```text
-42
-```
-
-### Example
-
-```powershell
-$result = expr 6 '*' 7
-$result.Value     # 42
-$result.BashText  # "42"
-
-$len = expr length 'hello'
-$len.Value        # 5
-```
-
-### Pipeline bridge
-
-Survives `grep`, `sort`, `head`, `tail`, and `tee`.
-
----
 
 ## PsBash.DuEntry
 
-Represents a disk usage entry from `du`.
+One line of `du` output, in GNU order: a directory comes after everything under it. `-c` adds a final entry with `IsTotal = $true` and `Path` = `total`.
 
-### Produced by
-
-`du`
-
-### Properties
-
-| Property | Type | Description |
-|----------|------|-------------|
-| `Size` | `long` | Size in kilobytes |
-| `SizeBytes` | `long` | Size in bytes |
-| `SizeHuman` | `string` | Human-readable size (e.g. `4.0K`) |
-| `Path` | `string` | Directory or file path |
-| `Depth` | `int` | Directory depth relative to search root |
-| `IsTotal` | `bool` | `$true` for the grand total line |
-| `BashText` | `string` | Formatted du output line |
-
-### BashText format
-
-```text
-4096	./src
-```
-
-### Example
+| Property | .NET type | Meaning |
+|----------|-----------|---------|
+| `Path` | `String` | Shell path of the file or directory |
+| `SizeBytes` | `Int64` | Total size in bytes |
+| `Size` | `Int64` | Size in the units the line prints, rounded up: KiB by default and with `-k` or `-h`, bytes with `-b`, MiB with `-m` |
+| `SizeHuman` | `String` | Size as `-h` prints it |
+| `Depth` | `Int32` | Depth below the operand; the operand itself is `0` |
+| `IsTotal` | `Boolean` | `$true` for the `-c` grand total |
+| `BashText` | `String` | The printed line |
 
 ```powershell
-$usage = du -sh src/
-$usage[0].SizeBytes    # 4096
-$usage[0].SizeHuman    # "4.0K"
-$usage[0].Path         # "src"
-$usage[0].Depth        # 0
+PS> du -a src | Select-Object Path, SizeBytes, Size, Depth
+
+Path             SizeBytes Size Depth
+----             --------- ---- -----
+src/lib/util.ps1        26    1     2
+src/lib                 26    1     1
+src/main.ps1            34    1     1
+src                     60    1     0
 ```
-
-### Pipeline bridge
-
-Survives `grep`, `sort`, `head`, `tail`, and `tee`.
-
----
 
 ## PsBash.TreeEntry
 
-Represents a single node in a directory tree from `tree`.
+One line of `tree` output: the root, each entry, and a final summary line.
 
-### Produced by
+| Property | .NET type | Meaning |
+|----------|-----------|---------|
+| `Name` | `String` | Entry name; empty on the summary line |
+| `Path` | `String` | Path relative to the root (the root's own `Path` is the operand); empty on the summary line |
+| `Depth` | `Int32` | `0` for the root and the summary |
+| `IsDirectory` | `Boolean` | `$true` for directories |
+| `TreePrefix` | `String` | The drawing characters before the name, such as `├── ` |
+| `BashText` | `String` | The printed line |
 
-`tree`
+```powershell
+PS> tree src
 
-### Properties
-
-| Property | Type | Description |
-|----------|------|-------------|
-| `Name` | `string` | File or directory name (empty for summary line) |
-| `Path` | `string` | Relative path from tree root (empty for root and summary) |
-| `Depth` | `int` | Nesting depth (0 for root and summary) |
-| `IsDirectory` | `bool` | `$true` for directories |
-| `TreePrefix` | `string` | Unicode tree-drawing prefix characters |
-| `BashText` | `string` | Formatted tree line with prefix and name |
-
-### BashText format
-
-```text
 src
-├── main.ps1
-├── lib/
-│   └── utils.ps1
-└── tests/
-3 directories, 2 files
+├── lib
+│   └── util.ps1
+└── main.ps1
+1 directory, 2 files
+
+PS> tree src | Where-Object Name | Select-Object Name, Path, Depth, IsDirectory
+
+Name     Path         Depth IsDirectory
+----     ----         ----- -----------
+src      src              0        True
+lib      lib              1        True
+util.ps1 lib/util.ps1     2       False
+main.ps1 main.ps1         1       False
 ```
-
-### Example
-
-```powershell
-$nodes = tree src/
-$nodes[0].Name         # "src"
-$nodes[0].IsDirectory  # True
-$nodes[1].Name         # "main.ps1"
-$nodes[1].Depth        # 1
-$nodes[1].TreePrefix   # "├── "
-```
-
-### Pipeline bridge
-
-Survives `grep`, `sort`, `head`, `tail`, and `tee`.
-
----
-
-## PsBash.EnvEntry
-
-Represents a single environment variable from `env` or `printenv`.
-
-In a ps-bash shell, `env` and `printenv` list only exported variables, the same set a child process receives: `x=1; env` does not show `x`, `export x=1; env` does. With the module imported into your own PowerShell session, every environment variable counts as exported.
-
-### Produced by
-
-`env`, `printenv`
-
-### Properties
-
-| Property | Type | Description |
-|----------|------|-------------|
-| `Name` | `string` | Variable name |
-| `Value` | `string` | Variable value |
-| `BashText` | `string` | Formatted as `NAME=value`; for `printenv NAME`, the value alone |
-
-### BashText format
-
-```text
-PATH=/usr/local/bin:/usr/bin:/bin
-```
-
-### Example
-
-```powershell
-$vars = env
-$path = printenv PATH
-$path.Name    # "PATH"
-$path.Value   # "/usr/local/bin:/usr/bin:/bin"
-```
-
-### Pipeline bridge
-
-Survives `grep`, `sort`, `head`, `tail`, and `tee`.
-
----
-
-## PsBash.RgMatch
-
-Represents a single match from `rg` (ripgrep-style search).
-
-### Produced by
-
-`rg`
-
-### Properties
-
-| Property | Type | Description |
-|----------|------|-------------|
-| `FileName` | `string` | Path of the file containing the match |
-| `LineNumber` | `int` | 1-based line number of the match |
-| `Line` | `string` | Full text of the matching line |
-| `BashText` | `string` | Formatted match output |
-
-### BashText format
-
-```text
-src/main.ps1:42:function Get-Data {
-```
-
-### Example
-
-```powershell
-$hits = rg -n 'function' src/
-$hits[0].FileName    # "src/main.ps1"
-$hits[0].LineNumber  # 42
-$hits[0].Line        # "function Get-Data {"
-```
-
-### Pipeline bridge
-
-Survives `grep`, `sort`, `head`, `tail`, and `tee`.
-
----
-
-## PsBash.GzipListOutput
-
-Represents compression metadata from `gzip -l`.
-
-### Produced by
-
-`gzip -l`
-
-### Properties
-
-| Property | Type | Description |
-|----------|------|-------------|
-| `CompressedSize` | `long` | Compressed file size in bytes |
-| `UncompressedSize` | `long` | Original file size in bytes |
-| `Ratio` | `string` | Compression ratio (e.g. `72.5%`) |
-| `FileName` | `string` | The uncompressed name: the operand as typed, without `.gz` |
-| `BashText` | `string` | Formatted listing line |
-
-`gzip -l` first emits GNU's header line as plain text, then one object per file.
-
-### BashText format
-
-```text
-               1024                4096  75.0% data
-```
-
-### Example
-
-```powershell
-$info = gzip -l archive.gz | Where-Object CompressedSize
-$info.CompressedSize     # 1024
-$info.UncompressedSize   # 4096
-$info.Ratio              # "75.0%"
-$info.FileName           # "archive"
-```
-
-### Pipeline bridge
-
-Survives `grep`, `sort`, `head`, `tail`, and `tee`.
-
----
 
 ## PsBash.TarListOutput
 
-Represents a single entry listed from a tar archive with `tar -t`.
+One archive member listed by `tar -t`. `tar -tv` returns the same two properties.
 
-### Produced by
-
-`tar -t`
-
-### Properties
-
-| Property | Type | Description |
-|----------|------|-------------|
-| `Name` | `string` | Entry file name (without directory path) |
-| `Size` | `long` | Uncompressed file size in bytes |
-| `ModifiedDate` | `DateTime` | Last modification timestamp of the entry |
-| `BashText` | `string` | Full entry path in the archive |
-
-### BashText format
-
-```text
-src/main.ps1
-```
-
-### Example
+| Property | .NET type | Meaning |
+|----------|-----------|---------|
+| `Name` | `String` | Last path component of the member, without a trailing `/` |
+| `BashText` | `String` | Full member path as stored; directories end in `/` |
 
 ```powershell
-$entries = tar -tf archive.tar.gz
-$entries[0].Name           # "main.ps1"
-$entries[0].Size           # 4096
-$entries[0].ModifiedDate   # 03/15/2026 10:30:00
-$entries[0].BashText       # "src/main.ps1"
+PS> tar -tf ../proj.tar | Select-Object Name, BashText
+
+Name      BashText
+----      --------
+notes.txt notes.txt
+src       src/
+lib       src/lib/
+util.ps1  src/lib/util.ps1
+main.ps1  src/main.ps1
 ```
 
-### Pipeline bridge
+## PsBash.GzipListOutput
 
-Survives `grep`, `sort`, `head`, `tail`, and `tee`.
+One file's compression figures from `gzip -l`. The column header comes first, as a plain string.
 
----
+| Property | .NET type | Meaning |
+|----------|-----------|---------|
+| `FileName` | `String` | Uncompressed name: the operand as typed, without `.gz` |
+| `CompressedSize` | `Int64` | Bytes in the `.gz` file |
+| `UncompressedSize` | `Int64` | Bytes after decompression |
+| `Ratio` | `String` | Ratio as printed, for example `72.5%` (negative for tiny files) |
+| `BashText` | `String` | The printed line |
+
+```powershell
+PS> gzip -l ../README.copy.gz | Where-Object CompressedSize | Select-Object FileName, CompressedSize, UncompressedSize, Ratio
+
+FileName       CompressedSize UncompressedSize Ratio
+--------       -------------- ---------------- -----
+../README.copy             45               25 -8.0%
+```
+
+## PsBash.MktempOutput
+
+The file or directory `mktemp` created (or, with `-u`, only named).
+
+| Property | .NET type | Meaning |
+|----------|-----------|---------|
+| `Path` | `String` | Native path, ready for .NET and PowerShell APIs |
+| `BashText` | `String` | The same path as a shell path |
+
+```powershell
+PS> $m = mktemp -d; $m.PSObject.TypeNames[0]; Test-Path $m.Path -PathType Container
+PsBash.MktempOutput
+True
+```
+
+## PsBash.CatLine
+
+One line read from a file, with its position. `cat` emits `CatLine` objects when it has any option other than `-u`, which it ignores (`-n`, `-b`, `-A`, `-E` and so on); plain `cat file` emits strings. `head` and `tail` emit `CatLine` objects when they read files in line mode; reading the pipeline, they pass the upstream objects through.
+
+| Property | .NET type | Meaning |
+|----------|-----------|---------|
+| `LineNumber` | `Int32` | 1-based line number in the file |
+| `Content` | `String` | The line as read, without numbering |
+| `FileName` | `String` | Source file |
+| `NoTrailingNewline` | `Boolean` | Present and `$true` on a last line with no newline |
+| `BashText` | `String` | The printed line, including any `cat -n` number |
+
+```powershell
+PS> cat -n notes.txt | grep beta | Select-Object LineNumber, Content
+
+LineNumber Content
+---------- -------
+         2 beta
+
+PS> tail -n 1 notes.txt | Select-Object LineNumber, Content
+
+LineNumber Content
+---------- -------
+         4 delta
+```
+
+## PsBash.GrepMatch
+
+One matching line, when `grep` reads files itself. In a pipeline, `grep` passes the upstream objects through instead ([see above](#filters-keep-the-object-transformers-make-text)).
+
+| Property | .NET type | Meaning |
+|----------|-----------|---------|
+| `FileName` | `String` | File that contains the match, as you named it |
+| `LineNumber` | `Int32` | 1-based line number |
+| `Line` | `String` | The full matching line |
+| `BashText` | `String` | The line `grep` prints, with any `file:` and `N:` prefixes your options asked for |
+
+```powershell
+PS> grep -rn function src
+
+src/main.ps1:1:function Get-Data {
+src/lib/util.ps1:1:function Get-Util { 'x' }
+
+PS> grep -rn function src | Select-Object FileName, LineNumber, Line
+
+FileName         LineNumber Line
+--------         ---------- ----
+src/main.ps1              1 function Get-Data {
+src/lib/util.ps1          1 function Get-Util { 'x' }
+```
+
+## PsBash.RgMatch
+
+One match from `rg` searching files. Same properties as `GrepMatch`: `FileName` (`String`), `LineNumber` (`Int32`), `Line` (`String`) and `BashText` (`String`). Reading the pipeline, a plain match passes the original object on (`ls -l | rg txt` gives `LsEntry` rows); with `-o`, `-r` or another option that rewrites the line, it emits strings.
+
+```powershell
+PS> rg -n function src | Select-Object FileName, LineNumber, Line
+
+FileName         LineNumber Line
+--------         ---------- ----
+src/main.ps1              1 function Get-Data {
+src/lib/util.ps1          1 function Get-Util { 'x' }
+```
+
+## PsBash.WcResult
+
+Counts for one input, plus a `total` row when `wc` reads several files. Every count is filled in whichever columns you asked for, so `wc -l` still gives you `Words` and `Bytes`.
+
+| Property | .NET type | Meaning |
+|----------|-----------|---------|
+| `Lines` | `Int32` | Newline count |
+| `Words` | `Int32` | Word count |
+| `Bytes` | `Int32` | Byte count |
+| `Chars` | `Int32` | Character (code point) count |
+| `MaxLineLength` | `Int32` | Length of the longest line |
+| `FileName` | `String` | File name, `total`, or empty for standard input |
+| `BashText` | `String` | The printed line, with only the selected columns |
+
+```powershell
+PS> wc notes.txt README.md
+
+ 4  4 23 notes.txt
+ 3  5 25 README.md
+ 7  9 48 total
+
+PS> (wc notes.txt README.md)[1] | Select-Object FileName, Lines, Words, Chars, MaxLineLength
+
+FileName      : README.md
+Lines         : 3
+Words         : 5
+Chars         : 25
+MaxLineLength : 16
+```
+
+## PsBash.SeqOutput
+
+One number from `seq`. With `-s`, `seq` prints one joined line, which is a plain string.
+
+| Property | .NET type | Meaning |
+|----------|-----------|---------|
+| `Value` | `Int64` or `Double` | The number: `Int64` when the printed text has no fraction digits (`seq 1 3`), `Double` when it has (`seq 1.0 3`). A `String` (the text itself) when `-f` makes it non-numeric |
+| `Index` | `Int32` | 0-based position in the sequence |
+| `BashText` | `String` | The number as printed: `seq 0 0.5 1` gives `0.0`, `0.5`, `1.0`; `seq -w 8 10` gives `08`, `09`, `10` |
+
+```powershell
+PS> seq 1 3 | ForEach-Object { $_.Value * 10 }
+10
+20
+30
+```
+
+## PsBash.ExprOutput
+
+The result of `expr`.
+
+| Property | .NET type | Meaning |
+|----------|-----------|---------|
+| `Value` | `Int64`, `BigInteger` or `String` | `Int64` for arithmetic, comparisons and `length`; `BigInteger` when a result does not fit in 64 bits; `String` for string results such as `substr` |
+| `BashText` | `String` | The printed result |
+
+```powershell
+PS> $r = expr 6 "*" 7; $r.Value; $r.Value.GetType().Name
+42
+Int64
+PS> $r = expr substr hello 1 3; $r.Value; $r.Value.GetType().Name
+hel
+String
+```
+
+## PsBash.DateOutput
+
+The instant `date` reports, broken into fields. A `+FORMAT` changes only `BashText`; the fields always describe the full instant.
+
+| Property | .NET type | Meaning |
+|----------|-----------|---------|
+| `DateTime` | `DateTimeOffset` | The full value with its UTC offset |
+| `Epoch` | `Int64` | Unix epoch seconds |
+| `Year`, `Month`, `Day`, `Hour`, `Minute`, `Second` | `Int32` | Calendar fields |
+| `DayOfWeek` | `String` | Day name, for example `Sunday` |
+| `TimeZone` | `String` | Time-zone ID |
+| `BashText` | `String` | The printed date |
+
+```powershell
+PS> $d = date; $d.DayOfWeek; $d.DateTime.GetType().Name; $d.Epoch.GetType().Name
+Monday
+DateTimeOffset
+Int64
+PS> (date +%Y-%m-%d).BashText
+2026-11-30
+```
+
+## PsBash.PsEntry
+
+One process from `ps`.
+
+| Property | .NET type | Meaning |
+|----------|-----------|---------|
+| `PID`, `PPID` | `Int32` | Process and parent process ID |
+| `User` | `String` | Owner |
+| `CPU` | `Double` | `%CPU` column; always `0` in the current release |
+| `Memory` | `Double` | `%MEM` column |
+| `MemoryMB` | `Double` | Resident memory in MB |
+| `VSZ`, `RSS` | `Int64` | Virtual and resident size in KiB |
+| `WorkingSet` | `Int64` | Resident memory in bytes |
+| `TTY`, `Stat`, `Time` | `String` | Terminal, state code and CPU time as printed |
+| `Start` | `DateTime` | Start time |
+| `Command`, `CommandLine` | `String` | Command line |
+| `ProcessName` | `String` | Executable name |
+| `BashText` | `String` | The printed row |
+
+Because `CPU` is not measured, sort and filter on memory:
+
+```powershell
+PS> ps -p $PID | Select-Object PID, ProcessName, MemoryMB, RSS, User
+
+PID         : 18480
+ProcessName : pwsh
+MemoryMB    : 238.8
+RSS         : 244484
+User        : you
+```
+
+## PsBash.EnvEntry
+
+One variable from `env` or `printenv`. In the `ps-bash` shell these commands list exported variables only, the set a child process receives; in a PowerShell session with the module imported, every environment variable counts as exported.
+
+| Property | .NET type | Meaning |
+|----------|-----------|---------|
+| `Name` | `String` | Variable name |
+| `Value` | `String` | Value |
+| `BashText` | `String` | `NAME=value`; for `printenv NAME`, the value alone |
+
+```powershell
+PS> env | Where-Object Name -eq HOME | Select-Object Name, Value, BashText
+
+Name Value        BashText
+---- -----        --------
+HOME C:\Users\you HOME=C:\Users\you
+```
 
 ## PsBash.TimeOutput
 
-Represents the result of timing a command with `time`.
+The result of timing a command with the `time` cmdlet. The timing report goes to the error stream; the object carries the measurement and the command's own output.
 
-### Produced by
-
-`time`
-
-### Properties
-
-| Property | Type | Description |
-|----------|------|-------------|
-| `RealTime` | `TimeSpan` | Wall-clock elapsed time |
-| `Command` | `string` | The command that was timed |
-| `ExitCode` | `int` | Exit code of the timed command (0 for success) |
-| `BashText` | `string` | Output text from the timed command |
-
-### BashText format
-
-The `BashText` contains the stdout of the timed command. The timing information is written to stderr:
-
-```text
-real    0.042s
-```
-
-### Example
+| Property | .NET type | Meaning |
+|----------|-----------|---------|
+| `RealTime` | `TimeSpan` | Elapsed wall-clock time |
+| `Command` | `String` | The command name that was timed |
+| `ExitCode` | `Int32` | Its exit status |
+| `BashText` | `String` | Its standard output |
 
 ```powershell
-$result = time { ls -la }
-$result.RealTime          # 00:00:00.0420000
-$result.RealTime.TotalSeconds  # 0.042
-$result.Command           # "{ ls -la }"
-$result.ExitCode          # 0
+PS> $t = time ls notes.txt; $t.Command; $t.ExitCode; $t.RealTime.GetType().Name; $t.BashText
+ls
+0
+TimeSpan
+notes.txt
 ```
-
-### Pipeline bridge
-
-Survives `grep`, `sort`, `head`, `tail`, and `tee`.
-
----
 
 ## PsBash.WhichOutput
 
-Represents a resolved command location from `which`.
+One resolved name from `which`.
 
-### Produced by
-
-`which`
-
-### Properties
-
-| Property | Type | Description |
-|----------|------|-------------|
-| `Command` | `string` | Command name that was looked up |
-| `Path` | `string` | Resolved path or definition |
-| `Type` | `string` | Command type (e.g. `application`, `function`, `alias`) |
-| `BashText` | `string` | Resolved path |
-
-### BashText format
-
-```text
-/usr/bin/git
-```
-
-### Example
+| Property | .NET type | Meaning |
+|----------|-----------|---------|
+| `Command` | `String` | Name looked up |
+| `Path` | `String` | Program path, or the name itself for a ps-bash command |
+| `Type` | `String` | PowerShell's command type in lower case: `application` for a program on `PATH`, `alias` for a ps-bash command |
+| `BashText` | `String` | Same as `Path` |
 
 ```powershell
-$loc = which git
-$loc.Command   # "git"
-$loc.Path      # "/usr/bin/git"
-$loc.Type      # "application"
+PS> which ls git | Select-Object Command, Path, Type
+
+Command Path                             Type
+------- ----                             ----
+ls      ls                               alias
+git     C:/Program Files/Git/cmd/git.exe application
 ```
 
-### Pipeline bridge
+## PsBash.TypeOutput
 
-Survives `grep`, `sort`, `head`, `tail`, and `tee`.
+One answer from `type`.
 
----
+| Property | .NET type | Meaning |
+|----------|-----------|---------|
+| `Command` | `String` | Name looked up |
+| `Kind` | `String` | The `type -t` word: `builtin`, `file`, `alias`, `function` or `keyword` |
+| `BashText` | `String` | The printed sentence |
+
+```powershell
+PS> type cd git | Select-Object Command, Kind, BashText
+
+Command Kind    BashText
+------- ----    --------
+cd      builtin cd is a shell builtin
+git     file    git is C:/Program Files/Git/cmd/git.EXE
+```
 
 ## PsBash.AliasOutput
 
-Represents a shell alias definition from `alias`.
+One alias definition from `alias`.
 
-### Produced by
-
-`alias`
-
-### Properties
-
-| Property | Type | Description |
-|----------|------|-------------|
-| `Name` | `string` | Alias name |
-| `Value` | `string` | Alias expansion value |
-| `BashText` | `string` | Formatted alias definition |
-
-### BashText format
-
-```text
-alias ll='ls -la'
-```
-
-### Example
+| Property | .NET type | Meaning |
+|----------|-----------|---------|
+| `Name` | `String` | Alias name |
+| `Value` | `String` | Expansion text |
+| `BashText` | `String` | `alias NAME='VALUE'` |
 
 ```powershell
-alias ll='ls -la'
-$aliases = alias
-$aliases[0].Name    # "ll"
-$aliases[0].Value   # "ls -la"
+PS> alias ll="ls -la"; alias gs="git status"; alias | Select-Object Name, Value
+
+Name Value
+---- -----
+ll   ls -la
+gs   git status
 ```
 
-### Pipeline bridge
+## PsBash.TrapOutput
 
-Survives `grep`, `sort`, `head`, `tail`, and `tee`.
+One handler from `trap` (or `trap -p`). `trap -l` returns a single object with `Signal` and `Action` set to `$null` and the signal list in `BashText`. In PowerShell `trap` is a keyword, so call the cmdlet by its full name, `Invoke-BashTrap`.
+
+| Property | .NET type | Meaning |
+|----------|-----------|---------|
+| `Signal` | `String` | Condition name, for example `EXIT`, `ERR`, `INT` |
+| `Action` | `String` | Handler text |
+| `BashText` | `String` | `trap -- 'ACTION' SIGNAL` |
+
+```powershell
+PS> Invoke-BashTrap "rm -f /tmp/lock" EXIT; Invoke-BashTrap | Select-Object Signal, Action, BashText
+
+Signal Action          BashText
+------ ------          --------
+EXIT   rm -f /tmp/lock trap -- 'rm -f /tmp/lock' EXIT
+```
+
+## PsBash.PingReply
+
+One probe sent by `ping`. A lost probe is still an object, with `Time = -1`.
+
+| Property | .NET type | Meaning |
+|----------|-----------|---------|
+| `Seq` | `Int32` | Probe sequence number |
+| `Target` | `String` | Host as given |
+| `Address` | `String` | Address that answered |
+| `Time` | `Int64` | Round trip in ms; `-1` when no reply |
+| `Ttl` | `Int32` | Reply TTL; `0` when unknown |
+| `Status` | `String` | `ok`, or the failure reason |
+| `class` | `String` | Latency band: `ok`, `slow`, `high`, `timeout` |
+| `BashText` | `String` | `reply from ADDR: icmp_seq=N ttl=T time=MS ms` |
+
+```powershell
+PS> ping -c 2 127.0.0.1 | Select-Object Seq, Address, Time, Status
+
+Seq Address   Time Status
+--- -------   ---- ------
+  1 127.0.0.1    0 ok
+  2 127.0.0.1    0 ok
+```
+
+## PsBash.TraceHop
+
+One hop from `traceroute` (alias `tracert`). When no system `traceroute` program is available, ps-bash sends its own probes, which need raw-socket privilege on Linux; without it each hop reports the error in `Status`.
+
+| Property | .NET type | Meaning |
+|----------|-----------|---------|
+| `Hop` | `Int32` | Hop number |
+| `Target` | `String` | Destination as given |
+| `Address` | `String` | Router that answered, or `*`. Present only when ps-bash sends its own probes; a hop parsed from the system `traceroute` has no `Address`, so read `BashText` |
+| `Time` | `Int64` or `Double` | Round trip in ms; `-1` when no answer. `Double` when parsed from the system `traceroute`, `Int64` from ps-bash's own probes |
+| `Status` | `String` | `ok`, `reached`, `timeout`, or the error text |
+| `class` | `String` | Latency band, or `timeout` |
+| `BashText` | `String` | The printed hop line |
+
+```powershell
+PS> traceroute -m 1 127.0.0.1 | Select-Object Hop, Address, Time, Status | Format-List
+
+Hop     : 1
+Address :
+Time    : 1
+Status  : ok
+```
+
+## Git objects from psgit
+
+`psgit` runs `git` and parses its query subcommands into objects; any other subcommand is passed to `git` unchanged. See [Build a CLI wrapper](/ps-bash/guides/build-a-cli-wrapper/) for how it is built. Every type also has `BashText` (`String`) and a `class` styling word.
+
+| Type | Subcommand | Properties |
+|------|-----------|------------|
+| `PsBash.GitStatusEntry` | `psgit status` | `State` (`branch`, `added`, `modified`, `deleted`, `renamed`, `copied`, `typechange`, `untracked`, `conflict`), `Path`, `Index`, `Work` (the two status letters), `Staged` (`Boolean`) |
+| `PsBash.GitCommit` | `psgit log` | `Hash`, `ShortHash`, `Author`, `Date` (relative, as git prints it), `Subject` |
+| `PsBash.GitBranch` | `psgit branch` | `Current` (`Boolean`), `Name`, `Remote` (`Boolean`), `Upstream`, `Tip`, `Subject` |
+| `PsBash.GitTag` | `psgit tag` | `Name`, `Tip`, `Subject` |
+| `PsBash.GitRemote` | `psgit remote` | `Name`, `FetchUrl`, `PushUrl` |
+| `PsBash.GitStash` | `psgit stash list` | `Ref`, `Description` |
+| `PsBash.GitDiffStat` | `psgit diff` | `Path`, `Added` (`Int32`), `Deleted` (`Int32`), `Binary` (`Boolean`) |
+
+Properties not marked otherwise are `String`. The first `status` object describes the branch (`State = branch`, `Path` = branch name).
+
+```powershell
+PS> psgit status | Select-Object State, Path, Work, Staged
+
+State     Path      Work Staged
+-----     ----      ---- ------
+branch    main            False
+modified  notes.txt M     False
+untracked clip.mp4  ?     False
+
+PS> psgit diff | Select-Object Path, Added, Deleted, Binary
+
+Path      Added Deleted Binary
+----      ----- ------- ------
+notes.txt     1       0  False
+```
+
+## PsBash.MediaInfo
+
+The result of `psav probe`, which reads a media file with `ffprobe`. See [Media](/ps-bash/commands/media/).
+
+| Property | .NET type | Meaning |
+|----------|-----------|---------|
+| `Path`, `Name` | `String` | File path and name |
+| `Format` | `String` | Container format |
+| `Duration` | `Double` | Seconds, rounded to milliseconds |
+| `Length` | `String` | Duration as text |
+| `Size` | `Int64` | File size in bytes |
+| `SizeText` | `String` | Human-readable size |
+| `Bitrate` | `Int64` | Bits per second |
+| `Video`, `Audio` | `String` | Codec names; `$null` when the stream is absent |
+| `Width`, `Height` | `Int32` | Frame size |
+| `Fps` | `Double` | Frame rate |
+| `Channels`, `SampleRate` | `Int32` | Audio layout |
+| `class` | `String` | Styling word |
+| `BashText` | `String` | One-line summary |
+
+## PsBash.MediaArtifact
+
+A file that a `psav` subcommand produced, failed to produce, or (with `--dry-run`) would produce.
+
+| Property | .NET type | Meaning |
+|----------|-----------|---------|
+| `Path`, `Name` | `String` | Output file |
+| `Kind` | `String` | What it is: `screenshot`, `gif`, `clip`, … |
+| `At` | `String` | Timestamp the frame was taken at, when there is one |
+| `Size` | `Int64` | Bytes written; `0` for a plan or a failure |
+| `SizeText` | `String` | Human-readable size, `-` for a plan |
+| `Elapsed` | `Double` | Seconds the run took |
+| `Status` | `String` | `ok`, `failed` or `planned` |
+| `Detail` | `String` | Failure reason |
+| `Command` | `String` | The `ffmpeg` command line |
+| `class` | `String` | Same word as `Status` |
+| `BashText` | `String` | A summary line; for a plan, the command line |
+
+```powershell
+PS> psav shot clip.mp4 --at 2 --dry-run | Select-Object Name, Kind, At, Status
+
+Name                       Kind       At           Status
+----                       ----       --           ------
+clip-shot-00-00-02.000.png screenshot 00:00:02.000 planned
+```
+
+## Related pages
+
+- [Core concepts](/ps-bash/core-concepts/): why commands return objects and how the pipeline keeps them.
+- [How it works](/ps-bash/internals/how-it-works/): one pipeline followed from bash text to bytes.
+- [Commands](/ps-bash/commands/file-listing/): flags and behavior of each command.

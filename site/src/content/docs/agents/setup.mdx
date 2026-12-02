@@ -1,0 +1,406 @@
+---
+title: Use ps-bash as the bash shell for AI coding agents
+description: "Run the Bash tool of Claude Code, OpenCode or GitHub Copilot through ps-bash on Windows, check that the agent uses it, and run ps-bash in Docker images."
+---
+
+import F from '../../../data/facts.json';
+
+import { Aside, Tabs, TabItem } from '@astrojs/starlight/components';
+
+AI coding agents write bash. On Windows that bash usually runs in Git Bash, WSL or not at all. ps-bash gives an agent
+a bash that runs on Windows directly: it transpiles each command to PowerShell and runs it in a warm background
+host, so `ls`, `grep`, `sed` and `find` behave like their GNU versions and Windows programs (`npm`, `dotnet`,
+`git`) run as native processes.
+
+This page shows how to point each agent at ps-bash, how to confirm the agent really uses it, and how to run
+ps-bash in a container.
+
+## Before you start
+
+Install the standalone shell and check that it runs a command. [Install ps-bash](/ps-bash/install/) has the
+details; on Windows, in PowerShell 7:
+
+```powershell
+iwr https://raw.githubusercontent.com/standardbeagle/ps-bash/main/install.ps1 | iex
+ps-bash -c 'echo ready; seq 1 3 | wc -l'
+```
+
+The release is self-contained. It carries its own .NET runtime and PowerShell SDK, so the agent's machine needs
+neither PowerShell 7 nor .NET to run it. (The one-line installer is a PowerShell 7 script; without PowerShell 7,
+unpack the release archive by hand.) The examples below use the installer's location,
+`%LOCALAPPDATA%\ps-bash` (`C:\Users\you\AppData\Local\ps-bash`). Use your own path if you installed elsewhere.
+
+<Aside title="ps-bash is not a sandbox">
+An agent's command runs with your user's rights, as it would in Git Bash. If the agent may run text it did not
+write, read [Running untrusted shell text](/ps-bash/guides/policy/) first.
+</Aside>
+
+## Claude Code
+
+On Windows, Claude Code's Bash tool runs the shell named by the `CLAUDE_CODE_GIT_BASH_PATH` setting, but only when
+the file is named `bash.exe`, `sh.exe`, `bash` or `sh`. Any other name, `ps-bash.exe` included, is ignored without
+a message, and Claude Code finds Git Bash instead. `CLAUDE_CODE_SHELL` is no way around this: Claude Code accepts it
+only when it points at a working bash or zsh.
+
+So give ps-bash the name `bash.exe`.
+
+**1. Copy the launcher to `bash.exe` in the same folder.**
+
+```powershell
+Copy-Item "$env:LOCALAPPDATA\ps-bash\ps-bash.exe" "$env:LOCALAPPDATA\ps-bash\bash.exe"
+```
+
+It must be a copy in the package folder. The launcher starts `ps-bash-host.exe` and loads the runtime from its own
+directory, so a copy anywhere else fails to start.
+
+<Aside type="caution" title="Re-create bash.exe after an upgrade">
+`install.ps1` replaces the whole package folder on an upgrade and moves the old one aside, `bash.exe` included.
+Run the `Copy-Item` again after every upgrade, or Claude Code goes back to Git Bash at its next start.
+</Aside>
+
+The installer puts `%LOCALAPPDATA%\ps-bash` on your user `PATH`, after the system `PATH`. If WSL is installed,
+`C:\Windows\System32\bash.exe` comes first, so typing `bash` in a terminal still starts WSL. Without WSL or another
+`bash.exe` on the system `PATH`, `bash` now starts ps-bash.
+
+**2. Point Claude Code at it.** In `~/.claude/settings.json`, or per project in `.claude/settings.local.json`:
+
+```jsonc
+{
+  "env": {
+    "CLAUDE_CODE_GIT_BASH_PATH": "C:\\Users\\you\\AppData\\Local\\ps-bash\\bash.exe",
+    "PSBASH_UNIX_PATHS": "1"
+  }
+}
+```
+
+`PSBASH_UNIX_PATHS=1` is needed because Claude Code writes MSYS-style paths such as `/c/Users/you/...` into the
+commands it runs, including as arguments to programs such as `git -C /c/src/app`. Without it, a program
+receives the `/c/...` spelling, which most Windows programs do not understand. [Path mode](#path-mode) explains
+the setting.
+
+**3. Restart Claude Code and check which shell it uses.** The shell is chosen when Claude Code starts, so a running
+session keeps its old one. In a new session, ask Claude to run the check in
+[Check that the agent uses ps-bash](#check-that-the-agent-uses-ps-bash). From a terminal you can run the check
+without an interactive session:
+
+```powershell
+claude -p 'Use the Bash tool to run: echo "${PSBASH_SHELL_CHILD-not ps-bash}"' --allowedTools Bash
+```
+
+Claude Code runs every command as `<shell> -c "command"`, after sourcing a snapshot of your shell setup. That is the
+interface ps-bash implements, so nothing else is needed.
+
+### Path mode
+
+ps-bash's own commands, `cd` and redirections accept `/c/...` and `/mnt/c/...` paths in every mode. By default the
+shell leaves those forms alone in an argument to a native program, where only the program reads them
+([Cross-Platform](/ps-bash/reference/cross-platform/#what-a-script-may-pass) has the full rule). A wrapper that
+writes Unix-style paths (Claude Code, OpenCode, scripts copied from Linux) needs that translation turned on too:
+
+| Method | Form |
+|---|---|
+| Environment variable, for a wrapper | `PSBASH_UNIX_PATHS=1` |
+| Command-line flag, for one call | `ps-bash --unix-paths -c "git -C /c/src/app status"` |
+
+The flag wins over the variable. `--windows-paths` turns translation off for one call.
+
+With translation on:
+
+- `/c/Users/you` and `/mnt/c/Users/you` become `C:\Users\you` (any drive letter).
+- Other absolute paths, such as `/home/you`, are not rewritten.
+- `/dev/null` is the null device and `/tmp` is the Windows temp directory in every mode.
+
+The setting affects paths going **in**. Paths coming **out** (`$PWD`, `pwd`, `~`, `$HOME`, `mktemp`, `realpath`,
+`type`) are always written `C:/Users/you`: forward slashes, drive letter kept, never `/c/Users/you`. A command
+that echoes its operand (`ls`, `du`, `tree`, `find`, `wc`, `file`, `grep`, `rg`) prints the spelling it was given,
+in either mode, so `/c/x` in is `/c/x` out. An agent can pass any of these paths back to any command.
+
+## OpenCode
+
+OpenCode picks its shell from the `SHELL` environment variable. Windows does not set `SHELL`, so set it to
+ps-bash before you start OpenCode.
+
+<Tabs>
+  <TabItem label="This session">
+    ```powershell
+    $env:SHELL = "$env:LOCALAPPDATA\ps-bash\ps-bash.exe"
+    opencode
+    ```
+  </TabItem>
+  <TabItem label="Every PowerShell session">
+    Add to your `$PROFILE`:
+
+    ```powershell
+    $env:SHELL = "$env:LOCALAPPDATA\ps-bash\ps-bash.exe"
+    ```
+  </TabItem>
+  <TabItem label="User environment">
+    Persists for every program you start from now on:
+
+    ```powershell
+    [Environment]::SetEnvironmentVariable('SHELL', "$env:LOCALAPPDATA\ps-bash\ps-bash.exe", 'User')
+    ```
+  </TabItem>
+</Tabs>
+
+OpenCode needs no special file name, so `ps-bash.exe` works as it is.
+
+## GitHub Copilot in VS Code
+
+Copilot's agent mode runs commands in VS Code's integrated terminal. Add a terminal profile for ps-bash and make it
+the default. Open the command palette, choose **Preferences: Open User Settings (JSON)**, and add:
+
+```jsonc
+{
+  "terminal.integrated.profiles.windows": {
+    "ps-bash": {
+      "path": "C:\\Users\\you\\AppData\\Local\\ps-bash\\ps-bash.exe",
+      "icon": "terminal-bash"
+    }
+  },
+  "terminal.integrated.defaultProfile.windows": "ps-bash"
+}
+```
+
+## Gemini CLI
+
+Gemini CLI does not let you choose its shell: it runs `bash -c` on macOS and Linux and `powershell.exe` on
+Windows, and it reads neither `SHELL` nor a setting, so ps-bash cannot run its commands. You can still start
+Gemini CLI from an interactive ps-bash shell:
+
+```powershell
+ps-bash      # start the interactive shell
+gemini       # then start Gemini CLI from it
+```
+
+The interactive shell runs external programs directly on the console, so a full-screen tool like Gemini CLI gets
+the terminal to itself. This does not make ps-bash Gemini's shell: the commands Gemini runs still go to
+`powershell.exe`. What you get is a bash prompt before and after the session.
+
+## Check that the agent uses ps-bash
+
+An agent that cannot use the shell you configured usually falls back to Git Bash without saying so. Check from
+inside the agent, through its own Bash tool.
+
+<Aside type="caution" title="$BASH_VERSION does not tell them apart">
+ps-bash sets `$BASH_VERSION` to `5.2.37(1)-release` on purpose: scripts test it to decide which bash features they
+may use, and ps-bash implements bash 5.2. Git Bash also reports a 4.4 or 5.x version, so the variable cannot show
+which shell ran.
+</Aside>
+
+Ask the agent to run this:
+
+```bash
+echo "${PSBASH_SHELL_CHILD-not ps-bash}"; type ls
+```
+
+In ps-bash it prints:
+
+```text
+1
+ls is ls
+```
+
+ps-bash sets `PSBASH_SHELL_CHILD=1` in the environment of every command it runs, and its `ls` is a built-in command
+with no file behind it, so `type` names no path. In Git Bash, or any other bash, the variable is unset and `type`
+names a file:
+
+```text
+not ps-bash
+ls is /usr/bin/ls
+```
+
+`ps-bash --version` in a terminal only shows that ps-bash is installed, not that the agent runs it.
+
+## How ps-bash behaves under an agent
+
+These are the behaviors an agent notices most. Each matches what bash does, unless noted.
+
+- **`pipefail` with `&&` works.** Claude Code's Bash tool runs with `pipefail` on. A line such as
+  `scp a b && ssh h cmd | grep x` runs as in bash.
+- **Typographic quotes are plain characters.** A pasted `’`, `“”` or `–` (`echo it’s`) is ordinary text, as in
+  bash.
+- **PowerShell aliases are not commands.** In bash code, `gci`, `iex`, `r` and `write` are "command not found"
+  (127) unless a function or program has that name. Full cmdlet names such as `Get-ChildItem` still run.
+- **A nested shell sees exported variables only.** `x=1; bash -c 'echo $x'` prints an empty line. Use
+  `export x=1`, or `x=1 bash -c '...'`. A program started plainly (`prog args`) is the exception: it still
+  inherits every shell variable. See [Known issues](/ps-bash/reference/known-issues/#processes-and-environment).
+- **Nested shells stream.** `bash -c '...'`, `sh -c` and `bash script.sh` print their output as they write it.
+  They do not inherit `PSBASH_TIMEOUT`, but a silent nested shell still counts as silence for the outer
+  command, so the outer timeout stops it.
+- **Background jobs stream.** The output of `cmd &` appears while the job runs when the job writes to the
+  shell's own stdout; inside a function, `$( )` or a pipeline it is held until `wait`
+  ([known issue](/ps-bash/reference/known-issues/#some-job-output-is-printed-only-at-wait)).
+- **Busy sessions overflow instead of waiting.** When every host of a session is busy with a long command, the
+  next command runs on an extra warm host instead of queueing. The limits and settings are under
+  [Executor slots](/ps-bash/internals/host-daemon/#executor-slots-commands-in-parallel).
+
+Open bugs and gaps an agent can hit are in [Known issues](/ps-bash/reference/known-issues/).
+
+## Background host processes
+
+`ps-bash -c` hands each command to a warm background `ps-bash-host`, one per agent session, so a command does not
+pay PowerShell's startup cost. One `ps-bash-host` per running agent in Task Manager is expected; a few more appear
+while commands run in parallel. A host exits about {F.hostAnchorGraceSeconds} seconds after its agent does, or after {F.hostIdleMinutes} minutes with no
+command. [The host daemon](/ps-bash/internals/host-daemon/) explains how sessions are recognized and how slots work.
+
+To give an agent exactly one host of its own, set a session name before you start it:
+
+```powershell
+$env:PSBASH_SESSION = 'claude'
+claude
+```
+
+The trade-off is cleanup. A named host has no session anchor, so it does not exit a few seconds after the agent
+does; it stays up until it has had no command for `PSBASH_HOST_IDLE_SECS` ({F.hostIdleMinutes} minutes by default). Run
+`ps-bash host shutdown` with the same `PSBASH_SESSION` when you are done, or lower the idle time.
+
+Each command still starts with a clean shell. Variables and `cd` carry over only in a session made with
+`ps-bash session start`; see [Named sessions](/ps-bash/agents/sessions/).
+
+To leave nothing running between commands, set `PSBASH_PER_INVOCATION=1`. Each command then starts and stops its
+own host and pays the cold start every time.
+
+## Detached processes with nohup
+
+`nohup cmd > log 2>&1 &` starts `cmd` as a process of its own. It inherits no pipe from the calling shell, so a tool
+call that waits for end of output returns at once; `$!` is its real pid; and it keeps running after the shell and
+its host exit. Exit codes follow GNU nohup: 125 for nohup's own failure, 127 when the command is not found. A plain
+`cmd &` is a shell job and ends with the host.
+
+An agent harness that kills its whole process tree at the end of a run also kills detached children. That is the
+harness's containment, not a nohup failure.
+
+## Docker
+
+Working Dockerfiles are in the repository:
+[`docker/windows/Dockerfile`](https://github.com/standardbeagle/ps-bash/blob/main/docker/windows/Dockerfile) and
+[`docker/linux/Dockerfile`](https://github.com/standardbeagle/ps-bash/blob/main/docker/linux/Dockerfile). A CI
+workflow builds both from a published release and runs
+[`docker/smoke.sh`](https://github.com/standardbeagle/ps-bash/blob/main/docker/smoke.sh) in each, on Nano Server and
+Server Core (ltsc2022) and on Linux.
+
+The image needs neither pwsh nor .NET, because the release carries both. It does need the **whole release folder**:
+the launcher (`ps-bash.exe`) starts the host (`ps-bash-host.exe`), which loads the runtime and SDK beside it, so the
+launcher alone runs nothing. The win-x64 release was about {F.shellZipMB} MB zipped and {F.shellUnpackedMB} MB unpacked as of {F.measuredRelease}.
+
+Pass the release number, without the leading `v`, as `PSBASH_VERSION`:
+
+```bash
+docker build -f docker/windows/Dockerfile --build-arg PSBASH_VERSION=<version> -t ps-bash:win .
+docker build -f docker/windows/Dockerfile --build-arg PSBASH_VERSION=<version> \
+  --build-arg BASE=mcr.microsoft.com/windows/servercore:ltsc2022 \
+  --build-arg RUNAS=ContainerAdministrator -t ps-bash:win-core .
+docker build -f docker/linux/Dockerfile --build-arg PSBASH_VERSION=<version> -t ps-bash:linux .
+```
+
+Take `<version>` from the [releases page](https://github.com/standardbeagle/ps-bash/releases). Both images set
+`SHELL` to ps-bash, so every `RUN` line after that is bash, on Windows too.
+
+### Windows: build steps need a private host
+
+A Windows image build can fail at the commit of a layer with:
+
+```text
+hcsshim::ImportLayer failed in Win32: The system cannot find the path specified
+```
+
+The cause is the shared host. It outlives the `RUN` command that started it, so it is still running when the build
+container stops, and it is killed then. The socket file it listened on, under `%TEMP%\ps-bash`, stays behind in the
+layer, and Windows cannot commit a layer that holds a socket file.
+
+With `PSBASH_PER_INVOCATION=1`, ps-bash runs each command on a private host, stops it and removes its socket before
+the command ends. The Windows Dockerfile therefore declares:
+
+```dockerfile
+ARG PSBASH_PER_INVOCATION=1
+```
+
+A Docker `ARG` reaches `RUN` steps as an environment variable but is not kept in the image, so containers started
+from the image still share one warm host across commands. The same applies to `docker commit` of a running Windows
+container: run its ps-bash commands with `PSBASH_PER_INVOCATION=1` first, or the commit fails. Linux layers can hold
+socket files, so the Linux image needs none of this.
+
+### Startup cost in a container
+
+The first ps-bash command in a container starts the host; later ones reuse it. These times were measured with
+`docker exec` by the container smoke workflow on GitHub-hosted runners (`windows-2022` for Nano Server and Server
+Core, `ubuntu-latest` for Linux) with the {F.containerTimingRelease} release. They include the cost of `docker exec` itself. The comparison row starts a different program (`cmd.exe` on
+Windows, which loads more than the ps-bash launcher), so it is not a floor for the other rows.
+
+| | Linux | Nano Server | Server Core |
+|---|---:|---:|---:|
+| First command (the host starts) | 0.8–0.95 s | 1.6 s | 1.9 s |
+| Later commands (the host is up) | 45–70 ms | 70–110 ms | 85–120 ms |
+| Every command with `PSBASH_PER_INVOCATION=1` | 0.8–0.95 s | 1.45–1.5 s | 1.6 s |
+| `docker exec` of a trivial program, for comparison (`/bin/echo hi`; `cmd /c echo hi` on Windows) | 40–50 ms | 130 ms | 130 ms |
+
+On a Windows desktop (8 cores, idle, {F.measuredRelease}), the first command took {F.coldStartSeconds} s (median of 9 runs; nearly all of it starting the host) and a later command in the same session {F.warmCommandMs} ms. A long-running container, such as an agent sandbox or a dev container, pays the startup once. Each Dockerfile `RUN`
+step is a new container and pays it every time, so merge short steps into one `RUN`.
+
+## Quick reference
+
+| Agent | How it picks a shell | Setting |
+|---|---|---|
+| Claude Code (Windows) | `CLAUDE_CODE_GIT_BASH_PATH`, read at startup | Path to a `bash.exe` copy of `ps-bash.exe` in the package folder, plus `PSBASH_UNIX_PATHS=1` |
+| OpenCode | `SHELL` | `$env:SHELL = "$env:LOCALAPPDATA\ps-bash\ps-bash.exe"` |
+| GitHub Copilot (VS Code) | The default terminal profile | `terminal.integrated.defaultProfile.windows` |
+| Gemini CLI | Not configurable: `powershell.exe` on Windows | None. Starting it from a ps-bash prompt does not change the shell its commands run in |
+
+## Troubleshooting
+
+**The check prints `not ps-bash`.** The agent is not using ps-bash. For Claude Code, check that the file is named
+`bash.exe`, that it sits beside `ps-bash-host.exe`, that the path in `CLAUDE_CODE_GIT_BASH_PATH` is exact (JSON
+needs doubled backslashes), and that you restarted Claude Code. After an upgrade, re-create `bash.exe`.
+
+**A command's output is not what you expected.** Set `PSBASH_DEBUG=1` to see the PowerShell that ps-bash generated,
+on stderr:
+
+```powershell
+$env:PSBASH_DEBUG = '1'
+ps-bash -c "echo hi | grep h"
+```
+
+Before the command's own output, stderr gets two lines prefixed `[ps-bash] `: `input:` with the bash text and
+`transpiled:` with the PowerShell that runs. After it comes an `exit:` line with the status:
+
+```text
+[ps-bash] input:      echo hi | grep h
+[ps-bash] transpiled: Invoke-BashEcho hi | Invoke-BashGrep h
+hi
+[ps-bash] exit:       0
+```
+
+Every line of a multi-line script carries the prefix, so
+`grep -v '^\[ps-bash\] '` removes them. `Remove-Item Env:PSBASH_DEBUG` turns it off again.
+
+Check exit codes the same way the agent sees them:
+
+```powershell
+ps-bash -c 'exit 42'
+$LASTEXITCODE
+```
+
+```text
+42
+```
+
+**Many `ps-bash-host` processes stay in Task Manager.** Old releases could leave one idle host per command for
+10 minutes when ps-bash did not recognize the agent's process
+([#7](https://github.com/standardbeagle/ps-bash/issues/7)). Upgrade, or set `PSBASH_SESSION` before you start the
+agent, as in [Background host processes](#background-host-processes). `ps-bash host list` shows the hosts that are
+running.
+
+**A mistyped command takes seconds or minutes on WSL.** WSL appends the Windows `PATH` by default
+(`/mnt/c/Windows/System32`, ...). PowerShell searches every `PATH` directory before it reports a command as
+missing, and over the WSL file bridge that takes about 9 s for `System32` alone. ps-bash prints a one-time hint when
+it sees this, starting `ps-bash: note: PATH has N Windows directories under /mnt`. Turn the appending off in
+`/etc/wsl.conf`, then run `wsl --shutdown`:
+
+```ini
+[interop]
+appendWindowsPath = false
+```
+
+Windows tools stay reachable by full path (`/mnt/c/Windows/System32/notepad.exe`), or add back the few you need to
+`PATH`.

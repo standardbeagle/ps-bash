@@ -35,8 +35,6 @@ public class RecordSplitGuardTests
     /// <summary>"file: text on the line" -> why that trim is not a pipeline record split into lines.</summary>
     private static readonly Dictionary<string, string> Allowed = new(StringComparer.Ordinal)
     {
-        ["FormatStyledCommand.cs: return writer.ToString().TrimEnd('\\r', '\\n');"]
-            = "styled table text this command just rendered, emitted as one record",
         ["StyledInteractiveSession.cs: return writer.ToString().TrimEnd('\\r', '\\n');"]
             = "styled text this command just rendered for the interactive screen",
         ["InvokeBashIdCommand.cs: var trimmed = run.Stdout.TrimEnd('\\r', '\\n');"]

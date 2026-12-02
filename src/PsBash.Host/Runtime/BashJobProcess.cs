@@ -74,7 +74,7 @@ public sealed class BashJobProcess : IDisposable
             worker.OutputCallback = line => { lock (job._stdout) job._stdout.Add(line); };
             worker.ErrorCallback = line => { lock (job._stderr) job._stderr.Add(line); };
         }
-        BackgroundJobTable.Register(job.Pid, job.Stop);
+        BackgroundJobTable.Register(job.Pid, sig => job.Signal(sig));
         _ = job.RunAsync(prelude + "\n" + body, environment);
         job._channel?.MarkStarted();
         return job;
@@ -110,9 +110,46 @@ public sealed class BashJobProcess : IDisposable
     /// <summary>Stop the job and everything it started (kills the host's process tree).</summary>
     public void Stop() => Stop(15);
 
+    /// <summary>The job is stopped (<c>kill -STOP</c>/<c>-TSTP</c>/<c>-TTIN</c>/<c>-TTOU</c>) until a <c>kill -CONT</c>, <c>bg</c> or <c>fg</c>.</summary>
+    public bool Stopped { get; private set; }
+
+    /// <summary>
+    /// <c>kill -N</c> for this job, as bash's default dispositions treat it: the stop family freezes the job's whole
+    /// tree (<see cref="Suspend"/>), CONT resumes it, CHLD/URG/WINCH are ignored, and every other signal ends it with
+    /// 128+N (<see cref="Stop(int)"/>). False when a stop or resume reached no process.
+    /// </summary>
+    public bool Signal(int signal)
+    {
+        if (PsBash.Core.Platform.OsSignals.IsStopSignal(signal)) return Suspend();
+        if (signal == PsBash.Core.Platform.OsSignals.SIGCONT) return Resume();
+        if (PsBash.Core.ShellSignals.IgnoredByDefault(signal)) return true;
+        Stop(signal);
+        return true;
+    }
+
+    /// <summary>Freeze the job's host and everything it started. True when it is (now) stopped.</summary>
+    public bool Suspend()
+    {
+        if (_disposed != 0 || _handle.IsCompleted) return false;
+        if (Stopped) return true;
+        if (!_worker.SuspendOwnedHost(true)) return false;
+        Stopped = true;
+        return true;
+    }
+
+    /// <summary>Thaw a job <see cref="Suspend"/> froze. True when it runs (a job that was not stopped already does).</summary>
+    public bool Resume()
+    {
+        if (!Stopped) return true;
+        Stopped = false;
+        return _disposed != 0 || _worker.SuspendOwnedHost(false);
+    }
+
     /// <summary>Stop with <paramref name="signal"/> (`kill -s`): the host's whole tree dies, the status is 128 + signal.</summary>
     public void Stop(int signal)
     {
+        // A frozen tree is thawed first, so nothing of it is left stopped and holding the job's pipes.
+        if (Stopped) Resume();
         _signal = signal;
         try { _cancel.Cancel(); } catch (ObjectDisposedException) { }
         Dispose();

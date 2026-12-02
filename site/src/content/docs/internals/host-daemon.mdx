@@ -1,13 +1,17 @@
 ---
-title: The Host Daemon
-description: "How `ps-bash -c` runs: one warm ps-bash-host per session, executor slots for parallel commands, when hosts exit, crash safety, and the environment variables that control it."
+title: "The ps-bash host daemon: warm runspaces and lifetime"
+description: "How ps-bash -c reuses one warm PowerShell host per session: executor slots for parallel commands, when hosts exit, crash safety, and the variables that tune it."
+sidebar:
+  label: "The Host Daemon"
 ---
+
+import F from '../../../data/facts.json';
 
 import { Aside } from '@astrojs/starlight/components';
 
-`ps-bash -c "<command>"` does not start PowerShell from scratch each time. A cold PowerShell runspace takes a second or more, which is too slow when an AI agent runs hundreds of commands. So the `ps-bash` launcher hands each command to a long-lived background process, **`ps-bash-host`**, and exits once the command finishes.
+`ps-bash -c "<command>"` does not start PowerShell from scratch each time. A cold host takes {F.containerColdStartSeconds} seconds to start in a Windows container and {F.coldStartSeconds} seconds on a Windows desktop ([measured](/ps-bash/agents/setup/#startup-cost-in-a-container)), which is too slow when an AI agent runs hundreds of commands. So the `ps-bash` launcher hands each command to a long-lived background process, **`ps-bash-host`**, and exits once the command finishes.
 
-This page covers what that process is, how many you should expect to see, and how to change its behaviour.
+This page covers what that process is, how many you should expect to see, and how to change its behavior.
 
 ---
 
@@ -15,7 +19,7 @@ This page covers what that process is, how many you should expect to see, and ho
 
 The first `ps-bash -c` in a session starts a `ps-bash-host`. Every later `-c` from the same session reuses it, so only the first command pays the startup cost.
 
-Each command still gets a **clean PowerShell session**. The host keeps a small pool of pre-warmed runspaces, hands each command its own runspace, and throws that runspace away when the command ends. Variables, functions and `cd` from one `-c` don't leak into the next.
+Each command still gets a **clean PowerShell session**. The host keeps a small pool of pre-warmed runspaces, hands each command its own runspace, and throws that runspace away when the command ends. Variables, functions and `cd` from one `-c` don't leak into the next. A host started with `ps-bash session start NAME` is the exception: it keeps one runspace for every command sent to that name, so state carries over on purpose. See [Named sessions](/ps-bash/agents/sessions/).
 
 **What counts as a session.** The launcher walks up its process tree to the nearest long-lived shell or agent: `bash`, `sh`, `dash`, `zsh`, `ksh`, `fish`, `pwsh`, `powershell`, `cmd`, `node`, `deno`, `bun`, `python`, `python3`, `pythonw`, `opencode`, `claude`, `claude-code`. That process is the **session anchor**. The walk stops at shared system processes such as `explorer`, `services`, `svchost`, `launchd`, `systemd` and `init`. Every `ps-bash -c` under the same anchor shares one host. Two terminal windows or two agents get separate hosts, so one busy agent never queues behind another.
 
@@ -30,7 +34,7 @@ Bash variables are the host's process environment and the working directory is i
 - A nested launcher (a `bash -c` inside a running command) moves to a slot at once, because the busy host is waiting for it.
 - A slot host warms one runspace instead of two and exits after 60 s idle.
 
-**Overflow hosts.** If every slot stays busy for `PSBASH_EXEC_OVERFLOW_MS` (2000 ms), the command runs on a private host that exits when the command ends. A session may have `PSBASH_EXEC_OVERFLOW_MAX` (2) overflow hosts at once; a launcher that finds none free keeps trying the slots. A nested launcher that finds every slot busy always gets a private host.
+**Overflow hosts.** If every slot stays busy for `PSBASH_EXEC_OVERFLOW_MS` (2000 ms), the command runs on an overflow host. Overflow hosts are warm slot daemons too: each waits 60 s for another command before it exits. A session may have `PSBASH_EXEC_OVERFLOW_MAX` (2) overflow hosts at once; a launcher that finds none free keeps trying the slots. A nested launcher that finds every slot busy takes a free overflow host at once, without the 2000 ms wait. When no overflow host is free, it runs on a private host that exits with it.
 
 At most, a session runs 7 hosts (the main host plus 6 slots) and up to `PSBASH_EXEC_OVERFLOW_MAX` overflow hosts. `ps-bash host list` shows the memory each one uses. A nested shell on a warm slot costs about a second.
 
@@ -39,9 +43,9 @@ At most, a session runs 7 hosts (the main host plus 6 slots) and up to `PSBASH_E
 | Situation | Host exits |
 |---|---|
 | The session anchor (your terminal, your agent) exits | About 5 s after its last command finishes |
-| No command for `PSBASH_HOST_IDLE_SECS` (default 600 s) | When the idle time runs out |
+| No command for `PSBASH_HOST_IDLE_SECS` (default 600 s; 24 h for a host started by `ps-bash session start`) | When the idle time runs out |
 | An executor slot has no command for 60 s | When the idle time runs out |
-| An overflow host's command ends | Right away |
+| An overflow host has no command for 60 s | When the idle time runs out |
 | `PSBASH_PER_INVOCATION=1` | With the launcher, after every command |
 | `ps-bash host shutdown` | Right away (graceful) |
 
@@ -51,38 +55,57 @@ The anchor rule means a host never outlives its session by more than a few secon
 One host per open terminal or agent is expected, plus executor slots while commands run in parallel or nest. `ps-bash host list` shows each host's role (`main`, `slot`, `session`, or `unregistered` for a host no session file names). Up to v0.11.5, an agent whose own process name wasn't on the anchor list could leave **one host per command**, each idling for 10 minutes ([#7](https://github.com/standardbeagle/ps-bash/issues/7)). From v0.11.6 each of those hosts exits a few seconds after its command. To get a single warm host for the whole agent session, set `PSBASH_SESSION` (below).
 </Aside>
 
-## A command cannot take the host down
+## How the host handles runaway commands
 
 A host is shared by every command in its session, so script text must not be able to crash it or hang it.
 
-- **Deep nesting is a parse error.** Recursion in the parser is capped at 1000 levels. Brace expansion that would produce more than 1,000,000 words is a parse error. Either is reported as `ps-bash: parse error:` with exit 2.
-- **Regex matches time out** after 15 s (`PSBASH_REGEX_TIMEOUT_SECS`).
+- **Deep nesting is a parse error.** Recursion in the parser is capped at 1000 levels. Brace expansion that would produce more than 1,000,000 words is a parse error. Either is reported as `ps-bash: parse error:` with exit 2. [Limits](/ps-bash/reference/shell-language/#limits) lists these and the bounds on pipeline and list length.
+- **Regex matches time out** after 15 s (`PSBASH_REGEX_TIMEOUT_SECS`). `awk` has its own fixed limit of 5 s per match, which the variable does not change.
 - **A command that ignores Ctrl+C ends its host.** If a cancelled command has not stopped `PSBASH_STUCK_GRACE_SECS` (20 s) later, the shared host logs the reason and exits with code 70. The next command starts a fresh host.
-- **Memory is bounded.** When a host's memory passes `PSBASH_HOST_MAX_MB`, the running command is stopped with exit 137 and `ps-bash: command stopped: the host exceeded its memory limit`.
+- **A command that holds too much managed memory is stopped.** This is not a process memory cap: it does not limit the working set or child processes. While a command runs, the host reads its working set every 500 ms. When the working set is over `PSBASH_HOST_MAX_MB`, the host runs a full garbage collection and then measures the managed memory still in use. Only if that is also over the limit is the running command stopped, with exit 137 and `ps-bash: command stopped: the host exceeded its memory limit (N MB; PSBASH_HOST_MAX_MB)`. A working set that stays high because the garbage collector keeps freed pages does not stop a command.
 - **`kill $$` ends only the command.** The host keeps running.
 - **The launcher never prints a stack trace.** A timeout exits 124. A host failure prints one `ps-bash:` line and exits 125.
-- **Every host failure is logged** to `~/.psbash/host.log` (`PSBASH_HOST_LOG` overrides; rotated at 4 MB). Each host writes a `start` line and an `exit code=N reason=…` line.
+- **Every host failure is logged** to `~/.psbash/host.log` (`PSBASH_HOST_LOG` overrides; rotated at 4 MiB). Each host writes a `start` line and an `exit code=N reason=…` line.
 
 PowerShell code run in-process, such as `Invoke-Expression` in a `.ps1`, is outside these rules.
 
 ## Background jobs
 
-`cmd &` runs in-process by default: the job gets a pre-opened runspace in the same host and its own copy of the shell's variables, taken at the `&`. Its output appears live, in order. In `-c` mode, jobs still running when the command ends are killed with it.
+Where a `cmd &` job runs depends on what the job can change.
 
-`PSBASH_BG_MODE=process` runs each job in its own host process instead. A job is slower to start in this mode, and it is opt-in.
+- **A job that only runs commands** (`sleep 5 &`, `{ make; echo done; } &`) runs in-process. It gets a pre-opened runspace in the same host and its own copy of the shell's variables, taken at the `&`. `$!` is a number from 1000 up, not an OS process ID.
+- **A job that can change shell state** runs in a host process of its own. That covers an assignment, a builtin such as `cd`, `export`, `read`, `set`, `shopt`, `source` or `eval`, a `for` loop, `(( ))`, a function definition, a call to a function defined in the script, and a word that assigns (`${x=1}`). The new host starts with a copy of the shell's environment and working directory, and `$!` is its process ID.
+
+When the job writes to the shell's own stdout, its output appears live, in order; output from a job started inside a function, pipeline or `$( )` is collected and printed at `wait` (see [Known issues](/ps-bash/reference/known-issues/)). In `-c` mode, jobs still running when the command ends get 1 s to finish and are then stopped.
+
+`PSBASH_BG_MODE` changes the choice. `process` runs every job in a host process of its own. `inproc` runs every job in-process. A session that holds [secrets](/ps-bash/internals/environment-model/) runs every job in-process whatever the setting, because the values never leave the process that holds them. A job in a host process of its own takes longer to start.
+
+The `$!` values show where each job ran (ps-bash on Windows):
+
+```bash
+sleep 0 & echo "plain: $!"; wait
+{ y=1; sleep 0; } & echo "mutating: $!"; wait
+cd / & echo "cd: $!"; wait
+```
+
+| `PSBASH_BG_MODE` | `plain` | `mutating` | `cd` |
+|---|---|---|---|
+| unset | `1000` | `10976` | `12208` |
+| `inproc` | `1000` | `1001` | `1002` |
+| `process` | `2576` | `8820` | `20472` |
 
 ## Environment variables
 
-Set these in the environment of the shell or agent that runs `ps-bash`. For an agent, that means setting them before you start it.
+Set these in the environment of the shell or agent that runs `ps-bash`. For an agent, that means setting them before you start it. This table covers the host settings; [Environment variables](/ps-bash/reference/environment-variables/) lists every variable ps-bash reads.
 
 | Variable | Default | Effect |
 |---|---|---|
 | `PSBASH_SESSION` | *(automatic)* | Fixed session name. Every `ps-bash -c` with the same value shares one host, whatever process tree it runs in. The host then exits only on idle (`PSBASH_HOST_IDLE_SECS`), because no single process stands for the session. |
-| `PSBASH_PER_INVOCATION` | `0` | `1` gives every `ps-bash -c` its own private host that exits with it. No process is left behind, but every command pays a cold start. |
-| `PSBASH_HOST_IDLE_SECS` | `600` | Seconds a host with no running command waits before exiting. Slot hosts use 60. |
+| `PSBASH_PER_INVOCATION` | `0` | `1` gives every `ps-bash -c` its own private host that exits with it. No idle host is left behind, but every command pays a cold start. A program detached with [`nohup`](/ps-bash/agents/setup/#detached-processes-with-nohup) still outlives the command. |
+| `PSBASH_HOST_IDLE_SECS` | `600` | Seconds a host with no running command waits before exiting. Slot hosts use 60. `ps-bash session start` sets it to 86400 (24 h) for the session's host unless it is already set or `--idle-secs` is given. |
 | `PSBASH_POOL_WARM` | `2` (`1` for a slot host) | Pre-warmed runspaces the host keeps ready. `0` builds each runspace on demand. |
 | `PSBASH_POOL_MAX` | CPU count, clamped to 2–8 | Most runspaces one host leases at once. |
-| `PSBASH_STARTUP_TIMEOUT` | `60` | Seconds a launcher waits for a new host to come up. |
+| `PSBASH_STARTUP_TIMEOUT` | `60` | Seconds a launcher waits for a new host to accept connections. When it is unset, a positive `PSBASH_TIMEOUT` (or `--timeout`) is used instead, and `60` only when neither is set. A host that is still using CPU at the deadline gets up to 3 more windows. |
 | `PSBASH_TIMEOUT` | *(none)* | Idle timeout in seconds for one command. It resets on every line of output; when it expires the command is killed with exit 124. Same as `--timeout`. |
 | `PSBASH_EXEC_SPILL_MS` | `250` | How long an unrelated launcher waits for a busy host before it moves to an executor slot. |
 | `PSBASH_EXEC_OVERFLOW_MS` | `2000` | How long every slot must stay busy before a command gets an overflow host. |
@@ -91,10 +114,10 @@ Set these in the environment of the shell or agent that runs `ps-bash`. For an a
 | `PSBASH_REGEX_TIMEOUT_SECS` | `15` | Time limit for one regex match. `0` disables it. |
 | `PSBASH_HOST_MAX_MB` | a quarter of available memory, at most 2048 | Memory limit per host. `0` disables it. |
 | `PSBASH_HOST_LOG` | `~/.psbash/host.log` | Host log file. |
-| `PSBASH_BG_MODE` | *(in-process)* | `process` runs each background job in its own host process. |
+| `PSBASH_BG_MODE` | *(by job)* | Unset, a job that can change shell state runs in a host process of its own and any other job runs in-process. `process` runs every job in its own host process; `inproc` runs every job in-process. |
 | `PSBASH_JOBS_MAX` | `32` | Most background jobs running at once. |
 | `PSBASH_JOB_SPARES` | `4` | Runspaces opened ahead of the first in-process jobs (0–16). |
-| `PSBASH_IPC_ENDPOINT` | *(automatic)* | Explicit `unix:<path>` or `pipe:<name>` endpoint. Mostly for tests. Like `PSBASH_SESSION`, the host exits only on idle. |
+| `PSBASH_IPC_ENDPOINT` | *(automatic)* | Explicit `unix:<socket path>` endpoint; `unix` is the only scheme (a `pipe:` value is refused with exit status 2). Ignored when `PSBASH_PER_INVOCATION` is on. Mostly for tests. Like `PSBASH_SESSION`, the host exits only on idle. |
 
 ### Recipes
 

@@ -432,6 +432,35 @@ public class TarMembersTests : IDisposable, IClassFixture<SharedPwshFixture>
         InTmp("'garbage' | Invoke-BashTar 't'").AssertFailed(2, "tar: This does not look like a tar archive");
     }
 
+    // Oracle (GNU tar 1.35): -C DIR is a chdir, never a mkdir. `tar -xzf a.tgz -C out` with no `out`:
+    //   tar: out: Cannot open: No such file or directory / tar: Error is not recoverable: exiting now, exit 2.
+    [Theory]
+    [InlineData("-xf")]
+    [InlineData("-tf")]
+    public void ChangeDir_Missing_IsCannotOpen_NotRecoverable_AndNotCreated(string mode)
+    {
+        MakeArchive();
+        InTmp($"Invoke-BashTar '{mode}' a.tar '-C' out")
+            .AssertFailed(2, "tar: out: Cannot open: No such file or directory", "tar: Error is not recoverable: exiting now");
+        Assert.False(Exists("out"), "tar -C created the missing directory");
+    }
+
+    [Fact]
+    public void ChangeDir_File_IsCannotOpen_NotADirectory()
+    {
+        MakeArchive();
+        InTmp("Invoke-BashTar '-xf' a.tar '-C' t.txt")
+            .AssertFailed(2, "tar: t.txt: Cannot open: Not a directory", "tar: Error is not recoverable: exiting now");
+    }
+
+    [Fact]
+    public void ChangeDir_MissingOnCreate_IsCannotOpen_NotRecoverable()
+    {
+        Write("t.txt", "t");
+        InTmp("Invoke-BashTar '-cf' b.tar '-C' nodir t.txt")
+            .AssertFailed(2, "tar: nodir: Cannot open: No such file or directory", "tar: Error is not recoverable: exiting now");
+    }
+
     [Fact]
     public void MissingArchiveFile_IsCannotOpen_NotRecoverable()
     {

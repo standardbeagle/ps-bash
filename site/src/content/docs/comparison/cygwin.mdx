@@ -1,0 +1,39 @@
+---
+title: "ps-bash vs Cygwin on Windows"
+description: "Choose between Cygwin and ps-bash: a full POSIX layer for building Linux software, or bash commands and scripts that run natively in PowerShell."
+---
+
+import F from '../../../data/facts.json';
+
+Cygwin is a full POSIX compatibility layer for Windows with thousands of GNU packages. It
+is the most complete Unix-on-Windows environment short of WSL.
+
+| | ps-bash | Cygwin |
+|---|---|---|
+| Footprint | Shell: about {F.shellUnpackedMB} MB unpacked. Module: {F.moduleInstalledMB} MB | Hundreds of MB for a base install; gigabytes with development packages |
+| Install | `Install-Module PsBash` or the install script | `setup.exe`, choose packages |
+| Runtime | .NET code calling the OS | `cygwin1.dll` POSIX emulation |
+| Output | Typed objects in PowerShell; text in the shell | Text |
+| Paths | `C:/Users/...` | `/cygdrive/c/Users/...` |
+| `fork` | Not used | Emulated, slow on Windows |
+| Packages | One package | The whole GNU userland, compilers included |
+| Operating systems | Windows, Linux, macOS | Windows |
+
+## Choose Cygwin for
+
+- **Building Linux software on Windows** with gcc, make and autotools.
+- **Long-standing Cygwin workflows** in your organization.
+
+## Choose ps-bash for
+
+- **No emulation layer** and no `cygwin1.dll` version conflicts.
+- **Drive-letter paths** instead of `/cygdrive/c/`.
+- **Objects in PowerShell**: nothing crosses back from Cygwin but text.
+
+```powershell
+# Cygwin: Cygwin paths, text output
+$ grep -rln 'TODO' /cygdrive/c/project/src    # prints /cygdrive/c/... paths
+
+# ps-bash: native paths, typed objects
+PS> grep -rn 'TODO' src | Select-Object FileName, LineNumber
+```

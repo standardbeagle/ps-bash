@@ -1,24 +1,32 @@
 ---
-title: "Interactive TUIs from a .psm1"
-description: "Two terminal workbenches in ps-bash: browse, an object-aware list you extend with PowerShell adapters and actions, and Show-Styled, a CSS-driven navigable viewer. Build a real TUI by writing a module — no C#, no TUI framework."
-head:
-  - tag: meta
-    attrs:
-      name: keywords
-      content: powershell tui, terminal ui powershell, browse cmdlet, interactive list powershell, ps-bash tui, build tui psm1
+title: "Build a terminal UI in PowerShell with browse"
+description: "Turn PowerShell objects into an arrow-key terminal list with ps-bash's browse: file and process actions, custom adapters from a .psm1, and Show-Styled."
 ---
 
-import { Tabs, TabItem, Card, CardGrid, Aside, Badge, Steps } from '@astrojs/starlight/components';
+import { Card, CardGrid, Aside, Steps } from '@astrojs/starlight/components';
 
-ps-bash turns a pipeline of objects into an **interactive terminal app** — a navigable list
-you move through with the arrow keys, expand for detail, select, and run actions on. And you
-build your own by writing a **PowerShell module**: define an adapter, register some actions,
-pipe objects in. No C#, no TUI framework, no curses.
+ps-bash can turn a pipeline of objects into a keyboard-driven list: you move through it,
+expand a row for detail, select rows and run actions on them. To build one for your own
+objects you write a PowerShell module that defines an adapter and its actions; no C# and no
+TUI framework are involved.
+
+<Aside type="caution" title="Show-Styled, avtui and gtui require a Strata-enabled build">
+`browse` ships in every build. `Show-Styled`, the `avtui` media gallery and the `gtui` git status
+viewer (both built on it) are compiled only with the Strata styling engine, which the release binaries and the PowerShell Gallery
+module do not include. Check your build:
+
+```powershell
+Get-Command Show-Styled -ErrorAction SilentlyContinue
+```
+
+No output means it is not available; use `browse`, or `Format-Table` / `Select-Object` for a
+static view. See [Styled output](/ps-bash/guides/styled-output/) for details.
+</Aside>
 
 ```bash
 ls -la | browse           # arrow-key file workbench
 ps aux | browse           # processes, with a built-in "stop" action
-seq 1 5 | Show-Styled     # CSS-themed, expandable viewer
+seq 1 5 | Show-Styled     # CSS-themed, expandable viewer (Strata builds only)
 ```
 
 There are two complementary surfaces:
@@ -26,7 +34,7 @@ There are two complementary surfaces:
 <CardGrid>
   <Card title="browse — object workbench" icon="list-format">
     A compact table you navigate, select, inspect, and act on. Extended in **pure PowerShell**
-    via adapters. Preserves your live objects — actions get the real thing, not a copy.
+    via adapters. Preserves your live objects, so actions get the real thing and not a copy.
   </Card>
   <Card title="Show-Styled — themed viewer" icon="seti:css">
     A full-screen, CSS-driven list with detail expansion. Extended with **stylesheets**.
@@ -34,16 +42,32 @@ There are two complementary surfaces:
   </Card>
 </CardGrid>
 
-A third, `avtui`, is a worked example of both ideas at once: a media gallery built on the
+`gtui` is a git status pane built the same way: see [gtui](/ps-bash/guides/gtui/). A third,
+`avtui`, is a worked example of both ideas at once: a media gallery built on the
 `Show-Styled` loop with single-key capture actions. See
 [Media: psav & avtui](/ps-bash/commands/media/), and
 [Style it and make it interactive](/ps-bash/guides/build-a-styled-media-tui/) for how it is built.
 
-<Aside type="caution">
-Both need a **real terminal**. Under redirected I/O (tests, CI, a pipe) `browse` falls back
-to a line-mode list and `Show-Styled` prints a one-line summary — they never block a
-non-interactive run.
-</Aside>
+## Only on a terminal
+
+Every TUI here opens only when **both stdin and stdout are the terminal**. Anywhere else (a
+pipe, a redirect, `$(…)`, `ps-bash -c` from a script, CI) it does not draw, never blocks, and
+never leaves escape codes in your output. What it does instead depends on its job:
+
+| Command | Off a terminal | Exit status |
+|---------|----------------|-------------|
+| `Show-Styled` | passes its input objects through unchanged, like `less \| cat` | 0 |
+| `browse` | lists one row per object (the same as `browse --list`) | 0 |
+| `gtui`, `avtui` | writes the reason to stderr, with a static alternative | 1 |
+
+```text
+$ seq 1 3 | Show-Styled | cat
+1
+2
+3
+$ gtui > status.txt
+gtui: needs an interactive terminal (stdout is not a terminal). For a static view: psgit status | Format-Styled git
+```
 
 ## `browse`: the object workbench
 
@@ -51,28 +75,52 @@ Pipe any objects into `browse` and you get a single-key-driven table:
 
 | Key | Action |
 |-----|--------|
-| `n` / `p` (or `↓` / `↑`) | Move the cursor down / up |
+| `n` / `p` (or `↓` / `↑`, `j` / `k`) | Move the cursor down / up |
+| `PgDn` / `PgUp`, `Home` / `End` | Move a page, or to the first / last row |
 | `s` | Toggle selection on the current row |
-| `i` | Inspect — dump the current object's properties below the list |
+| `i` | Inspect: dump the current object's properties below the list |
 | `a` | Run a named **action** on the selection |
 | `e` | Run an inline command (`$_`, `$1`, `$items` are bound to your selection) |
-| `q` | Quit |
+| `q` / `Esc` / `Ctrl+C` | Quit |
 
-It repaints incrementally (only the cells that change), shows up to 14 rows at a time, and
-redraws on terminal resize. Crucially, it **preserves your original objects** — every row
-carries the live `.NET` object, so an action operates on the real `Process` or `FileInfo`,
-not a stringified shadow.
+The list fills the window and scrolls to keep the cursor on screen, so every row is
+reachable; the bottom line shows where you are (`[26/30 rows 9-30]`). Only the rows on screen
+are rendered, so `ls | browse` in a folder of 10,000 files opens as fast as a short list. It
+repaints incrementally (only the cells that change) and redraws as soon as the window is
+resized, without waiting for a key. The `a` and `e` prompts take a line (Enter runs it,
+Esc cancels).
+
+`browse` draws in the terminal on every OS. It does not open `Out-GridView`; for a graphical
+grid, pipe to `Out-GridView` yourself in a Windows PowerShell session. It **keeps your original objects**: every row carries the live
+.NET object, so an action operates on the real `Process` or `FileInfo`
+rather than on its text.
 
 ### Non-interactive flags
 
-`browse` is also scriptable — the same workbench, driven by flags instead of keys:
+`browse` is also scriptable: the same workbench, driven by parameters instead of keys. Use the
+PowerShell spellings (`-Select`, `-Action`, `-Inspect`, `-Exec`, `-Force`). Only `--list` works
+with two dashes; `--select`, `--action`, `--inspect`, `--exec` and `--force` are not bound, so
+`browse` lists every row and runs nothing.
 
-```bash
+```powershell
 ls -la | browse --list                 # just the rows (line mode)
-ls -la | browse --inspect 0            # inspect row 0
-ps aux | browse --select 0 --action stop          # preview the stop action
-ps aux | browse --select 0 --action stop --force  # actually run it
-ls    | browse --select 0,2 --exec 'Remove-Item $_'
+seq 1 2 | browse -Inspect 0            # inspect row 0
+```
+
+The `stop` action is destructive, so without `-Force` it returns a preview and leaves the process
+running. This example stops only a process it started itself (output from Windows):
+
+```powershell
+PS> $p = Start-Process pwsh -ArgumentList '-NoProfile','-Command','Start-Sleep 300' -PassThru
+PS> Get-Process -Id $p.Id | browse -Select 0 -Action stop
+
+RequiresConfirmation : True
+Kind                 : action:stop
+Command              : stop
+Targets              : {C:\Program Files\PowerShell\7\pwsh.exe}
+Message              : browse: action:stop requires -Force
+
+PS> Get-Process -Id $p.Id | browse -Select 0 -Action stop -Force   # stops that one process
 ```
 
 ### Built-in adapters
@@ -89,31 +137,55 @@ The first adapter whose `TypeNames` match the object's `PSTypeNames` (or .NET ty
 
 ### Safety model
 
-Actions flagged **destructive** (`delete`, `stop`, …) return a **preview** unless you pass
-`-Force`. A command classifier independently rejects destructive verbs (`Remove-Item`,
-`Stop-Process`, `kill`, …) entered through `--exec` without `-Force`. You can't fat-finger a
-deletion from the workbench.
+Two checks guard the workbench. Neither looks at what a command actually does.
+
+- **Actions** carry a `Destructive` flag that the adapter's author sets. The built-in `delete`
+  and `stop` actions have it. A destructive action returns a **preview** unless you pass
+  `-Force`, and the `a` key never passes `-Force`, so in the workbench it only previews. An
+  action without the flag runs as soon as you name it, whatever its script does.
+- **Inline commands** (`e`, or `-Exec`) are matched against a list of names: `rm`, `del`,
+  `erase`, `rmdir`, `Remove-Item`, `kill`, `Stop-Process`, `Stop-Service`, `Restart-Service`,
+  `Set-Service`, `Invoke-BashRm` and `Invoke-BashKill`. With more than one row bound, the
+  words `remove`, `stop`, `restart`, `delete` and `kill` also count. A match returns a preview
+  unless you pass `-Force`, and the `e` key never passes it. A command the list does not name
+  runs, even one that deletes a file, such as the alias `ri`.
 
 ## Build your own workbench — from a .psm1
 
-This is the headline: a custom TUI is **just a module**. Define an action, wrap it in an
-adapter for your type, register it, and pipe your objects in.
+A custom workbench is a PowerShell module. Define an action, wrap it in an adapter for your
+type, register it, and pipe your objects in.
 
 <Steps>
 
 1. **Write an action.** A scriptblock receives `$Current` (the focused row) and `$Items`
-   (the selection). Mark mutating actions `-Destructive`.
+   (the selection). Mark an action `-Destructive` when choosing it in the workbench should
+   only show a preview. Such an action runs only through `browse -Action NAME -Force`.
+   Here `approve` runs from the workbench and `close` does not.
+
+   The rows in this walkthrough are made-up sample objects, so these actions only print what
+   they would do:
 
    ```powershell
    $approve = New-BrowseAction -Name 'approve' -Description 'Approve this PR' -Script {
        param($Current, [object[]]$Items)
-       foreach ($pr in $Items) { gh pr review $pr.Number --approve }
+       foreach ($pr in $Items) { "Would approve PR #$($pr.Number) in $($pr.Repo)" }
    }
 
    $close = New-BrowseAction -Name 'close' -Description 'Close PR' -Destructive -Script {
        param($Current, [object[]]$Items)
-       foreach ($pr in $Items) { gh pr close $pr.Number }
+       foreach ($pr in $Items) { "Would close PR #$($pr.Number) in $($pr.Repo)" }
    }
+   ```
+
+   **The real version changes pull requests on GitHub.** For rows built from `gh pr list`, the
+   action scripts call `gh` instead of printing. Pass `--repo` with the repository stored on
+   the row. Without it, `gh` acts on the repository it finds from the current folder, which
+   may not be the one the row came from:
+
+   ```powershell
+   # REAL: these lines approve and close pull requests on GitHub.
+   foreach ($pr in $Items) { gh pr review $pr.Number --approve --repo $pr.Repo }   # in approve
+   foreach ($pr in $Items) { gh pr close $pr.Number --repo $pr.Repo }              # in close
    ```
 
 2. **Wrap it in an adapter** for your object type, naming the columns to show:
@@ -125,70 +197,139 @@ adapter for your type, register it, and pipe your objects in.
        -Actions @($approve, $close)
    ```
 
-3. **Register it** with `Register-BrowseAdapter`. This is the supported entry point —
-   it writes PsBash's own adapter registry (a bare `$script:BrowseAdapters += …` from
+3. **Register it** with `Register-BrowseAdapter`. This is the supported entry point.
+   It writes PsBash's own adapter registry (a bare `$script:BrowseAdapters += …` from
    your module would write the *wrong* scope), and your adapter takes precedence over
    the built-ins:
 
    ```powershell
    Register-BrowseAdapter -Adapter $prAdapter
    # or inline, no New-BrowseAdapter needed:
-   Register-BrowseAdapter -Name 'pr' -TypeNames @('MyTools.PullRequest') `
-       -DisplayProperties @('Number','Title','Author','State') -Actions @($approve, $close)
+   # Register-BrowseAdapter -Name 'pr' -TypeNames @('MyTools.PullRequest') `
+   #     -DisplayProperties @('Number','Title','Author','State') -Actions @($approve, $close)
 
-   Get-BrowseAdapter                       # list registered adapters
-   Unregister-BrowseAdapter -Name 'pr'     # remove yours (the 'default' fallback is protected)
+   Get-BrowseAdapter | ForEach-Object Name   # pr, file, process, default
    ```
 
-4. **Use it.** Anything carrying `PSTypeName = 'MyTools.PullRequest'` now drives your TUI:
+4. **Use it.** Anything carrying `PSTypeName = 'MyTools.PullRequest'` now uses your
+   adapter. Your module would build these objects from `gh pr list --repo OWNER/NAME --json`
+   and set `Repo` on each one; two literal ones are enough to try it:
 
    ```powershell
-   Get-MyPullRequests | browse        # n/p to move, s to select, a to approve, q to quit
+   $prs = @(
+       [pscustomobject]@{ PSTypeName = 'MyTools.PullRequest'; Repo = 'example-org/example-repo'; Number = 41; Title = 'Fix typo in README'; Author = 'sam'; State = 'open' }
+       [pscustomobject]@{ PSTypeName = 'MyTools.PullRequest'; Repo = 'example-org/example-repo'; Number = 42; Title = 'Add retry to upload'; Author = 'lee'; State = 'open' }
+   )
+   $prs | browse --list | Format-Table Index, Adapter, Display
+   ```
+
+   ```text
+   Index Adapter Display
+   ----- ------- -------
+       0 pr      Number=41  Title=Fix typo in README  Author=sam  State=open
+       1 pr      Number=42  Title=Add retry to upload  Author=lee  State=open
+   ```
+
+   `$prs | browse` opens the workbench: `n`/`p` to move, `s` to select, `a` then
+   `approve` to run the action, `q` to quit. The same actions run without the TUI:
+
+   ```powershell
+   PS> $prs | browse -Select 1 -Action approve
+   Would approve PR #42 in example-org/example-repo
+   PS> ($prs | browse -Select 1 -Action close).Message
+   browse: action:close requires -Force
+   ```
+
+   `-Action close` without `-Force` returns a preview object instead of running the script.
+
+5. **Clean up** when you are done trying it. `Unregister-BrowseAdapter` removes your
+   adapter (the `default` fallback cannot be removed):
+
+   ```powershell
+   Unregister-BrowseAdapter -Name 'pr'
    ```
 
 </Steps>
 
-The whole adapter surface is PowerShell — the binary `browse` cmdlet just dispatches to your
-psm1 helpers. You ship a module; your users get a workbench.
+The whole adapter surface is PowerShell. The binary `browse` cmdlet just dispatches to your
+psm1 helpers, so an adapter is an ordinary PowerShell module.
 
 ## Build your own with CSS instead: `Show-Styled`
 
-If your "TUI" is really *a themed, expandable view* — color rows by state, hide detail until
-expanded — you don't need an adapter at all. Write a **stylesheet** and let
+If your "TUI" is really *a themed, expandable view* (color rows by state, show a row's
+properties on demand), you don't need an adapter at all. Write a **stylesheet** and let
 [`Show-Styled`](/ps-bash/guides/styled-output/) drive the cascade:
 
 ```css
 /* ~/.config/ps-bash/styles/pr.pcss */
-PullRequest            { display: block; color: white; }
+PullRequest            { color: white; }
 PullRequest.draft      { color: gray; }
 PullRequest.approved   { color: green; font-weight: bold; }
 PullRequest:focused    { background: blue; color: brightwhite; }
+PullRequest:expanded   { font-weight: bold; }
 
-/* detail rows hidden until the row is expanded with Enter */
-PullRequest > DetailLine            { display: none; }
-PullRequest:expanded > DetailLine   { display: block; }
+/* the property lines of an expanded row */
+Detail                 { color: gray; }
+Detail .key            { color: cyan; }
 ```
 
 ```powershell
-Get-MyPullRequests | Show-Styled pr      # ↑↓/jk move, Enter expand, q quit
+Get-MyPullRequests | Show-Styled pr      # ↑↓/jk move, Enter or Space expand, q or Esc quit
 ```
 
+```text
+  18  17
+  19  18
+  ⋮
+  39  38
+> 40  39
+[40/50 rows 18-40]  j/k move · PgUp/PgDn · Enter expand · q quit
+```
+
+`seq 1 50 | Show-Styled` after 39 presses of `j`, captured at 80×24 (middle rows elided):
+row 40 of 50 is focused, and rows 18 to 40 are on screen.
+
+The list scrolls (`PgUp`/`PgDn`, `Home`/`End` too), and the footer shows the position:
+`[40/50 rows 18-40]` is row 40 of 50, with rows 18 to 40 on screen. Only the visible rows are
+built and styled, so a 10,000-row list opens at once. The focused row is marked with `>` as
+well as styled, so it stays visible with `NO_COLOR` set or a stylesheet that does not style
+`:focused`. A control character in a value (a file name with a newline) is shown escaped,
+so each row stays on one line.
+
 `Show-Styled` builds a `Surface → (Row | Detail)*` tree, runs the cascade, and repaints on
-each keystroke — mutating the focused row's `:focused` / `:expanded` pseudo-state. The
-**styled path is CSS-only**; no PowerShell code required.
+each keystroke. The keys are fixed in code: the arrows and `j`/`k` move the `:focused` state,
+and Enter or Space toggles `:expanded` on the focused row. Expanding a row also inserts a
+`Detail` node right after it, with one `DetailLine` (class `key`) per property; collapsing it
+removes that node. The detail is the row's sibling, so a rule such as
+`PullRequest:expanded > DetailLine` never matches, and you don't hide the detail with CSS:
+a collapsed row has none. The stylesheet only styles; it adds no keys or actions.
 
 <Aside type="tip">
 **Which one?** Use **`browse`** when the point is *doing things* to objects (actions,
 selection, side effects). Use **`Show-Styled`** when the point is *seeing* them well
-(themed, expandable, read-mostly). They share the same clean `Console.ReadKey` + alternate-screen
-terminal path the line editor uses, so both exit without corrupting your terminal.
+(themed, expandable, read-mostly). Both read single keys with `Console.ReadKey`; they differ in
+how they draw, as the next section explains.
 </Aside>
 
 ## How it stays clean on exit
 
-Both workbenches use a `Console.ReadKey` loop over the alternate screen buffer
-(`ESC[?1049h` … `ESC[?1049l`) — the exact path `vim` and the line editor use. An earlier
-Terminal.Gui-based projection was built and verified, then **removed**: Terminal.Gui v2
-(prealpha) drove the tty through its own input loop and left stdin dead on exit. The
-ReadKey + Spectre approach round-trips a following command cleanly — proven by the PTY tests
-that navigate, quit, then run an `echo` afterward.
+Both workbenches read keys with a `Console.ReadKey` loop and leave the terminal's input
+mode alone, so the next command reads its input normally. While a TUI is open, `Ctrl+C` is
+read as a key and quits it. They draw differently:
+
+- **`Show-Styled`, `avtui` and `gtui`** render each frame with Spectre.Console on the
+  alternate screen buffer (`ESC[?1049h` … `ESC[?1049l`), as `vim` does. Leaving gives back
+  the main screen, the cursor and the `Ctrl+C` mode on every way out: `q`, `Esc`, `Ctrl+C`,
+  an error inside the viewer, an interrupt sent to the process, and the process exiting
+  (the terminal closed). Your scrollback is as it was before. A `kill -9` of the host
+  cannot be caught; `reset` repairs the terminal after one.
+- **`browse`** is PowerShell in the module (`Invoke-BrowseInteractive`). It draws on the
+  normal screen: it clears it (`ESC[2J`) on entry, on resize and after an action, and
+  repaints single cells with cursor moves. On `q` it puts the cursor below the list, so the
+  list stays on screen above your next prompt.
+
+The `ps-bash` line editor draws inline as well; only its Ctrl+R search and flag-help panels
+use the alternate screen. An earlier Terminal.Gui-based projection was built and verified,
+then **removed**: Terminal.Gui v2 (prealpha) drove the tty through its own input loop and
+left stdin dead on exit. PTY tests navigate, quit, then run an `echo` afterward to check
+that a following command still works.

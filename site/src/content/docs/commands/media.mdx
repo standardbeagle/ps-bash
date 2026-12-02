@@ -1,37 +1,45 @@
 ---
-title: "Media: psav & avtui"
-description: "psav wraps ffmpeg as task-shaped subcommands — screenshots, contact sheets, demo GIFs, browser-safe clips, screen recordings — returning typed objects you can filter, sort, and style. avtui is the interactive media gallery."
-head:
-  - tag: meta
-    attrs:
-      name: keywords
-      content: ffmpeg wrapper powershell, ffmpeg screenshot, ffmpeg gif from video, screen recording cli, ffprobe json powershell, ps-bash psav, demo gif
+title: "psav: ffmpeg screenshots, GIFs and clips in PowerShell"
+description: "psav wraps ffmpeg and ffprobe: video screenshots, contact sheets, demo GIFs, browser-safe MP4 clips and screen recordings, returned as typed PowerShell objects."
+sidebar:
+  label: "Media: psav"
 ---
 
-import { Aside, Card, CardGrid, Steps, Tabs, TabItem } from '@astrojs/starlight/components';
+import { Aside, Card, CardGrid, Tabs, TabItem } from '@astrojs/starlight/components';
 
 `psav` wraps ffmpeg as task-shaped subcommands. Instead of assembling a filter graph, you ask for an
 artifact (a screenshot, a contact sheet, a demo GIF, a trimmed clip, a screen recording) and get
 back typed objects that carry the exact ffmpeg command that produced them.
 
-```bash
-psav shot demo.mp4 --at 1m30s                 # one still, straight out of the middle of a talk
+```powershell
+psav shot demo.mp4 --at 1m30s                 # one frame at 1 min 30 s
 psav gif demo.mp4 --from 12 --dur 6           # a palette-optimized GIF for a PR description
 psav record --seconds 20 --out feature.mp4    # record the screen while you demo the feature
-psav probe *.mp4 | Show-Styled                # every clip's vitals, in a navigable styled viewer
-avtui                                          # the interactive gallery: browse, then s / g / c to capture
+psav probe *.mp4 | Format-Table Name, Duration, Width, Height   # duration and size of every clip
 ```
+
+<Aside type="caution" title="avtui and the styled views require a Strata-enabled build">
+`psav` ships in every build. The `avtui` gallery and the
+[`av` stylesheet section](#styled-output-the-av-stylesheet) use `Show-Styled` / `Format-Styled`,
+which are compiled only with the Strata styling engine; the release binaries and the
+PowerShell Gallery module do not include it. Check with
+`Get-Command avtui, Format-Styled -ErrorAction SilentlyContinue` (no output means they are
+absent).
+</Aside>
 
 <Aside type="note">
 `psav` needs **ffmpeg** and **ffprobe** on your `PATH`. Install with
 `winget install Gyan.FFmpeg`, `brew install ffmpeg`, or `apt install ffmpeg`. Argument building,
 timecode parsing, and output naming run without ffmpeg, so `--dry-run` works before it is installed.
-`sheet`, and `shot` without `--at`, also need ffprobe for the clip's duration.
+`sheet`, and `shot` without `--at`, also need ffprobe for the clip's duration when they run. Under
+`--dry-run` they probe nothing: the seek time (`<t1>`) or sampling rate (`<tiles/duration>`) is a
+placeholder, and `Detail` says it is computed at run time. `--dry-run` spawns no process and creates
+no file or directory.
 </Aside>
 
 ## Native `ffmpeg` is left alone
 
-Like [`psgit`](/ps-bash/guides/interactive-tui/), `psav` is **deliberately not aliased over
+Like `psgit` (the structured git viewer), `psav` is **deliberately not aliased over
 `ffmpeg`**. The real binary stays exactly where it is, fully interactive, for everything this
 wrapper does not model. When you want it with your own arguments, `psav raw` hands them over
 untouched:
@@ -53,7 +61,7 @@ intact. ffmpeg's own single-dash flags are reachable only after the `--` in `psa
 
 | Subcommand | Aliases | Produces | Typical use |
 |------------|---------|----------|-------------|
-| `probe FILE...` | `info` | `PsBash.MediaInfo` | What is this file? How long, how big, what codec? |
+| `probe FILE...` | `info` | `PsBash.MediaInfo` | Duration, size, resolution and codecs |
 | `shot FILE` | `screenshot`, `still` | PNG still(s) | A screenshot for docs, a thumbnail, N stills across a clip |
 | `frames FILE` | | numbered PNGs | Every Nth second, for frame-by-frame inspection |
 | `sheet FILE` | `contact` | one tiled PNG | A contact sheet: the whole video at a glance |
@@ -95,7 +103,7 @@ Each form is normalized to ffmpeg's `HH:MM:SS.mmm` before it reaches an argument
 
 ---
 
-## `probe` — vitals as objects
+## `probe`: duration, size and codecs as objects
 
 ```bash
 psav probe demo.mp4
@@ -125,8 +133,8 @@ carries the fields:
 
 Because they are objects, the usual pipeline works:
 
-```bash
-# Every clip over 100 MB, biggest first
+```powershell
+# Every clip over 100 MiB (PowerShell's 100MB), biggest first
 psav probe *.mp4 | Where-Object Size -gt 100MB | Sort-Object Size -Descending
 
 # Total runtime of a folder of recordings
@@ -138,7 +146,7 @@ psav probe *.mp4 | Where-Object { $_.Height -ne 1080 } | Select-Object Name, Wid
 
 ---
 
-## `shot` — screenshots
+## `shot`: screenshots
 
 ```bash
 psav shot demo.mp4 --at 1m30s                    # one frame at 1:30
@@ -150,18 +158,18 @@ psav shot demo.mp4 --count 6 --out ./stills      # ...into a directory
 Two details:
 
 - **The seek goes before the input.** ffmpeg jumps to the nearest keyframe instead of decoding up to
-  that point, so a screenshot from an hour-long recording takes a fraction of a second, not twenty.
+  that point, so a screenshot from an hour-long recording takes a fraction of a second instead of twenty.
 - **`--count` needs the duration**, which `psav` gets from ffprobe. If the file cannot be probed it
   says so and points you at `--at`, rather than quietly grabbing frame 0 six times.
 
 Default names are derived from the source and written next to it, so a run never overwrites its
 input: `psav shot demo.mp4 --at 12.5` writes `demo-shot-00-00-12.500.png`. With `--count`, each name
 also carries its position (`demo-shot-01-HH-MM-SS.mmm.png`, `demo-shot-02-…`), and `--out` names a
-directory, not a file.
+directory and not a file.
 
 ---
 
-## `frames` and `sheet` — the whole clip at a glance
+## `frames` and `sheet`: every Nth frame, or one contact sheet
 
 ```bash
 psav frames demo.mp4 --fps 1 --out ./frames      # one PNG per second
@@ -172,19 +180,19 @@ psav sheet demo.mp4 --tiles 6x4 --width 240      # denser grid, smaller tiles
 ```
 
 `sheet` derives its sampling rate from the clip's real duration, so the tiles span the whole video
-instead of the first few seconds. `frames` reports every file that landed, not just the pattern:
+instead of the first few seconds. `frames` reports every file that landed as well as the pattern:
 
-```bash
+```powershell
 psav frames demo.mp4 --fps 1 | Measure-Object   # how many frames did we get?
 ```
 
 ---
 
-## `gif` — the demo GIF
+## `gif`: an animated GIF
 
 ```bash
 psav gif demo.mp4                                # whole clip, 12 fps, 800px wide
-psav gif demo.mp4 --from 12 --dur 6 --fps 15     # just the interesting six seconds
+psav gif demo.mp4 --from 12 --dur 6 --fps 15     # six seconds starting at 12 s
 psav gif demo.mp4 --width 600 --out pr-demo.gif
 ```
 
@@ -193,13 +201,13 @@ psav gif demo.mp4 --width 600 --out pr-demo.gif
 encoding uses a fixed web palette, which bands terminal gradients and blurs antialiased text.
 
 <Aside type="tip">
-GIFs get large fast. `--width 600 --fps 12` is usually the sweet spot for a PR description; drop to
+GIFs get large fast. `--width 600 --fps 12` keeps a short demo small enough for a pull request description; drop to
 `--fps 10` before you drop resolution: motion smoothness costs less than legibility.
 </Aside>
 
 ---
 
-## `clip` — a browser-safe demo video
+## `clip`: a browser-safe MP4
 
 ```bash
 psav clip demo.mp4 --from 1:05 --to 1:30         # trim
@@ -207,12 +215,12 @@ psav clip demo.mp4 --width 1280 --crf 24 --mute  # rescale, compress, drop audio
 ```
 
 The output is H.264 in `yuv420p` with `+faststart`, the combination that plays in a browser, in
-Slack, and in a GitHub PR body. Rescaling uses `scale=W:-2`, not `-1`,
+Slack, and in a GitHub PR body. Rescaling uses `scale=W:-2` and not `-1`,
 because libx264 rejects an odd height.
 
 ---
 
-## `record` — capture the screen
+## `record`: screen capture
 
 ```bash
 psav record --seconds 20                              # 20s of the desktop
@@ -234,13 +242,30 @@ before it starts (silence it with `--quiet`).
 
 ---
 
+## `to`: convert or rescale
+
+`psav to FILE --out NAME` converts by the output file's extension; `--width N` scales to that width and keeps the
+aspect ratio. `--dry-run` shows the ffmpeg command without running it (output from Windows, in a `demo`
+folder under the temp directory that holds `demo.mp4`):
+
+```powershell
+psav to demo.mp4 --out small.webm --width 640 --dry-run | Format-List Name, Kind, Status, Command
+```
+
+```text
+Name    : small.webm
+Kind    : convert
+Status  : planned
+Command : ffmpeg -hide_banner -loglevel error -y -nostdin -i C:\Users\you\AppData\Local\Temp\demo\demo.mp4 -vf scale=640:-2 C:\Users\you\AppData\Local\Temp\demo\small.webm
+```
+
 ## Artifacts are objects too
 
 Every producing subcommand returns `PsBash.MediaArtifact` rows:
 
 | Property | Notes |
 |----------|-------|
-| `Path` / `Name` | The file that was written |
+| `Path` / `Name` | The output file (for `planned`, the file a run would write) |
 | `Kind` | `screenshot` · `frames` · `sheet` · `gif` · `clip` · `recording` · `convert` |
 | `At` | Source timecode, when the artifact came from one |
 | `Size` / `SizeText` | How big it turned out |
@@ -252,15 +277,15 @@ Every producing subcommand returns `PsBash.MediaArtifact` rows:
 
 The rows work in a pipeline:
 
-```bash
-# Grab six stills, keep the ones big enough to be a real frame
+```powershell
+# PowerShell with the PsBash module. Grab six stills, keep the ones big enough to be a real frame
 psav shot demo.mp4 --count 6 | Where-Object Size -gt 50KB
 
 # What did that actually run?
 psav gif demo.mp4 --dry-run | Select-Object -ExpandProperty Command
 
 # Batch a folder, then report only the failures
-ls *.mov | ForEach-Object { psav clip $_.FullName --width 1280 } |
+Get-ChildItem *.mov | ForEach-Object { psav clip $_.FullName --width 1280 } |
   Where-Object Status -eq failed | Select-Object Name, Detail
 ```
 
@@ -269,7 +294,7 @@ ls *.mov | ForEach-Object { psav clip $_.FullName --width 1280 } |
 The plan is built before ffmpeg starts, so `--dry-run` prints the command that would have run. The
 input file must exist; ffmpeg does not have to be installed:
 
-```bash
+```powershell
 psav gif demo.mp4 --from 2 --dur 5 --fps 20 --dry-run |
   Select-Object -ExpandProperty Command
 ```
@@ -293,7 +318,7 @@ Media objects carry a `class`, so [`Format-Styled` / `Show-Styled`](/ps-bash/gui
 color them. The `av` sheet is **auto-selected** for `PsBash.MediaInfo` and
 `PsBash.MediaArtifact`:
 
-```bash
+```powershell
 psav probe *.mp4 | Format-Styled          # static, colored by media kind
 psav probe *.mp4 | Show-Styled            # navigable; Enter expands a row
 psav shot demo.mp4 --count 4 | Format-Styled av
@@ -303,11 +328,11 @@ psav shot demo.mp4 --count 4 | Format-Styled av
 |-------|---------|-------|
 | `.video` | has a video stream | bright cyan |
 | `.audio` | audio only | bright magenta |
-| `.image` | a still, not a zero-length video | bright green |
+| `.image` | a still image, not a zero-length video | bright green |
 | `.unknown` | ffprobe could not classify it | gray |
-| `.ok` | artifact written | bright green |
+| `.ok` | ffmpeg exited 0 ([what `ok` checks](#exit-codes)) | bright green |
 | `.failed` | encode failed | bright red, bold |
-| `.planned` | `--dry-run`: nothing ran | gray italic |
+| `.planned` | `--dry-run`: ffmpeg did not run | gray italic |
 
 A `.planned` row is styled differently from `.ok`, so a plan is not mistaken for a written artifact.
 
@@ -322,34 +347,70 @@ built-in sheet, so its rules win:
 
 ---
 
-## `avtui` — the interactive media gallery
+## `avtui`: the interactive media gallery
 
 ```bash
 avtui              # the current directory
 avtui ./recordings # somewhere else
 ```
 
-`avtui` probes and lists the media files in the directory: files with a known media extension that
-ffprobe can read, up to the 200 most recently modified. Capture is one keystroke:
+`avtui` probes and lists the media files in the directory: files with a known media extension,
+up to the 200 most recently modified, probed several at a time (the footer counts them as they
+finish; `Esc` stops the scan and lists what is done). A file ffprobe cannot read is listed as
+`unreadable`, with ffprobe's reason, instead of being left out. Capture is one keystroke:
 
 | Key | Action |
 |-----|--------|
 | `↑` `↓` / `j` `k` | Move |
+| `PgUp` `PgDn` / `Home` `End` | Move a page, or to the first / last row |
 | `Enter` / `Space` | Expand the row's full probe detail |
 | `s` | Screenshot from the middle of the focused clip |
 | `g` | Demo GIF from the first 5 seconds |
 | `c` | Browser-safe MP4 from the first 10 seconds |
 | `r` | Rescan |
-| `q` / `Esc` | Quit |
+| `q` / `Esc` / `Ctrl+C` | Quit |
 
-New artifacts join the list as soon as they are written, so `s` then `Enter` shows you the still you
-just took. A capture on an audio-only row is refused with a reason instead of producing a black frame.
+```text
+  broken.mp4  (unreadable: [mov,mp4,m4a,3gp,3g2,mj2 @ 0x55ee657d4680] moov atom not found)
+  still.png  png 160x120 @25fps  1 KB
+  tone.mp3  2s  mp3 1ch 44100Hz  16.1 KB
+  my vidéo.mov  3s  h264 640x360 @30fps  293.2 KB
+> clip.mp4  4s  h264 320x240 @25fps  21 KB
+  clip-demo.mp4  1s  h264 64x64 @25fps  2.2 KB
+[5/6] clip of clip.mp4… 0.0s (Esc cancels)
+j/k move · Enter detail · s shot · g gif · c clip · r rescan · q quit
+```
+
+A real capture while `c` runs on `clip.mp4`: the progress replaces the footer, and the file
+ffprobe could not read is listed with its reason. `clip-demo.mp4` already exists, so this clip
+is written to `clip-demo-2.mp4`.
+
+While a capture runs, the footer shows what it is doing and for how long
+(`clip of demo.mp4… 3.2s (Esc cancels)`); `Esc` stops ffmpeg and removes the partial file.
+New artifacts join the list as soon as they are written, and the focus stays on the clip you
+were on (the list is newest first, so the new file appears above it). A capture on an
+audio-only or unreadable row is refused with a reason instead of producing a black frame.
+
+**avtui never replaces a file.** A capture is named after its source (`demo-shot-00-00-02.png`,
+`demo-demo.gif`, `demo-demo.mp4`); when that name is taken, by an earlier capture or by any
+other file, it uses the first free one of `demo-demo-2.gif`, `demo-demo-3.gif`, …, and the
+footer names the file it wrote. ffmpeg runs with `-n`, so a file that appears at that name in
+the meantime fails the capture instead of being overwritten. (`psav` itself, given `-o`, does
+overwrite: there you chose the name.)
+
+If ffprobe is not installed, avtui opens with `ffprobe is not on PATH (install ffmpeg: …)` in
+the footer. `avtui --help` prints the keys; `avtui PATH` that does not exist answers
+`avtui: PATH: No such file or directory` and exits 1.
 
 <Aside type="caution">
-`avtui` needs a **real terminal**. Under redirected I/O it prints a one-line hint pointing at
-`psav probe … | Format-Styled av` instead of blocking a non-interactive run, as `browse` and
-`Show-Styled` do.
+`avtui` needs a terminal on stdin and stdout. Anywhere else (`avtui | cat`, `$(avtui)`, a
+script) it writes the reason and a static alternative, `psav probe … | Format-Styled av`, to
+stderr and exits 1, as `gtui` does. See
+[Interactive TUIs](/ps-bash/guides/interactive-tui/#only-on-a-terminal).
 </Aside>
+
+`avtui` (like `gtui`) is built on Strata. A build without it answers
+`avtui: not included in this build (needs Strata; see …)` and exits 127.
 
 ---
 
@@ -358,7 +419,7 @@ just took. A capture on an audio-only row is refused with a reason instead of pr
 <Tabs>
 <TabItem label="PR demo GIF">
 
-```bash
+```powershell
 # Record the feature, trim to the good part, ship a GIF
 psav record --seconds 30 --out raw.mp4
 psav gif raw.mp4 --from 4 --dur 8 --width 700 --out pr-demo.gif
@@ -368,7 +429,7 @@ psav probe pr-demo.gif | Select-Object Name, SizeText
 </TabItem>
 <TabItem label="Docs screenshots">
 
-```bash
+```powershell
 # Six evenly spaced stills at doc width, into an assets folder
 psav shot walkthrough.mp4 --count 6 --width 1200 --out ./docs/assets |
   Select-Object Name, At, SizeText
@@ -377,7 +438,7 @@ psav shot walkthrough.mp4 --count 6 --width 1200 --out ./docs/assets |
 </TabItem>
 <TabItem label="Triage a folder">
 
-```bash
+```powershell
 # What's in here, and what's oversized?
 psav probe *.mp4 | Show-Styled
 psav probe *.mp4 | Where-Object Size -gt 200MB |
@@ -389,7 +450,7 @@ psav probe *.mp4 | Where-Object Size -gt 200MB |
 
 ```bash
 # One sheet per recording, all in ./index
-ls *.mp4 | ForEach-Object { psav sheet $_.FullName --tiles 5x4 --out "./index/$($_.BaseName).png" }
+for f in *.mp4; do psav sheet "$f" --tiles 5x4 --out "./index/${f%.mp4}.png"; done
 ```
 
 </TabItem>
@@ -402,11 +463,25 @@ ls *.mp4 | ForEach-Object { psav sheet $_.FullName --tiles 5x4 --out "./index/$(
 | Code | Meaning |
 |------|---------|
 | `0` | Success |
-| `1` | Input missing or unreadable, ffprobe could not read a file, or ffmpeg wrote no output |
+| `1` | Input missing or unreadable, ffprobe could not read a file, or ffmpeg exited 0 without writing an output file (`Status = failed`; stderr `psav <kind>: ffmpeg exited 0 but did not write <path>`) |
 | `2` | Usage error (unknown subcommand, option without a value, missing input or `--out`) |
 | other | A failed encode exits with ffmpeg's own status; the artifact row carries `Status = failed` and the reason |
 | `124` | `record` ran past its length plus 60 seconds and was killed (whole process tree) |
 | `127` | ffmpeg / ffprobe not on `PATH` |
+
+Exit 0 and `Status = ok` mean ffmpeg exited 0. Only `frames` also looks at what was written: it reports
+each numbered image in the output directory, and fails with exit 1 if there are none. The other kinds do
+not check their output file, so if ffmpeg exits 0 without writing it, the row still says `ok`, exit is 0,
+and `Size` is 0. When a script depends on the file, check the artifact path:
+
+```powershell
+$r = psav shot demo.mp4 --at 5
+if ($r.Status -ne 'ok' -or -not (Test-Path $r.Path)) { throw "no screenshot: $($r.Path)" }
+```
+
+`planned` (`--dry-run`) means ffmpeg did not run and the exit code is 0. A dry run can still do two
+things: `sheet`, and `shot` unless it takes one frame with `--at`, run ffprobe for the clip's duration, and
+`frames` creates its output directory.
 
 ## Building your own
 

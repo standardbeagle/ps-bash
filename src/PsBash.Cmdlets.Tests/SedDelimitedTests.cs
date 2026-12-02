@@ -373,4 +373,46 @@ public class SedDelimitedTests
         Assert.Equal(new[] { "a\tc" }, Sed(@"y/b/\t/", false, "abc"));
         Assert.Equal(new[] { "ABC" }, Sed(@"y/abc/\x41\x42\x43/", false, "abc"));
     }
+
+    // GNU sed 4.9 --sandbox (oracle beagle-ab): e/r/R/w/W and the s flags e/w are script errors at the command's
+    // (or flag's) character, status 1.
+    [Theory]
+    [InlineData("e echo x", 1)]
+    [InlineData("1e", 2)]
+    [InlineData("r f", 1)]
+    [InlineData("R f", 1)]
+    [InlineData("w o", 1)]
+    [InlineData("W o", 1)]
+    [InlineData("s/h/x/e", 7)]
+    [InlineData("s/h/x/w o", 7)]
+    [InlineData("s/h/x/gw o", 8)]
+    [InlineData("p;r f", 3)]
+    [InlineData("1!r f", 3)]
+    [InlineData("/h/{p;w o\n}", 7)]
+    [InlineData("s/h/x/;  e", 10)]
+    public void BuildProgram_Sandbox_RefusesERW_AtGnusChar(string script, int ch)
+    {
+        var scripts = new[] { new InvokeBashSedCommand.SedScript(script) };
+        Assert.False(InvokeBashSedCommand.BuildProgram(scripts, false, out _, out var err, out int code, sandbox: true));
+        Assert.Equal($"sed: -e expression #1, char {ch}: e/r/w commands disabled in sandbox mode", err);
+        Assert.Equal(1, code);
+    }
+
+    [Fact]
+    public void BuildProgram_Sandbox_SecondExpression_NamesIt()
+    {
+        var scripts = new[] { new InvokeBashSedCommand.SedScript("p"), new InvokeBashSedCommand.SedScript("w o", ExprNo: 2) };
+        Assert.False(InvokeBashSedCommand.BuildProgram(scripts, false, out _, out var err, out _, sandbox: true));
+        Assert.Equal("sed: -e expression #2, char 1: e/r/w commands disabled in sandbox mode", err);
+    }
+
+    [Theory]
+    [InlineData("s/a/b/gp;y/a/b/;p;=;l;q")]
+    [InlineData("s/we/x/")]          // `w`/`e` inside the regex or replacement are not flags
+    [InlineData("s/x/we/")]
+    public void BuildProgram_Sandbox_AllowsEverythingElse(string script)
+    {
+        var scripts = new[] { new InvokeBashSedCommand.SedScript(script) };
+        Assert.True(InvokeBashSedCommand.BuildProgram(scripts, false, out _, out var err, out _, sandbox: true), err);
+    }
 }

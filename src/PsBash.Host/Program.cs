@@ -89,6 +89,11 @@ internal sealed class Program
             return 0;
         }
 
+        // `ps-bash -c CMD` on a terminal whose CMD is a full-screen viewer (gtui, Show-Styled, …): the launcher spawns us
+        // on its own stdio, as for the REPL, to run that one command and exit with its status (TerminalCommand).
+        if (args.Contains(TerminalCommand.Argument))
+            return await TerminalCommand.RunAsync(GetArgInt(args, "--launcher-pid"));
+
         // Interactive mode: host owns the tty; run the REPL directly. The
         // launcher (ps-bash with no -c) spawns us in this mode and waits.
         if (args.Contains("--interactive"))
@@ -108,6 +113,12 @@ internal sealed class Program
             // process if anything else re-enters this code path.
             ConsoleCancelEventHandler iCancelHandler = (_, e) => { e.Cancel = true; iCts.TryCancel(); };
             Console.CancelKeyPress += iCancelHandler;
+            // Ctrl+\ (SIGQUIT): an interactive bash ignores it (its foreground job still gets it). By default it ended
+            // this host. On Windows it is CTRL_BREAK, which CancelKeyPress above already keeps from ending the host.
+            using var iQuit = OperatingSystem.IsWindows()
+                ? null
+                : System.Runtime.InteropServices.PosixSignalRegistration.Create(
+                    System.Runtime.InteropServices.PosixSignal.SIGQUIT, static ctx => ctx.Cancel = true);
             await using var iDeathWatcher = ParentDeathWatcher.TryCreate(iLauncherPid, iCts);
 
             // Startup type-ahead: build the SDK runspace (the slow part) on a background thread so the

@@ -162,6 +162,22 @@ public sealed class InvokeBashFfmpegCommand : BashCmdlet
         {
             points = new[] { at.Value };
         }
+        else if (opts.Flag("dry-run"))
+        {
+            // --dry-run spawns nothing, ffprobe included: the sample points depend on the clip length,
+            // so the plan shows a placeholder seek per shot and says the times come at run time.
+            var dir = OutputDirectory(explicitOut, input, count > 1);
+            for (int i = 1; i <= count; i++)
+            {
+                var seek = at.HasValue ? $"<{AvTime.Format(at.Value)}+t{i}>" : $"<t{i}>";
+                var output = count == 1 && explicitOut is not null
+                    ? Absolute(explicitOut)!
+                    : FfmpegPlan.DefaultOutput(input, "shot", ".png", null, dir, count > 1 ? i : null);
+                WriteObject(DryRun(FfmpegPlan.Shot(input, seek, output, width),
+                    $"{seek} = sample point {i} of {count}, computed at run time from the clip duration (ffprobe); the file name gets its timestamp then"));
+            }
+            return;
+        }
         else
         {
             // Spreading N stills across a clip needs its length. Without it every sample point
@@ -208,7 +224,8 @@ public sealed class InvokeBashFfmpegCommand : BashCmdlet
         }
 
         var dir = OutputDirectory(opts.Value("out"), input, isDirectory: true) ?? ".";
-        Directory.CreateDirectory(dir);
+        // --dry-run creates nothing: the directory is made only for a real run.
+        if (!opts.Flag("dry-run")) Directory.CreateDirectory(dir);
         var stem = Path.GetFileNameWithoutExtension(input);
         var pattern = Path.Combine(dir, stem + "-%04d.png");
 
@@ -237,6 +254,13 @@ public sealed class InvokeBashFfmpegCommand : BashCmdlet
 
         var (columns, rows) = FfmpegPlan.ParseTiles(opts.Value("tiles"));
         var output = Absolute(opts.Value("out")) ?? FfmpegPlan.DefaultOutput(input, "sheet", ".png");
+        if (opts.Flag("dry-run"))
+        {
+            // No ffprobe under --dry-run: the sampling rate (tiles / clip length) is a placeholder.
+            WriteObject(DryRun(FfmpegPlan.Sheet(input, columns, rows, 0, output, opts.Int("width", 0), fpsText: "<tiles/duration>"),
+                "<tiles/duration> = the sampling rate, computed at run time from the clip duration (ffprobe)"));
+            return;
+        }
         Emit(FfmpegPlan.Sheet(input, columns, rows, DurationOf(input), output, opts.Int("width", 0)), opts);
     }
 
@@ -390,9 +414,12 @@ public sealed class InvokeBashFfmpegCommand : BashCmdlet
         }
 
         var produced = outputs?.Invoke() ?? new[] { plan.OutputPath! };
-        if (produced.Count == 0)
+        if (MissingOutputReason(produced) is { } why)
         {
-            WriteObject(ToArtifact(plan, plan.OutputPath, started.Elapsed, ok: false, detail: "ffmpeg wrote no output"));
+            // Exit 0 is not success on its own: ffmpeg can finish cleanly having written nothing (an empty
+            // seek window, a filter that dropped every frame).
+            WriteObject(ToArtifact(plan, plan.OutputPath, started.Elapsed, ok: false, detail: why));
+            FileSystemHelpers.WriteBashError(this, $"psav {plan.Kind}: {why}");
             FileSystemHelpers.SetLastExitCode(this, 1);
             return;
         }
@@ -401,6 +428,21 @@ public sealed class InvokeBashFfmpegCommand : BashCmdlet
         {
             WriteObject(ToArtifact(plan, path, started.Elapsed, ok: true));
         }
+    }
+
+    /// <summary>
+    /// Why a run that exited 0 still failed: no output at all, or a planned output file that is not on disk.
+    /// Null when every path exists.
+    /// </summary>
+    internal static string? MissingOutputReason(IReadOnlyList<string?> produced)
+    {
+        if (produced.Count == 0) return "ffmpeg wrote no output";
+        foreach (var path in produced)
+        {
+            if (path is null) return "ffmpeg wrote no output";
+            if (!File.Exists(path)) return $"ffmpeg exited 0 but did not write {path}";
+        }
+        return null;
     }
 
     /// <summary>
@@ -598,7 +640,7 @@ public sealed class InvokeBashFfmpegCommand : BashCmdlet
     }
 
     /// <summary>The <c>--dry-run</c> row: the plan, unexecuted, carrying the command it would run.</summary>
-    private static PSObject DryRun(AvPlan plan)
+    private static PSObject DryRun(AvPlan plan, string? detail = null)
     {
         var o = new PSObject();
         o.TypeNames.Insert(0, "PsBash.MediaArtifact");
@@ -610,7 +652,7 @@ public sealed class InvokeBashFfmpegCommand : BashCmdlet
         o.Properties.Add(new PSNoteProperty("SizeText", "-"));
         o.Properties.Add(new PSNoteProperty("Elapsed", 0d));
         o.Properties.Add(new PSNoteProperty("Status", "planned"));
-        o.Properties.Add(new PSNoteProperty("Detail", null));
+        o.Properties.Add(new PSNoteProperty("Detail", detail));
         o.Properties.Add(new PSNoteProperty("Command", plan.CommandLine));
         o.Properties.Add(new PSNoteProperty("class", "planned"));
         o.Properties.Add(new PSNoteProperty("BashText", plan.CommandLine));

@@ -5,12 +5,12 @@ using System.Text.RegularExpressions;
 namespace PsBash.Cmdlets;
 
 /// <summary>
-/// Binary cmdlet replacement for the psm1 <c>Invoke-BashKill</c>. Sends a
-/// (best-effort) signal to processes by PID: terminates for the usual signals,
-/// treats signal 0 as an existence probe only, and <c>-l</c> lists the known
-/// signal names. Windows has no real POSIX signals, so every terminating signal
-/// maps to <see cref="Process.Kill()"/> — matching the psm1 oracle, whose
-/// Stop-Process calls also force-terminate. A signal word can collide with a PowerShell common
+/// Binary cmdlet replacement for the psm1 <c>Invoke-BashKill</c>. Sends a signal to processes by PID; signal 0 is an
+/// existence probe only, and <c>-l</c> lists the known signal names. An ordinary process (not a job, not a ps-bash
+/// shell) gets the REAL signal on Linux and macOS (<c>kill(2)</c> through <see cref="PsBash.Core.Platform.OsSignals.Send"/>,
+/// numbered for the OS), so HUP/USR1/STOP/CONT/TERM do what they do in bash. Windows has no POSIX signals: the stop
+/// family suspends the process and CONT resumes it (<see cref="PsBash.Core.Runtime.Processes.JobProcess.SuspendProcess"/>),
+/// CHLD/URG/WINCH do nothing, and every other signal terminates it (<see cref="Process.Kill()"/>). A signal word can collide with a PowerShell common
 /// parameter: <c>-PIPE</c> prefix-matches <c>-PipelineVariable</c>, which took the next token (the pid) as
 /// a variable name and left kill with no operands ("kill: usage"). The transpiler puts kill on
 /// <c>PsEmitter.OrderedArgCommands</c>, so every dash word arrives single-quoted in <see cref="Arguments"/>;
@@ -249,14 +249,25 @@ public sealed class InvokeBashKillCommand : BashCmdlet
         // A job, another process or the shell without a trap for it ignores the signal: only check the target exists.
         bool probeOnly = existenceOnly || IgnoredByDefault(sigNum);
         // A background job of the in-process table (`$!` is a synthetic id, `%N` a jobspec), as `wait` resolves them.
+        // True: signalled (or probed); false: no such job. A stop signal for a job that runs in this shell's own process
+        // cannot freeze it (no suspend for a runspace): reported, and the job runs on (it used to end it, 147/148).
         bool StopBgJob(string spec)
         {
+            object? outcome;
             try
             {
                 var r = InvokeCommand.InvokeScript("param($s,$n,$p) Stop-BashBgJob $s $n $p", spec, sigNum, probeOnly);
-                return r.Count > 0 && r[0]?.BaseObject is true;
+                outcome = r.Count > 0 ? r[0]?.BaseObject : null;
             }
             catch (CommandNotFoundException) { return false; }   // PsBash module not loaded: no job table
+            if (outcome is "NotSupported")
+            {
+                FileSystemHelpers.WriteBashError(this,
+                    $"kill: {spec}: cannot stop a job that runs in the shell's own process (PSBASH_BG_MODE=process can): Operation not supported");
+                hadError = true;
+                return true;
+            }
+            return outcome is true;
         }
         foreach (var spec in jobSpecs)
         {
@@ -307,13 +318,39 @@ public sealed class InvokeBashKillCommand : BashCmdlet
                 // has already exited also counts as "no such process".
                 if (proc.HasExited) throw new ArgumentException("exited");
                 if (IsZombie(procId)) throw new ArgumentException("zombie");
-                if (!probeOnly && IsShellHost(proc))
+                if (existenceOnly) continue;
+                if (IsShellHost(proc))
                 {
                     // A ps-bash host the route above could not reach (no host route in this process, an older host
                     // that does not know the signal request, no readable sidecar): it serves every script of its
-                    // session, so Process.Kill would end all of them. Say so instead of killing the host.
-                    FileSystemHelpers.WriteBashError(this,
-                        $"kill: ({procId}) - signal not delivered: a ps-bash shell host that could not be reached");
+                    // session, so a kill would end all of them. Say so instead of signalling the host.
+                    if (!probeOnly)
+                        FileSystemHelpers.WriteBashError(this,
+                            $"kill: ({procId}) - signal not delivered: a ps-bash shell host that could not be reached");
+                    continue;
+                }
+                if (!OperatingSystem.IsWindows())
+                {
+                    // The real signal, as bash sends it: the process's own disposition decides (TERM ends it with 143,
+                    // STOP stops it, CONT resumes it, HUP/USR1 run its handler, WINCH is ignored unless handled).
+                    int errno = PsBash.Core.Platform.OsSignals.Send(procId, sigNum);
+                    if (errno == PsBash.Core.Platform.OsSignals.EPERM)
+                    {
+                        FileSystemHelpers.WriteBashError(this, $"kill: ({procId}) - Operation not permitted");
+                        hadError = true;
+                    }
+                    else if (errno != 0) throw new ArgumentException("kill(2) failed");
+                    continue;
+                }
+                // Windows: no signals. The stop family suspends, CONT resumes, the ignored-by-default ones do nothing.
+                if (PsBash.Core.Platform.OsSignals.IsStopSignal(sigNum) || sigNum == PsBash.Core.Platform.OsSignals.SIGCONT)
+                {
+                    bool suspend = sigNum != PsBash.Core.Platform.OsSignals.SIGCONT;
+                    if (!PsBash.Core.Runtime.Processes.JobProcess.SuspendProcess(procId, suspend) && suspend)
+                    {
+                        FileSystemHelpers.WriteBashError(this, $"kill: ({procId}) - Operation not permitted");
+                        hadError = true;
+                    }
                     continue;
                 }
                 if (!probeOnly)
@@ -361,6 +398,7 @@ public sealed class InvokeBashKillCommand : BashCmdlet
     }
 
     /// <summary>SIGCHLD (17), SIGURG (23), SIGWINCH (28): the default action is to ignore them, so a process without a
-    /// handler keeps running. Everything else ps-bash delivers terminates (Windows has no signals).</summary>
+    /// handler keeps running; a job or a shell is only probed for them. (An ordinary process on Linux/macOS gets the
+    /// real signal anyway; on Windows they do nothing.)</summary>
     internal static bool IgnoredByDefault(int sig) => sig is 17 or 23 or 28;
 }

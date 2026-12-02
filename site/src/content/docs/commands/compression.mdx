@@ -1,11 +1,13 @@
 ---
-title: Compression & Archiving
-description: gzip, gunzip, zcat, and tar commands for compressing, decompressing, and archiving files.
+title: "tar, gzip, gunzip and zcat in PowerShell"
+description: "GNU-compatible tar, gzip, gunzip and zcat for PowerShell and Windows: create, list and extract .tar.gz archives with bash flags and typed list output."
+sidebar:
+  label: "Compression & Archiving"
 ---
 
 import { Aside } from '@astrojs/starlight/components';
 
-`gzip` and `tar` are binary cmdlets built on .NET's `GZipStream` and `System.Formats.Tar`. They need no external `gzip.exe` or `tar.exe`, and the archives they write are standard gzip and POSIX tar files that GNU tools read. Compressed data travels through pipelines and redirections as exact bytes, so `gzip -c f > f.gz` and `tar cf - d | tar tf -` work as in bash.
+`gzip` and `tar` are binary cmdlets built on .NET's `GZipStream` and `System.Formats.Tar`. They need no external `gzip.exe` or `tar.exe`, and the archives they write are standard gzip and POSIX tar files that GNU tools read. Compressed data travels through pipelines as exact bytes, so `gzip -c f | gzip -dc` and `tar cf - d | tar tf -` work as in bash. Redirection is a shell feature: in a ps-bash script or the `ps-bash` shell, `gzip -c f > f.gz` writes the exact bytes too. In a PowerShell session, `>` is PowerShell's own `Out-File`, which writes text; use `gzip -k f` there to write `f.gz` and keep `f`.
 
 ---
 
@@ -19,7 +21,7 @@ Compress files in the gzip format. By default each `FILE` is replaced by `FILE.g
 gzip [OPTION]... [FILE]...
 ```
 
-With no `FILE`, gzip compresses (or with `-d`, decompresses) its pipeline input to stdout. Options and file names can be mixed, bundled (`-dk`, `-9v`), and abbreviated (`--dec`, `--std`). `--` ends options.
+With no `FILE`, gzip compresses (or with `-d`, decompresses) its pipeline input to stdout. No input at all is empty input (`gzip </dev/null` writes a 20-byte member). As in GNU, a terminal is refused unless `-f` is given: `gzip: compressed data not written to a terminal. Use -f to force compression.`, exit 1. Options and file names can be mixed, bundled (`-dk`, `-9v`), and abbreviated (`--dec`, `--std`). `--` ends options.
 
 ### Flags
 
@@ -29,7 +31,7 @@ With no `FILE`, gzip compresses (or with `-d`, decompresses) its pipeline input 
 | `-d`, `--decompress`, `--uncompress` | Decompress |
 | `-f`, `--force` | Overwrite an existing output file |
 | `-k`, `--keep` | Keep the input file |
-| `-l`, `--list` | List compressed size, uncompressed size, ratio, and uncompressed name for each `.gz` file, under a header line |
+| `-l`, `--list` | List compressed size, uncompressed size, ratio, and uncompressed name for each `.gz` file, under a header line. Piped gzip data is listed under the name `stdout`, as in GNU |
 | `-q`, `--quiet`, `--silent` | Suppress warnings (directory ignored, unknown suffix, already has suffix) |
 | `-r`, `--recursive` | Descend into directory operands and process each file in them |
 | `-S SUF`, `--suffix=SUF` | Use `SUF` instead of `.gz` when compressing and decompressing |
@@ -75,21 +77,37 @@ Each file's row is one `PsBash.GzipListOutput` object:
 
 ### Differences from GNU gzip
 
-- `-l` lists files only. With piped input and no `FILE`, `-l` is ignored and the input is compressed. GNU lists the stream under the name `stdout`.
 - The gzip header does not store the file name, so the compressed size is a few bytes smaller than GNU's.
-- Running `gzip` with no `FILE` and no pipeline input reports `gzip: missing file operand`. It does not wait on the terminal.
 - An existing output file is never overwritten interactively. Without `-f`, gzip reports `already exists; not overwritten` and exits 2.
 
 ### Examples
+
+The output on this page was captured with a ps-bash release on Windows 11. The fixture: `data.csv` is a header line `id,value` and 100 rows `1,1` to `100,10000` (759 bytes); `backup.gz` is `data.csv` compressed; `logs.gz` holds three log lines, two of them `ERROR`; `readme.txt.gz` holds two lines; `access.log.gz` holds six request lines, three of them `404`. For tar, `src/` holds `README.md`, `app.js`, `app.test.ps1` and `util.js`, and `release.tar` holds `release/bin/tool.sh` and `release/doc/notes.txt`.
 
 ```bash
 # Compress a file, keeping the original
 gzip -k data.csv
 ```
 
+gzip prints nothing; `data.csv` (759 bytes) is kept and `data.csv.gz` (393 bytes) is written.
+
 ```bash
 # Round-trip through a pipe; the bytes are exact
 gzip -c data.csv | gzip -dc | wc -l
+```
+
+```text
+101
+```
+
+```bash
+# List a compressed stream; GNU and ps-bash name it "stdout"
+printf 'hello\nworld\n' | gzip -c | gzip -l
+```
+
+```text
+         compressed        uncompressed  ratio uncompressed_name
+                 32                  12 -16.7% stdout
 ```
 
 ```bash
@@ -102,12 +120,16 @@ gzip -r9 logs/
 gzip -t backup.gz && echo ok
 ```
 
+```text
+ok
+```
+
 ```powershell
 # Access typed properties from the list output
 $info = gzip -l backup.gz | Where-Object CompressedSize   # skip the header line
-$info.CompressedSize     # 14320
-$info.UncompressedSize   # 52480
-$info.Ratio              # "72.7%"
+$info.CompressedSize     # 393
+$info.UncompressedSize   # 759
+$info.Ratio              # "50.6%"
 ```
 
 ---
@@ -141,6 +163,11 @@ gunzip -k archive.gz
 gunzip -c logs.gz | grep 'ERROR'
 ```
 
+```text
+09:15:01 ERROR db timeout
+09:16:30 ERROR db refused
+```
+
 ---
 
 ## zcat
@@ -162,14 +189,31 @@ With no `FILE`, zcat decompresses its pipeline input.
 zcat readme.txt.gz
 ```
 
+```text
+ps-bash demo archive
+Built from src/ on 2026-11-02.
+```
+
 ```bash
 # Pipe decompressed content into other commands
 zcat access.log.gz | grep '404' | wc -l
 ```
 
+```text
+3
+```
+
 ```bash
 # Decompress a stream
 cat data.csv.gz | zcat | head -n 5
+```
+
+```text
+id,value
+1,1
+2,4
+3,9
+4,16
 ```
 
 ---
@@ -196,7 +240,7 @@ Exactly one of `-c`, `-x`, `-t` is required. Without `-f`, the archive is `$TAPE
 | `-x`, `--extract`, `--get` | Extract members |
 | `-t`, `--list` | List member names |
 | `-f FILE`, `--file=FILE` | Archive file. `-` means stdin or stdout |
-| `-C DIR`, `--directory=DIR` | On create, take the following operands relative to `DIR`. The flag is positional and can repeat. On extract, write into `DIR` |
+| `-C DIR`, `--directory=DIR` | On create, take the following operands relative to `DIR`. The flag is positional and can repeat. On extract, write into `DIR`. `DIR` must exist: a missing one is `Cannot open: No such file or directory`, exit 2, as in GNU |
 | `-z`, `--gzip`, `--gunzip`, `--ungzip` | Compress on create. On extract or list, a gzip archive file is detected by its magic bytes and needs no `-z` |
 | `-a`, `--auto-compress` | On create, choose gzip from a `.gz` or `.tgz` archive name |
 | `-v`, `--verbose` | On create and extract, print each member name. Directories end in `/` |
@@ -275,14 +319,32 @@ tar xzf project.tar.gz -C out
 tar -cf - src | tar -tf -
 ```
 
+```text
+src/
+src/app.js
+src/app.test.ps1
+src/README.md
+src/util.js
+```
+
 ```bash
 # Extract one subtree, dropping its top directory
 tar -xf release.tar --strip-components=1 release/bin
 ```
 
+This writes `bin/tool.sh` and nothing else.
+
 ```bash
 # Create an archive excluding test files
 tar -czf release.tar.gz --exclude='*.test.ps1' src/
+tar -tzf release.tar.gz
+```
+
+```text
+src/
+src/app.js
+src/README.md
+src/util.js
 ```
 
 ```bash
@@ -290,10 +352,20 @@ tar -czf release.tar.gz --exclude='*.test.ps1' src/
 tar -xOf project.tar.gz src/README.md
 ```
 
+```text
+# demo
+Run app.js with node.
+```
+
 ```powershell
 # Typed list output
 $entries = tar -tzf project.tar.gz
 $entries | Where-Object { $_.BashText -like 'src/*.js' } | ForEach-Object Name
+```
+
+```text
+app.js
+util.js
 ```
 
 <Aside type="note">

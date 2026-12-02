@@ -285,7 +285,8 @@ public sealed class InvokeBashTreeCommand : BashCmdlet
         rootObj.Properties.Add(new PSNoteProperty("Depth", 0));
         rootObj.Properties.Add(new PSNoteProperty("IsDirectory", true));
         rootObj.Properties.Add(new PSNoteProperty("TreePrefix", ""));
-        rootObj.Properties.Add(new PSNoteProperty("BashText", _fullPath ? _normTarget : rootName));
+        // tree prints the root as the operand was written (`.`, `src/`, `./proj`), never the folder's own name.
+        rootObj.Properties.Add(new PSNoteProperty("BashText", _fullPath ? _normTarget : BashPath.ToShell(target)));
         WriteObject(rootObj);
         _rootsWritten++;
 

@@ -1,0 +1,297 @@
+---
+title: Install, upgrade and uninstall ps-bash
+description: Install the ps-bash shell on Windows, Linux or macOS, or the PsBash PowerShell module. Verify the install, pin a version, roll back an upgrade and uninstall.
+---
+
+import F from '../../data/facts.json';
+
+import { Aside, Tabs, TabItem } from '@astrojs/starlight/components';
+
+ps-bash comes in two forms. Pick the one that matches how you will use it:
+
+| You want to | Install | Needs |
+|---|---|---|
+| Run bash scripts and `bash -c` commands, give an AI coding agent a bash shell on Windows, or use an interactive bash prompt | The **standalone shell** (`ps-bash`) | Nothing. The release archive carries its own .NET runtime and PowerShell SDK. |
+| Use `ls`, `grep`, `awk` and the other commands inside your own PowerShell session, with object output | The **PowerShell module** (`PsBash`) | PowerShell 7.4 or later |
+
+The two install separately and do not share files. You can have both.
+
+## Supported platforms
+
+Release archives are built for three platforms, named `ps-bash-v<version>-<rid>.zip`:
+
+| Platform | RID |
+|---|---|
+| Windows x64 | `win-x64` |
+| Linux x64 | `linux-x64` |
+| macOS on Apple silicon | `osx-arm64` |
+
+There is no archive for Linux arm64, macOS x64 or Windows arm64. On those platforms the installers stop with
+`Unsupported platform: no ps-bash release archive is built for <rid>.`, and the only route is a build from source.
+
+## Install the standalone shell
+
+The install scripts download the release archive for your platform, check it against the published SHA-256
+digest when the release has one, run a real command with the new package (`echo ready; seq 1 3 | wc -l`), and
+only then make it the active version. A package that fails that check is never installed. The previous version
+is kept for rollback.
+
+The digest check covers the archive, not the install script itself, which runs straight from the `main` branch. To
+read the script before it runs, download it first (as in the pinned-release example below), or use the
+[manual install](#manual-install).
+
+<Tabs syncKey="os">
+  <TabItem label="Windows">
+    Run in PowerShell 7 (`pwsh`). The script uses PowerShell 7 features and does not run in the Windows
+    PowerShell 5.1 that ships with Windows; without PowerShell 7, use the [manual install](#manual-install).
+
+    ```powershell
+    iwr https://raw.githubusercontent.com/standardbeagle/ps-bash/main/install.ps1 | iex
+    ```
+
+    The package goes to `%LOCALAPPDATA%\ps-bash` (`-InstallDir` changes it), and that directory is added to
+    your user `PATH` (`-NoAddToPath` skips it). On an upgrade, the old directory is moved aside to
+    `%LOCALAPPDATA%\ps-bash.previous-<id>` before the new one takes its place.
+
+    To install a specific release, save the script and pass `-Version`:
+
+    ```powershell
+    iwr https://raw.githubusercontent.com/standardbeagle/ps-bash/main/install.ps1 -OutFile install.ps1
+    $version = '0.15.6'   # an example; use the release you want (see below)
+    ./install.ps1 -Version $version
+    ```
+  </TabItem>
+  <TabItem label="Linux / macOS">
+    ```bash
+    curl -fsSL https://raw.githubusercontent.com/standardbeagle/ps-bash/main/install.sh | bash
+    ```
+
+    Each version goes to its own directory, `~/.local/opt/ps-bash/<version>`, and the symlink
+    `~/.local/opt/ps-bash/current` points at the active one. `~/.local/bin/ps-bash` is a two-line `exec`
+    wrapper that runs `current/ps-bash`, so the launcher always starts beside its host. If `~/.local/bin` is
+    not on your `PATH`, the script adds it to `~/.bashrc`, `~/.zshrc`, fish's `config.fish` or `~/.profile`,
+    depending on `$SHELL`. It appends the same line to each, `export PATH="<dir>:$PATH"` with the full path of
+    `INSTALL_DIR` in place of `<dir>`. fish 3 runs that line through its own `export` function and puts the directory
+    at the front of `$PATH`.
+
+    The script reads these environment variables:
+
+    | Variable | Default | Effect |
+    |---|---|---|
+    | `VERSION` | `latest` | Release to install, with or without the leading `v` |
+    | `INSTALL_ROOT` | `~/.local/opt/ps-bash` | Where version directories go |
+    | `INSTALL_DIR` | `~/.local/bin` | Where the `ps-bash` entry point goes |
+    | `NO_ADD_TO_PATH` | unset | Any value skips the shell profile edit |
+
+    To install a specific release:
+
+    ```bash
+    version=0.15.6   # an example; use the release you want (see below)
+    curl -fsSL https://raw.githubusercontent.com/standardbeagle/ps-bash/main/install.sh | VERSION="$version" bash
+    ```
+  </TabItem>
+</Tabs>
+
+Set `version` to a release number, without the leading `v`, such as the one at the top of the
+[GitHub releases page](https://github.com/standardbeagle/ps-bash/releases). The installers default to the latest
+release, which is what you want unless you are pinning a version for a container or a CI image.
+
+### Verify the install
+
+Open a new terminal so the `PATH` change applies, then run:
+
+```bash
+ps-bash --version
+ps-bash -c 'echo ready; seq 1 3 | wc -l'
+```
+
+The first command prints the installed version. The second prints `ready` and then `3`:
+
+```text
+ready
+3
+```
+
+That second command goes through the whole stack: the launcher transpiles the bash text to PowerShell, starts
+the background host, which loads the PowerShell SDK, and the host runs it. A `ps-bash --version` that works on its own only proves
+the launcher starts.
+
+## Manual install
+
+Download the archive for your platform from [GitHub Releases](https://github.com/standardbeagle/ps-bash/releases).
+Unpack it into a fresh directory per version, so a failed upgrade leaves the old one intact, and check it before
+you put it on `PATH`.
+
+<Tabs syncKey="os">
+  <TabItem label="Windows">
+    ```powershell
+    $version = '0.15.6'   # the release you downloaded (an example), without the leading v
+    $dir = "C:\tools\ps-bash\$version"
+    Expand-Archive "ps-bash-v$version-win-x64.zip" -DestinationPath $dir
+
+    # Check the package before changing PATH.
+    & $dir\ps-bash.exe --version
+    & $dir\ps-bash.exe -c 'echo ready; seq 1 3 | wc -l'
+    if ($LASTEXITCODE -ne 0) { throw 'ps-bash command check failed' }
+
+    # Add it to the user PATH.
+    $userPath = [Environment]::GetEnvironmentVariable('PATH', 'User')
+    [Environment]::SetEnvironmentVariable('PATH', "$userPath;$dir", 'User')
+    ```
+
+    On an upgrade, replace the old ps-bash `PATH` entry instead of adding another one: an earlier entry keeps
+    selecting the old binary. In a new terminal, `Get-Command ps-bash` shows which one runs.
+  </TabItem>
+  <TabItem label="Linux">
+    ```bash
+    version=0.15.6   # the release you downloaded (an example), without the leading v
+    package_dir="$HOME/.local/opt/ps-bash/$version"
+    mkdir -p "$package_dir"
+    unzip "ps-bash-v$version-linux-x64.zip" -d "$package_dir"
+    chmod +x "$package_dir/ps-bash" "$package_dir/ps-bash-host"
+    "$package_dir/ps-bash" --version
+    if "$package_dir/ps-bash" -c 'echo ready; seq 1 3 | wc -l'; then
+      export PATH="$package_dir:$PATH"
+    else
+      echo 'Command check failed; keep the previous installation selected.' >&2
+    fi
+    ```
+  </TabItem>
+  <TabItem label="macOS">
+    ```bash
+    version=0.15.6   # the release you downloaded (an example), without the leading v
+    package_dir="$HOME/.local/opt/ps-bash/$version"
+    mkdir -p "$package_dir"
+    unzip "ps-bash-v$version-osx-arm64.zip" -d "$package_dir"
+    chmod +x "$package_dir/ps-bash" "$package_dir/ps-bash-host"
+    "$package_dir/ps-bash" --version
+    if "$package_dir/ps-bash" -c 'echo ready; seq 1 3 | wc -l'; then
+      export PATH="$package_dir:$PATH"
+    else
+      echo 'Command check failed; keep the previous installation selected.' >&2
+    fi
+    ```
+
+    Use v0.15.0 or later on macOS. Earlier releases could end a script with exit 138 and no output, because the
+    host caught the SIGUSR1 that the .NET runtime sends itself on macOS.
+  </TabItem>
+</Tabs>
+
+The Linux and macOS examples set `PATH` for the current shell only. Once the check passes, add the directory to
+your shell's startup file. fish has its own syntax (`fish_add_path`); do not paste the bash lines into fish.
+
+### What the archive contains
+
+Keep the extracted directory together:
+
+```text
+ps-bash[.exe]                    # the launcher you run
+ps-bash-host[.exe]               # the host process that runs commands
+System.Management.Automation.dll # the PowerShell SDK
+*.dll, *.json, runtimes/, ...    # .NET runtime and SDK assets
+```
+
+The launcher starts `ps-bash-host` from its own directory, and the host loads the runtime beside it. A copy of
+`ps-bash.exe` on its own, in another folder, does not run commands. This matters when you expose ps-bash
+under another name (an agent that wants `bash.exe`): put the copy in the package directory. See
+[Agent setup](/ps-bash/agents/setup/).
+
+## Install the PowerShell module
+
+The module needs PowerShell 7.4 or later (`$PSVersionTable.PSVersion` shows yours). It does not run in Windows
+PowerShell 5.1.
+
+```powershell
+Install-Module PsBash
+Import-Module PsBash -DisableNameChecking
+```
+
+To load it in every session, add the `Import-Module` line to your profile:
+
+```powershell
+Add-Content -Path $PROFILE -Value 'Import-Module PsBash -DisableNameChecking'
+```
+
+[Getting started](/ps-bash/getting-started/) walks through the first commands.
+
+## Upgrading from 0.14.x
+
+Version 0.15 has eight breaking changes ([Upgrading](/ps-bash/reference/upgrading/) lists them all). The three
+most likely to affect a script are the paths a script sees on Windows,
+PowerShell aliases in bash code, and which variables a child process inherits.
+[Upgrading from 0.14](/ps-bash/reference/upgrading/) shows each change and the fix. The
+[changelog](https://github.com/standardbeagle/ps-bash/blob/main/CHANGELOG.md) lists the other changes in each
+release.
+
+## Roll back an upgrade
+
+Keep the previous version until the new one has passed the command check and your real terminal or agent
+workflow.
+
+<Tabs syncKey="os">
+  <TabItem label="Windows">
+    The installer leaves the previous package at `%LOCALAPPDATA%\ps-bash.previous-<id>`. Close the programs that
+    run ps-bash, then swap the directories:
+
+    ```powershell
+    $dir = "$env:LOCALAPPDATA\ps-bash"
+    Rename-Item $dir "$dir.broken"
+    Rename-Item "$dir.previous-<id>" $dir
+    ```
+  </TabItem>
+  <TabItem label="Linux / macOS">
+    Point `current` back at the old version directory:
+
+    ```bash
+    ls ~/.local/opt/ps-bash/          # the version directories you have
+    ln -sfn ~/.local/opt/ps-bash/<old-version> ~/.local/opt/ps-bash/current
+    ```
+  </TabItem>
+</Tabs>
+
+If ps-bash fails to start after an upgrade, `ps-bash host list` shows the host processes still running and
+`ps-bash host shutdown` stops the one for the current session. Do not kill a host that another terminal or agent
+is using to make an install look successful: its running command dies with it.
+
+## Uninstall
+
+Removing the program and removing your data are separate steps.
+
+1. Stop the hosts: close the terminals and agents that use ps-bash. A host exits on its own a few seconds after
+   the shell or agent that started it, or after {F.hostIdleMinutes} idle minutes. A host for `PSBASH_SESSION=NAME`
+   set on its own does not end with its launcher, only after those idle minutes. A session made with
+   `ps-bash session start NAME` stays up through 24 hours of silence by default (`--idle-secs N` changes it);
+   `ps-bash session stop NAME` ends it at once. See [named sessions](/ps-bash/agents/sessions/).
+2. Delete the package: `%LOCALAPPDATA%\ps-bash` (and any `ps-bash.previous-*` beside it) on Windows;
+   `~/.local/opt/ps-bash` and `~/.local/bin/ps-bash` on Linux and macOS. Remove the `PATH` entry the installer
+   added.
+3. Remove the PowerShell module, if you installed it. Delete the `Import-Module PsBash` line from your
+   `$PROFILE`, close every PowerShell session that has the module loaded (a loaded module's files stay in use),
+   then, from a new session:
+
+   ```powershell
+   Get-InstalledModule PsBash -AllVersions    # the versions installed
+   Uninstall-Module PsBash -AllVersions
+   ```
+
+4. Decide about your data. `~/.psbash` (`$PSBASH_HOME/.psbash` when `PSBASH_HOME` is set) holds the command history and
+   `z` frecency databases and the shell's configuration.
+
+<Aside type="caution" title="History holds what you typed">
+The history database `~/.psbash/history.db` and its `-wal` and `-shm` files can contain commands, paths and
+secrets you typed. Deleting the program directory does not delete them. `history -c` in the interactive shell
+deletes every entry, then folds the WAL back into the database and rewrites the file with `VACUUM`, so the old
+entries are not left in free pages. It does not touch two kinds of copy that may also exist in `~/.psbash`:
+
+- `history.db.corrupt`, `history.db-wal.corrupt` and `history.db-shm.corrupt`, which the shell leaves when it
+  finds the database corrupt and starts a new one.
+- `.psbash_history`, the plain-text history of older releases, which is imported into a new database and kept.
+
+Delete those files by hand, or delete `~/.psbash` once you are sure you want nothing from it. Text you sent to
+an AI provider through command assist is held by that provider, not by ps-bash.
+</Aside>
+
+## Package managers
+
+winget, Scoop and Homebrew packages are planned but not published. Until they are, use the install scripts or
+the release archives above.

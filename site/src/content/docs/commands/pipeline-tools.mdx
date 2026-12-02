@@ -1,14 +1,11 @@
 ---
-title: Pipeline Tools
-description: "tee, xargs, and the less/more pagers. tee splits output to files while preserving typed objects; xargs builds and executes commands from stdin."
-head:
-  - tag: meta
-    attrs:
-      name: keywords
-      content: powershell tee, powershell xargs, bash tee powershell, bash xargs powershell, pipeline split file, build commands stdin, powershell pipeline tools, less, more, pager
+title: "xargs, tee and less in PowerShell"
+description: "GNU-compatible xargs (-0, -n, -I, -r) and tee for PowerShell and Windows, plus the less and more pagers. tee keeps typed objects flowing through the pipeline."
+sidebar:
+  label: "Pipeline Tools"
 ---
 
-import { Aside, Tabs, TabItem } from '@astrojs/starlight/components';
+import { Tabs, TabItem } from '@astrojs/starlight/components';
 
 `tee` and `xargs` for pipeline manipulation, plus the `less` and `more` pagers.
 
@@ -45,14 +42,19 @@ Operands after `--` are always file names, so `tee -- -x` creates a file named `
 ### Object behavior
 
 `tee` writes each object's `BashText` to the files and passes the **original typed objects** downstream.
+The example uses a folder `demo` with two scripts and a README:
 
 ```powershell
-$results = ls -la | tee listing.txt | grep '.ps1'
-$results[0].Name             # PsBash.psm1
-$results[0].SizeBytes        # 141234
+New-Item -ItemType Directory demo | Out-Null
+Set-Content demo/build.ps1 ('#' * 1203)     # 1205 bytes on Windows, where the line ends in CRLF
+Set-Content demo/deploy.ps1 ('#' * 299)     # 301 bytes on Windows
+Set-Content demo/README.md '# demo'
+$results = ls -l demo | tee listing.txt | grep '\.ps1$'
+$results[0].Name             # build.ps1
+$results[0].SizeBytes        # 1205
 ```
 
-`listing.txt` holds the full `ls -la` text; `grep` receives `LsEntry` objects and matches against their `BashText`.
+`listing.txt` holds the full `ls -l` text; `grep` receives `LsEntry` objects and matches against their `BashText`.
 
 ### Examples
 
@@ -82,7 +84,7 @@ echo 'build started' | tee build.log backup/build.log
 <TabItem label="Bash">
 
 ```bash
-ls -la | tee listing.txt | grep '.ps1'
+ls -l | tee listing.txt | grep '\.ps1$'
 ```
 
 Bash `tee` copies text to the files and to stdout.
@@ -91,7 +93,7 @@ Bash `tee` copies text to the files and to stdout.
 <TabItem label="PsBash">
 
 ```powershell
-ls -la | tee listing.txt | grep '.ps1'
+ls -l | tee listing.txt | grep '\.ps1$'
 ```
 
 The file receives the same text; `grep` receives `LsEntry` objects.
@@ -137,7 +139,7 @@ Options end at the first operand: everything after the command name belongs to t
 | `-p`, `--interactive` | There is no terminal to confirm on, so nothing runs: `xargs: failed to open /dev/tty for reading`, exit 1 |
 | `-P N`, `--max-procs=N` | Accepted; commands run one at a time. N must be a number that is not negative (`xargs: invalid number "x" for -P option`, exit 1) |
 
-The long forms `--max-args` (`-n`), `--max-lines` (`-L`), `--replace` (`-I`), `--delimiter`, and `--max-procs` take their value after `=` or as the next word.
+The long forms `--max-args` (`-n`), `--delimiter` (`-d`), and `--max-procs` (`-P`) take their value after `=` or as the next word. `--replace` (`-I`) and `--max-lines` (`-L`) take an optional value, so it must follow `=`: a bare `--replace` uses `{}` and a bare `--max-lines` uses 1, as in GNU.
 
 ### Input handling
 
@@ -161,7 +163,8 @@ With no command, xargs runs `echo`. A bash command name that ps-bash implements 
 
 - `-L N` counts input items, not input lines.
 - Input comes from the pipeline only.
-- `-s`, `-x`, `-E`, `-a`, and `--process-slot-var` are not implemented. An unrecognized option is taken as the command name.
+- `-s`, `-x`, `-E`, and `-a` are not implemented. Each is taken as the command name, so `xargs -s 100 echo` reports `xargs: -s: No such file or directory` and exits 127.
+- An option GNU xargs does not have is a usage error, as in GNU: `xargs --bogus` prints `xargs: unrecognized option '--bogus'` and `Try 'xargs --help' for more information.`, and exits 1. `--process-slot-var` is reported the same way.
 
 ### Examples
 

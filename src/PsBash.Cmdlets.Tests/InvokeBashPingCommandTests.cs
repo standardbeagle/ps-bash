@@ -93,15 +93,21 @@ public class InvokeBashPingCommandTests : IClassFixture<SharedPwshFixture>
     public void Ping_PipedToShowStyled_AutoPicksNetSheet()
     {
         Skip.IfNot(StrataBuild.Enabled, StrataBuild.SkipReason);
-        // PingReply objects must auto-resolve to the built-in `net` stylesheet so
-        // `ping | Show-Styled` (and the interactive default) colour replies by latency with no
-        // explicit -Style. The test host has redirected I/O, so Show-Styled emits its headless
-        // summary — which names the resolved style.
+        // PingReply objects auto-resolve to the built-in `net` stylesheet, so `ping | Show-Styled` (and the
+        // interactive default) colour replies by latency with no explicit -Style. The test host is not a terminal,
+        // so Show-Styled passes the replies through; Format-Styled shows the sheet at work (.ok = bright green).
+        // Through reflection: StyledStyles compiles only in a Strata build, and this file compiles in every build.
+        var autoStyle = typeof(BashRuntime).Assembly.GetType("PsBash.Cmdlets.StyledStyles")!
+            .GetMethod("AutoStyleForKind", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!;
+        Assert.Equal("net", autoStyle.Invoke(null, ["PingReply"]));
         var pwsh = _fixture.AcquireFresh();
         var result = pwsh.AddScript("Invoke-BashPing -c 2 127.0.0.1 | Show-Styled").Invoke();
-
         Assert.False(pwsh.HadErrors, string.Join("; ", pwsh.Streams.Error.Select(e => e.ToString())));
-        Assert.Single(result);
-        Assert.Contains("style 'net'", result[0].ToString());
+        Assert.Equal(2, result.Count);
+
+        var styled = _fixture.AcquireFresh();
+        var lines = styled.AddScript("Invoke-BashPing -c 2 127.0.0.1 | Format-Styled -Color always").Invoke();
+        Assert.False(styled.HadErrors, string.Join("; ", styled.Streams.Error.Select(e => e.ToString())));
+        Assert.Contains(lines, l => (l?.ToString() ?? "").Contains("\u001b[92m", StringComparison.Ordinal));
     }
 }

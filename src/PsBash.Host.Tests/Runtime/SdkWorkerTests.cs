@@ -354,9 +354,12 @@ public class SdkWorkerStyledDefaultTests : IAsyncLifetime
             PsBash.Core.Runtime.ModuleExtractor.ExtractEmbedded() is not null
             && Directory.GetFiles(Path.GetDirectoryName(PsBash.Core.Runtime.ModuleExtractor.GetCmdletsDllPath())!, "Strata.*.dll").Length > 0,
             "Strata is not built in (UseStrata=false): Format-Styled is compiled out.");
-        using var env = ProcessEnv.Set(("PSBASH_DEFAULT_FORMAT", "styled"), ("NO_COLOR", null)); // NO_COLOR unset: ANSI is emitted
+        // The captured output is not a terminal, so Format-Styled writes no colour unless forced (FORCE_COLOR, as a
+        // user piping styled output into a pager that renders ANSI would).
+        using var env = ProcessEnv.Set(("PSBASH_DEFAULT_FORMAT", "styled"), ("NO_COLOR", null), ("FORCE_COLOR", "1"));
 
         var script = @"
+            [PsBash.Cmdlets.BashVariableStore]::Export('FORCE_COLOR')  # set before the shell started = exported
             [PSCustomObject]@{ FriendlyName = 'Intel USB 3.10'; Status = 'OK' }
             [PSCustomObject]@{ FriendlyName = 'USB Root Hub';   Status = 'OK' }
         ";
@@ -372,6 +375,31 @@ public class SdkWorkerStyledDefaultTests : IAsyncLifetime
         Assert.Contains("USB Root Hub", joined);
         // The stock Out-String formatter's dashed header separator must be ABSENT.
         Assert.DoesNotContain(run.Lines, l => l.Contains("------------") && l.Contains("------"));
+    }
+
+    // `export PSBASH_DEFAULT_FORMAT=styled; cmd` in one command: the variable is set by the script itself, after the
+    // invocation started, so it is read when the output is formatted, not when the command begins.
+    [SkippableFact]
+    public async Task ExecuteAsync_StyledDefaultSetByTheScript_AppliesToItsOwnOutput()
+    {
+        Skip.IfNot(
+            PsBash.Core.Runtime.ModuleExtractor.ExtractEmbedded() is not null
+            && Directory.GetFiles(Path.GetDirectoryName(PsBash.Core.Runtime.ModuleExtractor.GetCmdletsDllPath())!, "Strata.*.dll").Length > 0,
+            "Strata is not built in (UseStrata=false): Format-Styled is compiled out.");
+        using var env = ProcessEnv.Set(("PSBASH_DEFAULT_FORMAT", null), ("NO_COLOR", null), ("FORCE_COLOR", "1"));
+
+        var script = @"
+            [PsBash.Cmdlets.BashVariableStore]::Export('FORCE_COLOR')  # set before the shell started = exported
+            $env:PSBASH_DEFAULT_FORMAT = 'styled'
+            [PSCustomObject]@{ FriendlyName = 'Intel USB 3.10'; Status = 'OK' }
+            [PSCustomObject]@{ FriendlyName = 'USB Root Hub';   Status = 'OK' }
+        ";
+        var run = await _fixture.ExecuteCapturedAsync(script);
+        Assert.Equal(0, run.ExitCode);
+
+        var joined = string.Join("\n", run.Lines);
+        Assert.Matches("\\x1b\\[[0-9;]*m", joined);
+        Assert.Contains("USB Root Hub", joined);
     }
 }
 

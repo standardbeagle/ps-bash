@@ -615,6 +615,8 @@ public sealed class InvokeBashLsCommand : BashCmdlet
         };
 
         // The change time is not part of .NET's FileSystemInfo: read it (stat) only when it is displayed or sorted on.
+        // Windows: each directory's change times in one listing, not an open per entry.
+        var dirListings = IsWindows() ? new WindowsDirCache() : null;
         void PrepareTimes(List<PSObject> entries)
         {
             if (timeType != LsTimeType.Change) return;
@@ -623,10 +625,15 @@ public sealed class InvokeBashLsCommand : BashCmdlet
                 if (e.Properties["ChangeTime"] is not null) continue;
                 var full = GetString(e, "FullPath");
                 if (full.Length == 0) continue;
-                FileSystemInfo fsi = GetBool(e, "IsDirectory") ? new DirectoryInfo(full) : new FileInfo(full);
                 DateTime ctime;
-                try { ctime = FindStat.Read(fsi, fsi, following: false).Ctime; }
-                catch { ctime = GetDate(e, "LastModified"); }
+                if (dirListings?.Lookup(full) is { ChangeTime: var listed } && listed != default)
+                    ctime = listed.ToLocalTime();
+                else
+                {
+                    FileSystemInfo fsi = GetBool(e, "IsDirectory") ? new DirectoryInfo(full) : new FileInfo(full);
+                    try { ctime = FindStat.Read(fsi, fsi, following: false).Ctime; }
+                    catch { ctime = GetDate(e, "LastModified"); }
+                }
                 e.Properties.Add(new PSNoteProperty("ChangeTime", ctime));
             }
         }
@@ -1021,6 +1028,12 @@ public sealed class InvokeBashLsCommand : BashCmdlet
         int mode;
         try { mode = Convert.ToInt32(rawMode, radix); }
         catch (Exception e) when (e is FormatException or OverflowException or ArgumentException) { return fallback; }
+        return UnixTypeChar(mode, fallback);
+    }
+
+    /// <summary>The <c>ls -l</c> type letter of a raw st_mode; see <see cref="UnixTypeChar(string, int, char)"/>.</summary>
+    internal static char UnixTypeChar(int mode, char fallback)
+    {
         return (mode & 0xF000) switch
         {
             0x2000 => 'c',
@@ -1032,11 +1045,36 @@ public sealed class InvokeBashLsCommand : BashCmdlet
     }
 
     /// <summary>
+    /// Owner, group, link count, numeric ids and the device/fifo/socket type letter of one entry from
+    /// <see cref="PsBash.Core.Platform.PosixStat.TryLStat"/> and <see cref="PsBash.Core.Platform.AccountNames"/> — the
+    /// same facts the <c>stat -c "%h %u %g %f %U %G"</c> child gave, without a process per entry. False (nothing
+    /// written that the caller keeps) when lstat or the name lookup is unavailable on this platform: the caller then
+    /// asks the <c>stat</c> tool as before. An id with no passwd/group entry is shown as the number, as GNU ls does.
+    /// </summary>
+    private static bool TryNativeOwner(FileSystemInfo item, bool isDir, bool isLink, char typeChar, ref string perm,
+        ref int linkCount, out string? uid, out string? gid, out string owner, out string group)
+    {
+        uid = gid = null;
+        owner = group = string.Empty;
+        if (!PsBash.Core.Platform.PosixStat.TryLStat(item.FullName, out var st)) return false;
+        bool userKnown = PsBash.Core.Platform.AccountNames.TryUserName(st.Uid, out var userName);
+        bool groupKnown = PsBash.Core.Platform.AccountNames.TryGroupName(st.Gid, out var groupName);
+        if (!PsBash.Core.Platform.AccountNames.Supported) return false;
+        uid = st.Uid.ToString(CultureInfo.InvariantCulture);
+        gid = st.Gid.ToString(CultureInfo.InvariantCulture);
+        linkCount = (int)Math.Min(st.LinkCount, int.MaxValue);
+        if (!isDir && !isLink) perm = UnixTypeChar((int)st.Mode, typeChar) + perm[1..];
+        owner = userKnown ? userName! : uid;
+        group = groupKnown ? groupName! : gid;
+        return true;
+    }
+
+    /// <summary>
     /// Reimplements the psm1 <c>Get-LsEntryFromFsi</c>: builds a
     /// <c>PsBash.LsEntry</c> PSObject from a real
     /// <see cref="FileSystemInfo"/> using attribute-derived permissions on
-    /// Windows (no <c>Get-Acl</c>) and the Unix file mode plus a <c>stat</c>
-    /// shell-out for owner/group on POSIX — exactly the oracle's behavior.
+    /// Windows (no <c>Get-Acl</c>) and, on POSIX, the Unix file mode plus owner/group/links from
+    /// <see cref="TryNativeOwner"/> (a <c>stat</c> shell-out only where that cannot answer).
     /// </summary>
     private static PSObject BuildEntryFromFsi(FileSystemInfo item)
     {
@@ -1070,6 +1108,14 @@ public sealed class InvokeBashLsCommand : BashCmdlet
             perm = $"{typeChar}{ConvertToPermissionString(mode)}";
             owner = string.Empty;
             group = string.Empty;
+            // lstat(2) in-process, names from a per-id cache: a `stat` child per entry made a 2,162-entry /tmp take
+            // 26.7 s (WSL; ~12 ms a spawn). lstat, as `stat -c` without -L: a link is described by itself.
+            // The stat child only where no struct stat layout or name lookup exists: with them, a failed lstat
+            // means the entry vanished or cannot be inspected, and a child per such entry would fail the same way.
+            if (!TryNativeOwner(item, isDir, isLink, typeChar, ref perm, ref linkCount, out uid, out gid,
+                    out owner, out group)
+                && (PsBash.Core.Platform.PosixStat.Current == PsBash.Core.Platform.StatLayout.Unsupported
+                    || !PsBash.Core.Platform.AccountNames.Supported))
             try
             {
                 bool isMac = OperatingSystem.IsMacOS();
@@ -1225,7 +1271,8 @@ public sealed class InvokeBashLsCommand : BashCmdlet
     /// <summary>
     /// The <c>-l</c> columns of one entry as text. The size is the plain byte count (or the <c>-h</c> form);
     /// padding is NOT done here — <see cref="LsLongFormat.Align"/> pads to the widest entry of the block.
-    /// On Windows the NTFS hard-link count is read here (only <c>-l</c> pays for the handle open).
+    /// On Windows the NTFS hard-link count is read here (only <c>-l</c> pays for the handle open), and with <c>-n</c>
+    /// the owner through the same handle.
     /// </summary>
     private static LsLongRow LongRow(PSObject entry, bool humanReadable, bool numericIds, string timeProp,
         LsTimeStyle timeStyle, DateTime now)
@@ -1235,15 +1282,31 @@ public sealed class InvokeBashLsCommand : BashCmdlet
             ? FormatBashSize(sizeBytes)
             : sizeBytes.ToString(CultureInfo.InvariantCulture);
         int links = GetInt(entry, "LinkCount");
-        if (IsWindows() && !GetBool(entry, "IsSymlink")
-            && FileIdentity.TryGetLinkCount(GetString(entry, "FullPath"), out uint ntfsLinks))
-            {
-                links = (int)ntfsLinks;
-                if (entry.Properties["LinkCount"] is { } lp) lp.Value = links;
-            }
-
         string owner = GetString(entry, "Owner"), group = GetString(entry, "Group");
-        if (numericIds) (owner, group) = NumericIds(entry);
+        bool idsRead = false;
+        if (IsWindows())
+        {
+            bool isLink = GetBool(entry, "IsSymlink");
+            // One handle for what this row shows and no listing carries: the link count, and for -n the owner. A
+            // link's own count is not read (as before); its owner is its target's, as GetAccessControl gave it.
+            if ((numericIds || !isLink)
+                && PsBash.Core.Platform.WindowsFileFacts.TryReadHandleFacts(GetString(entry, "FullPath"),
+                    wantOwner: numericIds, followLink: true, out uint ntfsLinks, out var ownerSid, out var groupSid))
+            {
+                if (!isLink && ntfsLinks > 0)
+                {
+                    links = (int)ntfsLinks;
+                    if (entry.Properties["LinkCount"] is { } lp) lp.Value = links;
+                }
+                if (numericIds && ownerSid is not null)
+                {
+                    owner = FindStat.LastSubAuthority(ownerSid).ToString(CultureInfo.InvariantCulture);
+                    group = groupSid is null ? "0" : FindStat.LastSubAuthority(groupSid).ToString(CultureInfo.InvariantCulture);
+                    idsRead = true;
+                }
+            }
+        }
+        if (numericIds && !idsRead) (owner, group) = NumericIds(entry);
 
         return new LsLongRow(
             GetString(entry, "Permissions"),

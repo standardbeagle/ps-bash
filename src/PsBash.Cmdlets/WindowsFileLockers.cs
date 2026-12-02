@@ -24,6 +24,10 @@ internal static class WindowsFileLockers
         try { holders = DescribeCore(path); } catch { }
         string locked = "";
         try { locked = LockedEntries(path); } catch { }
+        // Something IS locked but nothing could name who: say so, rather than leave the reader to assume
+        // the list is complete.
+        if (holders.Length == 0 && (locked == FileLocked || locked.StartsWith(LockedFilesPrefix, StringComparison.Ordinal)))
+            holders = UnidentifiedHolder;
         string cwds = "";
         try { cwds = ProcessesWithWorkingDirectoryUnder(path); } catch { }
         return string.Join("; ", new[] { holders, locked, cwds }.Where(s => s.Length > 0));
@@ -179,7 +183,7 @@ internal static class WindowsFileLockers
     /// </summary>
     private static string LockedEntries(string path)
     {
-        if (File.Exists(path)) return IsLocked(path) ? "file is open elsewhere" : "";
+        if (File.Exists(path)) return IsLocked(path) ? FileLocked : "";
         if (!Directory.Exists(path)) return "";
         var locked = new List<string>();
         int seen = 0;
@@ -190,7 +194,7 @@ internal static class WindowsFileLockers
             if (locked.Count >= 5) break;
         }
         return locked.Count > 0
-            ? "locked files: " + string.Join(", ", locked)
+            ? LockedFilesPrefix + string.Join(", ", locked)
             : "no file is locked (a directory handle, or a process using it as its working directory)";
     }
 
@@ -202,14 +206,17 @@ internal static class WindowsFileLockers
     }
 
     private const int ErrorMoreData = 234;
-    private const int ErrorAccessDenied = 5;
+
+    private const string FileLocked = "file is open elsewhere", LockedFilesPrefix = "locked files: ";
 
     /// <summary>
-    /// The Restart Manager refuses to enumerate holders when one of them is a process this caller may not open -
-    /// in practice an antivirus scanner (Defender's MsMpEng) that opened the freshly written file. Worth saying:
-    /// it separates "an external scanner holds it" from "ps-bash leaked a handle".
+    /// Said when an entry is locked yet no holder could be named. The Restart Manager refuses (access
+    /// denied) EVERY query in a non-interactive logon - a user over ssh, a service, a scheduled task - and
+    /// any query where one holder is a process the caller may not open (antivirus); the handle-table
+    /// fallback sees only this user's processes. The refusal itself is never a holder: the Restart Manager
+    /// refuses for a file nobody holds just the same.
     /// </summary>
-    internal const string ProtectedHolder = "a protected process (Restart Manager: access denied - typically antivirus scanning the file)";
+    internal const string UnidentifiedHolder = "holder not identified (not a process this user can inspect)";
 
     private static string DescribeCore(string path)
     {
@@ -226,25 +233,35 @@ internal static class WindowsFileLockers
         else if (File.Exists(path)) files.Add(path);
         if (files.Count == 0) return "";
 
+        var named = RestartManagerHolders(files);
+        if (named is null)
+        {
+            var scanned = WindowsHandleScan.Find(files);
+            if (scanned is null) return "";
+            named = scanned.Select(h => $"{h.Name} (pid {h.Pid})").ToList();
+        }
+        return string.Join(", ", named);
+    }
+
+    /// <summary>"name (pid N)" per holder; null when the Restart Manager could not answer.</summary>
+    private static List<string>? RestartManagerHolders(List<string> files)
+    {
         var key = new StringBuilder(33);
-        if (RmStartSession(out var session, 0, key) != 0) return "";
+        if (RmStartSession(out var session, 0, key) != 0) return null;
         try
         {
-            if (RmRegisterResources(session, (uint)files.Count, files.ToArray(), 0, null, 0, null) != 0) return "";
+            if (RmRegisterResources(session, (uint)files.Count, files.ToArray(), 0, null, 0, null) != 0) return null;
             uint needed = 0, count = 0, reasons;
             int rc = RmGetList(session, out needed, ref count, null, out reasons);
-            if (rc == ErrorAccessDenied) return ProtectedHolder;
-            if (rc != ErrorMoreData && rc != 0) return "";
-            if (needed == 0) return "";
+            if (rc == 0) return new List<string>();
+            if (rc != ErrorMoreData) return null;
             var info = new RM_PROCESS_INFO[needed];
             count = needed;
-            int rc2 = RmGetList(session, out needed, ref count, info, out reasons);
-            if (rc2 == ErrorAccessDenied) return ProtectedHolder;
-            if (rc2 != 0) return "";
+            if (RmGetList(session, out needed, ref count, info, out reasons) != 0) return null;
             var names = new List<string>();
             for (int i = 0; i < count; i++)
                 names.Add($"{info[i].strAppName} (pid {info[i].Process.dwProcessId})");
-            return string.Join(", ", names);
+            return names;
         }
         finally { RmEndSession(session); }
     }

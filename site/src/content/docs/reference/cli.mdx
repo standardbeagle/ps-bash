@@ -1,0 +1,278 @@
+---
+title: "ps-bash command line: options, subcommands and exit status"
+description: "Reference for the ps-bash launcher: -c, script files, stdin, shell options, --timeout, compact output, the host and session subcommands, and exit codes."
+sidebar:
+  label: "ps-bash Command Line"
+---
+
+import { Aside } from '@astrojs/starlight/components';
+
+`ps-bash` is the launcher. It parses its command line like `bash`, transpiles the bash text to PowerShell, and
+runs it on a warm [host process](/ps-bash/internals/host-daemon/). This page lists every option and subcommand.
+For the commands available inside a script, see the [command index](/ps-bash/reference/commands/).
+
+## Synopsis
+
+```text
+ps-bash [options] -c COMMAND [NAME [ARG...]]
+ps-bash [options] SCRIPT [ARG...]
+ps-bash [options] -s [ARG...]
+ps-bash [options]
+ps-bash host SUBCOMMAND [options]
+ps-bash session SUBCOMMAND NAME [options]
+```
+
+## What runs
+
+ps-bash chooses one input, in this order:
+
+| Input | When | Notes |
+|-------|------|-------|
+| `-c COMMAND` | `-c` is given | The word after `COMMAND` becomes `$0`, the rest `$1`, `$2`, and so on. |
+| `SCRIPT` | The first word that is not an option | A `.ps1` file runs as PowerShell; any other file is read as bash. Every word after `SCRIPT` is an argument, even one that starts with `-`. If a later line has a syntax error, the complete commands before it run first, as in bash. |
+| Standard input | `-s`, or standard input is not a terminal and `-i` is not given | The whole input is read, then run as one script. With `-s`, the operands are `$1`, `$2`, and so on. Empty input exits with status 0. |
+| Interactive shell | None of the above, or `-i` | Opens the [interactive shell](/ps-bash/guides/interactive-shell/). `-i -c COMMAND` runs `COMMAND` as an interactive shell would, then exits. `-i` with piped input runs the input as an interactive shell would. |
+
+```bash
+ps-bash -c 'echo $0 $1 $2' myname a b
+```
+
+```text
+myname a b
+```
+
+```bash
+echo 'echo from-stdin $#' | ps-bash -s x y
+```
+
+```text
+from-stdin 2
+```
+
+`--ps` (or `--raw-ps`) skips transpilation for a `-c` string or a script read from standard input. It does not
+apply to a named script file: the launcher picks a file's language from its extension before it looks at `--ps`.
+
+| Input | Without `--ps` | With `--ps` |
+|-------|----------------|-------------|
+| `-c STRING` | Bash, or PowerShell through the [fallback](#powershell-fallback) | PowerShell |
+| Standard input (a pipe, or `-s`) | Bash, or PowerShell through the [fallback](#powershell-fallback) | PowerShell |
+| `FILE.ps1` | PowerShell, dot-sourced | PowerShell, dot-sourced |
+| Any other file (`script.sh`, no extension) | Bash | Bash |
+
+A `.ps1` operand is a file path, as for a bash script: `ps-bash tool.ps1` runs `tool.ps1` from the current
+directory.
+
+```bash
+ps-bash --ps -c '[int]2+3'
+```
+
+```text
+5
+```
+
+### PowerShell fallback
+
+When a `-c` string does not parse as bash but has an unmistakable PowerShell shape, ps-bash runs it as
+PowerShell instead of reporting a parse error. The shapes are a `Verb-Noun` cmdlet name such as `Get-Content`,
+a static member access such as `[Console]::`, `if (...) {` and the other brace-block statements, a leading
+`param(` block, and `$_.Property` or `$PSItem`. Text inside quotes or comments does not count.
+
+The fallback applies only to text typed to a top-level launcher. A `bash -c "$x"` that a ps-bash script runs
+never falls back, so data in a variable can never become PowerShell code. Set `PSBASH_NO_PS_FALLBACK=1` to turn
+the fallback off and always get the bash parse error.
+
+## Options
+
+`ps-bash --help` lists the most common options. Options must come before `-c COMMAND` or `SCRIPT`, with one
+exception: `-e`, `-u`, `-x`, `-v`, `-n`, `-l`, `-i`, `-s`, `-o NAME`, `+o NAME`, `-O NAME`, `+O NAME`,
+`--login`, `--norc`, `--noprofile`, `--verbose` and the compact-output flags may also follow `-c`, as in
+`ps-bash -c -e 'cmd'`. An unknown option there is a usage error, never the command string. Single-letter options can be bundled: `-ec`, `-lc`,
+`-eo pipefail`.
+
+| Option | Effect |
+|--------|--------|
+| `-c COMMAND` | Run `COMMAND`, a bash string, and exit. `+c` is accepted as a synonym. |
+| `-s` | Read the script from standard input. |
+| `-i` | Run as an interactive shell. |
+| `-l`, `--login` | Accepted for compatibility with `bash -l`. It has no effect: no profile is read, and `shopt login_shell` stays `off`. |
+| `--norc`, `--noprofile` | Do not read the interactive startup file (`~/.psbashrc`). |
+| `--rcfile FILE`, `--init-file FILE` | Read `FILE` in place of `~/.psbashrc`. Only an interactive shell reads it, and `--norc` wins. |
+| `-e`, `-u`, `-x`, `-v` | Same as `set -e`, `set -u`, `set -x`, `set -v` before the first command. |
+| `-o NAME`, `+o NAME` | Same as `set -o NAME` or `set +o NAME`. |
+| `-O NAME`, `+O NAME` | Same as `shopt -s NAME` or `shopt -u NAME`. |
+| `-n` | Parse the command, script or standard input and run nothing. A syntax error exits with status 2. An interactive shell ignores `-n`. |
+| `--timeout VALUE`, `--timeout=VALUE` | Idle timeout for this run, in seconds. The clock restarts on every line of output; when it runs out, the command is stopped with status 124. `none`, `0`, `off`, `infinite` or `never` turns it off, which is the default. Sets `PSBASH_TIMEOUT` for the run. |
+| `--compact-output` | Turn on [compact output](/ps-bash/guides/shell-configuration/#compact-output-for-agents-and-ci). `--caveman` and `--wenyan` are older names for the same flag, kept so existing scripts work. |
+| `--no-compact-output` | Turn compact output off, even when `PSBASH_COMPACT_OUTPUT` is set. |
+| `--verbose` | Report why a compact-output filter override was skipped. |
+| `--unix-paths` | Map `/c/...` and `/mnt/c/...` arguments of programs such as `git` or `cmd.exe` to `C:\...`. ps-bash's own commands and redirects accept those spellings either way. Overrides `PSBASH_UNIX_PATHS`. See [Paths](/ps-bash/reference/cross-platform/#paths). |
+| `--windows-paths` | Do not map those paths. This is the default. |
+| `--ps`, `--raw-ps` | Run a `-c` string or standard input as PowerShell, without transpiling it. A script file runs by its extension. |
+| `--version`, `-V` | Print the version and exit with status 0. |
+| `--help` | Print the option summary and exit with status 0. |
+| `--`, `-` | End the options. The next word is `SCRIPT`, or, with `-s`, the first argument. |
+
+`-e`, `-u`, `-x`, `-v`, `-o` and `-O` need something to apply to: `-c`, `-s` or a script file. On their own
+they are an error. When `SHELLOPTS` is exported into the environment, the `set -o` options it lists
+(`errexit`, `errtrace`, `noclobber`, `noglob`, `nounset`, `pipefail`, `verbose`, `xtrace`) are turned on as well.
+
+```bash
+ps-bash -ec 'echo $-'
+```
+
+```text
+ehBc
+```
+
+### --version
+
+```text
+ps-bash, version <version>
+Bash-to-PowerShell transpiler
+```
+
+`<version>` is the release number. `$BASH_VERSION` inside a script reports the bash release ps-bash is
+compatible with, not this number.
+
+### --help
+
+```text
+Usage: ps-bash [options] [script-file [args...]]
+
+Options:
+  -c COMMAND        Run COMMAND (a bash string) and exit.
+  -i                Force interactive mode.
+  -l, --login       Run as a login shell (load profile).
+  -s                Read commands from standard input.
+  --noprofile,
+  --norc            Do not load any profile/rc file.
+  --unix-paths,
+  --windows-paths   Force unix- or windows-style path translation.
+  --timeout VALUE   Per-command idle timeout in seconds (default: none —
+                    unbounded, matching core bash). Resets on each line of
+                    output, so a command that keeps producing output is
+                    never killed for being slow. Use 'none' (or 0) to keep
+                    it disabled; set a positive number to bound idle runs.
+  --compact-output  Enable opt-in compact output mode for agent contexts.
+                    Equivalent env: PSBASH_COMPACT_OUTPUT=1.
+  --no-compact-output
+                    Disable compact output even when the env var is set.
+  --verbose         Report compact-filter override fallbacks.
+  --version, -V     Print the ps-bash version and exit.
+  --help            Print this help and exit.
+```
+
+<Aside>
+The help text says `-l` loads a profile. It does not; see the `-l` row in the table above.
+</Aside>
+
+## host subcommands
+
+`ps-bash host` manages the warm host of the current session. The session is chosen as for any other command:
+by `PSBASH_SESSION`, `PSBASH_IPC_ENDPOINT`, or the process tree the launcher runs in. See
+[The host daemon](/ps-bash/internals/host-daemon/) for what a session is and when a host exits on its own.
+
+| Subcommand | Effect | Exit status |
+|------------|--------|-------------|
+| `host status` | Print the session's endpoint, the host's process ID, build and start time, and `status: running` or `status: stopped`. With `--compact-output`, one line. | 0 running, 1 otherwise |
+| `host start`, `host warm` | Start the session's host if none answers, and wait until it is ready. A running host is left alone. | 0 on success |
+| `host shutdown [--deadline-ms N]` | Ask the host to exit and wait up to `N` milliseconds for it to go. A stopped host is not an error. | 0 on success |
+| `host restart [--deadline-ms N]` | `shutdown`, then `start`. | 0 on success |
+| `host list`, `host ls` | List every `ps-bash-host` process on the machine with its role (`main`, `slot`, `session` or `unregistered`), memory and age. | 0 |
+| `host gc [--force] [--dry-run]` | Stop orphaned hosts: hosts no session file names, whose starting process is gone, and that are more than two minutes old. `--force` (`-f`) stops every host. `--dry-run` (`-n`) only reports. | 0, or 1 if a host could not be stopped |
+| `host drain --host PID=unix:ENDPOINT ... [--anchored PID=ANCHOR_PID ...] [--deadline-ms N]` | Retire each listed host as soon as it is idle. `install-local.ps1`, the script that installs a source build, runs this after it replaces the binaries. The release installers (`install.sh`, `install.ps1`) do not run it. | 0 when none is left, 3 when some are still busy |
+| `host help`, `host -h`, `host --help` | Print the usage. | 0 |
+
+`ps-bash host` with no subcommand, or with an unknown one, prints the usage to standard error and exits with
+status 2:
+
+```text
+usage: ps-bash host status
+       ps-bash host start            # warm-load the daemon (alias: warm)
+       ps-bash host shutdown [--deadline-ms N]
+       ps-bash host restart [--deadline-ms N]
+       ps-bash host list             # every host on this machine (alias: ls)
+       ps-bash host gc [--force] [--dry-run]
+       ps-bash host drain --host PID=unix:ENDPOINT ... [--anchored PID=ANCHOR_PID ...] [--deadline-ms N]  # retire each once idle
+```
+
+`host list` output:
+
+```text
+    PID  ROLE           MEMORY       AGE  ENDPOINT
+ 954363  main            191 MB       13s  host-pi-954353-8456f75bbdc448f49d96c5b6398d0c47.sock
+1 host(s), 191 MB working set
+```
+
+## session subcommands
+
+`ps-bash session` manages named, durable sessions. A session's host keeps running between commands and, unless
+it was started `--stateless`, keeps the working directory, variables and exports. Run commands in a session with
+`PSBASH_SESSION=NAME ps-bash -c '...'`. See [Named sessions](/ps-bash/agents/sessions/).
+
+`NAME` is 1 to 32 characters from `A-Z`, `a-z`, `0-9`, `_` and `-`.
+
+| Subcommand | Effect | Exit status |
+|------------|--------|-------------|
+| `session start NAME [--idle-secs N] [--stateless]` | Start the session's host. It exits after `N` seconds without a command; without `--idle-secs` it uses `PSBASH_HOST_IDLE_SECS`, or 86400 (one day) when that is unset. `--stateless` gives each command a fresh runspace. | 0; 1 if `NAME` is already running in the other mode; 2 for an invalid `NAME` or `--idle-secs` |
+| `session status NAME` | Print the host status, as `host status` does, and `terminal: running`, `stale` or `none`. | 0 if the host or its terminal is running, else 1 |
+| `session stop NAME` | Stop the session's terminal and its host. | 0 on success |
+| `session attach NAME [--read-only]` | Attach this terminal to the session's reattachable terminal. Detach with `Ctrl-]` then `d`. | The terminal's status |
+| `session list` | List named sessions, one per line: name, host state, process ID, start time, `stateful` or `stateless`, terminal state. | 0 |
+| `session help`, `session -h`, `session --help` | Print the usage. | 0 |
+
+`ps-bash session` with no subcommand prints the usage and exits with status 2:
+
+```text
+usage: ps-bash session start NAME [--idle-secs N] [--stateless]   # durable session (default idle: 24h); stateful keeps vars/cwd/exports between calls
+       ps-bash session status NAME
+       ps-bash session stop NAME
+       ps-bash session attach NAME [--read-only]   # reattachable terminal; detach with Ctrl-] d
+remote: ssh -t HOST ps-bash session attach NAME
+       ps-bash session list                         # named sessions only; host and terminal state per session
+attach: PSBASH_SESSION=NAME ps-bash -c '...'
+```
+
+## Exit status
+
+For a command or script that runs, ps-bash exits with that command's status, as bash does. The launcher adds
+these statuses of its own:
+
+| Status | Meaning |
+|--------|---------|
+| 0 | Success; also `--version`, `--help`, `-n` with no syntax error, and empty standard input |
+| 1 | The interactive host process could not be started |
+| 2 | Usage error (an unknown option, a missing option argument, an invalid `-o` name), a malformed `PSBASH_IPC_ENDPOINT`, or a bash parse error |
+| 124 | The `--timeout` / `PSBASH_TIMEOUT` idle limit ran out |
+| 125 | The host could not be started, or the connection to it failed |
+| 126 | `SCRIPT` is a directory, cannot be read, or is a binary file |
+| 127 | `SCRIPT` does not exist, or the interactive shell cannot find `ps-bash-host` |
+
+A command stopped by the host's memory limit exits with status 137. See
+[A command cannot take the host down](/ps-bash/internals/host-daemon/#how-the-host-handles-runaway-commands).
+
+```bash
+ps-bash --timeout 1 -c 'sleep 3; echo done'
+```
+
+```text
+ps-bash: no output from host for 1s (idle timeout). Raise it with --timeout <seconds> / PSBASH_TIMEOUT, or --timeout none to disable.
+```
+
+The exit status is 124.
+
+```bash
+ps-bash --bogus
+```
+
+```text
+ps-bash: unsupported option '--bogus'
+```
+
+The exit status is 2.
+
+## Environment
+
+The launcher reads `PSBASH_TIMEOUT`, `PSBASH_COMPACT_OUTPUT`, `PSBASH_UNIX_PATHS`, `PSBASH_SESSION`,
+`PSBASH_PER_INVOCATION`, `PSBASH_HOST` and others. Command-line options win over the environment. See
+[Environment variables](/ps-bash/reference/environment-variables/) for the full list.
