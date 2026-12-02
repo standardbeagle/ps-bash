@@ -17,8 +17,20 @@ internal sealed class SdkRunspace : IAsyncDisposable
     private readonly Runspace _runspace;
     private int _disposed;
 
-    // Test seam: tracks how many times the module was initialized.
+    // Test seam: tracks how many times the module was initialized (process-wide: every runspace any test opens).
     internal static int ModuleLoadCount;
+
+    // Test seam: module loads made in one execution flow only, so a test is not counting the runspaces that tests
+    // running in parallel open at the same moment (the process-wide count moved by 2 for one CreateWorker).
+    private static readonly AsyncLocal<System.Runtime.CompilerServices.StrongBox<int>?> FlowModuleLoads = new();
+
+    /// <summary>Starts counting the module loads made from here on in this execution flow (and the flows it starts).</summary>
+    internal static System.Runtime.CompilerServices.StrongBox<int> CountModuleLoadsInThisFlow()
+    {
+        var box = new System.Runtime.CompilerServices.StrongBox<int>();
+        FlowModuleLoads.Value = box;
+        return box;
+    }
 
     private SdkRunspace(Runspace runspace, ExitTrackingHost host)
     {
@@ -179,6 +191,7 @@ internal sealed class SdkRunspace : IAsyncDisposable
         }
 
         Interlocked.Increment(ref ModuleLoadCount);
+        if (FlowModuleLoads.Value is { } flowLoads) Interlocked.Increment(ref flowLoads.Value);
         Trace("startup-complete");
         return new SdkRunspace(runspace, host);
         }
