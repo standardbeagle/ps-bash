@@ -779,6 +779,7 @@ public class FindPredicateTests : IClassFixture<SharedPwshFixture>, IDisposable
         Assert.Equal(printf, objs);
         Assert.StartsWith("-rw", objs[0]);
         Assert.Equal("2", objs[0].Split(' ')[1]);   // a.txt has a second name
-        if (link) Assert.StartsWith("lrwxrwxrwx", objs[2]);
+        // A symlink's own mode is 0777 on Linux; macOS applies the umask to it (lrwxr-xr-x).
+        if (link) Assert.StartsWith(OperatingSystem.IsMacOS() ? "l" : "lrwxrwxrwx", objs[2]);
     }
 }

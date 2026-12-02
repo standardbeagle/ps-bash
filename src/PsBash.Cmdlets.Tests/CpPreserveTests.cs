@@ -285,7 +285,10 @@ public class CpPreserveTests : IDisposable, IClassFixture<SharedPwshFixture>
         InTmp($"Invoke-BashCp {flags} s d").AssertSuccess();
         Assert.Equal(value, PsBash.Core.Platform.PosixFileAttributes.TryGet(P("d"), "user.foo"));
         InTmp("Invoke-BashCp s plain").AssertSuccess();
-        Assert.Null(PsBash.Core.Platform.PosixFileAttributes.TryGet(P("plain"), "user.foo"));
+        // GNU: a plain copy carries no xattrs. macOS: the system copy (copyfile) carries them, as macOS's own cp
+        // does (docs/specs/intentional-differences.md).
+        if (!OperatingSystem.IsMacOS())
+            Assert.Null(PsBash.Core.Platform.PosixFileAttributes.TryGet(P("plain"), "user.foo"));
     }
 
     // GNU cp -p/-a as non-root: the uid cannot be given away (EPERM, silent), but the group is kept when the caller
