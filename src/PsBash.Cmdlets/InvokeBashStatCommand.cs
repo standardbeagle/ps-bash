@@ -11,32 +11,16 @@ namespace PsBash.Cmdlets;
 /// <c>stat</c> shape: a default multi-line block, <c>-t</c> terse one-line
 /// form, or <c>-c FORMAT</c> / <c>--printf FORMAT</c> caller-driven format.
 ///
-/// Behavioral parity oracle: the original psm1 <c>Invoke-BashStat</c>. The
-/// per-operand metadata slice (<c>Get-BashFileInfo</c>) is reimplemented in
-/// C# inside this cmdlet (<see cref="BuildFileInfo"/>) — duplicating the
-/// Phase 1d / find port. The duplication is intentional and minimal: the
-/// psm1 <c>Get-BashFileInfo</c> is kept in place because other psm1 helpers
-/// still depend on it; consolidating into <see cref="BashRuntime"/> would
-/// broaden this task's scope.
-///
-/// Flag surface (the psm1 oracle's exact set):
+/// Facts: <see cref="StatFacts"/> (one in-process <c>lstat</c> per operand on Unix; no child process).
+/// Format engine: GNU coreutils 9.4 <c>stat.c</c> (file mode) — every conversion
+/// (<c>%a %A %b %B %C %d %D %f %F %g %G %h %i %m %n %N %o %r %R %s %t %T %u %U %w %W %x %X %y %Y %z %Z</c>,
+/// <c>%Hd %Ld %Hr %Lr</c>) with printf flags, width and precision; an unknown conversion letter prints
+/// <c>?</c>, a malformed directive is "invalid directive" (exit 1). <c>-t</c> is GNU's terse format
+/// (16 fields); the default block is GNU's.
 /// <list type="bullet">
-/// <item><c>-c FORMAT</c> — caller-driven format string; output is the
-/// formatted text + trailing newline.</item>
-/// <item><c>--printf=FORMAT</c> — like <c>-c</c> but escape sequences in the
-/// format are expanded (<c>\n</c> / <c>\t</c> / <c>\\</c>) and no trailing
-/// newline is appended.</item>
-/// <item><c>-t</c> — terse one-line format (14 space-separated fields).</item>
-/// <item>No flag — default multi-line "File: ..." block.</item>
+/// <item><c>-c FORMAT</c> — output is the formatted text + newline.</item>
+/// <item><c>--printf=FORMAT</c> — the format's own backslash escapes are expanded, no newline added.</item>
 /// </list>
-///
-/// Format spec characters (case-sensitive, matching the oracle):
-/// <c>%n</c> name, <c>%N</c> full path, <c>%s</c> size, <c>%a</c> octal perms,
-/// <c>%A</c> permission string, <c>%U</c> user, <c>%G</c> group, <c>%i</c>
-/// inode, <c>%b</c> blocks, <c>%d</c> device, <c>%Y</c> mtime epoch,
-/// <c>%h</c> hardlink count, <c>%%</c> literal percent. Unknown specs are
-/// preserved as literal text (oracle: the percent and the spec char are kept
-/// in the output).
 ///
 /// Flag-collision audit (per the playbook table):
 /// <list type="bullet">
@@ -201,129 +185,37 @@ public sealed class InvokeBashStatCommand : BashCmdlet
             FileSystemHelpers.SetLastExitCode(this, 1);
             return;
         }
-
-        string? formatString = plan.FormatIsPrintf ? null : plan.Format;
-        string? printfString = plan.FormatIsPrintf ? plan.Format : null;
-        bool terseMode = plan.Terse;
-        var operands = plan.Operands;
+        // GNU: a format beats -t; with neither, the default multi-line block (chosen per entry: a device node
+        // adds "Device type:"). -c ends each entry with a newline, --printf adds none.
+        string? format = plan.Format;
+        bool printf = plan.Format is not null && plan.FormatIsPrintf;
+        if (format is null && plan.Terse) format = TerseFormat;
+        bool needBirth = format is null || NeedsBirth(format);
         bool hadError = false;
 
-        foreach (var target in operands)
+        foreach (var target in plan.Operands)
         {
-            // Route resolution through psm1 Get-BashItem to preserve the
-            // bash-style "stat: cannot stat 'PATH': No such file or directory"
-            // error format. Wrap with inner 2>&1 so any Write-BashError
-            // ErrorRecord surfaces in the script's success stream and we
-            // can re-emit it via the cmdlet's own error stream.
-            var itemResult = InvokeCommand.InvokeScript(
-                "param($p) Get-BashItem -Path $p -Command 'stat' -Verb 'cannot stat' 2>&1",
-                target);
-            System.IO.FileSystemInfo? item = null;
-            foreach (var r in itemResult)
+            var entry = StatFacts.Read(this, target, needBirth, out var error);
+            if (entry is null)
             {
-                if (r?.BaseObject is System.IO.FileSystemInfo fsi)
-                {
-                    item = fsi;
-                    break;
-                }
-                if (r?.BaseObject is ErrorRecord innerEr)
-                {
-                    FileSystemHelpers.WriteBashError(this, innerEr.ToString());
-                }
-            }
-            if (item == null)
-            {
+                FileSystemHelpers.WriteBashError(this, error!);
                 hadError = true;
                 continue;
             }
 
-            var entry = BuildStatEntry(item);
-            entry.Operand = target;
-
-            // Format output per oracle dispatch order. BashText is stored
-            // normalized (no trailing newline); the display layer adds it
-            // back when needed.
-            if (printfString != null)
+            string fmt = format ?? DefaultFormat(entry);
+            if (!TryFormat(entry, fmt, printf, out var text, out var badDirective, defaultBlock: format is null))
             {
-                string text = FormatStatString(entry, printfString);
-                text = BashRuntime.ExpandEscapeSequences(text);
-                entry.BashText = BashRuntime.NormalizeBashText(text);
+                // GNU dies at the first malformed directive (`%5`, `% %`): status 1, no further operands.
+                FileSystemHelpers.WriteBashError(this, $"stat: {GnuQuote.Locale(badDirective!)}: invalid directive");
+                FileSystemHelpers.SetLastExitCode(this, 1);
+                return;
             }
-            else if (formatString != null)
-            {
-                // `-c FORMAT` contract (psm1 oracle + class XML doc): the
-                // emitted text ends with a newline, mirroring what GNU stat
-                // would print. The unit tests assert this exact shape via
-                // the `BashText` property.
-                string text = FormatStatString(entry, formatString);
-                if (text.Length == 0 || text[^1] != '\n')
-                {
-                    text += "\n";
-                }
-                entry.BashText = text;
-            }
-            else if (terseMode)
-            {
-                entry.BashText = string.Format(
-                    CultureInfo.InvariantCulture,
-                    "{0} {1} {2} {3} {4} {5} {6} {7} {8} {9} {10} {11} {12} {13}\n",
-                    entry.Operand,
-                    entry.SizeBytes,
-                    entry.Blocks,
-                    entry.OctalPerms.TrimStart('0') is { Length: > 0 } terseOctal ? terseOctal : "0",
-                    entry.Owner,
-                    entry.Group,
-                    entry.Device,
-                    entry.Inode,
-                    entry.LinkCount,
-                    "0",
-                    "0",
-                    entry.AtimeEpoch,
-                    entry.MtimeEpoch,
-                    "0");
-            }
-            else
-            {
-                string typeDesc = entry.IsDirectory ? "directory" : "regular file";
-                var sb = new StringBuilder();
-                sb.Append("  File: ").Append(entry.Operand).Append('\n');
-                sb.Append("  Size: ").Append(entry.SizeBytes)
-                    .Append("\tBlocks: ").Append(entry.Blocks)
-                    .Append("\tIO Block: 4096\t").Append(typeDesc).Append('\n');
-                sb.Append("Device: ").Append(entry.Device)
-                    .Append("\tInode: ").Append(entry.Inode)
-                    .Append("\tLinks: ").Append(entry.LinkCount).Append('\n');
-                sb.Append("Access: (").Append(entry.OctalPerms).Append('/').Append(entry.Permissions)
-                    .Append(")\tUid: (").Append(entry.Owner)
-                    .Append(")\tGid: (").Append(entry.Group).Append(")\n");
-                sb.Append("Modify: ").Append(entry.LastModified.ToString(
-                    "yyyy-MM-dd HH:mm:ss.fffffff zzz", CultureInfo.InvariantCulture));
-                entry.BashText = sb.ToString() + "\n";
-            }
-
+            // -c and -t end each entry with a newline; --printf adds none, and the default block ends with its own.
+            if (!printf && format is not null) text += "\n";
             // The serializer ends each record with a newline; a stored one printed a blank line after every stat.
-            entry.BashText = BashRuntime.NormalizeBashText(entry.BashText);
-
-            var obj = new PSObject();
-            obj.TypeNames.Insert(0, "PsBash.StatEntry");
-            obj.Properties.Add(new PSNoteProperty("Name", entry.Name));
-            obj.Properties.Add(new PSNoteProperty("FullPath", entry.FullPath));
-            obj.Properties.Add(new PSNoteProperty("IsDirectory", entry.IsDirectory));
-            obj.Properties.Add(new PSNoteProperty("SizeBytes", entry.SizeBytes));
-            obj.Properties.Add(new PSNoteProperty("Permissions", entry.Permissions));
-            obj.Properties.Add(new PSNoteProperty("OctalPerms", entry.OctalPerms));
-            obj.Properties.Add(new PSNoteProperty("LinkCount", entry.LinkCount));
-            obj.Properties.Add(new PSNoteProperty("Owner", entry.Owner));
-            obj.Properties.Add(new PSNoteProperty("Group", entry.Group));
-            obj.Properties.Add(new PSNoteProperty("Inode", entry.Inode));
-            obj.Properties.Add(new PSNoteProperty("Blocks", entry.Blocks));
-            obj.Properties.Add(new PSNoteProperty("Device", entry.Device));
-            obj.Properties.Add(new PSNoteProperty("LastModified", entry.LastModified));
-            obj.Properties.Add(new PSNoteProperty("MtimeEpoch", entry.MtimeEpoch));
-            obj.Properties.Add(new PSNoteProperty("AccessTime", entry.AccessTime));
-            obj.Properties.Add(new PSNoteProperty("AtimeEpoch", entry.AtimeEpoch));
-            obj.Properties.Add(new PSNoteProperty("BashText", entry.BashText));
-            WriteObject(obj);
+            entry.BashText = BashRuntime.NormalizeBashText(text);
+            WriteObject(ToObject(entry));
         }
 
         if (hadError)
@@ -332,279 +224,264 @@ public sealed class InvokeBashStatCommand : BashCmdlet
         }
     }
 
-    // ── format engine ────────────────────────────────────────────────────────
+    private static PSObject ToObject(StatFacts e)
+    {
+        var obj = new PSObject();
+        obj.TypeNames.Insert(0, "PsBash.StatEntry");
+        obj.Properties.Add(new PSNoteProperty("Name", e.Name));
+        obj.Properties.Add(new PSNoteProperty("FullPath", e.FullPath));
+        obj.Properties.Add(new PSNoteProperty("IsDirectory", e.Type == 'd'));
+        obj.Properties.Add(new PSNoteProperty("SizeBytes", e.Size));
+        obj.Properties.Add(new PSNoteProperty("Permissions", FindStat.SymbolicMode(e.Type, e.Mode)));
+        obj.Properties.Add(new PSNoteProperty("OctalPerms", Convert.ToString(e.Mode, 8).PadLeft(4, '0')));
+        obj.Properties.Add(new PSNoteProperty("LinkCount", (int)Math.Min(e.Links, int.MaxValue)));
+        obj.Properties.Add(new PSNoteProperty("Owner", e.Owner ?? "UNKNOWN"));
+        obj.Properties.Add(new PSNoteProperty("Group", e.Group ?? "UNKNOWN"));
+        obj.Properties.Add(new PSNoteProperty("Uid", e.Uid));
+        obj.Properties.Add(new PSNoteProperty("Gid", e.Gid));
+        obj.Properties.Add(new PSNoteProperty("Inode", (long)e.Inode));
+        obj.Properties.Add(new PSNoteProperty("Blocks", e.Blocks512));
+        obj.Properties.Add(new PSNoteProperty("Device", (long)e.Device));
+        obj.Properties.Add(new PSNoteProperty("LastModified", e.Mtime.Local));
+        obj.Properties.Add(new PSNoteProperty("MtimeEpoch", e.Mtime.Seconds));
+        obj.Properties.Add(new PSNoteProperty("AccessTime", e.Atime.Local));
+        obj.Properties.Add(new PSNoteProperty("AtimeEpoch", e.Atime.Seconds));
+        obj.Properties.Add(new PSNoteProperty("ChangeTime", e.Ctime.Local));
+        obj.Properties.Add(new PSNoteProperty("CtimeEpoch", e.Ctime.Seconds));
+        obj.Properties.Add(new PSNoteProperty("BashText", e.BashText));
+        return obj;
+    }
+
+    // ── format engine (GNU coreutils 9.4 stat.c, file mode) ─────────────────
+
+    /// <summary><c>-t</c>: GNU's terse format (no SELinux context).</summary>
+    internal const string TerseFormat = "%n %s %b %f %u %g %D %i %h %t %T %X %Y %Z %W %o";
+
+    /// <summary>GNU's default block. <c>File:</c> names the operand unquoted (a link as <c>l -> target</c>); a
+    /// device node gets <c>Device type:</c> after its link count.</summary>
+    private static string DefaultFormat(StatFacts e) =>
+        "  File: \u0001\n"
+        + "  Size: %-10s\tBlocks: %-10b IO Block: %-6o %F\n"
+        + (e.Type is 'c' or 'b'
+            ? "Device: %Hd,%Ld\tInode: %-11i Links: %-5h Device type: %Hr,%Lr\n"
+            : "Device: %Hd,%Ld\tInode: %-11i Links: %h\n")
+        + "Access: (%04a/%10.10A)  Uid: (%5u/%8U)   Gid: (%5g/%8G)\n"
+        + "Access: %x\nModify: %y\nChange: %z\n Birth: %w\n";
+
+    private static bool NeedsBirth(string fmt) => fmt.Contains('W') || fmt.Contains('w');
 
     /// <summary>
-    /// Reproduces the psm1 <c>Format-StatString</c> helper byte-for-byte:
-    /// per-char walk over the format with a case-sensitive switch on
-    /// <c>%X</c> spec chars. Unknown specs preserve the percent and the spec
-    /// char as literal text (oracle: the default branch appends
-    /// <c>$FormatStr[$i]</c> and advances by one, so the next iteration's
-    /// match-or-not handles the rest naturally).
+    /// Expands <paramref name="fmt"/> for one entry, GNU's way: <c>%[flags][width][.precision]X</c> with flags
+    /// <c>-0#+ '</c>; an unknown conversion letter prints <c>?</c>; a lone trailing <c>%</c> is literal; a
+    /// directive that ends before its conversion, or whose conversion is not a letter (<c>%5</c>, <c>% %</c>), is
+    /// "invalid directive" (<paramref name="bad"/> is its text). The format is walked character by character and a
+    /// substituted value is never re-read (Directive 12): with <c>--printf</c> only the format's own backslash escapes
+    /// are expanded, never a file name's.
     /// </summary>
-    private static string FormatStatString(StatEntry entry, string fmt)
+    internal static bool TryFormat(StatFacts e, string fmt, bool printf, out string text, out string? bad,
+        bool defaultBlock = false)
     {
         var sb = new StringBuilder();
+        bad = null;
+        text = string.Empty;
         int i = 0;
         while (i < fmt.Length)
         {
-            if (fmt[i] == '%' && i + 1 < fmt.Length)
+            char c = fmt[i];
+            if (c == '\u0001' && defaultBlock)
             {
-                char spec = fmt[i + 1];
-                switch (spec)
-                {
-                    case 's': sb.Append(entry.SizeBytes); i += 2; continue;
-                    case 'a': sb.Append(entry.OctalPerms.TrimStart('0') is { Length: > 0 } octal ? octal : "0"); i += 2; continue;
-                    case 'F': sb.Append(entry.IsDirectory ? "directory" : entry.SizeBytes == 0 ? "regular empty file" : "regular file"); i += 2; continue;
-                    case 'u': case 'g': sb.Append('0'); i += 2; continue;
-                    case 'X': sb.Append(entry.AtimeEpoch); i += 2; continue;
-                    case 'Z': sb.Append(entry.MtimeEpoch); i += 2; continue;
-                    case 'A': sb.Append(entry.Permissions); i += 2; continue;
-                    case 'n': sb.Append(entry.Operand.Length > 0 ? entry.Operand : entry.Name); i += 2; continue;
-                    case 'N': sb.Append('\'').Append(entry.Operand.Length > 0 ? entry.Operand : entry.FullPath).Append('\''); i += 2; continue;
-                    case 'U': sb.Append(entry.Owner); i += 2; continue;
-                    case 'G': sb.Append(entry.Group); i += 2; continue;
-                    case 'i': sb.Append(entry.Inode); i += 2; continue;
-                    case 'b': sb.Append(entry.Blocks); i += 2; continue;
-                    case 'd': sb.Append(entry.Device); i += 2; continue;
-                    case 'Y': sb.Append(entry.MtimeEpoch); i += 2; continue;
-                    case 'h': sb.Append(entry.LinkCount); i += 2; continue;
-                    case '%': sb.Append('%'); i += 2; continue;
-                    default:
-                        sb.Append(fmt[i]);
-                        i++;
-                        continue;
-                }
+                // The default block's File: line (an unquoted %N).
+                sb.Append(e.Operand);
+                if (e.LinkTarget is { } t) sb.Append(" -> ").Append(t);
+                i++;
+                continue;
             }
-            sb.Append(fmt[i]);
+            if (c == '\\' && printf)
+            {
+                int end = i + 1;
+                // The literal run up to the next directive, escapes and all (\\, \NNN, \xHH): BashEscapes reads each
+                // whole, and a value substituted later is never seen by it.
+                while (end < fmt.Length && fmt[end] != '%') end++;
+                sb.Append(BashRuntime.ExpandEscapeSequences(fmt[i..end]));
+                i = end;
+                continue;
+            }
+            if (c != '%')
+            {
+                sb.Append(c);
+                i++;
+                continue;
+            }
+            if (i + 1 >= fmt.Length)
+            {
+                sb.Append('%');
+                break;
+            }
+            int start = i;
             i++;
-        }
-        return sb.ToString();
-    }
-
-    // ── stat entry assembly ──────────────────────────────────────────────────
-
-    private sealed class StatEntry
-    {
-        public string Name = string.Empty;
-        /// <summary>The path as the caller wrote it: what <c>%n</c>, <c>File:</c> and the terse form print.</summary>
-        public string Operand = string.Empty;
-        public string FullPath = string.Empty;
-        public bool IsDirectory;
-        public long SizeBytes;
-        public string Permissions = string.Empty;
-        public string OctalPerms = string.Empty;
-        public int LinkCount = 1;
-        public string Owner = string.Empty;
-        public string Group = string.Empty;
-        public long Inode;
-        public long Blocks;
-        public long Device;
-        public DateTime LastModified;
-        public long MtimeEpoch;
-        public DateTime AccessTime;
-        public long AtimeEpoch;
-        public string BashText = string.Empty;
-    }
-
-    private static StatEntry BuildStatEntry(System.IO.FileSystemInfo item)
-    {
-        var entry = new StatEntry
-        {
-            Name = item.Name,
-            FullPath = item.FullName,
-            IsDirectory = item is System.IO.DirectoryInfo,
-            LastModified = item.LastWriteTime,
-            AccessTime = item.LastAccessTime,
-        };
-
-        entry.SizeBytes = entry.IsDirectory ? 4096L : ((System.IO.FileInfo)item).Length;
-        entry.Blocks = (long)Math.Ceiling(entry.SizeBytes / 512.0);
-
-        // Cross-platform inode + device synthesis (matches the psm1 oracle's
-        // fallback for Windows; non-Windows the oracle shells out to
-        // /usr/bin/stat, which we replicate so the FullPath, %i and %d fields
-        // match GNU stat on Linux / BSD stat on macOS).
-        if (!OperatingSystem.IsWindows())
-        {
-            try
+            if (fmt[i] == '%')
             {
-                bool isMac = OperatingSystem.IsMacOS();
-                var statArgs = isMac
-                    ? new[] { "-f", "%i %b %d", item.FullName }
-                    : new[] { "-c", "%i %b %d", item.FullName };
-                var psi = new System.Diagnostics.ProcessStartInfo(PsBash.Core.Platform.SystemTools.Resolve("stat"))
+                sb.Append('%');
+                i++;
+                continue;
+            }
+            string flags = "";
+            while (i < fmt.Length && fmt[i] is '-' or '0' or '#' or '+' or ' ' or '\'' or 'I') flags += fmt[i++];
+            int width = -1;
+            int ws = i;
+            while (i < fmt.Length && char.IsAsciiDigit(fmt[i])) i++;
+            if (i > ws) width = int.Parse(fmt.AsSpan(ws, i - ws), CultureInfo.InvariantCulture);
+            int precision = -1;
+            if (i < fmt.Length && fmt[i] == '.')
+            {
+                i++;
+                int ps = i;
+                while (i < fmt.Length && char.IsAsciiDigit(fmt[i])) i++;
+                precision = i > ps ? int.Parse(fmt.AsSpan(ps, i - ps), CultureInfo.InvariantCulture) : 0;
+            }
+            if (i >= fmt.Length || !char.IsAsciiLetter(fmt[i]))
+            {
+                bad = fmt[start..Math.Min(i + 1, fmt.Length)];
+                return false;
+            }
+            char conv = fmt[i++];
+            if (conv is 'H' or 'L')
+            {
+                // %Hd/%Ld (st_dev) and %Hr/%Lr (st_rdev): major/minor in decimal.
+                if (i < fmt.Length && fmt[i] is 'd' or 'r')
                 {
-                    RedirectStandardOutput = true,
-                    RedirectStandardError = true,
-                    UseShellExecute = false,
-                };
-                foreach (var a in statArgs) psi.ArgumentList.Add(a);
-                // Bounded spawn + concurrent drain + kill-tree on timeout so a hung
-                // /usr/bin/stat cannot wedge the host runspace.
-                string statOut = BashRuntime.RunChildProcess(psi).Stdout.Trim();
-                if (statOut.Length > 0)
-                {
-                    var parts = statOut.Split(new[] { ' ', '\t' },
-                        StringSplitOptions.RemoveEmptyEntries);
-                    if (parts.Length >= 1) long.TryParse(parts[0], out entry.Inode);
-                    if (parts.Length >= 2) long.TryParse(parts[1], out entry.Blocks);
-                    if (parts.Length >= 3) long.TryParse(parts[2], out entry.Device);
+                    ulong dev = fmt[i] == 'd' ? e.Device : e.RawDevice;
+                    i++;
+                    var layout = PsBash.Core.Platform.PosixStat.Current;
+                    sb.Append(Num(conv == 'H'
+                        ? PsBash.Core.Platform.PosixStat.DeviceMajor(dev, layout)
+                        : PsBash.Core.Platform.PosixStat.DeviceMinor(dev, layout), flags, width, precision, 10));
+                    continue;
                 }
+                sb.Append('?');
+                continue;
             }
-            catch
+            sb.Append(conv switch
             {
-                // /usr/bin/stat unavailable — keep the synthesized values.
-            }
+                'a' => Num((ulong)e.Mode, flags, width, precision, 8),
+                'A' => Str(FindStat.SymbolicMode(e.Type, e.Mode), flags, width, precision),
+                'b' => Num((ulong)Math.Max(0, e.Blocks512), flags, width, precision, 10),
+                'B' => Num(512, flags, width, precision, 10),
+                'C' => Str("?", flags, width, precision),
+                'd' => Num(e.Device, flags, width, precision, 10),
+                'D' => Num(e.Device, flags, width, precision, 16),
+                'f' => Num(e.RawMode, flags, width, precision, 16),
+                'F' => Str(TypeName(e), flags, width, precision),
+                'g' => Num(e.Gid, flags, width, precision, 10),
+                'G' => Str(e.Group ?? "UNKNOWN", flags, width, precision),
+                'h' => Num(e.Links, flags, width, precision, 10),
+                'i' => Num(e.Inode, flags, width, precision, 10),
+                'm' => Str(e.MountPoint(), flags, width, precision),
+                'n' => Str(e.Operand, flags, width, precision),
+                'N' => Str(GnuQuote.Always(e.Operand) + (e.LinkTarget is { } lt ? " -> " + GnuQuote.Always(lt) : ""),
+                    flags, width, precision),
+                'o' => Num((ulong)Math.Max(0, e.IoBlock), flags, width, precision, 10),
+                's' => Num((ulong)Math.Max(0, e.Size), flags, width, precision, 10),
+                'r' => Num(e.RawDevice, flags, width, precision, 10),
+                'R' => Num(e.RawDevice, flags, width, precision, 16),
+                't' => Num(PsBash.Core.Platform.PosixStat.DeviceMajor(e.RawDevice, PsBash.Core.Platform.PosixStat.Current), flags, width, precision, 16),
+                'T' => Num(PsBash.Core.Platform.PosixStat.DeviceMinor(e.RawDevice, PsBash.Core.Platform.PosixStat.Current), flags, width, precision, 16),
+                'u' => Num(e.Uid, flags, width, precision, 10),
+                'U' => Str(e.Owner ?? "UNKNOWN", flags, width, precision),
+                'w' => Str(e.Birth is { } bw ? Human(bw) : "-", flags, width, precision),
+                'W' => Epoch(e.Birth ?? default, flags, width, precision),
+                'x' => Str(Human(e.Atime), flags, width, precision),
+                'X' => Epoch(e.Atime, flags, width, precision),
+                'y' => Str(Human(e.Mtime), flags, width, precision),
+                'Y' => Epoch(e.Mtime, flags, width, precision),
+                'z' => Str(Human(e.Ctime), flags, width, precision),
+                'Z' => Epoch(e.Ctime, flags, width, precision),
+                _ => "?",
+            });
         }
-        else if (item.FullName.Length > 0 && char.IsLetter(item.FullName[0]))
-        {
-            // Windows: synthesize device from drive letter (A=0, B=1, ...).
-            char drive = char.ToUpperInvariant(item.FullName[0]);
-            entry.Device = drive - 'A';
-        }
-
-        // Permission string + mode → octal.
-        var info = BuildFileInfo(item);
-        entry.Permissions = info.Permissions;
-        entry.LinkCount = info.LinkCount;
-        entry.Owner = info.Owner;
-        entry.Group = info.Group;
-        entry.OctalPerms = ComputeOctalPerms(item, info.Permissions);
-
-        entry.MtimeEpoch = new DateTimeOffset(
-            DateTime.SpecifyKind(entry.LastModified, DateTimeKind.Unspecified),
-            TimeZoneInfo.Local.GetUtcOffset(entry.LastModified))
-            .ToUnixTimeSeconds();
-        entry.AtimeEpoch = new DateTimeOffset(
-            DateTime.SpecifyKind(entry.AccessTime, DateTimeKind.Unspecified),
-            TimeZoneInfo.Local.GetUtcOffset(entry.AccessTime))
-            .ToUnixTimeSeconds();
-
-        return entry;
+        text = sb.ToString();
+        return true;
     }
 
-    private static string ComputeOctalPerms(System.IO.FileSystemInfo item, string permissionString)
+    private static string TypeName(StatFacts e) => e.Type switch
     {
-        int mode = 0;
-        if (!OperatingSystem.IsWindows())
-        {
-            mode = (int)item.UnixFileMode;
-        }
-        else
-        {
-            // psm1 oracle's "approximate from permission string" branch: walk
-            // the 9 permission chars after the leading type char, set the
-            // corresponding rwx-by-group bit on each non-'-' entry.
-            string perm = permissionString.Length > 0
-                ? permissionString.Substring(1)
-                : new string('-', 9);
-            int[] rBits = { 256, 32, 4 };
-            int[] wBits = { 128, 16, 2 };
-            int[] xBits = { 64, 8, 1 };
-            for (int ci = 0; ci < 9 && ci < perm.Length; ci++)
-            {
-                char ch = perm[ci];
-                if (ch == '-') continue;
-                int groupIdx = ci / 3;
-                int typeIdx = ci % 3;
-                int bit = typeIdx switch
-                {
-                    0 => rBits[groupIdx],
-                    1 => wBits[groupIdx],
-                    _ => xBits[groupIdx],
-                };
-                mode |= bit;
-            }
-        }
-        return Convert.ToString(mode & 0x1FF, 8).PadLeft(4, '0');
+        'd' => "directory",
+        'l' => "symbolic link",
+        'p' => "fifo",
+        's' => "socket",
+        'c' => "character special file",
+        'b' => "block special file",
+        _ => e.Size == 0 ? "regular empty file" : "regular file",
+    };
+
+    /// <summary><c>%s</c> with printf's string flags: precision truncates, width pads (left with <c>-</c>).</summary>
+    private static string Str(string s, string flags, int width, int precision)
+    {
+        if (precision >= 0 && s.Length > precision) s = s[..precision];
+        return Pad(s, flags, width, zeroOk: false);
     }
 
-    // ── Get-BashFileInfo slice (find / ls share the same web) ────────────────
-
-    private sealed class FileInfoSlice
+    /// <summary>An unsigned conversion (<c>%u</c>/<c>%o</c>/<c>%x</c>): precision is a minimum digit count,
+    /// <c>#</c> prefixes <c>0</c> (octal) or <c>0x</c> (hex, non-zero), <c>0</c> pads with zeros when no
+    /// precision and no <c>-</c> is given.</summary>
+    private static string Num(ulong v, string flags, int width, int precision, int radix)
     {
-        public string Permissions = string.Empty;
-        public int LinkCount = 1;
-        public string Owner = string.Empty;
-        public string Group = string.Empty;
-    }
-
-    private static FileInfoSlice BuildFileInfo(System.IO.FileSystemInfo item)
-    {
-        var info = new FileInfoSlice();
-        var attrs = item.Attributes;
-        bool isDir = item is System.IO.DirectoryInfo;
-        bool isLink = (attrs & System.IO.FileAttributes.ReparsePoint) != 0;
-        char typeChar = isDir ? 'd' : (isLink ? 'l' : '-');
-
-        if (OperatingSystem.IsWindows())
+        string digits = radix switch
         {
-            bool readOnly = (attrs & System.IO.FileAttributes.ReadOnly) != 0;
-            bool isExec = isDir || IsExecExtension(item.Extension);
-            string r = "r";
-            string w = readOnly ? "-" : "w";
-            string x = isExec ? "x" : "-";
-            info.Permissions = $"{typeChar}{r}{w}{x}{r}-{x}{r}-{x}";
-            info.Owner = Environment.GetEnvironmentVariable("USERNAME") ?? string.Empty;
-            info.Group = info.Owner;
-        }
-        else
-        {
-            int mode = (int)item.UnixFileMode;
-            info.Permissions = $"{typeChar}{ConvertToPermissionString(mode)}";
-            try
-            {
-                bool isMac = OperatingSystem.IsMacOS();
-                var statArgs = isMac
-                    ? new[] { "-f", "%Su %Sg", item.FullName }
-                    : new[] { "-c", "%U %G", item.FullName };
-                var psi = new System.Diagnostics.ProcessStartInfo(PsBash.Core.Platform.SystemTools.Resolve("stat"))
-                {
-                    RedirectStandardOutput = true,
-                    RedirectStandardError = true,
-                    UseShellExecute = false,
-                };
-                foreach (var a in statArgs) psi.ArgumentList.Add(a);
-                // Bounded spawn + concurrent drain + kill-tree on timeout so a hung
-                // /usr/bin/stat cannot wedge the host runspace.
-                string statOut = BashRuntime.RunChildProcess(psi).Stdout.Trim();
-                if (statOut.Length > 0)
-                {
-                    var parts = statOut.Split(new[] { ' ' }, 2);
-                    info.Owner = parts[0];
-                    info.Group = parts.Length > 1 ? parts[1] : string.Empty;
-                }
-            }
-            catch
-            {
-                // /usr/bin/stat unavailable — match the oracle's 2>$null swallow.
-            }
-        }
-
-        info.LinkCount = 1;
-        return info;
-    }
-
-    private static bool IsExecExtension(string ext)
-    {
-        if (string.IsNullOrEmpty(ext)) return false;
-        return ext.ToLowerInvariant() switch
-        {
-            ".exe" or ".bat" or ".cmd" or ".ps1" or ".sh" or ".com" => true,
-            _ => false,
+            8 => Convert.ToString((long)v, 8),
+            16 => v.ToString("x", CultureInfo.InvariantCulture),
+            _ => v.ToString(CultureInfo.InvariantCulture),
         };
+        if (precision >= 0 && digits.Length < precision) digits = digits.PadLeft(precision, '0');
+        if (precision == 0 && v == 0) digits = "";
+        string prefix = "";
+        if (flags.Contains('#'))
+        {
+            if (radix == 8 && !digits.StartsWith('0')) prefix = "0";
+            else if (radix == 16 && v != 0) prefix = "0x";
+        }
+        if (width > 0 && flags.Contains('0') && !flags.Contains('-') && precision < 0)
+            return prefix + digits.PadLeft(width - prefix.Length, '0');
+        return Pad(prefix + digits, flags, width, zeroOk: false);
     }
 
-    private static string ConvertToPermissionString(int mode)
+    private static string Pad(string s, string flags, int width, bool zeroOk)
     {
-        var sb = new StringBuilder(9);
-        int[] bits = { 256, 128, 64, 32, 16, 8, 4, 2, 1 };
-        char[] chars = { 'r', 'w', 'x', 'r', 'w', 'x', 'r', 'w', 'x' };
-        for (int k = 0; k < 9; k++)
+        if (width <= s.Length) return s;
+        return flags.Contains('-') ? s.PadRight(width) : s.PadLeft(width, zeroOk ? '0' : ' ');
+    }
+
+    /// <summary><c>%X</c>-style seconds since the epoch; a precision adds that many digits of the fraction
+    /// (nanoseconds, zero-filled past 9), as GNU's <c>out_epoch_sec</c>.</summary>
+    private static string Epoch(StatTime t, string flags, int width, int precision)
+    {
+        string s = t.Seconds.ToString(CultureInfo.InvariantCulture);
+        if (precision > 0)
         {
-            sb.Append((mode & bits[k]) != 0 ? chars[k] : '-');
+            string frac = t.Nanoseconds.ToString("D9", CultureInfo.InvariantCulture);
+            frac = precision <= 9 ? frac[..precision] : frac + new string('0', precision - 9);
+            s += "." + frac;
         }
-        return sb.ToString();
+        if (width > s.Length && flags.Contains('0') && !flags.Contains('-'))
+        {
+            bool neg = s.StartsWith('-');
+            return neg ? "-" + s[1..].PadLeft(width - 1, '0') : s.PadLeft(width, '0');
+        }
+        return Pad(s, flags, width, zeroOk: false);
+    }
+
+    /// <summary><c>%x</c>-style local time: <c>2026-12-01 08:40:18.781345357 -0600</c>.</summary>
+    internal static string Human(StatTime t)
+    {
+        var utc = DateTimeOffset.FromUnixTimeSeconds(t.Seconds);
+        var offset = TimeZoneInfo.Local.GetUtcOffset(utc.UtcDateTime);
+        var local = utc.ToOffset(offset);
+        int mins = (int)Math.Round(offset.TotalMinutes);
+        char sign = mins < 0 ? '-' : '+';
+        mins = Math.Abs(mins);
+        return local.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture)
+            + "." + t.Nanoseconds.ToString("D9", CultureInfo.InvariantCulture)
+            + " " + sign + (mins / 60).ToString("D2", CultureInfo.InvariantCulture)
+            + (mins % 60).ToString("D2", CultureInfo.InvariantCulture);
     }
 }
