@@ -197,7 +197,7 @@ public sealed class FormatStyledCommand : BashCmdlet
         string? resolved = null;
         try
         {
-            resolved = cmdlet.SessionState.Path.GetUnresolvedProviderPathFromPSPath(BashRuntime.MapPath(value));
+            resolved = ProviderPaths.Unresolved(cmdlet.SessionState.Path, BashRuntime.MapPath(value));
         }
         catch (Exception ex) when (ex is System.Management.Automation.DriveNotFoundException or ProviderNotFoundException or ItemNotFoundException
                                        or NotSupportedException or ArgumentException or PSInvalidOperationException)

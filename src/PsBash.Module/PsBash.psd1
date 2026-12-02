@@ -97,6 +97,8 @@ FunctionsToExport = @(
     'Format-LsLine',
     'Get-BashFileInfo',
     'Get-BashItem',
+    'Test-BashPath',
+    'Get-BashTestItem',
     'Get-BashJobCount',
     'Get-BashLsProviderEntries',
     'Get-BashPlatform',

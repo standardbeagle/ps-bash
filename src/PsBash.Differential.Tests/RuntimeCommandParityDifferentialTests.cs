@@ -245,4 +245,33 @@ public class RuntimeCommandParityDifferentialTests
             + "ln a b/; echo rc=$?; ln -s a b/; echo rc=$?; ln -sf a b/; echo rc=$?; echo t | tee b/; echo rc=$?; "
             + "echo s | sort -o b/; echo rc=$?; { echo r > b/; } 2>/dev/null; echo rc=$?; flock b/ true; echo rc=$?; cat b",
             compareStderr: true);
+
+    // cat/stat/ls/cp/mv/rm/touch/test/[ ]/< — class: off Windows a `\` is an ordinary file-name character, but
+    // PowerShell's FileSystem provider folded it to `/`, so a file named `a\b` was looked up as `a/b` by every cmdlet,
+    // by the emitted `[ -f ]` / `-nt` (Test-Path, Get-Item) and by `< file`. Primitive: ProviderPaths, the one call
+    // into the provider-path API (guard ProviderPathChokePointGuardTests); Test-BashPath / Get-BashTestItem in the module.
+    private const string BackslashTree = @"printf 'hi\n' > 'a\b'; mkdir 'd\e'; echo z > 'd\e/z'";
+
+    [SkippableFact]
+    public Task BackslashInAFileName_ReadAndTest()
+    {
+        Skip.If(OperatingSystem.IsWindows(), "on Windows '\\' is a path separator");
+        return FsStateOracle.EqualAsync(BackslashTree,
+            @"cat 'a\b'; head -1 'a\b'; wc -c 'a\b'; stat -c '%n %s' 'a\b'; ls 'a\b' 'd\e'; ls -d *\\*; echo a*; "
+            + @"test -e 'a\b'; echo rc=$?; [ -f 'a\b' ]; echo rc=$?; [[ -d 'd\e' ]]; echo rc=$?; f='a\b'; [ -s ""$f"" ]; echo rc=$?; "
+            + @"[ ""$f"" -nt nosuch ]; echo rc=$?; [ -e 'a/b' ]; echo rc=$?; wc -l < 'a\b'; grep -c hi 'a\b'; find 'd\e'; "
+            + @"du -s 'd\e' | cut -f2; md5sum 'a\b'; while read -r l; do echo ""got $l""; done < 'd\e/z'",
+            compareStderr: true);
+    }
+
+    [SkippableFact]
+    public Task BackslashInAFileName_Mutate()
+    {
+        Skip.If(OperatingSystem.IsWindows(), "on Windows '\\' is a path separator");
+        return FsStateOracle.EqualAsync(BackslashTree,
+            @"cp 'a\b' 'c\d'; mv 'c\d' 'e\f'; touch 'g\h'; echo more >> 'a\b'; printf 'x\n' | tee 't\u' >/dev/null; "
+            + @"printf 'b\na\n' | sort -o 's\o'; mkdir -p 'p\q/r'; ln -s 'e\f' 'l\k'; readlink 'l\k'; cat 'l\k'; rm 'g\h' 'l\k'; "
+            + @"rmdir 'p\q/r'; chmod 600 'e\f'; stat -c %a 'e\f'; echo n > 'd\e/new'; rm -r 'd\e'; echo rc=$?",
+            compareStderr: true);
+    }
 }

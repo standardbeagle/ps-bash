@@ -2626,7 +2626,7 @@ public class PsEmitterTests
     [Theory]
     [InlineData("cd $d/sub", "$__psbash_cd_target = $(& { [string]$args[0] } \"$env:d/sub\");")]
     [InlineData("cd $d/sub", "GetFullPath([PsBash.Cmdlets.BashRuntime]::MapPath([string]([string]$__psbash_cd_target))")]
-    [InlineData("[ -e \"$d/f\" ]", "Test-Path $(& { [PsBash.Cmdlets.BashRuntime]::MapPath([string]($args[0])) } \"$env:d/f\")")]
+    [InlineData("[ -e \"$d/f\" ]", "Test-BashPath $(& { [PsBash.Cmdlets.BashRuntime]::MapPath([string]($args[0])) } \"$env:d/f\")")]
     [InlineData("while read l; do :; done < $d/f", "Invoke-BashCat $(& { [PsBash.Cmdlets.BashRuntime]::MapPath([string]($args[0])) } \"$env:d/f\") -RawStdinBytes")]
     public void Transpile_RuntimeKnownPath_GoesThroughRuntimePathPolicy(string bash, string fragment)
         => Assert.Contains(fragment, PsEmitter.Transpile(bash));
@@ -2820,7 +2820,7 @@ public class PsEmitterTests
     {
         var result = PsEmitter.Transpile("if [ -f file ]; then echo yes; fi");
 
-        Assert.Equal("if ((($global:LASTEXITCODE = [int](-not (Test-Path \"file\" -PathType Leaf))) -eq 0)) { Invoke-BashEcho yes } else { $global:LASTEXITCODE = 0 }", result);
+        Assert.Equal("if ((($global:LASTEXITCODE = [int](-not (Test-BashPath \"file\" -PathType Leaf))) -eq 0)) { Invoke-BashEcho yes } else { $global:LASTEXITCODE = 0 }", result);
     }
 
     [Fact]
@@ -2836,7 +2836,7 @@ public class PsEmitterTests
     {
         var result = PsEmitter.Transpile("if [ -d dir ]; then echo yes; fi");
 
-        Assert.Equal("if ((($global:LASTEXITCODE = [int](-not (Test-Path \"dir\" -PathType Container))) -eq 0)) { Invoke-BashEcho yes } else { $global:LASTEXITCODE = 0 }", result);
+        Assert.Equal("if ((($global:LASTEXITCODE = [int](-not (Test-BashPath \"dir\" -PathType Container))) -eq 0)) { Invoke-BashEcho yes } else { $global:LASTEXITCODE = 0 }", result);
     }
 
     [Fact]
@@ -2852,7 +2852,7 @@ public class PsEmitterTests
     {
         var result = PsEmitter.Transpile("[ -f file ]");
 
-        Assert.Equal("$(if ((Test-Path \"file\" -PathType Leaf)) { $global:LASTEXITCODE = 0 } else { $global:LASTEXITCODE = 1 })", result);
+        Assert.Equal("$(if ((Test-BashPath \"file\" -PathType Leaf)) { $global:LASTEXITCODE = 0 } else { $global:LASTEXITCODE = 1 })", result);
     }
 
     [Fact]
@@ -2860,7 +2860,7 @@ public class PsEmitterTests
     {
         var result = PsEmitter.Transpile("[ -d dir ]");
 
-        Assert.Equal("$(if ((Test-Path \"dir\" -PathType Container)) { $global:LASTEXITCODE = 0 } else { $global:LASTEXITCODE = 1 })", result);
+        Assert.Equal("$(if ((Test-BashPath \"dir\" -PathType Container)) { $global:LASTEXITCODE = 0 } else { $global:LASTEXITCODE = 1 })", result);
     }
 
     [Fact]
@@ -2868,7 +2868,7 @@ public class PsEmitterTests
     {
         var result = PsEmitter.Transpile("[ -f file ] && echo yes");
 
-        Assert.Equal("$(if ((Test-Path \"file\" -PathType Leaf)) { $global:LASTEXITCODE = 0 } else { $global:LASTEXITCODE = 1; Write-Error '' -ErrorAction SilentlyContinue }) && Invoke-BashEcho yes", result);
+        Assert.Equal("$(if ((Test-BashPath \"file\" -PathType Leaf)) { $global:LASTEXITCODE = 0 } else { $global:LASTEXITCODE = 1; Write-Error '' -ErrorAction SilentlyContinue }) && Invoke-BashEcho yes", result);
     }
 
     [Fact]
@@ -2892,7 +2892,7 @@ public class PsEmitterTests
     {
         var result = PsEmitter.Transpile("[[ -f file ]]");
 
-        Assert.Equal("$(if ((Test-Path \"file\" -PathType Leaf)) { $global:LASTEXITCODE = 0 } else { $global:LASTEXITCODE = 1 })", result);
+        Assert.Equal("$(if ((Test-BashPath \"file\" -PathType Leaf)) { $global:LASTEXITCODE = 0 } else { $global:LASTEXITCODE = 1 })", result);
     }
 
     [Fact]
@@ -3453,7 +3453,7 @@ public class PsEmitterTests
     {
         var result = PsEmitter.Transpile("[[ -f file && -d dir ]]");
 
-        Assert.Equal("$(if (((Test-Path \"file\" -PathType Leaf) -and (Test-Path \"dir\" -PathType Container))) { $global:LASTEXITCODE = 0 } else { $global:LASTEXITCODE = 1 })", result);
+        Assert.Equal("$(if (((Test-BashPath \"file\" -PathType Leaf) -and (Test-BashPath \"dir\" -PathType Container))) { $global:LASTEXITCODE = 0 } else { $global:LASTEXITCODE = 1 })", result);
     }
 
     [Fact]
@@ -3549,7 +3549,7 @@ public class PsEmitterTests
     {
         var result = PsEmitter.Transpile("[ -f file ] || echo no");
 
-        Assert.Equal("$(if ((Test-Path \"file\" -PathType Leaf)) { $global:LASTEXITCODE = 0 } else { $global:LASTEXITCODE = 1; Write-Error '' -ErrorAction SilentlyContinue }) || Invoke-BashEcho no", result);
+        Assert.Equal("$(if ((Test-BashPath \"file\" -PathType Leaf)) { $global:LASTEXITCODE = 0 } else { $global:LASTEXITCODE = 1; Write-Error '' -ErrorAction SilentlyContinue }) || Invoke-BashEcho no", result);
     }
 
     [Fact]
@@ -3778,7 +3778,7 @@ public class PsEmitterTests
     {
         var result = PsEmitter.Transpile("while [ -f file ]; do echo yes; done");
 
-        Assert.Equal("$__psbash_wst0 = 0; :__psbash_l0 while ($true) { if (-not ((($global:LASTEXITCODE = [int](-not (Test-Path \"file\" -PathType Leaf))) -eq 0))) { $global:LASTEXITCODE = $__psbash_wst0; break }; $__psbash_wst0 = 0; Invoke-BashEcho yes; $__psbash_wst0 = $global:LASTEXITCODE }", result);
+        Assert.Equal("$__psbash_wst0 = 0; :__psbash_l0 while ($true) { if (-not ((($global:LASTEXITCODE = [int](-not (Test-BashPath \"file\" -PathType Leaf))) -eq 0))) { $global:LASTEXITCODE = $__psbash_wst0; break }; $__psbash_wst0 = 0; Invoke-BashEcho yes; $__psbash_wst0 = $global:LASTEXITCODE }", result);
     }
 
     [Fact]
@@ -3786,7 +3786,7 @@ public class PsEmitterTests
     {
         var result = PsEmitter.Transpile("until [ -f file ]; do sleep 1; done");
 
-        Assert.Equal("$__psbash_wst0 = 0; :__psbash_l0 while ($true) { if ((($global:LASTEXITCODE = [int](-not (Test-Path \"file\" -PathType Leaf))) -eq 0)) { $global:LASTEXITCODE = $__psbash_wst0; break }; $__psbash_wst0 = 0; Invoke-BashSleep 1; $__psbash_wst0 = $global:LASTEXITCODE }", result);
+        Assert.Equal("$__psbash_wst0 = 0; :__psbash_l0 while ($true) { if ((($global:LASTEXITCODE = [int](-not (Test-BashPath \"file\" -PathType Leaf))) -eq 0)) { $global:LASTEXITCODE = $__psbash_wst0; break }; $__psbash_wst0 = 0; Invoke-BashSleep 1; $__psbash_wst0 = $global:LASTEXITCODE }", result);
     }
 
     [Fact]
@@ -6299,7 +6299,7 @@ public class PsEmitterTests
     public void Transpile_FileExistsTest_EmitsTestPath()
     {
         var result = PsEmitter.Transpile("if [[ -e file.txt ]]; then echo yes; fi");
-        Assert.Contains("Test-Path", result);
+        Assert.Contains("Test-BashPath", result);
         Assert.Contains("file.txt", result);
     }
 
@@ -8078,8 +8078,8 @@ public class PsEmitterTests
         var result = PsEmitter.Transpile($"[ \"$a\" {op} \"$b\" ]");
 
         Assert.DoesNotContain($" {op} ", result);
-        Assert.Contains("Get-Item -LiteralPath $env:a", result);
-        Assert.Contains("Get-Item -LiteralPath $env:b", result);
+        Assert.Contains("Get-BashTestItem $env:a", result);
+        Assert.Contains("Get-BashTestItem $env:b", result);
     }
 
     [Fact]

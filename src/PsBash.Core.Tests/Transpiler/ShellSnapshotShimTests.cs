@@ -51,7 +51,7 @@ public class ShellSnapshotShimTests
         var result = BashTranspiler.Transpile("[[ -x $f ]]");
         // The broken fallback emitted the flag as a literal value: ('-x' $f).
         Assert.DoesNotContain("'-x'", result);
-        Assert.Contains("Test-Path", result);
+        Assert.Contains("Test-BashPath", result);
     }
 
     [Fact]
@@ -59,7 +59,7 @@ public class ShellSnapshotShimTests
     {
         var result = BashTranspiler.Transpile("[[ ! -x $f ]]");
         Assert.DoesNotContain("'-x'", result);
-        Assert.Contains("Test-Path", result);
+        Assert.Contains("Test-BashPath", result);
     }
 
     [Theory]

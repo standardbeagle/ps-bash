@@ -805,8 +805,10 @@ public static class PsBuild
         const string a = "$__psbash_ftA";
         const string b = "$__psbash_ftB";
         string probe =
-            a + " = Get-Item -LiteralPath " + lhs + " -Force -ErrorAction SilentlyContinue; " +
-            b + " = Get-Item -LiteralPath " + rhs + " -Force -ErrorAction SilentlyContinue; ";
+            // Get-BashTestItem (psm1) is Get-Item -LiteralPath -Force, except off Windows for a name holding `\`,
+            // which PowerShell's provider folds to `/` (docs/specs/paths.md).
+            a + " = Get-BashTestItem " + lhs + "; " +
+            b + " = Get-BashTestItem " + rhs + "; ";
 
         string body = op switch
         {

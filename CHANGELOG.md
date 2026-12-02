@@ -6,6 +6,10 @@ the most recent releases to stay under the PSGallery ReleaseNotes size cap; this
 file is the complete history. See also the GitHub releases:
 https://github.com/standardbeagle/ps-bash/releases
 
+## Unreleased
+
+**Files.** On Linux and macOS a file whose name holds a backslash works: `cat 'a\b'`, `stat`, `ls`, `cp`, `mv`, `rm`, `touch`, `find`, `test -e`, `[ -f ]`, `[ a -nt b ]` and `< 'a\b'` resolved it as `a/b` and reported "No such file or directory". The prompt's `\W` shows such a directory's whole name. Windows is unchanged, since `\` is a separator there.
+
 ## v0.15.6
 
 Security and Windows fixes. A Windows batch file run by command word in the ps-bash shell (npm, npx) runs once with its status; v0.15.5 started it over until "call depth overflow" and reported 0. Importing the PsBash module in plain PowerShell (Invoke-BashSource, a sourced function running npm) starts a batch file with each argument literal too, without loading the transpiler before it is needed. An embedding session that holds secrets runs its background jobs in its own process, so a secret value never leaves the process that holds it.

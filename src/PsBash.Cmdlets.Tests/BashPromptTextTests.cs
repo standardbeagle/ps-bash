@@ -102,4 +102,13 @@ public class BashPromptTextEnvironmentTests
         using var env = PsBash.Testing.ProcessEnv.Set("PWD", @"C:\a\$b");
         Assert.Equal(@"[C:\a\$b]", BashPromptText.Expand("[\\w]"));
     }
+
+    // Off Windows a `\` is part of a directory's name (docs/specs/paths.md): `\W` of `/tmp/x/a\b` is `a\b`, as bash.
+    [SkippableFact]
+    public void Expand_BasenameOfADirectoryNamedWithABackslash_KeepsIt()
+    {
+        Skip.If(OperatingSystem.IsWindows(), "on Windows '\\' is a path separator");
+        using var env = PsBash.Testing.ProcessEnv.Set("PWD", "/tmp/x/a\\b");
+        Assert.Equal("[a\\b]", BashPromptText.Expand("[\\W]"));
+    }
 }

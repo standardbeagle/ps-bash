@@ -1,0 +1,54 @@
+PSBASH-ORACLE-CASSETTE v1
+bash-version: 5.2.21(1)-release
+exit-code: 0
+script-length: 737
+stdout-length: 202
+stderr-length: 0
+==== SCRIPT ====
+__fs_snap() { find . | LC_ALL=C sort | while IFS= read -r p; do if [ -d "$p" ]; then echo "D $p"; else echo "F $p $(base64 -w0 "$p")"; fi; done; }
+d=$(mktemp -d) && cd "$d" && { :
+printf 'hi\n' > 'a\b'; mkdir 'd\e'; echo z > 'd\e/z'
+} >/dev/null 2>&1
+echo '== stdout'
+{ :
+cat 'a\b'; head -1 'a\b'; wc -c 'a\b'; stat -c '%n %s' 'a\b'; ls 'a\b' 'd\e'; ls -d *\\*; echo a*; test -e 'a\b'; echo rc=$?; [ -f 'a\b' ]; echo rc=$?; [[ -d 'd\e' ]]; echo rc=$?; f='a\b'; [ -s "$f" ]; echo rc=$?; [ "$f" -nt nosuch ]; echo rc=$?; [ -e 'a/b' ]; echo rc=$?; wc -l < 'a\b'; grep -c hi 'a\b'; find 'd\e'; du -s 'd\e' | cut -f2; md5sum 'a\b'; while read -r l; do echo "got $l"; done < 'd\e/z'
+}
+echo "== exit $?"
+echo '== fs'
+__fs_snap
+cd /; rm -rf "$d"
+==== STDOUT ====
+== stdout
+hi
+hi
+3 a\b
+a\b 3
+a\b
+
+d\e:
+z
+a\b
+d\e
+a\b
+rc=0
+rc=0
+rc=0
+rc=0
+rc=0
+rc=1
+1
+1
+d\e
+d\e/z
+d\e
+\764efa883dda1e11db47671c4a3bbd9e  a\\b
+got z
+== exit 0
+== fs
+D .
+F ./a\b aGkK
+D ./d\e
+F ./d\e/z ego=
+
+==== STDERR ====
+

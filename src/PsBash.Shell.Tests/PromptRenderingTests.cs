@@ -13,8 +13,9 @@ namespace PsBash.Shell.Tests;
 
 public class ExpandPS1UnitTests
 {
-    private const string TestCwd = @"C:\Users\testuser\projects\myapp";
-    private const string TestHome = @"C:\Users\testuser";
+    // Native fixtures: off Windows a '\' is a file-name character, not a separator (docs/specs/paths.md).
+    private static readonly string TestCwd = OperatingSystem.IsWindows() ? @"C:\Users\testuser\projects\myapp" : "/home/testuser/projects/myapp";
+    private static readonly string TestHome = OperatingSystem.IsWindows() ? @"C:\Users\testuser" : "/home/testuser";
 
     // ── Static literal strings ───────────────────────────────────────────────
 
@@ -74,6 +75,14 @@ public class ExpandPS1UnitTests
         // On Windows the separator is \; use Path.DirectorySeparatorChar for portability.
         var sep = Path.DirectorySeparatorChar;
         Assert.Equal($"~{sep}projects{sep}myapp", result);
+    }
+
+    [SkippableFact]
+    public void BackslashW_DirectoryNamedWithABackslash_KeepsIt()
+    {
+        Skip.If(OperatingSystem.IsWindows(), "on Windows '\\' is a path separator");
+        var result = InteractiveShell.ExpandPS1(@"\w \W", "/home/testuser/a\\b", "/home/testuser");
+        Assert.Equal(@"~/a\b a\b", result);
     }
 
     [Fact]
