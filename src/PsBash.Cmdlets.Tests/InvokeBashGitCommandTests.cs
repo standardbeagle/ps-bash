@@ -225,7 +225,7 @@ public class InvokeBashGitCommandTests : IClassFixture<SharedPwshFixture>
         psi.Environment["GIT_CONFIG_GLOBAL"] = Path.Combine(repo, ".gitconfig-none");
         psi.Environment["GIT_CONFIG_SYSTEM"] = Path.Combine(repo, ".gitconfig-none");
         using var p = Process.Start(psi)!;
-        p.WaitForExit(15000);
+        p.WaitForExit(PsBash.Testing.HangGuard.LimitMs);
     }
 
     /// <summary>
@@ -257,7 +257,7 @@ public class InvokeBashGitCommandTests : IClassFixture<SharedPwshFixture>
             };
             using var p = Process.Start(psi);
             if (p is null) return false;
-            p.WaitForExit(5000);
+            p.WaitForExit(PsBash.Testing.HangGuard.LimitMs);
             return p.ExitCode == 0;
         }
         catch

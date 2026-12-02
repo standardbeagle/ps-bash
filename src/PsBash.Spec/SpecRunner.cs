@@ -11,17 +11,28 @@ public static class SpecRunner
 {
     public static readonly TimeSpan DefaultTimeout = TimeSpan.FromSeconds(30);
 
-    /// <summary>A known gap is only checked for "still fails / now passes"; a hang must not cost its whole timeout every run.</summary>
+    /// <summary>
+    /// The hang guard of a case expected to pass: its limit is never under this, whatever its <c>## timeout</c> says, so
+    /// no case fails for being slow on a loaded box. The same value as <c>PsBash.Testing.HangGuard.Limit</c> (this
+    /// assembly takes no repo references; SpecRunnerHangGuardTests pins the two equal). The in-host executor re-arms it
+    /// on every chunk of output, so a case is called hung only after this long with no progress.
+    /// </summary>
+    public static readonly TimeSpan HangGuard = TimeSpan.FromMinutes(5);
+
+    /// <summary>
+    /// A known gap is only checked for "still fails / now passes"; a hang must not cost its whole timeout every run.
+    /// These caps are the one short limit left, and deliberately: a case that runs out of one is judged XFAIL (its
+    /// output does not match), the verdict it is expected to have, so a slow box can only hide an XPASS for a run, never
+    /// fail one. They are exact (not raised to <see cref="HangGuard"/>, not re-armed on output).
+    /// </summary>
     public static readonly TimeSpan KnownGapTimeout = TimeSpan.FromSeconds(3);
 
     /// <summary>A real-launcher case may have to cold-start a host (about 2-3 s), so a known-gap cap below that only measures start-up.</summary>
     public static readonly TimeSpan RealLauncherGapTimeout = TimeSpan.FromSeconds(12);
 
     /// <summary>
-    /// What each nested shell (<c>$SH -c ...</c>) adds to a real-launcher case's limit. A limit exists to end a hang,
-    /// not to time process starts: a nested ps-bash takes about 1 s on an idle machine and several on a loaded one, so
-    /// a case with seven of them (array-assign "More fragments like a[") ran 8 s against a fixed 10 s here and went
-    /// over it on a busy fleet host in some passes.
+    /// What each nested shell (<c>$SH -c ...</c>) adds to a real-launcher case's limit (on top of a limit already at
+    /// least <see cref="HangGuard"/>): a nested ps-bash takes about 1 s on an idle machine and several on a loaded one.
     /// </summary>
     public static readonly TimeSpan NestedShellAllowance = TimeSpan.FromSeconds(4);
 
@@ -43,6 +54,7 @@ public static class SpecRunner
         var limit = c.Timeout ?? DefaultTimeout;
         var cap = c.RealLauncher ? RealLauncherGapTimeout : KnownGapTimeout;
         if (c.Xfail is not null && limit > cap) return cap;
+        if (limit < HangGuard) limit = HangGuard; // a case expected to pass: only a hang guard
         return c.RealLauncher ? limit + NestedShellAllowance * NestedShells(c.Script) : limit;
     }
 

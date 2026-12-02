@@ -12,13 +12,18 @@ Keep (tman test-proj src/PsBash.Shell.Tests 2>&1)
 Keep (tman test-proj src/PsBash.Host.Tests 2>&1)
 $env:PSBASH_SPEC_BUDGET_MIN = '8'; $env:PSBASH_SPEC_RESULTS = $tsv; $env:PSBASH_SPEC_RESUME = '1'
 $env:PSBASH_SPEC_DUMP_XFAIL_JSONL = "$D\xfail$Tag.jsonl"
-for ($slice = 1; $slice -le 16; $slice++) {
+# Slices go on while each one runs new files (progress, not a slice count): a loaded box needs more slices, never
+# leaves files unrun. A slice that ran nothing new is stuck (a hang), and that ends the loop.
+$ranBefore = -1
+for ($slice = 1; ; $slice++) {
     Keep (tman test-proj src/PsBash.Spec.Tests --filter 'DisplayName~Spec_file_conforms' 2>&1)
     $rows = Get-Content $tsv | ForEach-Object { $p = $_ -split "`t"; [pscustomobject]@{ v = $p[0]; n = $p[1] } }
     $all = @($rows.n | Sort-Object -Unique).Count
     $ran = @(($rows | Where-Object v -ne 'SKIP').n | Sort-Object -Unique).Count
     Add-Content $log "slice $slice done; files run: $ran of $all"
     if ($all -gt 0 -and $ran -ge $all) { break }
+    if ($ran -le $ranBefore) { Add-Content $log "slice $slice ran no new file: stopping (files unrun: $($all - $ran))"; break }
+    $ranBefore = $ran
 }
 foreach ($n in 'PSBASH_SPEC_BUDGET_MIN', 'PSBASH_SPEC_RESULTS', 'PSBASH_SPEC_RESUME', 'PSBASH_SPEC_DUMP_XFAIL_JSONL') { [Environment]::SetEnvironmentVariable($n, [NullString]::Value) }
 Keep (tman pester 2>&1 | Select-Object -Last 12)

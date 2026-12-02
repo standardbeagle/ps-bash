@@ -29,7 +29,7 @@ namespace PsBash.Escalation.Tests;
 /// </summary>
 internal static class ProcessRunHelper
 {
-    public static readonly TimeSpan DefaultTimeout = TimeSpan.FromSeconds(30);
+    public static readonly TimeSpan DefaultTimeout = HangGuard.Limit;
 
     /// <summary>Cold-host env: a private host killed with its launcher.</summary>
     public static readonly IReadOnlyDictionary<string, string> PerInvocationEnv =
@@ -65,10 +65,11 @@ internal static class ProcessRunHelper
     public static async Task<(int ExitCode, string Stdout, string Stderr)> RunAsync(
         string[] arguments,
         TimeSpan? timeout = null,
-        IReadOnlyDictionary<string, string>? env = null)
+        IReadOnlyDictionary<string, string>? env = null,
+        bool strictTimeout = false)
     {
         var result = await ProcessSpawn.RunAsync(
-            LauncherPath, arguments, timeout ?? DefaultTimeout, env: ResolveEnv(env));
+            LauncherPath, arguments, timeout ?? DefaultTimeout, env: ResolveEnv(env), strictTimeout: strictTimeout);
         return (result.ExitCode, result.Stdout, result.Stderr);
     }
 

@@ -46,7 +46,7 @@ public static class ProcessSpawn
     internal static TimeSpan DrainGrace =>
         int.TryParse(Environment.GetEnvironmentVariable("PSBASH_TEST_DRAIN_GRACE_SEC"), out var s) && s > 0
             ? TimeSpan.FromSeconds(s)
-            : TimeSpan.FromSeconds(20);
+            : HangGuard.Limit;
 
     /// <summary>
     /// Builds a <see cref="ProcessStartInfo"/> for <paramref name="executable"/>
@@ -83,8 +83,9 @@ public static class ProcessSpawn
         string? stdinContent = null,
         IReadOnlyDictionary<string, string>? env = null,
         bool canonicalizeEnv = false,
-        TimeSpan? drainGrace = null)
-        => RunAsync(BuildPsi(executable, arguments), timeout, stdinContent, env, canonicalizeEnv, drainGrace);
+        TimeSpan? drainGrace = null,
+        bool strictTimeout = false)
+        => RunAsync(BuildPsi(executable, arguments), timeout, stdinContent, env, canonicalizeEnv, drainGrace, strictTimeout);
 
     /// <summary>
     /// Runs a process from a pre-built <see cref="ProcessStartInfo"/> and
@@ -113,6 +114,10 @@ public static class ProcessSpawn
     /// test can drive the stalled-drain path without mutating process-global state that
     /// parallel tests would race on.
     /// </param>
+    /// <param name="strictTimeout">
+    /// Only for a test of this timeout itself: <paramref name="timeout"/> exactly, not floored at the hang guard and not
+    /// extended while the machine is starved. Every other caller gets a hang guard.
+    /// </param>
     /// <exception cref="SpawnTimeoutException">
     /// Thrown when the process does not exit within <paramref name="timeout"/>.
     /// </exception>
@@ -126,7 +131,8 @@ public static class ProcessSpawn
         string? stdinContent = null,
         IReadOnlyDictionary<string, string>? env = null,
         bool canonicalizeEnv = false,
-        TimeSpan? drainGrace = null)
+        TimeSpan? drainGrace = null,
+        bool strictTimeout = false)
     {
         psi.RedirectStandardOutput = true;
         psi.RedirectStandardError = true;
@@ -169,9 +175,11 @@ public static class ProcessSpawn
                 process.StandardInput.Close();
             }
 
-            // `timeout` is a checkpoint, not a verdict: it only fails the run when the
-            // machine is quiet (ContentionProbe), so a starved runner is waited out.
-            if (!await ContentionProbe.WaitForExitAsync(process, timeout))
+            // `timeout` is only a hang guard: never under HangGuard.Limit, whatever a caller asked for, so no run
+            // fails for being slow (a caller's "30 s" predates the rule and named a healthy run's length). Past it the
+            // wait still goes on while the machine is starved (ContentionProbe).
+            if (!strictTimeout && timeout < HangGuard.Limit) timeout = HangGuard.Limit;
+            if (!await ContentionProbe.WaitForExitAsync(process, timeout, extendWhenStarved: !strictTimeout))
             {
                 // Kill first so the drain tasks can complete, then collect
                 // whatever partial output made it through (bounded so a wedged

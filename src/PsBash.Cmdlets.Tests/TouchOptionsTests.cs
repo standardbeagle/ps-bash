@@ -224,7 +224,7 @@ public class TouchOptionsTests : IDisposable, IClassFixture<SharedPwshFixture>
                 { RedirectStandardOutput = true, StandardOutputEncoding = System.Text.Encoding.UTF8, RedirectStandardError = true, StandardErrorEncoding = System.Text.Encoding.UTF8, CreateNoWindow = true };
                 using var p = Process.Start(psi)!;
                 p.StandardOutput.ReadToEnd();
-                p.WaitForExit(10000);
+                p.WaitForExit(PsBash.Testing.HangGuard.LimitMs);
                 return p.ExitCode == 0 && Directory.Exists(link);
             }
             Directory.CreateSymbolicLink(link, target);
@@ -304,7 +304,8 @@ public class TouchOptionsTests : IDisposable, IClassFixture<SharedPwshFixture>
     {
         OldFile("f");
         // `-h` has no PowerShell parameter to collide with; this pins that it reaches the cmdlet.
+        var before = DateTime.Now.AddSeconds(-1); // the clock read before the touch (a second of timestamp rounding)
         InTmp("Invoke-BashTouch -h f").AssertSuccess();
-        Assert.True((DateTime.Now - File.GetLastWriteTime(P("f"))).TotalMinutes < 5);
+        Assert.True(File.GetLastWriteTime(P("f")) >= before, "touch -h did not set the time to now");
     }
 }

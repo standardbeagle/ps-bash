@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using Xunit;
+using PsBash.Testing;
 
 namespace PsBash.Shell.Tests;
 
@@ -71,7 +72,7 @@ public class InteractiveShellHarnessTests
         await harness.SendLineAsync("exit 0");
 
         // Give the process up to 5s to exit after we send "exit 0".
-        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        using var cts = new CancellationTokenSource(HangGuard.Limit);
         try
         {
             await harness.WaitForPromptAsync();
@@ -83,7 +84,7 @@ public class InteractiveShellHarnessTests
         }
 
         // Wait for the actual process exit.
-        using var exitCts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        using var exitCts = new CancellationTokenSource(HangGuard.Limit);
         try
         {
             // Access the underlying process via reflection is not needed —

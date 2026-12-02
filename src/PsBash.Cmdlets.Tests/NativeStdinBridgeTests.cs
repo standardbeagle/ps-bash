@@ -12,10 +12,8 @@ namespace PsBash.Cmdlets.Tests;
 /// Regression: the old `feed | prog` form probed the stdin before starting the program, which blocked forever on
 /// an open, silent stdin (an agent shell tool's), so every native command hung.
 /// </summary>
-[Collection(WallClockBoundCollection.Name)]
 public class NativeStdinBridgeTests : IClassFixture<SharedPwshFixture>
 {
-    private static readonly TimeSpan Limit = TimeSpan.FromSeconds(30);
     private readonly SharedPwshFixture _fixture;
 
     public NativeStdinBridgeTests(SharedPwshFixture fixture) => _fixture = fixture;
@@ -51,7 +49,7 @@ public class NativeStdinBridgeTests : IClassFixture<SharedPwshFixture>
 
     private static string[] Invoke(PowerShell pwsh, string script)
     {
-        var result = BoundedPipeline.Invoke(pwsh, script, Limit, "hung on stdin?");
+        var result = BoundedPipeline.Invoke(pwsh, script, "hung on stdin?");
         return result.Select(o => o?.ToString()?.Trim() ?? "").Where(s => s.Length > 0).ToArray();
     }
 
@@ -160,7 +158,7 @@ public class NativeStdinBridgeTests : IClassFixture<SharedPwshFixture>
 
     private static object?[] Convert(PowerShell pwsh, string script)
     {
-        var result = BoundedPipeline.Invoke(pwsh, script, Limit, "ConvertTo-BashNativeStdin did not finish");
+        var result = BoundedPipeline.Invoke(pwsh, script, "ConvertTo-BashNativeStdin did not finish");
         return result.Select(o => o?.BaseObject).ToArray();
     }
 

@@ -3,6 +3,7 @@ using PsBash.Core.Runtime;
 using PsBash.Core.Runtime.Ipc;
 using PsBash.Shell.Sessions;
 using Xunit;
+using PsBash.Testing;
 
 namespace PsBash.Shell.Tests.Sessions;
 
@@ -77,7 +78,7 @@ public sealed class TerminalBrokerEndToEndTests
             await TerminalProtocol.WriteAsync(second, TerminalProtocol.Input, Encoding.UTF8.GetBytes("exit 7\r"), cts.Token);
             var (_, exit) = await ReadUntilAsync(second, null, cts.Token);
             Assert.Equal(7, exit);
-            Assert.Equal(7, await broker.WaitAsync(TimeSpan.FromSeconds(30)));
+            Assert.Equal(7, await broker.WaitAsync(HangGuard.Limit));
         }
         finally
         {
@@ -128,14 +129,14 @@ public sealed class TerminalBrokerEndToEndTests
         {
             await using var first = await ConnectAsync(socket, 0, cts.Token);
             Assert.Equal(0, await TerminalBroker.ServeAsync(host, socket, idleSecs: 600, cts.Token)
-                .WaitAsync(TimeSpan.FromSeconds(5)));
+                .WaitAsync(HangGuard.Limit));
             // Discovery must still reach the original shell after the losing serve returns.
             await using var second = await ConnectAsync(socket, 0, cts.Token);
             await TerminalProtocol.WriteAsync(first, TerminalProtocol.Input, "echo sole-owner-$((6*7))\r"u8.ToArray(), cts.Token);
             var (text, _) = await ReadUntilAsync(second, "sole-owner-42", cts.Token);
             Assert.Contains("sole-owner-42", text);
             await TerminalProtocol.WriteAsync(first, TerminalProtocol.Input, "exit 0\r"u8.ToArray(), cts.Token);
-            Assert.Equal(0, await original.WaitAsync(TimeSpan.FromSeconds(30)));
+            Assert.Equal(0, await original.WaitAsync(HangGuard.Limit));
         }
         finally
         {

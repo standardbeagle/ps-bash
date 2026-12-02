@@ -42,7 +42,7 @@ public class LsNativeOwnerTests : IDisposable, IClassFixture<SharedPwshFixture>
         foreach (var a in args) psi.ArgumentList.Add(a);
         using var p = Process.Start(psi)!;
         var o = p.StandardOutput.ReadToEnd();
-        p.WaitForExit(10_000);
+        p.WaitForExit(PsBash.Testing.HangGuard.LimitMs);
         return o.Trim();
     }
 

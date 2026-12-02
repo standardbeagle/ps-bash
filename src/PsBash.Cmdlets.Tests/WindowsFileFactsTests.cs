@@ -15,10 +15,9 @@ namespace PsBash.Cmdlets.Tests;
 /// <c>find -ls</c>, one or two for <c>ls -c</c> / <c>ls -n</c>). Oracle on Windows: the per-entry reads they replace
 /// (<see cref="FileIdentity.TryGetInode"/>, <see cref="FileIdentity.TryGetLinkCount"/>, <c>GetAccessControl</c>).
 /// REGRESSION (Windows, 10,000 entries): <c>ls -n</c> 7.8-11.4 s, <c>ls -lc</c> 8.8-11.1 s, <c>find -ls</c> 6.0-8.5 s.
-/// The 2,000-entry bounds are wall-clock bounds, so the class runs alone (<see cref="WallClockBoundCollection"/>):
-/// beside the parallel classes <c>ls -n</c> measured 2.97 s for 0.82 s of its own work.
+/// The 2,000-entry guard COUNTS the handles opened (<see cref="FileFactOpens"/>), not the time taken: beside the parallel
+/// classes <c>ls -n</c> measured 2.97 s for 0.82 s of its own work, so a time bound judged the box, not the opens.
 /// </summary>
-[Collection(WallClockBoundCollection.Name)]
 public class WindowsFileFactsTests : IDisposable, IClassFixture<SharedPwshFixture>
 {
     private readonly string _dir;
@@ -150,29 +149,33 @@ public class WindowsFileFactsTests : IDisposable, IClassFixture<SharedPwshFixtur
         }
     }
 
-    /// <summary>ls -c / ls -n / find -ls over 2,000 Windows entries. Each used to open every entry two to four times
-    /// (about 0.8 ms an entry: 1.6 s here); one listing plus at most one handle an entry fits the bound with room.
-    /// A guard against the per-entry opens returning, not a benchmark.</summary>
+    /// <summary>ls -c / ls -n / find -ls over 2,000 Windows entries. Each used to open every entry two to four times;
+    /// now it is one listing plus at most one handle an entry. Counted (every fact open under the directory goes through
+    /// <see cref="FileFactOpens"/>), so the verdict is the number of opens, whatever the box's load.</summary>
     [Theory]
-    [InlineData("Invoke-BashLs -c '{0}'", 800)]
-    [InlineData("Invoke-BashLs -lc '{0}'", 1200)]
-    [InlineData("Invoke-BashLs -n '{0}'", 1200)]
-    [InlineData("Invoke-BashFind '{0}' -ls", 1200)]
-    public void TwoThousandEntries_AreNotOpenedOverAndOver(string script, int boundMs)
+    [InlineData("Invoke-BashLs -c '{0}'")]
+    [InlineData("Invoke-BashLs -lc '{0}'")]
+    [InlineData("Invoke-BashLs -n '{0}'")]
+    [InlineData("Invoke-BashFind '{0}' -ls")]
+    public void TwoThousandEntries_AreNotOpenedOverAndOver(string script)
     {
         if (!OperatingSystem.IsWindows()) return;
-        for (int i = 0; i < 2000; i++) File.WriteAllText(Path.Combine(_dir, $"f{i:D4}"), "");
+        const int Entries = 2000;
+        for (int i = 0; i < Entries; i++) File.WriteAllText(Path.Combine(_dir, $"f{i:D4}"), "");
         var pwsh = _fixture.AcquireFresh();
         var text = string.Format(CultureInfo.InvariantCulture, script, _dir.Replace("'", "''"));
-        pwsh.AddScript(text + " | Out-Null").Invoke();
-        pwsh.Commands.Clear();
-        var sw = Stopwatch.StartNew();
-        var n = pwsh.AddScript($"@({text}).Count").Invoke();
-        sw.Stop();
-        pwsh.Commands.Clear();
-        Assert.True((int)n[0].BaseObject >= 2000);
-        Assert.True(sw.Elapsed < TimeSpan.FromMilliseconds(boundMs),
-            $"{text} over 2,000 entries took {sw.Elapsed.TotalMilliseconds:F0} ms — per-entry opens are back?");
+        var opens = new System.Runtime.CompilerServices.StrongBox<long>();
+        System.Collections.ObjectModel.Collection<System.Management.Automation.PSObject> n;
+        using (FileFactOpens.Watch(_dir, opens))
+        {
+            n = pwsh.AddScript($"@({text}).Count").Invoke();
+            pwsh.Commands.Clear();
+        }
+        Assert.True((int)n[0].BaseObject >= Entries);
+        Assert.True(opens.Value >= 1, $"{text}: no fact open was counted, so the probe is not on this command's path");
+        // One handle an entry, plus the directory's own listings and the directory entry itself.
+        Assert.True(opens.Value <= Entries + 16,
+            $"{text} opened {opens.Value} handles for {Entries} entries: per-entry opens are back");
     }
 
     [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode, SetLastError = true)]

@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 using Microsoft.Win32.SafeHandles;
 using PsBash.Shell.Pty;
+using PsBash.Testing;
 
 namespace PsBash.Shell.Tests.Pty;
 
@@ -49,8 +50,10 @@ internal sealed partial class PtyHarness : IAsyncDisposable
     /// </summary>
     public const string PromptPattern = @"\S+@\S+:[^\n]*?[$#] ";
 
-    public static readonly TimeSpan DefaultTimeout = TimeSpan.FromSeconds(5);
-    public static readonly TimeSpan DefaultStartTimeout = TimeSpan.FromSeconds(15);
+    // Hang guards only (PsBash.Testing.HangGuard): a wait that should succeed is never failed for being slow. A test
+    // that wants the timeout itself to fire (the harness's own negative tests) passes a short one explicitly.
+    public static readonly TimeSpan DefaultTimeout = PsBash.Testing.HangGuard.Limit;
+    public static readonly TimeSpan DefaultStartTimeout = PsBash.Testing.HangGuard.Limit;
 
     // Strips ANSI/VT control sequences: OSC (ESC] … BEL or ESC\, the window-title
     // the shell sets around every command), CSI (ESC[ … letter), ESC= / ESC>
@@ -467,7 +470,7 @@ internal sealed partial class PtyHarness : IAsyncDisposable
         //    waitpid cannot hang teardown.
         try
         {
-            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+            using var cts = new CancellationTokenSource(HangGuard.Limit);
             await _spawner.WaitForExitAsync(cts.Token).ConfigureAwait(false);
         }
         catch { /* timed out or already reaped */ }
@@ -480,7 +483,7 @@ internal sealed partial class PtyHarness : IAsyncDisposable
         _readerCts.Cancel();
         await _writeStream.DisposeAsync().ConfigureAwait(false);
         await _pty.DisposeAsync().ConfigureAwait(false);
-        try { await _readerLoop.WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false); }
+        try { await _readerLoop.WaitAsync(HangGuard.Limit).ConfigureAwait(false); }
         catch { /* reader already gone, or stuck on a closed fd — let it fall off */ }
 
         _readerCts.Dispose();

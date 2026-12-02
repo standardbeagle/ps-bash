@@ -8,7 +8,7 @@ namespace PsBash.Differential.Tests;
 /// <list type="bullet">
 /// <item>Byte filters stream (docs/specs/runtime-functions.md "Byte filters stream"). REGRESSION: base64 and od read a
 /// file operand whole before writing - <c>base64 /dev/urandom | head -c 32</c> never ended, <c>od -v /dev/zero</c>
-/// refused, <c>cat /dev/zero | od -v | head -1</c> never ended. Each endless case runs under <c>timeout</c> so a
+/// refused, <c>cat /dev/zero | od -v | head -1</c> never ended. Each endless case runs under <c>timeout</c> (the hang guard) so a
 /// regression is a wrong status, not a hung suite.</item>
 /// <item><c>wc -</c> counts stdin as it arrives; a second <c>-</c> finds it at end of input.</item>
 /// <item>A table descriptor's writes are in the file when the command ends (<c>exec 3&gt;f; seq 1 1000 &gt;&amp;3</c>, then
@@ -20,16 +20,19 @@ namespace PsBash.Differential.Tests;
 public class ByteFilterStreamingDifferentialTests
 {
     [SkippableTheory]
-    [InlineData("timeout 20 bash -c 'base64 /dev/urandom | head -c 32 | wc -c'; echo \"st=$?\"")]
-    [InlineData("timeout 20 bash -c 'base64 -w0 /dev/zero | head -c 10'; echo \" st=$?\"")]
-    [InlineData("timeout 20 bash -c 'base64 /dev/zero | head -2'; echo \"st=$?\"")]
-    [InlineData("timeout 20 bash -c 'od -v /dev/zero | head -1'; echo \"st=$?\"")]
-    [InlineData("timeout 20 bash -c 'cat /dev/zero | od -v | head -1'; echo \"st=$?\"")]
-    [InlineData("timeout 20 bash -c 'od -An -tx1 -N 4 /dev/zero'; echo \"st=$?\"")]
+    [InlineData("timeout HANGGUARD bash -c 'base64 /dev/urandom | head -c 32 | wc -c'; echo \"st=$?\"")]
+    [InlineData("timeout HANGGUARD bash -c 'base64 -w0 /dev/zero | head -c 10'; echo \" st=$?\"")]
+    [InlineData("timeout HANGGUARD bash -c 'base64 /dev/zero | head -2'; echo \"st=$?\"")]
+    [InlineData("timeout HANGGUARD bash -c 'od -v /dev/zero | head -1'; echo \"st=$?\"")]
+    [InlineData("timeout HANGGUARD bash -c 'cat /dev/zero | od -v | head -1'; echo \"st=$?\"")]
+    [InlineData("timeout HANGGUARD bash -c 'od -An -tx1 -N 4 /dev/zero'; echo \"st=$?\"")]
     // A file operand before `-`: the file is dumped first, then stdin streams. REGRESSION: stdin after a file was
     // held in memory until its turn, so an endless stdin never reached od's output.
-    [InlineData("cd \"$(mktemp -d)\" || exit; printf 'abc' > g; timeout 20 bash -c 'cat /dev/zero | od -c -v g - | head -2'; echo \"st=$?\"")]
-    public Task ByteFilter_OfAnEndlessInput_EndsWhenDownstreamStops(string script) => AssertOracle.EqualAsync(script);
+    [InlineData("cd \"$(mktemp -d)\" || exit; printf 'abc' > g; timeout HANGGUARD bash -c 'cat /dev/zero | od -c -v g - | head -2'; echo \"st=$?\"")]
+    public Task ByteFilter_OfAnEndlessInput_EndsWhenDownstreamStops(string script)
+        // The timeout ends a regression's hang; it is the shared hang guard, not seconds a nested start must beat (a
+        // loaded Windows gate took 23-32 s against `timeout 20` and the case judged the box, st=124).
+        => AssertOracle.EqualAsync(script.Replace("HANGGUARD", PsBash.Testing.HangGuard.Seconds.ToString()));
 
     [SkippableTheory]
     [InlineData("cd \"$(mktemp -d)\" || exit; seq 1 1000 > f; seq 1 5 > g; od -c f - < g | tail -3; echo x | od -c g | tail -2; od -c - g < f | head -2")]

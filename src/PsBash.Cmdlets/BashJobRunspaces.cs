@@ -382,7 +382,7 @@ public static class BashJobRunspaces
     /// </summary>
     public sealed class JobTurn
     {
-        private static readonly TimeSpan MaxWait = TimeSpan.FromSeconds(2);
+        internal static readonly TimeSpan MaxWait = TimeSpan.FromSeconds(2);
         private static readonly TimeSpan Slice = TimeSpan.FromMilliseconds(50);
         /// <summary>How long a job that has begun but neither written, slept nor ended holds up the next one's first write.</summary>
         internal static readonly TimeSpan DefaultGrace = TimeSpan.FromMilliseconds(100);
@@ -405,12 +405,25 @@ public static class BashJobRunspaces
         internal static JobTurn? Next(Runspace? launcher) => Next(launcher, DefaultGrace);
 
         /// <summary>Test seam: <see cref="Next(Runspace?)"/> with its own grace.</summary>
-        internal static JobTurn? Next(Runspace? launcher, TimeSpan grace)
+        internal static JobTurn? Next(Runspace? launcher, TimeSpan grace) => Next(launcher, grace, null);
+
+        /// <summary>
+        /// Test seam: <see cref="Next(Runspace?, TimeSpan)"/> whose waits read <paramref name="clock"/> (Stopwatch ticks)
+        /// instead of <see cref="System.Diagnostics.Stopwatch.GetTimestamp"/>, so a test steps time rather than waiting it
+        /// out. The clock belongs to the launcher's lines: the first turn of a launcher sets it.
+        /// </summary>
+        internal static JobTurn? Next(Runspace? launcher, TimeSpan grace, Func<long>? clock)
         {
             if (launcher is null) return null;
-            var lines = Orders.GetValue(launcher, static _ => new Lines());
+            var lines = Orders.GetValue(launcher, _ => new Lines(clock ?? System.Diagnostics.Stopwatch.GetTimestamp));
             lock (lines) return new JobTurn(lines, ++lines.Issued, grace);
         }
+
+        /// <summary>Tests: threads blocked in the begin / first-write line now, and how many times a waiter looked again.</summary>
+        internal (int Waiting, long Checks) BeginLine => (_begin.Line.Waiting, _begin.Line.Checks);
+
+        /// <inheritdoc cref="BeginLine"/>
+        internal (int Waiting, long Checks) WriteLine => (_write.Line.Waiting, _write.Line.Checks);
 
         /// <summary>The turn of the job <paramref name="job"/> runs (<see cref="NewJob"/>), or null.</summary>
         internal static JobTurn? Of(PowerShell job) => ByJob.TryGetValue(job, out var turn) ? turn : null;
@@ -433,7 +446,7 @@ public static class BashJobRunspaces
             // The grace is a deadline the waiters check, not a timer: a timer callback runs on the thread pool, and a
             // starved pool (a loaded host, many jobs) held the next job's first write for the whole MaxWait, not the
             // grace (2014 ms for a 50 ms grace, Windows fleet s22k).
-            _write.PassBy(System.Diagnostics.Stopwatch.GetTimestamp() + (long)(_grace.TotalSeconds * System.Diagnostics.Stopwatch.Frequency));
+            _write.PassBy(_write.Line.Now() + (long)(_grace.TotalSeconds * System.Diagnostics.Stopwatch.Frequency));
         }
 
         /// <summary>
@@ -454,11 +467,11 @@ public static class BashJobRunspaces
             _write.Pass();
         }
 
-        private sealed class Lines
+        private sealed class Lines(Func<long> clock)
         {
             public long Issued;   // last ticket handed out (the same ticket in both lines)
-            public readonly Line Begin = new();
-            public readonly Line Write = new();
+            public readonly Line Begin = new(clock);
+            public readonly Line Write = new(clock);
         }
 
         /// <summary>One job's ticket in one line.</summary>
@@ -483,8 +496,14 @@ public static class BashJobRunspaces
         }
 
         /// <summary>Tickets passing in order: <c>_through</c> is the last ticket all of whose predecessors passed.</summary>
-        private sealed class Line
+        private sealed class Line(Func<long> clock)
         {
+            /// <summary>Now, in <see cref="System.Diagnostics.Stopwatch"/> ticks (a test's own clock under the seam).</summary>
+            public readonly Func<long> Now = clock;
+            private int _waiting;
+            private long _checks;
+            public int Waiting => Volatile.Read(ref _waiting);
+            public long Checks => Interlocked.Read(ref _checks);
             private long _through;
             private readonly HashSet<long> _passed = [];
             private readonly Dictionary<long, long> _passAt = [];   // ticket -> Stopwatch timestamp it passes by itself
@@ -492,22 +511,25 @@ public static class BashJobRunspaces
             /// <summary>True once every ticket before <paramref name="ticket"/> has passed; false when the wait gave up.</summary>
             public bool WaitFor(long ticket, Func<bool> stopping)
             {
-                var waited = System.Diagnostics.Stopwatch.StartNew();
+                long started = Now();
                 lock (this)
                 {
                     while (true)
                     {
+                        Interlocked.Increment(ref _checks);
                         long nextDue = PassDueLocked();
                         if (_through >= ticket - 1) return true;
-                        var left = MaxWait - waited.Elapsed;
+                        var left = MaxWait - Ticks(Now() - started);
                         if (left <= TimeSpan.Zero || stopping()) return false;
                         var wait = left < Slice ? left : Slice;
                         if (nextDue != long.MaxValue)
                         {
-                            var due = TimeSpan.FromSeconds((double)(nextDue - System.Diagnostics.Stopwatch.GetTimestamp()) / System.Diagnostics.Stopwatch.Frequency);
+                            var due = Ticks(nextDue - Now());
                             if (due < wait) wait = due < TimeSpan.Zero ? TimeSpan.Zero : due;
                         }
-                        Monitor.Wait(this, wait);
+                        Interlocked.Increment(ref _waiting);
+                        try { Monitor.Wait(this, wait); }
+                        finally { Interlocked.Decrement(ref _waiting); }
                     }
                 }
             }
@@ -527,7 +549,7 @@ public static class BashJobRunspaces
             private long PassDueLocked()
             {
                 if (_passAt.Count == 0) return long.MaxValue;
-                long now = System.Diagnostics.Stopwatch.GetTimestamp(), next = long.MaxValue;
+                long now = Now(), next = long.MaxValue;
                 List<long>? due = null;
                 foreach (var (t, at) in _passAt)
                 {
@@ -541,6 +563,9 @@ public static class BashJobRunspaces
                 }
                 return next;
             }
+
+            private static TimeSpan Ticks(long stopwatchTicks)
+                => TimeSpan.FromSeconds((double)stopwatchTicks / System.Diagnostics.Stopwatch.Frequency);
 
             /// <summary>Gave up on the tickets before <paramref name="ticket"/>: they no longer hold anyone up.</summary>
             public void SkipBefore(long ticket)

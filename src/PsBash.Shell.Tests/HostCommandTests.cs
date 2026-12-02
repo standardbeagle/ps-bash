@@ -1,5 +1,6 @@
 using PsBash.Core.Runtime.Ipc;
 using Xunit;
+using PsBash.Testing;
 
 namespace PsBash.Shell.Tests;
 
@@ -122,6 +123,6 @@ public sealed class HostCommandTests
         Assert.Null(exitCode);
         Assert.Empty(lines);
         serverCts.Cancel();
-        await serverTask.WaitAsync(TimeSpan.FromSeconds(5));
+        await serverTask.WaitAsync(HangGuard.Limit);
     }
 }

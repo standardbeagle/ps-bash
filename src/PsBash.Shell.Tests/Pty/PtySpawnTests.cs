@@ -3,6 +3,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using PsBash.Shell.Pty;
 using Xunit;
+using PsBash.Testing;
 
 namespace PsBash.Shell.Tests.Pty;
 
@@ -65,7 +66,7 @@ public class PtySpawnTests
                 pty.Output,
                 pty.Input,
                 marker: "PSBASH-PTY-PROBE:",
-                timeout: TimeSpan.FromSeconds(10));
+                timeout: HangGuard.Limit);
 
             // The host runspace MUST see a real terminal on both directions
             // when we routed through PtySpawner. If either is True, the slave
@@ -76,7 +77,7 @@ public class PtySpawnTests
             // Hand-off env var: host should observe PSBASH_PTY_ATTACHED=1.
             Assert.Contains("PSBASH_PTY_ATTACHED=1", probeOutput);
 
-            using var waitCts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            using var waitCts = new CancellationTokenSource(HangGuard.Limit);
             int exitCode = await spawner.WaitForExitAsync(waitCts.Token);
             Assert.Equal(0, exitCode);
         }
@@ -133,13 +134,13 @@ public class PtySpawnTests
                 pty.Output,
                 pty.Input,
                 marker: "PSBASH-PTY-PROBE:",
-                timeout: TimeSpan.FromSeconds(15));
+                timeout: HangGuard.Limit);
 
             Assert.Contains("IsInputRedirected=False", probeOutput);
             Assert.Contains("IsOutputRedirected=False", probeOutput);
             Assert.Contains("PSBASH_PTY_ATTACHED=1", probeOutput);
 
-            using var waitCts = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+            using var waitCts = new CancellationTokenSource(HangGuard.Limit);
             int exitCode = await spawner.WaitForExitAsync(waitCts.Token);
             Assert.Equal(0, exitCode);
         }
@@ -248,9 +249,9 @@ public class PtySpawnTests
 
             // Drain each probe so the hosts exit cleanly rather than being
             // killed on dispose — keeps the box free of orphaned probes.
-            await ReadUntilAsync(ptyA.Output, ptyA.Input, "PSBASH-PTY-PROBE:", TimeSpan.FromSeconds(15));
-            await ReadUntilAsync(ptyB.Output, ptyB.Input, "PSBASH-PTY-PROBE:", TimeSpan.FromSeconds(15));
-            using var waitCts = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+            await ReadUntilAsync(ptyA.Output, ptyA.Input, "PSBASH-PTY-PROBE:", HangGuard.Limit);
+            await ReadUntilAsync(ptyB.Output, ptyB.Input, "PSBASH-PTY-PROBE:", HangGuard.Limit);
+            using var waitCts = new CancellationTokenSource(HangGuard.Limit);
             await spawnerA.WaitForExitAsync(waitCts.Token);
             await spawnerB.WaitForExitAsync(waitCts.Token);
         }

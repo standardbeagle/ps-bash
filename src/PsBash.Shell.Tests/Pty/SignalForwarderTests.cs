@@ -8,6 +8,7 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 using PsBash.Shell.Pty;
 using Xunit;
+using PsBash.Testing;
 
 namespace PsBash.Shell.Tests.Pty;
 
@@ -140,8 +141,8 @@ public partial class SignalForwarderTests
             Assert.Equal(0, rc);
 
             // The child must die promptly from the forwarded SIGINT. Poll its
-            // liveness rather than Thread.Sleep — bounded 5 s deadline.
-            bool exited = await WaitProcessExitAsync(child.LeaderPid, TimeSpan.FromSeconds(5));
+            // liveness rather than Thread.Sleep; the bound is only the hang guard.
+            bool exited = await WaitProcessExitAsync(child.LeaderPid, HangGuard.Limit);
             Assert.True(exited,
                 "sleep child must exit after SIGINT was forwarded to its process group");
 
@@ -206,8 +207,8 @@ public partial class SignalForwarderTests
             Assert.Equal(0, rc);
 
             // The child must exit promptly once SIGTSTP reaches its group and
-            // fires the trap. Poll rather than sleep — bounded 5 s deadline.
-            bool exited = await WaitProcessExitAsync(child.LeaderPid, TimeSpan.FromSeconds(5));
+            // fires the trap. Poll rather than sleep; the bound is only the hang guard.
+            bool exited = await WaitProcessExitAsync(child.LeaderPid, HangGuard.Limit);
             Assert.True(exited,
                 "trap-handling child must exit after SIGTSTP was forwarded to its process group");
 

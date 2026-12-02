@@ -140,7 +140,7 @@ public class FaultInjectionTests
 
     /// <summary>
     /// Directive 4 mode H (stdin closed mid-read).
-    /// Start ps-bash with empty stdin (immediate EOF). It must exit 0 within 5 s.
+    /// Start ps-bash with empty stdin (immediate EOF). It must exit 0 (the spawn timeout is only a hang guard).
     /// </summary>
     [SkippableFact]
     public async Task StdinClosedMidRead_ExitsCleanly()

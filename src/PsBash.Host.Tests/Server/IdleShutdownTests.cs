@@ -1,5 +1,6 @@
 using PsBash.Host.Server;
 using Xunit;
+using PsBash.Testing;
 
 namespace PsBash.Host.Tests.Server;
 
@@ -167,7 +168,7 @@ public sealed class IdleShutdownTests
 
         idle.ShortenTimeout(TimeSpan.FromMilliseconds(50), "session anchor 1:2 exited");
 
-        Assert.True(cts.Token.WaitHandle.WaitOne(TimeSpan.FromSeconds(5)),
+        Assert.True(cts.Token.WaitHandle.WaitOne(HangGuard.Limit),
             "a shortened timeout must fire on an idle host instead of waiting out the original hour");
         Assert.Contains("session anchor 1:2 exited", reason);
     }
@@ -184,7 +185,7 @@ public sealed class IdleShutdownTests
             "a running command must finish; the anchor going away never cuts it off");
 
         idle.ConnectionEnded();
-        Assert.True(cts.Token.WaitHandle.WaitOne(TimeSpan.FromSeconds(5)),
+        Assert.True(cts.Token.WaitHandle.WaitOne(HangGuard.Limit),
             "the host must exit within the grace after its last command ends");
     }
 
@@ -196,7 +197,7 @@ public sealed class IdleShutdownTests
 
         idle.ShortenTimeout(TimeSpan.FromHours(1), "anchor gone");
 
-        Assert.True(cts.Token.WaitHandle.WaitOne(TimeSpan.FromSeconds(5)),
+        Assert.True(cts.Token.WaitHandle.WaitOne(HangGuard.Limit),
             "a grace longer than PSBASH_HOST_IDLE_SECS must not keep the host alive longer");
     }
 }

@@ -39,7 +39,7 @@ public class ChildSpawnCountTests : IClassFixture<SharedPwshFixture>
         var pwsh = _fixture.AcquireFresh();
         var args = string.Join(",", Args.Select(a => "'" + a + "'"));
         var (children, _) = SpawnProbe.Run(pwsh,
-            $"1..3 | ForEach-Object {{ [PsBash.Cmdlets.BashRuntime]::RunChildProcess('{Program}', [string[]]@({args}), [TimeSpan]::FromSeconds(30)) }} | Out-Null");
+            $"1..3 | ForEach-Object {{ [PsBash.Cmdlets.BashRuntime]::RunChildProcess('{Program}', [string[]]@({args}), [TimeSpan]::FromSeconds({PsBash.Testing.HangGuard.Limit.TotalSeconds})) }} | Out-Null");
         Assert.Equal(3, children);
     }
 
@@ -49,8 +49,8 @@ public class ChildSpawnCountTests : IClassFixture<SharedPwshFixture>
         int counted;
         using (var spawns = ChildSpawnCount.WatchThisFlow())
         {
-            BashRuntime.RunChildProcess(Program, Args, TimeSpan.FromSeconds(30));
-            BashRuntime.RunChildProcess(Program, Args, TimeSpan.FromSeconds(30));
+            BashRuntime.RunChildProcess(Program, Args, PsBash.Testing.HangGuard.Limit);
+            BashRuntime.RunChildProcess(Program, Args, PsBash.Testing.HangGuard.Limit);
             counted = spawns.Count;
         }
         Assert.Equal(2, counted);
@@ -65,7 +65,7 @@ public class ChildSpawnCountTests : IClassFixture<SharedPwshFixture>
         var pwsh = _fixture.AcquireFresh();
         using var mine = ChildSpawnCount.Watch(pwsh.Runspace);
         // A child started outside that runspace (this thread has no default runspace of its own).
-        BashRuntime.RunChildProcess(Program, Args, TimeSpan.FromSeconds(30));
+        BashRuntime.RunChildProcess(Program, Args, PsBash.Testing.HangGuard.Limit);
         Assert.Equal(0, mine.Count);
     }
 }

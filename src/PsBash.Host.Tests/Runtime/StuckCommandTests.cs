@@ -1,3 +1,4 @@
+using PsBash.Testing;
 using System.Text.RegularExpressions;
 using PsBash.Host.Runtime;
 using Xunit;
@@ -37,7 +38,7 @@ public class StuckCommandTests : IDisposable
         var never = new TaskCompletionSource<int>().Task;
         _ = StuckCommandWatchdog.OnCancelled(never, "command"); // never completes: the watchdog is what is under test
 
-        var reason = await poisoned.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        var reason = await poisoned.Task.WaitAsync(HangGuard.Limit);
         Assert.Contains("did not stop within", reason);
         Assert.Contains("execution lease", reason);
     }
@@ -47,13 +48,15 @@ public class StuckCommandTests : IDisposable
     {
         bool poisoned = false;
         StuckCommandWatchdog.Enabled = true;
-        StuckCommandWatchdog.Grace = TimeSpan.FromMilliseconds(300);
+        // A grace the hang guard's size: the command stops at once, so a preempted test thread can never make the
+        // stop look late (a 300 ms grace could run out between OnCancelled and SetResult on a loaded box).
+        StuckCommandWatchdog.Grace = HangGuard.Limit;
         StuckCommandWatchdog.Terminate = _ => poisoned = true;
 
         var stops = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
         var watch = StuckCommandWatchdog.OnCancelled(stops.Task, "command");
         stops.SetResult(130);                 // the command honoured Stop
-        await watch.WaitAsync(TimeSpan.FromSeconds(10)); // the watchdog's own decision, not a sleep
+        await watch.WaitAsync(HangGuard.Limit); // the watchdog's own decision, not a sleep
         Assert.False(poisoned);
     }
 
@@ -324,11 +327,10 @@ public class StuckCommandTests : IDisposable
     [Fact]
     public void CatastrophicPattern_WithTheHostTimeout_FailsInsteadOfRunningForever()
     {
-        // The exact grep probe: exponential backtracking. With the host's timeout applied it throws
-        // promptly (the process-wide default is read once, so this pins an explicit instance).
+        // The exact grep probe: exponential backtracking (2^40 steps, never finishes on any machine). With the host's
+        // timeout applied it throws (the process-wide default is read once, so this pins an explicit instance): the
+        // RegexMatchTimeoutException is the timeout's own report, so it is the proof; no elapsed-time check.
         var rx = new Regex("(a+)+$", RegexOptions.None, TimeSpan.FromMilliseconds(500));
-        var sw = System.Diagnostics.Stopwatch.StartNew();
         Assert.Throws<RegexMatchTimeoutException>(() => rx.Match(new string('a', 40) + "!"));
-        Assert.True(sw.Elapsed < TimeSpan.FromSeconds(10));
     }
 }

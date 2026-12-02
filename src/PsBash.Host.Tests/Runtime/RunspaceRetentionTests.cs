@@ -1,6 +1,7 @@
 using System.Management.Automation;
 using System.Runtime.CompilerServices;
 using PsBash.Host.Runtime;
+using PsBash.Testing;
 using Xunit;
 
 namespace PsBash.Host.Tests.Runtime;
@@ -37,13 +38,7 @@ public class RunspaceRetentionTests
         for (int i = 0; i < Runspaces; i++)
             refs.Add(UseAndDispose());
 
-        for (int i = 0; i < 3; i++)
-        {
-            GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: true, compacting: true);
-            GC.WaitForPendingFinalizers();
-        }
-
-        int alive = refs.Count(r => r.IsAlive);
+        int alive = AliveAfterCollecting(refs);
         Assert.True(alive == 0, $"{alive} of {Runspaces} disposed runspaces are still reachable after a full collection");
     }
 
@@ -66,14 +61,30 @@ public class RunspaceRetentionTests
         for (int i = 0; i < Runspaces; i++)
             refs.Add(UseAndDispose(ps));
 
-        for (int i = 0; i < 3; i++)
-        {
-            GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: true, compacting: true);
-            GC.WaitForPendingFinalizers();
-        }
-
-        int alive = refs.Count(r => r.IsAlive);
+        int alive = AliveAfterCollecting(refs);
         Assert.True(alive == 0, $"{feature}: {alive} of {Runspaces} disposed runspaces are still reachable after a full collection");
+    }
+
+    /// <summary>
+    /// Collects until every runspace is gone, up to the hang guard; returns how many are still reachable. A thread that
+    /// is still unwinding a disposed runspace (a job, a trap, a native child's pipe reader) holds it for a moment, and
+    /// on a loaded box that moment outlasted one round of collections: one round made the verdict depend on load.
+    /// A leak (a process-wide cache holding the runspace) never lets go, so it still fails, at the hang guard.
+    /// </summary>
+    private static int AliveAfterCollecting(List<WeakReference> refs)
+    {
+        int alive = refs.Count;
+        HangGuard.WaitWithProgress(() =>
+        {
+            for (int i = 0; i < 3; i++)
+            {
+                GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: true, compacting: true);
+                GC.WaitForPendingFinalizers();
+            }
+            alive = refs.Count(r => r.IsAlive);
+            return alive == 0;
+        }, () => 0);
+        return alive;
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]

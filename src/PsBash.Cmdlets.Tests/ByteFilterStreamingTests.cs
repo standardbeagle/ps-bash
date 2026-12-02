@@ -12,10 +12,8 @@ namespace PsBash.Cmdlets.Tests;
 /// never ended. Oracle note (qa-rubric Directive 1): the bash-visible results are pinned by
 /// ByteFilterStreamingDifferentialTests; these bound the same pipelines by the clock so a hang fails one test.
 /// </summary>
-[Collection(WallClockBoundCollection.Name)]
 public class ByteFilterStreamingTests : IClassFixture<SharedPwshFixture>
 {
-    private static readonly TimeSpan Bound = TimeSpan.FromSeconds(60);
     private readonly SharedPwshFixture _fixture;
 
     public ByteFilterStreamingTests(SharedPwshFixture fixture) => _fixture = fixture;
@@ -23,7 +21,7 @@ public class ByteFilterStreamingTests : IClassFixture<SharedPwshFixture>
     private string[] RunBash(string bash, string what)
     {
         var pwsh = _fixture.AcquireFresh();
-        var output = BoundedPipeline.Invoke(pwsh, BashTranspiler.Transpile(bash)!, Bound, what);
+        var output = BoundedPipeline.Invoke(pwsh, BashTranspiler.Transpile(bash)!, what);
         Assert.True(pwsh.Streams.Error.Count == 0, string.Join(" | ", pwsh.Streams.Error.Select(e => e.ToString())));
         return output.Select(o => o?.ToString() ?? "").ToArray();
     }

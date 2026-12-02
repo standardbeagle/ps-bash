@@ -451,7 +451,7 @@ public class BashRuntimeTests
             ? ("cmd.exe", new[] { "/c", "echo hello-child" })
             : ("/bin/echo", new[] { "hello-child" });
 
-        var result = BashRuntime.RunChildProcess(file, args, TimeSpan.FromSeconds(10));
+        var result = BashRuntime.RunChildProcess(file, args, PsBash.Testing.HangGuard.Limit);
 
         Assert.False(result.TimedOut);
         Assert.Equal(0, result.ExitCode);
@@ -461,20 +461,18 @@ public class BashRuntimeTests
     [Fact]
     public void RunChildProcess_HangingCommand_TimesOutBoundedAndReports124()
     {
+        // The child sleeps an hour, far past the hang guard: the call returning at all proves the wait was bounded
+        // by the budget and did NOT wait the child out (no elapsed-time check).
         var (file, args) = OperatingSystem.IsWindows()
-            ? ("cmd.exe", new[] { "/c", "ping -n 30 127.0.0.1 > NUL" })
-            : ("/bin/sh", new[] { "-c", "sleep 30" });
+            ? ("cmd.exe", new[] { "/c", "ping -n 3600 127.0.0.1 > NUL" })
+            : ("/bin/sh", new[] { "-c", "sleep 3600" });
 
-        var sw = System.Diagnostics.Stopwatch.StartNew();
-        var result = BashRuntime.RunChildProcess(file, args, TimeSpan.FromSeconds(1));
-        sw.Stop();
+        var run = Task.Run(() => BashRuntime.RunChildProcess(file, args, TimeSpan.FromSeconds(1)));
+        Assert.True(run.Wait(PsBash.Testing.HangGuard.Limit), "per-child wait must be bounded: it waited the child out");
+        var result = run.Result;
 
         Assert.True(result.TimedOut, "a child exceeding the budget must report TimedOut");
         Assert.Equal(124, result.ExitCode);
-        // ~1s budget + ~2s kill-grace + overhead. 8s proves we did NOT wait the
-        // child's full 30s — the wait was bounded and the tree was killed.
-        Assert.True(sw.Elapsed < TimeSpan.FromSeconds(8),
-            $"per-child wait must be bounded; took {sw.ElapsedMilliseconds}ms");
     }
 
     // User work (awk system(), sed e, rg, psgit, psav) runs with NoTimeLimit: bash never kills a command for taking
@@ -483,28 +481,24 @@ public class BashRuntimeTests
     public void RunChildProcess_NoTimeLimit_StopTokenKillsTheTreeAndReports130()
     {
         var psi = OperatingSystem.IsWindows()
-            ? new System.Diagnostics.ProcessStartInfo("cmd.exe") { ArgumentList = { "/c", "ping -n 30 127.0.0.1 > NUL" } }
-            : new System.Diagnostics.ProcessStartInfo("/bin/sh") { ArgumentList = { "-c", "sleep 30" } };
-        // Cancelled from a dedicated thread, as StopProcessing does. A CancellationTokenSource(delay) fires on the
-        // thread pool, so a busy pool delayed the stop itself (a 27 s "stop" on a fleet host) and the test measured
-        // the pool. The time is taken from the cancel, which is what the invariant bounds; the grandchild-pid
-        // assertions are in ProcessTreeStopTests.
+            ? new System.Diagnostics.ProcessStartInfo("cmd.exe") { ArgumentList = { "/c", "ping -n 3600 127.0.0.1 > NUL" } }
+            : new System.Diagnostics.ProcessStartInfo("/bin/sh") { ArgumentList = { "-c", "sleep 3600" } };
+        // Cancelled from a dedicated thread, as StopProcessing does (a CancellationTokenSource(delay) fires on the
+        // thread pool, which a busy pool delays). The child sleeps an hour, far past the hang guard, so the call
+        // returning at all means the stop ended the wait; the grandchild-pid assertions are in ProcessTreeStopTests.
         using var stop = new CancellationTokenSource();
-        var sinceStop = new System.Diagnostics.Stopwatch();
         var canceller = new Thread(() =>
         {
             stop.Token.WaitHandle.WaitOne(500);
-            sinceStop.Start();
             stop.Cancel();
         }) { IsBackground = true };
         canceller.Start();
 
-        var result = BashRuntime.RunChildProcess(psi, BashRuntime.NoTimeLimit, null, stop.Token);
-        var took = sinceStop.Elapsed;
+        var run = Task.Run(() => BashRuntime.RunChildProcess(psi, BashRuntime.NoTimeLimit, null, stop.Token));
+        Assert.True(run.Wait(PsBash.Testing.HangGuard.Limit), "the stop did not end the wait");
         canceller.Join();
 
-        Assert.Equal(130, result.ExitCode);
-        Assert.True(took < TimeSpan.FromSeconds(8), $"stop must end the wait; took {took.TotalMilliseconds:0}ms after the cancel");
+        Assert.Equal(130, run.Result.ExitCode);
     }
 
     [Fact]
@@ -555,7 +549,7 @@ public class BashRuntimeTests
             ? ("cmd.exe", new[] { "/c", $"for /L %i in (1,1,6000) do @echo {pad} 1>&2" })
             : ("/bin/sh", new[] { "-c", $"i=0; while [ $i -lt 6000 ]; do echo {pad} 1>&2; i=$((i+1)); done" });
 
-        var result = BashRuntime.RunChildProcess(file, args, TimeSpan.FromSeconds(30));
+        var result = BashRuntime.RunChildProcess(file, args, PsBash.Testing.HangGuard.Limit);
 
         Assert.False(result.TimedOut, "concurrent stderr drain must prevent a pipe-buffer deadlock");
         Assert.True(result.Stderr.Length > 70_000,
@@ -574,7 +568,7 @@ public class BashRuntimeTests
             ? ("cmd.exe", new[] { "/c", "set /p x= & echo done-eof" })
             : ("/bin/sh", new[] { "-c", "read x; echo done-eof" });
 
-        var result = BashRuntime.RunChildProcess(file, args, TimeSpan.FromSeconds(10));
+        var result = BashRuntime.RunChildProcess(file, args, PsBash.Testing.HangGuard.Limit);
 
         Assert.False(result.TimedOut, "closed stdin must give the child EOF so it does not hang");
         Assert.Contains("done-eof", result.Stdout);
@@ -594,7 +588,7 @@ public class BashRuntimeEnvironmentTests
             ? ("cmd.exe", new[] { "/c", $"for /L %i in (1,1,6000) do @echo {pad}" })
             : ("/bin/sh", new[] { "-c", $"i=0; while [ $i -lt 6000 ]; do echo {pad}; i=$((i+1)); done" });
 
-        var result = BashRuntime.RunChildProcess(file, args, TimeSpan.FromSeconds(30));
+        var result = BashRuntime.RunChildProcess(file, args, PsBash.Testing.HangGuard.Limit);
 
         Assert.False(result.TimedOut, "draining beyond the capture cap must still let the child exit");
         Assert.Equal(0, result.ExitCode);

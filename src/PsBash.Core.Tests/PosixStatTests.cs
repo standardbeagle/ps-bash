@@ -229,7 +229,7 @@ public class PosixStatTests
             var gnu = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("stat", statArgs)
                 { RedirectStandardOutput = true, StandardOutputEncoding = System.Text.Encoding.UTF8 })!;
             var fields = gnu.StandardOutput.ReadToEnd().Trim().Split(' ');
-            Assert.True(gnu.WaitForExit(10_000));
+            Assert.True(gnu.WaitForExit(PsBash.Testing.HangGuard.LimitMs));
             Assert.Equal(long.Parse(fields[0]), reg.Blocks512);
             Assert.Equal(long.Parse(fields[1]), reg.CtimeSeconds);
 

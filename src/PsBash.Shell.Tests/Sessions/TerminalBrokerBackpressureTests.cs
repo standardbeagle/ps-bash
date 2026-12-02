@@ -1,6 +1,7 @@
 using PsBash.Shell.Pty;
 using PsBash.Shell.Sessions;
 using Xunit;
+using PsBash.Testing;
 
 namespace PsBash.Shell.Tests.Sessions;
 
@@ -15,17 +16,17 @@ public sealed class TerminalBrokerBackpressureTests
         history.Append(new byte[TerminalBroker.ScrollbackBytes]);
         await using var pty = new StubPty();
         var broker = new TerminalBroker(pty, 80, 24, history);
-        using var lifetime = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        using var lifetime = new CancellationTokenSource(HangGuard.Limit);
         using var stalled = await ClientStream.CreateAsync(stallWrites: true);
         using var healthy = await ClientStream.CreateAsync(stallWrites: false);
         var blocked = broker.HandleClientAsync(stalled, lifetime.Token);
         Task? following = null;
         try
         {
-            await stalled.WriteStarted.Task.WaitAsync(TimeSpan.FromSeconds(3));
+            await stalled.WriteStarted.Task.WaitAsync(HangGuard.Limit);
             following = broker.HandleClientAsync(healthy, lifetime.Token);
-            await following.WaitAsync(TimeSpan.FromSeconds(8));
-            await blocked.WaitAsync(TimeSpan.FromSeconds(1));
+            await following.WaitAsync(HangGuard.Limit);
+            await blocked.WaitAsync(HangGuard.Limit);
 
             Assert.True(stalled.Disposed);
             using var received = new MemoryStream(healthy.Written.ToArray());

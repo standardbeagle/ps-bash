@@ -26,7 +26,8 @@ namespace PsBash.Differential.Tests.Oracle;
 /// </summary>
 public sealed class BashOracleFixture
 {
-    public static readonly TimeSpan DefaultTimeout = TimeSpan.FromSeconds(20);
+    /// <summary>The hang guard: ProcessSpawn never waits less, so a run is never failed for being slow.</summary>
+    public static readonly TimeSpan DefaultTimeout = PsBash.Testing.HangGuard.Limit;
 
     /// <summary>
     /// Test-only seam: when non-null, <see cref="RunOneAsync"/> delegates the
@@ -163,7 +164,9 @@ public sealed class BashOracleFixture
     {
         var extra = WarmHostEnv();
         extra["PSBASH_DEBUG"] = "1";
-        extra["PSBASH_TIMEOUT"] = "15";
+        // The launcher's idle timeout is the hang guard too: at 15 s a command silent that long on a loaded box exited
+        // 124 and the comparison failed for speed.
+        extra["PSBASH_TIMEOUT"] = ((int)PsBash.Testing.HangGuard.Limit.TotalSeconds).ToString(System.Globalization.CultureInfo.InvariantCulture);
         // Deliberately NOT PSBASH_PER_INVOCATION=1: the fixture keeps one warm
         // host for all its spawns. The endpoint-scoped daemon is shared across the
         // fixture's concurrent spawns, which the host serializes internally via
@@ -199,12 +202,14 @@ public sealed class BashOracleFixture
         ProcessStartInfo psi,
         TimeSpan timeout,
         IReadOnlyDictionary<string, string>? extraEnv = null,
-        bool canonicalizeEnv = false)
+        bool canonicalizeEnv = false,
+        bool strictTimeout = false)
     {
         try
         {
+            // strictTimeout: only a test OF the timeout; anything else is floored at the hang guard by ProcessSpawn.
             var result = await ProcessSpawn.RunAsync(
-                psi, timeout, stdinContent: null, env: extraEnv, canonicalizeEnv: canonicalizeEnv);
+                psi, timeout, stdinContent: null, env: extraEnv, canonicalizeEnv: canonicalizeEnv, strictTimeout: strictTimeout);
             return new OracleResult(result.Stdout, result.Stderr, result.ExitCode, result.WallMs);
         }
         catch (SpawnTimeoutException ex)

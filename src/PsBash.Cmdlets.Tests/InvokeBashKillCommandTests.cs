@@ -124,7 +124,7 @@ public class InvokeBashKillCommandTests : IClassFixture<SharedPwshFixture>
         using (var hup = StartSleep())
         {
             Run($"Invoke-BashKill -HUP {hup.Id}");
-            Assert.True(hup.WaitForExit(10_000), "kill -HUP must end sleep (its default action)");
+            Assert.True(hup.WaitForExit(PsBash.Testing.HangGuard.LimitMs), "kill -HUP must end sleep (its default action)");
             Assert.Equal(129, hup.ExitCode);
         }
         using var p = StartSleep();
@@ -138,7 +138,7 @@ public class InvokeBashKillCommandTests : IClassFixture<SharedPwshFixture>
             Run($"Invoke-BashKill -WINCH {p.Id}");
             Assert.False(p.WaitForExit(300), "WINCH is ignored by default");
             Run($"Invoke-BashKill -TERM {p.Id}");
-            Assert.True(p.WaitForExit(10_000));
+            Assert.True(p.WaitForExit(PsBash.Testing.HangGuard.LimitMs));
             Assert.Equal(143, p.ExitCode);
         }
         finally { try { p.Kill(); } catch (InvalidOperationException) { } }
@@ -155,7 +155,7 @@ public class InvokeBashKillCommandTests : IClassFixture<SharedPwshFixture>
         {
             var stat = PsBash.Testing.PublishedFile.TryRead($"/proc/{pid}/stat");
             return stat is not null && states.Contains(stat[stat.LastIndexOf(')') + 2]);
-        }, TimeSpan.FromSeconds(5));
+        }, PsBash.Testing.HangGuard.Limit);
 
     [Fact]
     public void Kill_SelfWithIgnoredSignal_DoesNothing()
@@ -176,7 +176,7 @@ public class InvokeBashKillCommandTests : IClassFixture<SharedPwshFixture>
 
         Run($"Invoke-BashKill {pid}");
 
-        Assert.True(proc.WaitForExit(10_000),
+        Assert.True(proc.WaitForExit(PsBash.Testing.HangGuard.LimitMs),
             "Invoke-BashKill <pid> must terminate the process (regression: $PID loop-var crash)");
     }
 
@@ -191,7 +191,7 @@ public class InvokeBashKillCommandTests : IClassFixture<SharedPwshFixture>
         // signal token now routes to Stop-Process -Force.
         Run($"Invoke-BashKill -KILL {pid}");
 
-        Assert.True(proc.WaitForExit(10_000), "kill -KILL <pid> must terminate the process");
+        Assert.True(proc.WaitForExit(PsBash.Testing.HangGuard.LimitMs), "kill -KILL <pid> must terminate the process");
     }
 
     [SkippableFact]
@@ -203,7 +203,7 @@ public class InvokeBashKillCommandTests : IClassFixture<SharedPwshFixture>
 
         Run($"Invoke-BashKill -9 {pid}");
 
-        Assert.True(proc.WaitForExit(10_000), "kill -9 <pid> must terminate the process");
+        Assert.True(proc.WaitForExit(PsBash.Testing.HangGuard.LimitMs), "kill -9 <pid> must terminate the process");
     }
 
     [SkippableFact]

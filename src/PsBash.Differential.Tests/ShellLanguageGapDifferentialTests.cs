@@ -825,19 +825,19 @@ public class ShellLanguageGapDifferentialTests
     /// A command fed its own <c>&lt;</c> file, or an <c>exec</c> pipe stage, reads its input as it asks and so ends on an
     /// endless producer. REGRESSION (3eb541b6): the statement list fed a file collected every record before it started,
     /// so <c>exec head -c 5 &lt; /dev/zero</c> and <c>tail -f log | exec grep x</c> never ended. The <c>timeout</c> is the
-    /// wall-clock bound: a hang shows as an empty count and rc 124.
+    /// hang guard (minutes, never a speed bound): a hang shows as an empty count and rc 124.
     /// </summary>
     [SkippableFact]
     public Task FedCommand_StreamsAnEndlessInput() => SameAsScript(
         """
-        timeout 20 bash -c 'exec head -c 5 < /dev/zero' | wc -c
-        timeout 20 bash -c 'X=1 exec head -c 5 < /dev/zero' | wc -c
-        timeout 20 bash -c 'eval "head -c 5" < /dev/zero' | wc -c
-        timeout 20 bash -c 'cat /dev/zero 2>/dev/null | exec head -c 5' | wc -c
-        timeout 20 bash -c 'cat /dev/zero 2>/dev/null | command exec head -c 5' | wc -c
-        timeout 20 bash -c '( exec head -c 5 < /dev/zero; echo after ) | wc -c'
+        timeout HANGGUARD bash -c 'exec head -c 5 < /dev/zero' | wc -c
+        timeout HANGGUARD bash -c 'X=1 exec head -c 5 < /dev/zero' | wc -c
+        timeout HANGGUARD bash -c 'eval "head -c 5" < /dev/zero' | wc -c
+        timeout HANGGUARD bash -c 'cat /dev/zero 2>/dev/null | exec head -c 5' | wc -c
+        timeout HANGGUARD bash -c 'cat /dev/zero 2>/dev/null | command exec head -c 5' | wc -c
+        timeout HANGGUARD bash -c '( exec head -c 5 < /dev/zero; echo after ) | wc -c'
         echo "rc=$?"
-        """);
+        """.Replace("HANGGUARD", PsBash.Testing.HangGuard.Seconds.ToString()));
 
     /// <summary>
     /// A dup redirect (<c>&lt;&amp;N</c>, <c>&gt;&amp;N</c>, <c>&lt;&amp;$fd</c>, <c>2&gt;&amp;01</c>, the self-dup

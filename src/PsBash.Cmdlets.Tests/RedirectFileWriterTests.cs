@@ -46,7 +46,7 @@ public class RedirectFileWriterTests : IDisposable
         for (int i = 0; i < 100; i++) w.Write(Encoding.UTF8.GetBytes(i + "\n"));
         var expected = string.Concat(Enumerable.Range(0, 100).Select(i => i + "\n"));
         // The idle timer runs on its own thread: wait for its effect (bounded), not for a fixed time.
-        SpinWait.SpinUntil(() => Peek(f) == expected, TimeSpan.FromSeconds(5));
+        PsBash.Testing.HangGuard.SpinUntil(() => Peek(f) == expected);
         Assert.Equal(expected, Peek(f));
     }
 

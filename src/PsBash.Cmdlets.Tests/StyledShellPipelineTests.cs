@@ -12,10 +12,8 @@ namespace PsBash.Cmdlets.Tests;
 /// Format-Styled</c> printed one <c>Length</c> column of line lengths. Also covers what those cmdlets do with what
 /// they receive: mixed records, scalars, wide tables, colour policy, hostile text and sheet choice by kind.
 /// </summary>
-[Collection(WallClockBoundCollection.Name)]
 public class StyledShellPipelineTests : IClassFixture<SharedPwshFixture>
 {
-    private static readonly TimeSpan Bound = TimeSpan.FromSeconds(60);
     private readonly SharedPwshFixture _fixture;
 
     public StyledShellPipelineTests(SharedPwshFixture fixture) => _fixture = fixture;
@@ -26,7 +24,7 @@ public class StyledShellPipelineTests : IClassFixture<SharedPwshFixture>
     private string[] RunBash(string bash, out PowerShell pwsh)
     {
         pwsh = _fixture.AcquireFresh();
-        var output = BoundedPipeline.Invoke(pwsh, BashTranspiler.Transpile(bash)!, Bound, $"`{bash}` did not finish");
+        var output = BoundedPipeline.Invoke(pwsh, BashTranspiler.Transpile(bash)!, $"`{bash}` did not finish");
         return output.Select(o => o?.ToString() ?? "").ToArray();
     }
 
@@ -40,14 +38,14 @@ public class StyledShellPipelineTests : IClassFixture<SharedPwshFixture>
     private string[] RunPs(string script, out PowerShell pwsh)
     {
         pwsh = _fixture.AcquireFresh();
-        var output = BoundedPipeline.Invoke(pwsh, script, Bound, "script did not finish");
+        var output = BoundedPipeline.Invoke(pwsh, script, "script did not finish");
         return output.Select(o => o?.ToString() ?? "").ToArray();
     }
 
     private PSObject[] RunPsObjects(string script)
     {
         var pwsh = _fixture.AcquireFresh();
-        return BoundedPipeline.Invoke(pwsh, script, Bound, "script did not finish").ToArray();
+        return BoundedPipeline.Invoke(pwsh, script, "script did not finish").ToArray();
     }
 
     private string[] RunPs(string script)
@@ -84,7 +82,7 @@ public class StyledShellPipelineTests : IClassFixture<SharedPwshFixture>
         Skip.IfNot(StrataBuild.Enabled, StrataBuild.SkipReason);
         var pwsh = _fixture.AcquireFresh();
         var result = BoundedPipeline.Invoke(pwsh,
-            "[pscustomobject]@{ A = 1 } | ConvertTo-BashNativeStdin 'Format-Styled'", Bound, "converter");
+            "[pscustomobject]@{ A = 1 } | ConvertTo-BashNativeStdin 'Format-Styled'", "converter");
         Assert.Single(result);
         Assert.Equal(1, result[0].Properties["A"]?.Value);
     }
@@ -96,7 +94,7 @@ public class StyledShellPipelineTests : IClassFixture<SharedPwshFixture>
         // reads lines, exactly as a program would (core-concepts "Where objects become text").
         var pwsh = _fixture.AcquireFresh();
         var result = BoundedPipeline.Invoke(pwsh,
-            "[pscustomobject]@{ A = 1 } | ConvertTo-BashNativeStdin 'Select-Object'", Bound, "converter");
+            "[pscustomobject]@{ A = 1 } | ConvertTo-BashNativeStdin 'Select-Object'", "converter");
         Assert.Single(result);
         Assert.IsType<string>(result[0].BaseObject);
     }

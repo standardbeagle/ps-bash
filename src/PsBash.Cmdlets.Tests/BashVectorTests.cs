@@ -197,7 +197,6 @@ public class BashVectorTests
 }
 
 /// <summary>The vector through the emitted script: what a bash script sees. Each expected output is bash 5.3's for the same script.</summary>
-[Collection(WallClockBoundCollection.Name)]
 public class BashVectorScriptTests : IClassFixture<SharedPwshFixture>
 {
     private readonly SharedPwshFixture _fixture;
@@ -207,7 +206,7 @@ public class BashVectorScriptTests : IClassFixture<SharedPwshFixture>
     private string Run(string bash)
     {
         var pwsh = _fixture.AcquireFresh();
-        var output = BoundedPipeline.Invoke(pwsh, BashTranspiler.Transpile(bash)!, TimeSpan.FromSeconds(60), bash);
+        var output = BoundedPipeline.Invoke(pwsh, BashTranspiler.Transpile(bash)!, bash);
         Assert.True(pwsh.Streams.Error.Count == 0, string.Join(" | ", pwsh.Streams.Error.Select(e => e.ToString())));
         return string.Join("\n", output.Select(o => o?.ToString() ?? ""));
     }

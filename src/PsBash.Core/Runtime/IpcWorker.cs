@@ -1254,6 +1254,7 @@ public sealed class IpcWorker : IWorker
                     {
                         onFirstFrame(); // mark output observed (gates the retry decision)
                         ArmIdle(); // each frame is activity — push the idle deadline out
+                        if (!unbounded) Interlocked.Increment(ref _idleRearmsOnFrame);
                         if (compactFrames is not null)
                         {
                             // Compact mode trades streaming for a bounded summary: every
@@ -1678,6 +1679,11 @@ public sealed class IpcWorker : IWorker
             await EnsureHostReachableAsync(ct).ConfigureAwait(false);
         }
     }
+
+    private long _idleRearmsOnFrame;
+
+    /// <summary>How many response frames re-armed the idle deadline (tests: the mechanism behind "output keeps a call alive").</summary>
+    internal long IdleRearmsOnFrame => Interlocked.Read(ref _idleRearmsOnFrame);
 
     private IIpcTransport NewTransport() => _scheme == "unix"
         ? new UnixSocketTransport(_endpoint)

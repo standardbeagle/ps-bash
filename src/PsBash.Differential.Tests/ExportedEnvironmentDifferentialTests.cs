@@ -75,7 +75,7 @@ public class ExportedEnvironmentDifferentialTests
         "PROG 2>&1 | cat\n";
 
     /// <summary>A program started plainly, every way a script can.</summary>
-    private const string PlainProgramObservers =
+    private static readonly string PlainProgramObservers =
         "PROG\n" +
         "x=$(PROG); echo \"sub: $x\"\n" +
         "PROG & wait\n" +
@@ -85,7 +85,7 @@ public class ExportedEnvironmentDifferentialTests
         "find . -maxdepth 0 -exec PROG \\;\n" +
         "env PROG\n" +
         "command PROG\n" +
-        "timeout 60 PROG\n";
+        $"timeout {PsBash.Testing.HangGuard.Seconds} PROG\n";
 
     /// <summary>The programs: name on PATH, and the simple command that prints PSB_M's value or <c>unset</c>.</summary>
     private static readonly (string Name, string Command)[] Programs =

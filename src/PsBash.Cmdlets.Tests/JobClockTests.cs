@@ -98,36 +98,43 @@ public class JobClockTests
 }
 
 /// <summary>
-/// <c>Invoke-BashSleep</c> in a job whose body began late ends at launch + D; outside a job it sleeps D in full.
-/// Wall-clock measurements, so the class runs alone (<see cref="WallClockBoundCollection"/>).
+/// <c>Invoke-BashSleep</c> in a job whose body began late sleeps only what is left of D after the start lag; outside a
+/// job it sleeps D in full. Checked on the delay the sleep asks for (<see cref="InvokeBashSleepCommand.Sleeping"/>), not
+/// on how long it took, so the verdict does not depend on how busy the machine is.
 /// </summary>
-[Collection(WallClockBoundCollection.Name)]
 public class JobClockSleepTests : IClassFixture<SharedPwshFixture>
 {
     private readonly SharedPwshFixture _fixture;
 
     public JobClockSleepTests(SharedPwshFixture fixture) => _fixture = fixture;
 
+    /// <summary>Runs <paramref name="script"/> and returns every delay a sleep in <paramref name="pwsh"/>'s runspace asked for.</summary>
+    private static List<long> SleepsOf(System.Management.Automation.PowerShell pwsh, string script)
+    {
+        var asked = new List<long>();
+        void Record(System.Management.Automation.Runspaces.Runspace? rs, long ms)
+        {
+            if (ReferenceEquals(rs, pwsh.Runspace)) lock (asked) asked.Add(ms);
+        }
+        InvokeBashSleepCommand.Sleeping += Record;
+        try { CmdResult.Run(pwsh, script).AssertSuccess(); }
+        finally { InvokeBashSleepCommand.Sleeping -= Record; }
+        lock (asked) return [.. asked];
+    }
+
     [Fact]
     public void JobThatStartedLate_SleepEndsAtLaunchPlusTheDuration()
     {
         var pwsh = _fixture.AcquireFresh();
-        // The command compiled once, so the measured run is the sleep and an invocation of a few ms.
-        CmdResult.Run(pwsh, "Invoke-BashSleep 0").AssertSuccess();
-        // Launched 3 s ago, body beginning now: `sleep 4` sleeps 1 s and ends 4 s after the launch, not 7.
-        // A wide gap between right (1 s) and the bug (4 s): loaded macOS runners overslept 100 ms by 131 and 1 s by 822.
-        var launched = Stopwatch.GetTimestamp() - 3000 * Stopwatch.Frequency / 1000;
-        var clock = new JobClock(launched);
-        clock.Begin();
+        // Launched at 0, body began at 3 s: `sleep 4` owes 3 s of start lag and sleeps the 1 s left, so it ends 4 s
+        // after the launch, not 7.
+        var clock = new JobClock(0);
+        clock.Begin(3000 * Stopwatch.Frequency / 1000);
         pwsh.Runspace.SessionStateProxy.SetVariable(JobClock.VariableName, clock);
         try
         {
-            var run = Stopwatch.StartNew();
-            CmdResult.Run(pwsh, "Invoke-BashSleep 4").AssertSuccess();
-            var sinceLaunchMs = (Stopwatch.GetTimestamp() - launched) * 1000 / Stopwatch.Frequency;
+            Assert.Equal([1000L], SleepsOf(pwsh, "Invoke-BashSleep 4"));
             Assert.Equal(0, clock.DebtMs);
-            Assert.True(run.ElapsedMilliseconds is >= 1000 and < 3000, $"the sleep took {run.ElapsedMilliseconds} ms; owed 1000 of 4000");
-            Assert.InRange(sinceLaunchMs, 4000, 6000);
         }
         finally
         {
@@ -139,8 +146,6 @@ public class JobClockSleepTests : IClassFixture<SharedPwshFixture>
     public void OutsideAJob_SleepsInFull()
     {
         var pwsh = _fixture.AcquireFresh();
-        var started = Stopwatch.StartNew();
-        CmdResult.Run(pwsh, "Invoke-BashSleep 0.1").AssertSuccess();
-        Assert.True(started.ElapsedMilliseconds >= 100, $"slept {started.ElapsedMilliseconds} ms of 100");
+        Assert.Equal([100L], SleepsOf(pwsh, "Invoke-BashSleep 0.1"));
     }
 }

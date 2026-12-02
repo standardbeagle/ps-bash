@@ -305,9 +305,10 @@ public class InvokeBashEnvCommandTests : IClassFixture<SharedPwshFixture>, IDisp
 /// <summary>
 /// A command running in ANOTHER runspace of the process while <c>env -i</c>'s command runs keeps PATH and TEMP: env's
 /// command waits (Wait-Event) with its own environment attached, this thread reads the process environment, then the
-/// wait is stopped. Its own class in <see cref="WallClockBoundCollection"/>: the readiness wait is wall-clock bounded.
+/// wait is stopped. Its own class in <see cref="ProcessEnvironmentCollection"/>: it reads the process environment, and
+/// the bug it guards against clears it for everything running beside it.
 /// </summary>
-[Collection(WallClockBoundCollection.Name)]
+[Collection(ProcessEnvironmentCollection.Name)]
 public class InvokeBashEnvConcurrentCommandTests
 {
     [Fact]
@@ -319,12 +320,11 @@ public class InvokeBashEnvConcurrentCommandTests
         BoundedPipeline.StopWhenReady(other, "env -i Wait-Event psb-env-gate | Out-Null", () =>
         {
             // Started: its own store is attached (or, the bug, the process environment lost PATH).
-            Assert.True(SpinWait.SpinUntil(() => PsBash.Core.ScalarOverlay.Of(other.Runspace) is not null
-                    || Environment.GetEnvironmentVariable("PATH") != path,
-                TimeSpan.FromSeconds(60)), "env's command never started");
+            Assert.True(PsBash.Testing.HangGuard.SpinUntil(() => PsBash.Core.ScalarOverlay.Of(other.Runspace) is not null
+                    || Environment.GetEnvironmentVariable("PATH") != path), "env's command never started");
             Assert.Equal(path, Environment.GetEnvironmentVariable("PATH"));
             Assert.Equal(temp, Environment.GetEnvironmentVariable("TEMP"));
-        }, TimeSpan.FromSeconds(30), "env -i's waiting command");
+        }, "env -i's waiting command");
         // Stopped mid-command, env still detaches the command's own store.
         Assert.Null(PsBash.Core.ScalarOverlay.Of(other.Runspace));
     }

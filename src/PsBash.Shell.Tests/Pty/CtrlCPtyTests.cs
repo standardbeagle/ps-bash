@@ -12,7 +12,7 @@ namespace PsBash.Shell.Tests.Pty;
 [Collection("PtyHarness")]
 public class CtrlCPtyTests
 {
-    private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(15);
+    private static readonly TimeSpan Timeout = PsBash.Testing.HangGuard.Limit; // a hang guard only
 
     // A fresh prompt after <after>. The tty driver flushes unread input on SIGINT (as for
     // bash), so the next keys are typed only once the prompt is back.

@@ -194,13 +194,13 @@ public class NativeStdioBytesTests
     // gap once (`time` and `bash -c` rejected piped input, timeout resolved to Windows timeout.exe, `eval` ran its text
     // without the converter).
     [SkippableTheory]
-    [InlineData("printf 'a\\nb\\n' | timeout 60 {R}", "a\nb\n")]
+    [InlineData("printf 'a\\nb\\n' | timeout {G} {R}", "a\nb\n")]
     [InlineData("printf 'a\\nb\\n' | time {R}", "a\nb\n")]
     [InlineData("eval '{R}' <<< hi", "hi\n")]
     [InlineData("bash -c '{R}' <<< hi", "hi\n")]
     public async Task NativeStdin_ThroughWrapperCommands_IsExactBytes(string template, string expectedLatin1)
     {
-        var got = await RunAsync(template.Replace("{R}", R));
+        var got = await RunAsync(template.Replace("{R}", R).Replace("{G}", PsBash.Testing.HangGuard.Seconds.ToString()));
         Assert.Contains(Dump(expectedLatin1), got);
     }
 

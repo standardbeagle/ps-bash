@@ -1,50 +1,62 @@
-using System.Diagnostics;
+using System.Runtime.CompilerServices;
 using Xunit;
 
 namespace PsBash.Cmdlets.Tests;
 
 /// <summary>
-/// <c>seq</c> must not materialize its range: <c>seq 1 100000000 | head -n 1</c> has to return
-/// at once (and in tiny memory) on both the fused lane and the unfused PowerShell pipeline.
-/// Streaming is asserted by a wall-clock bound that a 100M-element List (~minutes, GBs) cannot meet.
+/// <c>seq</c> must not materialize its range: <c>seq 1 N | head -n 1</c> formats a value or two, not N, on both the
+/// fused lane and the unfused PowerShell pipeline. Asserted by COUNTING the values seq formatted for the range
+/// (<see cref="SeqCore.FormattedUpTo"/>, keyed by a last value no other test uses), not by how long the run took: a
+/// materializing seq formats all <see cref="Last"/> of them however fast the machine is.
 /// </summary>
-[Collection(WallClockBoundCollection.Name)]
 public class SeqStreamingTests : IClassFixture<SharedPwshFixture>
 {
+    /// <summary>The range's last value: large, and used by no other test, so the count is this test's alone.</summary>
+    private const long Last = 123_456_789;
+
+    /// <summary>Few enough that only a streaming seq stays under it; head may let one or two more through.</summary>
+    private const long StreamingMost = 1_000;
+
     private readonly SharedPwshFixture _fixture;
     public SeqStreamingTests(SharedPwshFixture fixture) { _fixture = fixture; }
 
-    private (string[] Lines, TimeSpan Elapsed) Run(string script)
+    private string[] Run(string script)
     {
-        var pwsh = _fixture.AcquireFresh();
-        var sw = Stopwatch.StartNew();
-        var result = BoundedPipeline.Invoke(pwsh, script, TimeSpan.FromSeconds(30),
+        var result = BoundedPipeline.Invoke(_fixture.AcquireFresh(), script,
             "pipeline did not terminate: seq is not streaming");
-        sw.Stop();
-        return (result.Select(o => o?.ToString() ?? "").ToArray(), sw.Elapsed);
+        return result.Select(o => o?.ToString() ?? "").ToArray();
+    }
+
+    /// <summary>Runs <paramref name="script"/> and returns its output and how many values seq formatted for 1..<see cref="Last"/>.</summary>
+    private (string[] Lines, long Formatted) RunCounted(string script)
+    {
+        var count = new StrongBox<long>();
+        Assert.True(SeqCore.FormattedUpTo.TryAdd(Last, count), "another run is watching the same range");
+        try { return (Run(script), Interlocked.Read(ref count.Value)); }
+        finally { SeqCore.FormattedUpTo.TryRemove(Last, out _); }
     }
 
     [Fact]
     public void Seq_HugeRange_UnfusedPipeline_HeadStopsEarly()
     {
-        var (lines, elapsed) = Run("Invoke-BashSeq 1 100000000 | Invoke-BashHead -n 1 | ForEach-Object { $_.BashText }");
+        var (lines, formatted) = RunCounted($"Invoke-BashSeq 1 {Last} | Invoke-BashHead -n 1 | ForEach-Object {{ $_.BashText }}");
         Assert.Equal(new[] { "1" }, lines);
-        Assert.True(elapsed < TimeSpan.FromSeconds(10), $"took {elapsed}");
+        Assert.InRange(formatted, 1, StreamingMost);
     }
 
     [Fact]
     public void Seq_HugeRange_FusedLane_HeadStopsEarly()
     {
-        var (lines, elapsed) = Run(
-            "Invoke-BashFusedPipeline { Invoke-BashSeq 1 100000000 | Invoke-BashHead -n 1 } | ForEach-Object { \"$_\" }");
+        var (lines, formatted) = RunCounted(
+            $"Invoke-BashFusedPipeline {{ Invoke-BashSeq 1 {Last} | Invoke-BashHead -n 1 }} | ForEach-Object {{ \"$_\" }}");
         Assert.Equal(new[] { "1" }, lines.Select(l => l.Trim()).ToArray());
-        Assert.True(elapsed < TimeSpan.FromSeconds(10), $"took {elapsed}");
+        Assert.InRange(formatted, 1, StreamingMost);
     }
 
     [Fact]
     public void Seq_FormattingUnchanged_WidthSeparatorFloat()
     {
-        var (lines, _) = Run(
+        var lines = Run(
             "(Invoke-BashSeq -w 8 11 | Select-Object -Last 2 | ForEach-Object { $_.BashText }); " +
             "Invoke-BashSeq -s ',' 3; " +
             "(Invoke-BashSeq 0 0.25 1 | ForEach-Object { $_.BashText }) -join ' '");

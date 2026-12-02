@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using PsBash.Host.Runtime;
 using Xunit;
+using PsBash.Testing;
 
 namespace PsBash.Host.Tests.Runtime;
 
@@ -65,8 +66,9 @@ public class WorkerPoolTests
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 
-    private static async Task WaitUntilAsync(Func<bool> cond, int timeoutMs = 5000)
+    private static async Task WaitUntilAsync(Func<bool> cond, int timeoutMs = -1)
     {
+        if (timeoutMs < 0) timeoutMs = HangGuard.LimitMs; // a hang guard only
         var sw = System.Diagnostics.Stopwatch.StartNew();
         while (!cond())
         {
@@ -243,10 +245,10 @@ public class WorkerPoolTests
             return f.Create();
         });
 
-        await creating.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        await creating.Task.WaitAsync(HangGuard.Limit);
         var dispose = pool.DisposeAsync().AsTask();   // disposes while the warmer is stuck
         releaseCreate.Release();                      // let creation finish post-disposal
-        await dispose.WaitAsync(TimeSpan.FromSeconds(30));
+        await dispose.WaitAsync(HangGuard.Limit);
 
         Assert.Equal(1, Volatile.Read(ref f.CreatedCount));
         var disposed = Volatile.Read(ref f.DisposedCount);

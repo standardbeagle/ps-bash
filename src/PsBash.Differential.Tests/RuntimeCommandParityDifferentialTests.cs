@@ -121,7 +121,7 @@ public class RuntimeCommandParityDifferentialTests
     // command. Primitive: Invoke-BashTrue / Invoke-BashFalse behind the true / false aliases.
     [SkippableFact]
     public Task TrueFalse_RunByAnotherCommand()
-        => Eq("echo a | xargs false; echo rc=$?; echo a | xargs true; echo rc=$?; timeout 5 false; echo rc=$?");
+        => Eq($"echo a | xargs false; echo rc=$?; echo a | xargs true; echo rc=$?; timeout {PsBash.Testing.HangGuard.Seconds} false; echo rc=$?");
 
     // gzip — class: GNU's status ladder (1 error, 2 warning unless an error) and names shown as resolved Windows
     // paths. Primitive: InvokeBashGzipCommand.Error / Warn, the operand-as-typed NAME per member. Members are fixed

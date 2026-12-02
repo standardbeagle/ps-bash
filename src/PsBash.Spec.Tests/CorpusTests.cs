@@ -32,6 +32,8 @@ private static readonly object DumpLock = new();
     //   PSBASH_SPEC_BUDGET_MIN=<n>  stop starting new files after n minutes; the rest are skipped, not failed.
     //   PSBASH_SPEC_RESULTS=<file>  one "PASS|FAIL|SKIP<TAB>name<TAB>ms" line per file, appended as each finishes.
     //   PSBASH_SPEC_RESUME=1        skip files the results file already records as PASS.
+    // The budget only SCHEDULES (a file it stops is SKIP, run by the next slice; gate.ps1 slices on while each one runs
+    // new files): no file passes or fails by it. Per-case limits are hang guards (SpecRunner.HangGuard).
     private static readonly System.Diagnostics.Stopwatch SuiteClock = System.Diagnostics.Stopwatch.StartNew();
 
     private static string? ResultsFile => Environment.GetEnvironmentVariable("PSBASH_SPEC_RESULTS") is { Length: > 0 } f ? f : null;
@@ -136,7 +138,11 @@ private static readonly object DumpLock = new();
             {
                 var c = file.Cases[i];
                 if (c.RealLauncher) continue; // already ran through the launcher; nothing to compare
-                var viaLauncher = SpecRunner.Judge(c, await new PsBashExecutor().RunAsync(c.Script, c.Timeout ?? SpecRunner.DefaultTimeout, default));
+                // A known gap runs under a short exact cap (SpecRunner.KnownGapTimeout) that a slow box can run out of in
+                // one path and not the other, so its verdict pair would compare speeds; only cases expected to pass are
+                // sampled, under the hang guard.
+                if (c.Xfail is not null) continue;
+                var viaLauncher = SpecRunner.Judge(c, await new PsBashExecutor().RunAsync(c.Script, SpecRunner.TimeoutFor(c), default));
                 Assert.True(viaLauncher.Verdict == results[i].Verdict,
                     $"fast path and launcher disagree on '{c.Name}': in-host {results[i].Verdict}, launcher {viaLauncher.Verdict}");
             }

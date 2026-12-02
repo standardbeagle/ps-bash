@@ -63,7 +63,7 @@ public class OnCdIntegrationTests : IDisposable
                 CreateNoWindow = true,
             };
             proc.Start();
-            proc.WaitForExit(5_000);
+            proc.WaitForExit(PsBash.Testing.HangGuard.LimitMs);
             return proc.ExitCode == 0 ? tool : null;
         }
         catch
@@ -448,7 +448,7 @@ public class OnCdIntegrationTests : IDisposable
                 CreateNoWindow = true,
             };
             proc.Start();
-            proc.WaitForExit(5_000);
+            proc.WaitForExit(PsBash.Testing.HangGuard.LimitMs);
             return proc.ExitCode == 0;
         }
         catch
@@ -476,7 +476,7 @@ public class OnCdIntegrationTests : IDisposable
             proc.Start();
             proc.StandardOutput.ReadToEnd();
             proc.StandardError.ReadToEnd();
-            if (!proc.WaitForExit(5_000)) { try { proc.Kill(true); } catch { } return false; }
+            if (!proc.WaitForExit(PsBash.Testing.HangGuard.LimitMs)) { try { proc.Kill(true); } catch { } return false; }
             return proc.ExitCode == 0;
         }
         catch { return false; }

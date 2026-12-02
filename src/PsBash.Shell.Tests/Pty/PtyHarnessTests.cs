@@ -180,7 +180,7 @@ public class PtyHarnessTests
         try
         {
             harness.SendSignal(15); // SIGTERM
-            int exit = await harness.WaitForExitAsync(TimeSpan.FromSeconds(5));
+            int exit = await harness.WaitForExitAsync(PsBash.Testing.HangGuard.Limit);
             // The shell is gone — exit code is signal-derived or a normal code,
             // either way WaitForExitAsync returned rather than timing out.
             Assert.True(exit >= 0, $"expected a real exit code, got {exit}");

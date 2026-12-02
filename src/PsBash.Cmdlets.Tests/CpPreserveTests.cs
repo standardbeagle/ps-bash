@@ -320,7 +320,7 @@ public class CpPreserveTests : IDisposable, IClassFixture<SharedPwshFixture>
         foreach (var a in args) psi.ArgumentList.Add(a);
         using var p = System.Diagnostics.Process.Start(psi)!;
         string o = p.StandardOutput.ReadToEnd();
-        p.WaitForExit(10000);
+        p.WaitForExit(PsBash.Testing.HangGuard.LimitMs);
         return o.Trim();
     }
 #pragma warning restore CA1416

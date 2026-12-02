@@ -78,17 +78,17 @@ public class TuiListTests
     }
 
     [Fact]
-    public void ScrollTop_EndOfTenThousandRows_IsImmediate()
+    public void ScrollTop_EndOfTenThousandRows_MeasuresOnlyAScreenOfRows()
     {
-        var sw = Stopwatch.StartNew();
-        var top = 0;
-        for (var i = 0; i < 1000; i++)
-        {
-            top = TuiList.ScrollTop(10_000, focus: 9_999, top: 0, One, available: 22);
-        }
+        // "Immediate" is the work done, counted: an End jump measures the rows near the focus (a screen's worth), not
+        // all 10,000 from the old top. Counting the height calls is the property; timing 1000 jumps measured the box.
+        var measured = 0;
+        int Counted(int i) { measured++; return One(i); }
+
+        var top = TuiList.ScrollTop(10_000, focus: 9_999, top: 0, Counted, available: 22);
 
         Assert.Equal(9_978, top);
-        Assert.True(sw.ElapsedMilliseconds < 2000, $"1000 End jumps took {sw.ElapsedMilliseconds} ms");
+        Assert.InRange(measured, 1, 2 * 22 + 2);
     }
 
     [Fact]

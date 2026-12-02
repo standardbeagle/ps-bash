@@ -105,7 +105,7 @@ public class BackgroundJobProcessTests
         int jobPid = 0;
         try
         {
-            var first = await launcher.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(45));
+            var first = await launcher.StandardOutput.ReadLineAsync().WaitAsync(HangGuard.Limit);
             Assert.True(int.TryParse(first?.Trim(), out jobPid), $"expected the job pid, got '{first}'");
             Assert.True(IsAlive(jobPid), "the job host should be running before the launcher is killed");
 

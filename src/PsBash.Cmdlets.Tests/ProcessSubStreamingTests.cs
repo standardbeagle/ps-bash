@@ -40,7 +40,7 @@ public class ProcessSubStreamingTests : IClassFixture<SharedPwshFixture>
             "    $dir = Join-Path ([System.IO.Path]::GetTempPath()) 'ps-bash/proc-sub'; $sw = [Diagnostics.Stopwatch]::StartNew(); " +
             "    do { $global:mid = [long](@(Get-SubNames | Where-Object { $before -notcontains $_ } | " +
             "      ForEach-Object { [long](Get-Item (Join-Path $dir $_) -ErrorAction Ignore).Length }) + 0 | Measure-Object -Maximum).Maximum " +
-            "    } while ($global:mid -le 0 -and $sw.ElapsedMilliseconds -lt 5000) } " +
+            "    } while ($global:mid -le 0 -and $sw.ElapsedMilliseconds -lt " + PsBash.Testing.HangGuard.LimitMs + ") } " + // hang guard only
             "  \"row $_ of the stream, padded out a little\" } }; " +
             "$final = (Get-Item $p).Length; Remove-Item $p; \"$($global:mid -gt 0) $($global:mid -lt $final) $final\"");
         Assert.StartsWith("True True ", got[0]);

@@ -12,7 +12,7 @@ namespace PsBash.Cmdlets.Tests;
 public class DetachedProcessRedirectTests : IDisposable
 {
     private readonly string _dir = Directory.CreateTempSubdirectory("psbash-detached-").FullName;
-    private static readonly TimeSpan Bound = TimeSpan.FromSeconds(60);
+    private static readonly TimeSpan Bound = PsBash.Testing.HangGuard.Limit;
 
     public void Dispose()
     {
@@ -107,7 +107,7 @@ public class DetachedProcessEnvironmentTests : IDisposable
         using var env = PsBash.Testing.ProcessEnv.Set(("OUT", decoy), ("ERR", decoy));
         string o = Path.Combine(_dir, "o"), e = Path.Combine(_dir, "e");
         using (var child = DetachedProcess.SpawnChild("/bin/sh", ["-c", "echo \"OUT=$OUT\"; echo \"ERR=$ERR\" >&2"], _dir, o, false, e))
-        using (var stop = new CancellationTokenSource(TimeSpan.FromSeconds(60)))
+        using (var stop = new CancellationTokenSource(PsBash.Testing.HangGuard.Limit))
             Assert.Equal(0, child.Wait(stop.Token));
         Assert.Equal("OUT=" + decoy + "\n", File.ReadAllText(o));
         Assert.Equal("ERR=" + decoy + "\n", File.ReadAllText(e));

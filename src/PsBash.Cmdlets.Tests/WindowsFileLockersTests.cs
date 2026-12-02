@@ -49,7 +49,7 @@ public class WindowsFileLockersTests
         }
         finally
         {
-            try { child?.Kill(entireProcessTree: true); child?.WaitForExit(5000); } catch { }
+            try { child?.Kill(entireProcessTree: true); child?.WaitForExit(PsBash.Testing.HangGuard.LimitMs); } catch { }
             try { Directory.Delete(dir, recursive: true); } catch { }
         }
     }
@@ -64,10 +64,10 @@ public class WindowsFileLockersTests
         {
             // Same command-line shape as pwsh's implicit Windows PowerShell compatibility session (-Version 5.1 -s...).
             var psi = new System.Diagnostics.ProcessStartInfo("powershell.exe",
-                "-Version 5.1 -sta -NoLogo -NoProfile -Command Start-Sleep -Seconds 30")
+                "-Version 5.1 -sta -NoLogo -NoProfile -Command Start-Sleep -Seconds 3600")
             { WorkingDirectory = dir, UseShellExecute = false, CreateNoWindow = true };
             child = System.Diagnostics.Process.Start(psi)!;
-            for (int i = 0; i < 50 && !WindowsFileLockers.Describe(dir).Contains($"pid {child.Id}"); i++) child.WaitForExit(100);
+            PsBash.Testing.HangGuard.SpinUntil(() => WindowsFileLockers.Describe(dir).Contains($"pid {child.Id}"));
 
             FileSystemHelpers.DeleteDirectoryForce(dir);
 
@@ -75,7 +75,7 @@ public class WindowsFileLockersTests
         }
         finally
         {
-            try { child?.Kill(entireProcessTree: true); child?.WaitForExit(5000); } catch { }
+            try { child?.Kill(entireProcessTree: true); child?.WaitForExit(PsBash.Testing.HangGuard.LimitMs); } catch { }
             try { Directory.Delete(dir, recursive: true); } catch { }
         }
     }
@@ -106,7 +106,7 @@ public class WindowsFileLockersTests
         }
         finally
         {
-            try { child?.Kill(entireProcessTree: true); child?.WaitForExit(5000); } catch { }
+            try { child?.Kill(entireProcessTree: true); child?.WaitForExit(PsBash.Testing.HangGuard.LimitMs); } catch { }
             try { Directory.Delete(dir, recursive: true); } catch { }
         }
     }

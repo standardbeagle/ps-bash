@@ -152,6 +152,7 @@ internal sealed class FindStat
         }
         try
         {
+            PsBash.Core.Platform.FileFactOpens.Opened(eff.FullName); // GetAccessControl opens the file
             FileSystemSecurity sec = eff is DirectoryInfo di
                 ? di.GetAccessControl(AccessControlSections.Owner | AccessControlSections.Group)
                 : ((FileInfo)eff).GetAccessControl(AccessControlSections.Owner | AccessControlSections.Group);
@@ -221,6 +222,7 @@ internal sealed class FindStat
         {
             // FILE_READ_ATTRIBUTES, share all, OPEN_EXISTING, BACKUP_SEMANTICS (+ OPEN_REPARSE_POINT for the link itself)
             uint flags = 0x02000000 | (followed ? 0u : 0x00200000u);
+            PsBash.Core.Platform.FileFactOpens.Opened(path);
             using var h = CreateFileW(path, 0x80, 7, IntPtr.Zero, 3, flags, IntPtr.Zero);
             if (h.IsInvalid) return;
             if (GetFileInformationByHandleEx(h, 0, out var info, (uint)Marshal.SizeOf<FileBasicInfo>()) && info.Change > 0)

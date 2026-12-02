@@ -3,6 +3,7 @@ using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using PsBash.Core.Runtime.Ipc;
 using Xunit;
+using PsBash.Testing;
 
 namespace PsBash.Core.Tests.Runtime.Ipc;
 
@@ -97,7 +98,7 @@ public class TransportTests : IDisposable
 
         var accept = first.AcceptAsync();
         using var client = await first.ConnectAsync();
-        using var served = await accept.WaitAsync(TimeSpan.FromSeconds(10));
+        using var served = await accept.WaitAsync(HangGuard.Limit);
         Assert.NotNull(served);
     }
 
@@ -129,7 +130,7 @@ public class TransportTests : IDisposable
         await transport.ListenAsync();
         var accept = transport.AcceptAsync();
         using var client = await transport.ConnectAsync();
-        using var served = await accept.WaitAsync(TimeSpan.FromSeconds(10));
+        using var served = await accept.WaitAsync(HangGuard.Limit);
         Assert.NotNull(served);
     }
 

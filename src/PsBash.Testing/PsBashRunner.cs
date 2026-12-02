@@ -34,8 +34,8 @@ public sealed class PsBashRunner
     private readonly bool _canonicalizeEnv;
     private readonly IReadOnlyDictionary<string, string>? _env;
 
-    /// <summary>Default per-spawn timeout when none is configured.</summary>
-    public static readonly TimeSpan DefaultTimeout = TimeSpan.FromSeconds(30);
+    /// <summary>Default per-spawn timeout when none is configured: the hang guard (a run is never failed for being slow).</summary>
+    public static readonly TimeSpan DefaultTimeout = HangGuard.Limit;
 
     private PsBashRunner(
         BuildConfig config,
@@ -52,7 +52,7 @@ public sealed class PsBashRunner
     }
 
     /// <summary>
-    /// Creates a runner with defaults: auto-detected build config, 30 s
+    /// Creates a runner with defaults: auto-detected build config, hang-guard
     /// timeout, M1 (<c>-c</c>) mode, inherited environment.
     /// </summary>
     public static PsBashRunner Create()

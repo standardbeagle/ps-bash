@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using PsBash.Testing;
 using Xunit;
 
 namespace PsBash.Escalation.Tests;
@@ -83,24 +84,20 @@ public class KnownBadRegressionTests
     public async Task Regression_ProcessSpawnWithTimeout()
     {
 
+        // The child sleeps an hour, so the strict 2 s timeout always fires, however loaded the box: the exception is
+        // the proof the timeout fired and the kill + cleanup finished (the call returned); no elapsed-time check.
         var timeout = TimeSpan.FromSeconds(2);
-        var sw = Stopwatch.StartNew();
 
         var ex = await Assert.ThrowsAsync<PsBash.Testing.SpawnTimeoutException>(async () =>
         {
             // Per-invocation: this deliberately kills the launcher's process tree,
             // so it must not run against the suite's shared warm daemon.
             await ProcessRunHelper.RunAsync(
-                new[] { "-c", "Start-Sleep 60" },
+                new[] { "-c", "Start-Sleep 3600" },
                 timeout: timeout,
-                env: ProcessRunHelper.PerInvocationEnv);
+                env: ProcessRunHelper.PerInvocationEnv,
+                strictTimeout: true);
         });
-
-        sw.Stop();
-
-        // The kill + cleanup must complete within 10 s of the timeout firing.
-        Assert.True(sw.Elapsed < TimeSpan.FromSeconds(10),
-            $"Kill+cleanup took too long: {sw.Elapsed.TotalSeconds:F1}s");
 
         Assert.Contains("did not exit within", ex.Message);
     }
@@ -134,8 +131,6 @@ public class KnownBadRegressionTests
         // scale//timeout tests are contention-sensitive, and a stray pwsh made two of
         // them exceed their 30 s launcher bound.
         var pidFile = Path.Combine(Path.GetTempPath(), $"psbash-draintest-{Guid.NewGuid():N}.pid");
-        var sw = Stopwatch.StartNew();
-
         try
         {
             var ex = await Assert.ThrowsAsync<PsBash.Testing.SpawnDrainTimeoutException>(async () =>
@@ -150,24 +145,18 @@ public class KnownBadRegressionTests
                         // Sleeps far longer than any bound below, so "the drain bound fired"
                         // is distinguishable from "we simply waited the grandchild out" no
                         // matter how slow the box is.
-                        "$p = Start-Process pwsh -ArgumentList '-NoProfile','-NonInteractive','-Command','Start-Sleep 600' "
+                        "$p = Start-Process pwsh -ArgumentList '-NoProfile','-NonInteractive','-Command','Start-Sleep 3600' "
                         + $"-NoNewWindow -PassThru; Set-Content -LiteralPath '{pidFile}' -Value $p.Id; exit 0",
                     },
                     // Generous exit timeout: the child exits immediately, so reaching the
                     // drain path is what is under test, not the exit bound.
-                    timeout: TimeSpan.FromSeconds(120),
+                    timeout: HangGuard.Limit,
                     drainGrace: grace);
             });
 
-            sw.Stop();
-
-            // The claim is "bounded, not infinite" — NOT "fast". Elapsed is dominated by
-            // spawning two pwsh processes, which took 20.5 s on a loaded box and blew an
-            // earlier 20 s assert even though the 3 s grace had fired correctly. The bound
-            // therefore only has to sit far below the grandchild's 600 s sleep to prove the
-            // drain gave up rather than waiting the grandchild out.
-            Assert.True(sw.Elapsed < TimeSpan.FromSeconds(120),
-                $"Drain bound did not fire: {sw.Elapsed.TotalSeconds:F1}s");
+            // The claim is "bounded, not infinite" — NOT "fast". The grandchild sleeps an hour, far past the hang
+            // guard, so a SpawnDrainTimeoutException at all proves the drain gave up rather than waiting it out; no
+            // elapsed-time check (one at 20 s, later 120 s, measured pwsh spawn time on a loaded box).
             Assert.Equal(0, ex.ExitCode);
             Assert.Contains("never reached EOF", ex.Message);
         }

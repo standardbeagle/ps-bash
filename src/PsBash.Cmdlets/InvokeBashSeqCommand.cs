@@ -273,6 +273,12 @@ internal static class SeqCore
         return Status.Ok;
     }
 
+    /// <summary>
+    /// Tests: how many values the enumerations ending at a watched last value have formatted so far (the key is the
+    /// last value; add one before running seq). Lets a test count the values a stopped seq made instead of timing it.
+    /// </summary>
+    internal static readonly System.Collections.Concurrent.ConcurrentDictionary<double, System.Runtime.CompilerServices.StrongBox<long>> FormattedUpTo = new();
+
     /// <summary>The precision of an operand whose digits cannot be counted (a hex float): output falls back to <c>%g</c>.</summary>
     private const int AutoPrecision = int.MaxValue;
 
@@ -344,6 +350,7 @@ internal static class SeqCore
     /// <summary>The value loop, lazily: <c>seq 1 100000000 | head -1</c> formats one value.</summary>
     private static IEnumerable<string> Enumerate(double first, double increment, double last, string fmt)
     {
+        var watched = FormattedUpTo.IsEmpty ? null : FormattedUpTo.GetValueOrDefault(last);
         bool ascending = increment > 0;
         int index = 0;
         double current = first;
@@ -353,6 +360,7 @@ internal static class SeqCore
         while ((ascending && current <= (last + 1e-9))
                || (!ascending && current >= (last - 1e-9)))
         {
+            if (watched is not null) Interlocked.Increment(ref watched.Value);
             yield return fixedFmt == "F0" ? ((long)Math.Round(current)).ToString(CultureInfo.InvariantCulture)
                 : fixedFmt is not null ? current.ToString(fixedFmt, CultureInfo.InvariantCulture)
                 : FormatValue(fmt, current);

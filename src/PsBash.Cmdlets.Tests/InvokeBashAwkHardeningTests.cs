@@ -50,14 +50,12 @@ public class InvokeBashAwkHardeningTests : IClassFixture<SharedPwshFixture>
     public void Awk_HugeFieldIndexAssignment_ErrorsInsteadOfOom()
     {
         // (int)1e30 saturates to int.MaxValue; the old code then tried to append
-        // ~2.1 billion empty field strings.
-        var sw = Stopwatch.StartNew();
+        // ~2.1 billion empty field strings. The error comes from the bound check made BEFORE any field is
+        // added, so its message is the proof it failed fast (no timing).
         var errs = RunErrors("Invoke-BashAwk 'BEGIN{$(1e30)=\"x\"}'");
-        sw.Stop();
 
         Assert.NotEmpty(errs);
         Assert.Contains(errs, m => m.Contains("exceeds the maximum", StringComparison.OrdinalIgnoreCase));
-        Assert.True(sw.ElapsedMilliseconds < 5000, $"should fail fast, took {sw.ElapsedMilliseconds}ms");
     }
 
     [Fact]
@@ -83,15 +81,13 @@ public class InvokeBashAwkHardeningTests : IClassFixture<SharedPwshFixture>
     [Fact]
     public void Awk_CatastrophicBacktrackingRegex_TimesOutInsteadOfHanging()
     {
-        // Classic ReDoS: (a+)+b against a long run of 'a' with no 'b'. Must return
-        // via the 5s match-time budget, not hang the single-threaded host forever.
-        var sw = Stopwatch.StartNew();
+        // Classic ReDoS: (a+)+b against a long run of 'a' with no 'b' (2^40 steps: it never finishes on any
+        // machine). Must return via the match-time budget, not hang the single-threaded host forever: the
+        // "timed out" error is that budget's own report, so it is the proof (no elapsed-time check).
         var errs = RunErrors(
             "Invoke-BashAwk 'BEGIN{ s=\"\"; for(i=0;i<40;i++) s=s \"a\"; if (s ~ \"^(a+)+b\") print 1 }'");
-        sw.Stop();
 
         Assert.Contains(errs, m => m.Contains("timed out", StringComparison.OrdinalIgnoreCase));
-        Assert.True(sw.ElapsedMilliseconds < 30000, $"timeout budget should bound this, took {sw.ElapsedMilliseconds}ms");
     }
 
     [Fact]

@@ -43,7 +43,7 @@ public sealed class ConnectionBackPressureTests
 
         // The drain has dequeued a frame and is blocked writing it, so the
         // producer is now filling the queue behind it.
-        Assert.True(await stream.FirstWriteBlocked.Task.WaitAsync(TimeSpan.FromSeconds(30)));
+        Assert.True(await stream.FirstWriteBlocked.Task.WaitAsync(HangGuard.Limit));
 
         // Hold the reader past the old 250 ms stall threshold. A liveness-based
         // implementation keeps blocking; the old one would already have thrown.
@@ -51,7 +51,7 @@ public sealed class ConnectionBackPressureTests
 
         stream.OpenGate();
 
-        await handling.WaitAsync(TimeSpan.FromSeconds(60));
+        await handling.WaitAsync(HangGuard.Limit);
 
         var frames = new List<(string Line, StreamTag Tag)>();
         var exitCode = await stream.ReadResponseAsync((line, tag) => frames.Add((line, tag)));
@@ -73,14 +73,10 @@ public sealed class ConnectionBackPressureTests
         await using var stream = new SilentStream();
 
         var connection = new Connection(stream, pool);
-        var sw = Stopwatch.StartNew();
 
-        // Old code blocked inside ReadRequestAsync with no bound at all; this
-        // WaitAsync is the RED assertion that it returned.
-        await connection.HandleAsync(CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(10));
-        sw.Stop();
-
-        Assert.True(sw.ElapsedMilliseconds < 5000, $"connection took {sw.ElapsedMilliseconds} ms");
+        // Old code blocked inside ReadRequestAsync with no bound at all. The stream never sends a byte, so returning
+        // at all (within the hang guard) is the proof the request read is bounded; no elapsed-time check.
+        await connection.HandleAsync(CancellationToken.None).WaitAsync(HangGuard.Limit);
     }
 
     /// <summary>
@@ -106,11 +102,11 @@ public sealed class ConnectionBackPressureTests
 
         await using var server = new HostServer(transport, pool);
         var runTask = server.RunAsync(cts.Token);
-        await server.WhenListening.WaitAsync(TimeSpan.FromSeconds(10));
+        await server.WhenListening.WaitAsync(HangGuard.Limit);
 
         // Wait until the accept loop has accepted more connections than the cap.
-        await WaitForAsync(() => transport.AcceptedCount >= 3, TimeSpan.FromSeconds(10));
-        await WaitForAsync(() => transport.ReadingCount >= 2, TimeSpan.FromSeconds(10));
+        await WaitForAsync(() => transport.AcceptedCount >= 3, HangGuard.Limit);
+        await WaitForAsync(() => transport.ReadingCount >= 2, HangGuard.Limit);
 
         // Hold briefly: with a cap the third handler must NOT start reading.
         await Task.Delay(500);
@@ -118,7 +114,7 @@ public sealed class ConnectionBackPressureTests
 
         // Freeing one slot lets the next accepted connection start.
         streams[0].CloseStream();
-        await WaitForAsync(() => transport.ReadingCount >= 3, TimeSpan.FromSeconds(10));
+        await WaitForAsync(() => transport.ReadingCount >= 3, HangGuard.Limit);
 
         cts.Cancel();
         try { await runTask.WaitAsync(TimeSpan.FromSeconds(5)); } catch { }

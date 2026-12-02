@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Text;
+using PsBash.Testing;
 using Xunit;
 
 namespace PsBash.Cmdlets.Tests;
@@ -16,8 +17,6 @@ namespace PsBash.Cmdlets.Tests;
 /// </summary>
 public class StreamingChildLifetimeTests : IDisposable
 {
-    private static readonly TimeSpan StartLimit = TimeSpan.FromSeconds(60);
-
     private readonly string _dir = Path.Combine(Path.GetTempPath(), "ps-bash", "streaming-child-" + Guid.NewGuid().ToString("N"));
 
     public StreamingChildLifetimeTests() => Directory.CreateDirectory(_dir);
@@ -41,7 +40,9 @@ public class StreamingChildLifetimeTests : IDisposable
         : new ProcessStartInfo("/bin/cat") { ArgumentList = { path } };
 
     // A fast child and nobody draining: the buffer fills, then the child blocks on its own write and cannot finish.
-    // Before the fix the readers queued all 4 MB (memory without bound) and the child exited at once.
+    // Before the fix the readers queued all 4 MB (memory without bound) and the child exited at once. "Held back" is
+    // the reader waiting for room (an event, not a time): from then on nothing reads the pipe, so the child, which
+    // has far more to write than the buffer plus any OS pipe buffer holds, cannot have finished.
     [Fact]
     public void FastChild_NobodyDrains_BufferStaysBounded_ChildIsHeldBack_ThenEverythingArrivesInOrder()
     {
@@ -52,11 +53,11 @@ public class StreamingChildLifetimeTests : IDisposable
         File.WriteAllText(path, sb.ToString());
 
         using var child = BashRuntime.StartChildProcessStreaming(CatFile(path), keepStdinOpen: false);
-        Assert.True(SpinWait.SpinUntil(() => child.BufferedChars >= StreamingChildProcess.BufferChars - StreamingChildProcess.ReadChars, StartLimit),
-            $"the child's output never filled the buffer (buffered {child.BufferedChars} chars)");
-        Assert.False(SpinWait.SpinUntil(() => child.ChildHasExited, TimeSpan.FromSeconds(2)),
-            "the child finished writing 4 MB while nobody drained: nothing held it back");
-        Assert.InRange(child.BufferedChars, 0, StreamingChildProcess.BufferChars + StreamingChildProcess.ReadChars);
+        Assert.True(HangGuard.SpinUntil(() => child.ReadersHeldBack > 0),
+            $"the reader never waited for room: the buffer did not hold it back (buffered {child.BufferedChars} chars)");
+        Assert.InRange(child.BufferedChars, StreamingChildProcess.BufferChars - StreamingChildProcess.ReadChars,
+            StreamingChildProcess.BufferChars + StreamingChildProcess.ReadChars);
+        Assert.False(child.ChildHasExited, "the child finished writing 4 MB while nobody drained: nothing held it back");
 
         var sink = new Collector();
         int status = child.Complete(sink);
@@ -104,7 +105,8 @@ public class StreamingChildLifetimeTests : IDisposable
         Assert.Empty(sink.Stdout);
     }
 
-    // The wait for the exit after EOF is still a stop point: Kill (StopProcessing) ends it and the tree.
+    // The wait for the exit after EOF is still a stop point: Kill (StopProcessing) ends it and the tree. The child's own
+    // end is exit 3 after the hold, so a status other than 3 means the kill, not the child, ended the wait.
     [Fact]
     public void ChildClosesItsOutput_WaitForExit_EndsOnKill()
     {
@@ -113,18 +115,16 @@ public class StreamingChildLifetimeTests : IDisposable
         var killer = new Thread(() =>
         {
             // Kill once the child's pipes are closed, i.e. Complete is in its wait for the exit.
-            SpinWait.SpinUntil(() => child.OutputClosed, StartLimit);
+            HangGuard.SpinUntil(() => child.OutputClosed);
             child.Kill();
         }) { IsBackground = true };
         killer.Start();
 
-        var sw = Stopwatch.StartNew();
-        child.Complete(new Collector());
-        sw.Stop();
+        int status = child.Complete(new Collector());
         killer.Join();
 
         Assert.True(child.OutputClosed, "the child never closed its output; nothing was tested");
-        Assert.True(sw.Elapsed < TimeSpan.FromSeconds(HoldSeconds / 2), $"the kill did not end the wait; took {sw.ElapsedMilliseconds}ms");
-        Assert.True(SpinWait.SpinUntil(() => child.ChildHasExited, TimeSpan.FromSeconds(40)), "the child survived the kill");
+        Assert.NotEqual(3, status); // 3 = the child ran out its hold and exited by itself: the kill did not end the wait
+        Assert.True(HangGuard.SpinUntil(() => child.ChildHasExited), "the child survived the kill");
     }
 }

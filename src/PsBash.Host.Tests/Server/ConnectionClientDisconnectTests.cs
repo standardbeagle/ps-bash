@@ -2,6 +2,7 @@ using PsBash.Core.Runtime.Ipc;
 using PsBash.Host.Runtime;
 using PsBash.Host.Server;
 using Xunit;
+using PsBash.Testing;
 
 namespace PsBash.Host.Tests.Server;
 
@@ -32,14 +33,14 @@ public sealed class ConnectionClientDisconnectTests
         var handling = connection.HandleAsync(CancellationToken.None);
 
         // Let the command actually start before pulling the rug out.
-        Assert.True(await stream.CommandReadStarted.Task.WaitAsync(TimeSpan.FromSeconds(30)));
+        Assert.True(await stream.CommandReadStarted.Task.WaitAsync(HangGuard.Limit));
         stream.SignalClientDisconnected();
 
         // The whole point: this returns long before the 60 s sleep would finish.
-        await handling.WaitAsync(TimeSpan.FromSeconds(30));
+        await handling.WaitAsync(HangGuard.Limit);
 
         // And the worker slot is returned, so the pool (max: 1) is usable again.
-        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        using var cts = new CancellationTokenSource(HangGuard.Limit);
         var worker = await pool.AcquireAsync(cts.Token);
         pool.Release(worker);
     }
@@ -55,7 +56,7 @@ public sealed class ConnectionClientDisconnectTests
         await stream.QueueRequestAsync(new Mode.Command("Invoke-BashEcho 'still-here'"));
 
         var connection = new Connection(stream, pool);
-        await connection.HandleAsync(CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(60));
+        await connection.HandleAsync(CancellationToken.None).WaitAsync(HangGuard.Limit);
 
         var frames = new List<(string Line, StreamTag Tag)>();
         var exitCode = await stream.ReadResponseAsync((line, tag) => frames.Add((line, tag)));

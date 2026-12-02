@@ -279,7 +279,7 @@ public class InvokeBashFindCommandTests : IDisposable, IClassFixture<SharedPwshF
                     CreateNoWindow = true,
                 };
                 using var p = System.Diagnostics.Process.Start(psi)!;
-                p.WaitForExit(10_000);
+                p.WaitForExit(PsBash.Testing.HangGuard.LimitMs);
                 return p.ExitCode == 0 && Directory.Exists(linkPath);
             }
             Directory.CreateSymbolicLink(linkPath, target);

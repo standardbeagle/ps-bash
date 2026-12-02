@@ -140,19 +140,20 @@ public class BackgroundJobLiveOutputTests : IAsyncLifetime
         var run = await RunBashAsync(worker, "while true; do echo xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx; done &");
         Assert.Equal(0, run.ExitCode);
 
-        Assert.True(SpinWait.SpinUntil(() => mux.PendingChars >= mux.WindowChars - 100, TimeSpan.FromSeconds(30)),
+        Assert.True(HangGuard.SpinUntil(() => mux.PendingChars >= mux.WindowChars - 100),
             $"job never filled its window (pending {mux.PendingChars})");
         // Measured from here: the job pool's runspace (a psm1 import) exists by now and is not job output.
         long before = GC.GetTotalMemory(forceFullCollection: true);
-        // Must NOT happen: the queue growing past the window while the job keeps looping.
-        Assert.False(SpinWait.SpinUntil(() => mux.PendingChars > mux.WindowChars, TimeSpan.FromSeconds(2)),
-            $"pending {mux.PendingChars} > window {mux.WindowChars}");
+        // Must NOT happen: the queue growing past the window while the job keeps looping. "Keeps looping" is counted,
+        // not timed: the job is let try (and be refused) many writes, however slowly the box runs them.
+        long waits = mux.OutOfCreditWaits;
+        Assert.True(HangGuard.SpinUntil(() => mux.OutOfCreditWaits >= waits + 5), "the job never tried another write");
+        Assert.True(mux.PendingChars <= mux.WindowChars, $"pending {mux.PendingChars} > window {mux.WindowChars}");
         long growth = GC.GetTotalMemory(forceFullCollection: true) - before;
         Assert.True(growth < 8L * 1024 * 1024, $"managed heap grew {growth / 1024} KiB while the job was blocked");
 
-        var sw = System.Diagnostics.Stopwatch.StartNew();
-        await worker.DisposeAsync();
-        Assert.True(sw.Elapsed < TimeSpan.FromSeconds(20), $"teardown of a blocked job took {sw.Elapsed}");
+        // Teardown must stop the blocked job at all (no deadlock against the abandon poll); the hang guard only.
+        Assert.True(worker.DisposeAsync().AsTask().Wait(HangGuard.Limit), "teardown of a blocked job did not finish (deadlock)");
     }
 
     /// <summary>
@@ -161,8 +162,8 @@ public class BackgroundJobLiveOutputTests : IAsyncLifetime
     /// (background-jobs.md section 12.4). On Windows each such call is reported to AMSI under PowerShell's process-wide
     /// lock, slow when Defender is loaded; the launcher's job-table <c>.Add</c> came after the start, the job's path to
     /// its write has no such call, and under load the job printed first. Induced here: the AMSI lock is held from the
-    /// moment the job is started (<c>OutputMux.ProducerStarted</c>) until the foreground's word_b arrives, or 10 s.
-    /// Before the fix the foreground stalled the whole 10 s and the job printed word_a first.
+    /// moment the job is started (<c>OutputMux.ProducerStarted</c>) until the foreground's word_b arrives, or the hang guard.
+    /// Before the fix the foreground stalled until the lock was let go and the job printed word_a first.
     /// </summary>
     [SkippableFact]
     public async Task LiveJobStart_ForegroundReachesItsNextCommand_WhileTheAmsiLockIsHeldFromTheJobsStart()
@@ -185,7 +186,7 @@ public class BackgroundJobLiveOutputTests : IAsyncLifetime
                 lock (amsiLock!)
                 {
                     acquired.Set();
-                    arrivedWhileHeld = foregroundArrived.Wait(TimeSpan.FromSeconds(10));
+                    arrivedWhileHeld = foregroundArrived.Wait(HangGuard.Limit);
                 }
             }) { IsBackground = true };
             holder.Start();
@@ -230,8 +231,8 @@ public class BackgroundJobLiveOutputTests : IAsyncLifetime
     /// PowerShell's process-wide lock, slow when Defender is loaded: the job used to run <c>AddScript</c> text, compiled
     /// afresh by every job after its start, so its body began 24-130 ms after its <c>&amp;</c> on a loaded host and the
     /// oils cases "wait -n" and "wait for N parallel jobs" (sleeps of 10-90 ms) saw jobs end in launch order. Induced
-    /// here: the AMSI lock is held from the moment the job is started until the job's line arrives, or 10 s. Before the
-    /// fix the job's compile waited the whole 10 s. The body text is new to this process, so the launcher compiles it.
+    /// here: the AMSI lock is held from the moment the job is started until the job's line arrives, or the hang guard. Before the
+    /// fix the job's compile waited until the lock was let go. The body text is new to this process, so the launcher compiles it.
     /// </summary>
     [SkippableFact]
     public async Task LiveJobBody_RunsWhileTheAmsiLockIsHeldFromTheJobsStart()
@@ -257,7 +258,7 @@ public class BackgroundJobLiveOutputTests : IAsyncLifetime
                 lock (amsiLock!)
                 {
                     acquired.Set();
-                    arrivedWhileHeld = jobArrived.Wait(TimeSpan.FromSeconds(10));
+                    arrivedWhileHeld = jobArrived.Wait(HangGuard.Limit);
                 }
             }) { IsBackground = true };
             holder.Start();

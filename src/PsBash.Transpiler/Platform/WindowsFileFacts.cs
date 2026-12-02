@@ -14,6 +14,38 @@ namespace PsBash.Core.Platform;
 public readonly record struct WindowsDirEntry(ulong FileId, uint Attributes, DateTime ChangeTime);
 
 /// <summary>
+/// Tests: counts the handles opened for a file's facts under a watched directory (the directory listing, a per-entry
+/// <c>CreateFile</c> for an id, link count, change time or owner). Lets a test assert "one listing plus at most one
+/// handle an entry" by counting opens, never by timing a run. Inert (one empty check per open) unless watched.
+/// </summary>
+public static class FileFactOpens
+{
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, System.Runtime.CompilerServices.StrongBox<long>> Watched =
+        new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Counts every open under <paramref name="directory"/> into <paramref name="count"/> until disposed.</summary>
+    public static IDisposable Watch(string directory, System.Runtime.CompilerServices.StrongBox<long> count)
+    {
+        string key = Path.TrimEndingDirectorySeparator(Path.GetFullPath(directory));
+        if (!Watched.TryAdd(key, count)) throw new InvalidOperationException($"already watched: {key}");
+        return new Unwatch(key);
+    }
+
+    /// <summary>Called at each open site with the path being opened.</summary>
+    public static void Opened(string path)
+    {
+        if (Watched.IsEmpty) return;
+        foreach (var (dir, count) in Watched)
+            if (path.StartsWith(dir, StringComparison.OrdinalIgnoreCase)) Interlocked.Increment(ref count.Value);
+    }
+
+    private sealed class Unwatch(string key) : IDisposable
+    {
+        public void Dispose() => Watched.TryRemove(key, out _);
+    }
+}
+
+/// <summary>
 /// Windows file facts in as few kernel calls as the API allows. A directory's entries — file id, attributes, change
 /// time — come from <c>GetFileInformationByHandleEx(FileIdBothDirectoryInfo)</c> on ONE handle to the directory,
 /// a buffer of entries per call; the link count and owner, which no directory listing carries, come from ONE handle to
@@ -49,6 +81,7 @@ public static class WindowsFileFacts
     [SupportedOSPlatform("windows")]
     private static Dictionary<string, WindowsDirEntry>? ReadDirectory(string directory)
     {
+        FileFactOpens.Opened(directory);
         using var dir = CreateFileW(directory, FileListDirectory, ShareAll, IntPtr.Zero, OpenExisting, BackupSemantics, IntPtr.Zero);
         if (dir.IsInvalid) return null;
         var result = new Dictionary<string, WindowsDirEntry>(StringComparer.Ordinal);
@@ -118,11 +151,13 @@ public static class WindowsFileFacts
         links = 0; ownerSid = null; groupSid = null;
         uint flags = BackupSemantics | (followLink ? 0u : OpenReparsePoint);
         // Access 0 is enough for the link count and opens a file another process holds; READ_CONTROL adds the owner.
+        FileFactOpens.Opened(path);
         var h = CreateFileW(path, wantOwner ? ReadControl | FileReadAttributes : 0, ShareAll, IntPtr.Zero, OpenExisting, flags, IntPtr.Zero);
         if (h.IsInvalid && wantOwner)
         {
             h.Dispose();
             wantOwner = false;
+            FileFactOpens.Opened(path);
             h = CreateFileW(path, 0, ShareAll, IntPtr.Zero, OpenExisting, flags, IntPtr.Zero);
         }
         using (h)

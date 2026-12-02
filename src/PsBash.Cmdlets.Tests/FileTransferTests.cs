@@ -27,7 +27,7 @@ public class FileTransferTests : IDisposable, IClassFixture<SharedPwshFixture>
     public void Dispose()
     {
         foreach (var h in _held) h.Dispose();
-        if (_program is { HasExited: false }) { _program.Kill(); _program.WaitForExit(5000); }
+        if (_program is { HasExited: false }) { _program.Kill(); _program.WaitForExit(PsBash.Testing.HangGuard.LimitMs); }
         _program?.Dispose();
         try { Directory.Delete(_tmp, recursive: true); } catch { /* best-effort */ }
     }
@@ -87,7 +87,7 @@ public class FileTransferTests : IDisposable, IClassFixture<SharedPwshFixture>
         Write("v2.exe", "v2");
         InTmp("Invoke-BashMv v2.exe app.exe").AssertSuccess();
         _program!.Kill();
-        _program.WaitForExit(5000);
+        _program.WaitForExit(PsBash.Testing.HangGuard.LimitMs);
 
         Write("v3.exe", "v3");
         InTmp("Invoke-BashMv v3.exe app.exe").AssertSuccess();

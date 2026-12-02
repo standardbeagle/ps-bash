@@ -2,6 +2,7 @@ using System.Diagnostics;
 using PsBash.Core.Runtime.Ipc;
 using PsBash.Shell;
 using Xunit;
+using PsBash.Testing;
 
 namespace PsBash.Shell.Tests;
 
@@ -44,7 +45,7 @@ public class ProcessLifecycleTests
             // handle was inherited but never written to.
             process.StandardInput.Close();
 
-            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+            using var cts = new CancellationTokenSource(HangGuard.Limit);
             await process.WaitForExitAsync(cts.Token);
 
             Assert.True(process.HasExited, "ps-bash did not exit within 15s on closed-stdin EOF");
@@ -86,7 +87,7 @@ public class ProcessLifecycleTests
         try
         {
             // The host writes its sidecar once it is listening; the command is running by the time it is read back.
-            var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(30);
+            var deadline = DateTime.UtcNow + HangGuard.Limit;
             HostMetadata? meta;
             while ((meta = HostMetadata.TryRead("unix", endpoint)) is null && DateTime.UtcNow < deadline)
                 await Task.Delay(100);
@@ -130,18 +131,15 @@ public class ProcessLifecycleTests
         int ourPid = process.Id;
         try
         {
-            // 10s cap: cold-start includes pwsh JIT, module load from disk, and
-            // the runspace parent-watcher setup (~3s warm, up to ~8s cold). The
-            // test's purpose is "no orphan workers leak," not a perf gate.
-            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+            // Hang guard only: the test's purpose is "no orphan workers leak," not a perf gate.
+            using var cts = new CancellationTokenSource(HangGuard.Limit);
             await process.WaitForExitAsync(cts.Token);
-            Assert.True(process.HasExited, "ps-bash -c 'exit 0' did not exit within 20s");
+            Assert.True(process.HasExited, "ps-bash -c 'exit 0' did not exit (hang guard)");
             Assert.Equal(0, process.ExitCode);
 
-            // Poll until no host process remains whose parent was our
-            // (now-dead) ps-bash. Replaces a 500ms Task.Delay — usually
-            // completes in <50 ms once the launcher exits.
-            var reapDeadline = DateTime.UtcNow + TimeSpan.FromSeconds(2);
+            // Poll until no host process remains whose parent was our (now-dead) ps-bash (its 1 s idle window
+            // ends it), bounded by the hang guard: a loaded box only makes that slower.
+            var reapDeadline = DateTime.UtcNow + HangGuard.Limit;
             while (true)
             {
                 var orphan = false;
@@ -210,7 +208,7 @@ public class ProcessLifecycleTests
         try
         {
             // Poll briefly to find the ps-bash.exe child whose parent is our cmd.exe.
-            using (var discover = new CancellationTokenSource(TimeSpan.FromSeconds(10)))
+            using (var discover = new CancellationTokenSource(HangGuard.Limit))
             {
                 while (!discover.IsCancellationRequested && psBashPid is null)
                 {
@@ -253,9 +251,9 @@ public class ProcessLifecycleTests
             parent.Kill(entireProcessTree: false);
             await parent.WaitForExitAsync();
 
-            // Assert: the ps-bash child exits within 8s of its parent dying.
+            // Assert: the ps-bash child exits once its parent dies.
             // Poll by PID lookup — ArgumentException (or HasExited) signals exit.
-            var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(8);
+            var deadline = DateTime.UtcNow + HangGuard.Limit; // a hang guard: the event is the exit, not its speed
             bool exited = false;
             while (DateTime.UtcNow < deadline)
             {
@@ -324,20 +322,20 @@ public class ProcessLifecycleTests
             {
                 var stdoutTask = launcher.StandardOutput.ReadToEndAsync();
                 // The sidecar exists only while the host serves; read the pid now.
-                var pidDeadline = DateTime.UtcNow + TimeSpan.FromSeconds(30);
+                var pidDeadline = DateTime.UtcNow + HangGuard.Limit;
                 while (hostPid is null && DateTime.UtcNow < pidDeadline && !launcher.HasExited)
                 {
                     hostPid = HostMetadata.TryRead(scheme, name)?.Pid;
                     if (hostPid is null) await Task.Delay(50);
                 }
-                using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(40));
+                using var cts = new CancellationTokenSource(HangGuard.Limit);
                 await launcher.WaitForExitAsync(cts.Token);
                 Assert.Contains("bgdone", await stdoutTask);
             }
             Assert.NotNull(hostPid);
 
-            // Idle window is 2 s; allow generous slack for a loaded box.
-            var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(20);
+            // Idle window is 2 s; the deadline is only a hang guard.
+            var deadline = DateTime.UtcNow + HangGuard.Limit;
             bool exited = false;
             while (DateTime.UtcNow < deadline)
             {
@@ -404,7 +402,7 @@ public class ProcessLifecycleTests
                 PsBashTestProcess.ClearInheritedNesting(psi);
 
                 using var child = Process.Start(psi)!;
-                using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(40));
+                using var cts = new CancellationTokenSource(HangGuard.Limit);
                 await child.WaitForExitAsync(cts.Token);
 
                 int? hostPid = null;

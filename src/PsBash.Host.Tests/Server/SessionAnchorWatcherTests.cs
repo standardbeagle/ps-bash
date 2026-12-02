@@ -34,7 +34,7 @@ public sealed class SessionAnchorWatcherTests
             pollInterval: TimeSpan.FromMilliseconds(20), grace: TimeSpan.FromMilliseconds(50),
             isAnchorRunning: () => false, recordExitReason: _ => { });
 
-        Assert.True(cts.Token.WaitHandle.WaitOne(TimeSpan.FromSeconds(5)),
+        Assert.True(cts.Token.WaitHandle.WaitOne(HangGuard.Limit),
             "a daemon whose session anchor is gone must exit within the grace, not the idle hour");
     }
 
@@ -57,7 +57,7 @@ public sealed class SessionAnchorWatcherTests
                          pollInterval: TimeSpan.FromMilliseconds(20), grace: TimeSpan.FromMilliseconds(50),
                          isAnchorRunning: () => false, recordExitReason: _ => { }))
         {
-            Assert.True(cts.Token.WaitHandle.WaitOne(TimeSpan.FromSeconds(5)));
+            Assert.True(cts.Token.WaitHandle.WaitOne(HangGuard.Limit));
         }
 
         Assert.Contains(marker, File.ReadAllText(suiteLog!));
@@ -103,7 +103,7 @@ public sealed class SessionAnchorWatcherTests
             hangupGrace: TimeSpan.FromMilliseconds(100),
             isAnchorRunning: () => false, recordExitReason: r => reason = r);
 
-        Assert.True(cts.Token.WaitHandle.WaitOne(TimeSpan.FromSeconds(5)),
+        Assert.True(cts.Token.WaitHandle.WaitOne(HangGuard.Limit),
             "a command still running after its session is gone must not keep the daemon alive");
         Assert.Contains("hung up", reason);
     }
@@ -171,7 +171,7 @@ public sealed class SessionAnchorWatcherTests
         int? hostPid = null;
         try
         {
-            using var startCts = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            using var startCts = new CancellationTokenSource(HangGuard.Limit);
             await using (var worker = await IpcWorker.StartAsync(
                 hostBinary!, startupTimeout: TimeSpan.FromSeconds(40),
                 lifetime: Lifetime.Daemon, ct: startCts.Token))
@@ -185,7 +185,7 @@ public sealed class SessionAnchorWatcherTests
             anchorProc.WaitForExit();
 
             // 1 s poll + 5 s grace; generous slack for a loaded box.
-            using var exitCts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            using var exitCts = new CancellationTokenSource(HangGuard.Limit);
             using var host = Process.GetProcessById(hostPid.Value);
             await host.WaitForExitAsync(exitCts.Token);
         }
@@ -225,7 +225,7 @@ public sealed class SessionAnchorWatcherTests
         Task<int>? running = null;
         try
         {
-            using var startCts = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            using var startCts = new CancellationTokenSource(HangGuard.Limit);
             worker = await IpcWorker.StartAsync(
                 hostBinary!, startupTimeout: TimeSpan.FromSeconds(40),
                 lifetime: Lifetime.Daemon, ct: startCts.Token);
@@ -240,7 +240,7 @@ public sealed class SessionAnchorWatcherTests
             anchorProc.WaitForExit();
 
             // 1 s poll + hang-up grace + the command's stop; generous slack for a loaded box.
-            using var exitCts = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            using var exitCts = new CancellationTokenSource(HangGuard.Limit);
             using var host = Process.GetProcessById(hostPid.Value);
             await host.WaitForExitAsync(exitCts.Token);
         }

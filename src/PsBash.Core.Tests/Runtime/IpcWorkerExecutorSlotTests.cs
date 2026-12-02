@@ -125,13 +125,13 @@ public sealed class IpcWorkerExecutorSlotTests
         await using var worker = IpcWorker.ConnectForTest("unix", baseEndpoint, Path.Combine(Path.GetTempPath(), "ps-bash-host-fake"));
         worker.AssumeSlotHostsReachableForTest = true;
         // Safety net only: the test cancels itself as soon as the busy host has seen the retry.
-        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        using var cts = new CancellationTokenSource(HangGuard.Limit);
 
         // A very long spill delay: the launcher must back off on slot 0, never move, never run the command.
         await WithSpillDelay("600000", async () =>
         {
             var query = worker.QueryAsync("echo x", cts.Token);
-            await busy.SecondCommand.Task.WaitAsync(TimeSpan.FromSeconds(30));   // the retry arrived: no clock race
+            await busy.SecondCommand.Task.WaitAsync(HangGuard.Limit);   // the retry arrived: no clock race
             cts.Cancel();
             await Assert.ThrowsAnyAsync<OperationCanceledException>(() => query);
             return 0;
@@ -155,7 +155,7 @@ public sealed class IpcWorkerExecutorSlotTests
         await using var worker = IpcWorker.ConnectForTest("unix", baseEndpoint, Path.Combine(Path.GetTempPath(), "ps-bash-host-fake"));
         worker.AssumeSlotHostsReachableForTest = true;
         worker.InsideEnclosingHostForTest = true;
-        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        using var cts = new CancellationTokenSource(HangGuard.Limit);
 
         var output = await WithSpillDelay("600000", () => worker.QueryAsync("echo x", cts.Token));
 
@@ -228,7 +228,7 @@ public sealed class IpcWorkerExecutorSlotTests
     public async Task EverySlotBusy_PastTheGrace_RunsOnTheWarmOverflowSlot_TheNextLauncherReusesIt()
     {
         await using var session = await AllBusySession.StartAsync();
-        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        using var cts = new CancellationTokenSource(HangGuard.Limit);
 
         var outputs = await WithEnv([("PSBASH_EXEC_SPILL_MS", "0"), ("PSBASH_EXEC_OVERFLOW_MS", "0"), ("PSBASH_EXEC_OVERFLOW_MAX", "2")],
             async () =>
@@ -257,7 +257,7 @@ public sealed class IpcWorkerExecutorSlotTests
         using var held = ExecOverflowTicket.TryAcquire("unix", session.Base, 2);
         Assert.NotNull(held);
         await using var worker = session.Worker();
-        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        using var cts = new CancellationTokenSource(HangGuard.Limit);
 
         var output = await WithEnv([("PSBASH_EXEC_SPILL_MS", "0"), ("PSBASH_EXEC_OVERFLOW_MS", "0"), ("PSBASH_EXEC_OVERFLOW_MAX", "2")],
             () => worker.QueryAsync("echo x", cts.Token));
@@ -287,7 +287,7 @@ public sealed class IpcWorkerExecutorSlotTests
         await using var session = await AllBusySession.StartAsync();
         await using var worker = session.Worker();
         worker.InsideEnclosingHostForTest = true;
-        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        using var cts = new CancellationTokenSource(HangGuard.Limit);
 
         var output = await WithEnv([("PSBASH_EXEC_OVERFLOW_MS", "600000"), ("PSBASH_EXEC_OVERFLOW_MAX", "2")],
             () => worker.QueryAsync("echo x", cts.Token));
@@ -305,7 +305,7 @@ public sealed class IpcWorkerExecutorSlotTests
         Assert.NotNull(held);
         await using var worker = session.Worker();
         worker.InsideEnclosingHostForTest = true;
-        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        using var cts = new CancellationTokenSource(HangGuard.Limit);
 
         var output = await WithEnv([("PSBASH_EXEC_OVERFLOW_MS", "0"), ("PSBASH_EXEC_OVERFLOW_MAX", "1")],
             () => worker.QueryAsync("echo x", cts.Token));
@@ -332,12 +332,12 @@ public sealed class IpcWorkerExecutorSlotTests
         {
             Assert.All(held, Assert.NotNull);
             await using var worker = session.Worker();
-            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(60));  // safety net only
+            using var cts = new CancellationTokenSource(HangGuard.Limit);  // safety net only
 
             await WithEnv([("PSBASH_EXEC_SPILL_MS", "0"), .. env], async () =>
             {
                 var query = worker.QueryAsync("echo x", cts.Token);
-                await session.Slots[0].SecondCommand.Task.WaitAsync(TimeSpan.FromSeconds(30));  // went round: no clock race
+                await session.Slots[0].SecondCommand.Task.WaitAsync(HangGuard.Limit);  // went round: no clock race
                 cts.Cancel();
                 await Assert.ThrowsAnyAsync<OperationCanceledException>(() => query);
                 return 0;

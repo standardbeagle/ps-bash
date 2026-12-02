@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using PsBash.Host.Shell;
 using Xunit;
+using PsBash.Testing;
 
 namespace PsBash.Shell.Tests;
 
@@ -329,7 +330,7 @@ public class ResolveCommandTests
         using var p = Process.Start(psi)!;
         string stdout = p.StandardOutput.ReadToEnd();
         string stderr = p.StandardError.ReadToEnd();
-        Assert.True(p.WaitForExit(60_000));
+        Assert.True(p.WaitForExit(HangGuard.LimitMs));
         Assert.Equal("", stderr);
         Assert.Equal(words.Select(w => "<" + w + ">"), stdout.Split("\r\n", StringSplitOptions.RemoveEmptyEntries));
     }

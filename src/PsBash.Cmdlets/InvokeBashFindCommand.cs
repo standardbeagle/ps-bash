@@ -60,6 +60,21 @@ public sealed class InvokeBashFindCommand : BashCmdlet
     private bool _xdev;                      // -xdev / -mount: stay on the starting point's filesystem
     private string? _rootDevice;             // the current starting point's device (FileIdentity.TryGetDeviceId)
     private DateTime _now, _origin;
+
+    /// <summary>
+    /// Tests: the "now" a run started in a registered directory measures ages from (-mmin, -mtime, ...), so a test can
+    /// age its files against a fixed instant instead of racing the wall clock between setting a file's time and find
+    /// reading it. Inert (one empty check per run) unless a test registers its directory.
+    /// </summary>
+    internal static readonly System.Collections.Concurrent.ConcurrentDictionary<string, DateTime> NowInDirectory =
+        new(StringComparer.OrdinalIgnoreCase);
+
+    private DateTime Now()
+    {
+        if (NowInDirectory.IsEmpty) return DateTime.Now;
+        string here = Path.TrimEndingDirectorySeparator(SessionState.Path.CurrentFileSystemLocation.ProviderPath);
+        return NowInDirectory.TryGetValue(here, out var fixedNow) ? fixedNow : DateTime.Now;
+    }
     private Func<FindCtx, bool> _expr = static _ => true;
     private readonly List<Action> _finalizers = new();
     private readonly Dictionary<string, FindSink> _sinks = new(StringComparer.Ordinal);
@@ -134,7 +149,7 @@ public sealed class InvokeBashFindCommand : BashCmdlet
             return;
         }
 
-        _now = DateTime.Now;
+        _now = Now();
         _origin = _now;
         var operands = new List<string>();
         var exprTokens = new List<FindTok>();

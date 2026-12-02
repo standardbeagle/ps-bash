@@ -30,23 +30,30 @@ public class TouchDateStringTests : IDisposable, IClassFixture<SharedPwshFixture
 
     private string P(string rel) => Path.Combine(_tmp, rel);
 
-    private static void Near(DateTime expected, DateTime actual, double seconds = 120) =>
+    private static void Near(DateTime expected, DateTime actual, double seconds) =>
         Assert.True(Math.Abs((expected - actual).TotalSeconds) < seconds,
             $"expected ~{expected:O}, got {actual:O}");
 
-    [Fact]
-    public void TouchD_HoursAgo()
+    /// <summary>
+    /// A relative date is "now" (read while the command ran) moved by <paramref name="offset"/>: the stamp lies between
+    /// the clock read just before and just after the run, moved the same way. However slow the run, that holds; a
+    /// fixed tolerance around a "now" read afterwards would be a speed limit.
+    /// </summary>
+    private void RelativeStamp(string date, TimeSpan offset)
     {
-        InTmp("Invoke-BashTouch -d '3 hours ago' f").AssertSuccess();
-        Near(DateTime.Now.AddHours(-3), File.GetLastWriteTime(P("f")));
+        var before = DateTime.Now;
+        InTmp($"Invoke-BashTouch -d '{date}' f").AssertSuccess();
+        var after = DateTime.Now;
+        var stamp = File.GetLastWriteTime(P("f"));
+        var slack = TimeSpan.FromSeconds(1); // whole-second dates and file-time rounding, not run time
+        Assert.InRange(stamp, before + offset - slack, after + offset + slack);
     }
 
     [Fact]
-    public void TouchD_Yesterday_KeepsTimeOfDay()
-    {
-        InTmp("Invoke-BashTouch -d yesterday f").AssertSuccess();
-        Near(DateTime.Now.AddDays(-1), File.GetLastWriteTime(P("f")));
-    }
+    public void TouchD_HoursAgo() => RelativeStamp("3 hours ago", TimeSpan.FromHours(-3));
+
+    [Fact]
+    public void TouchD_Yesterday_KeepsTimeOfDay() => RelativeStamp("yesterday", TimeSpan.FromDays(-1));
 
     [Fact]
     public void TouchD_NextFriday_IsAFridayAtMidnightInTheFuture()

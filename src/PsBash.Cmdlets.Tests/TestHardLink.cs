@@ -19,7 +19,7 @@ internal static class TestHardLink
             psi.ArgumentList.Add(existingPath);
             psi.ArgumentList.Add(newPath);
             using var p = Process.Start(psi)!;
-            p.WaitForExit(10000);
+            p.WaitForExit(PsBash.Testing.HangGuard.LimitMs);
             ok = p.ExitCode == 0;
         }
         if (!ok) throw new InvalidOperationException($"test setup: could not hard-link {newPath} -> {existingPath}");

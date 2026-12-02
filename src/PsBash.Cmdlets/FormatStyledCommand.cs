@@ -470,9 +470,11 @@ public sealed class FormatStyledCommand : BashCmdlet
     }
 
     /// <summary>Relative modified time: <c>just now</c>, <c>5m ago</c>, <c>3h ago</c>, <c>2d ago</c>, then <c>MMM d</c> / <c>MMM d yyyy</c>.</summary>
-    internal static string HumanTime(DateTime when)
+    internal static string HumanTime(DateTime when) => HumanTime(when, DateTime.Now);
+
+    /// <summary><see cref="HumanTime(DateTime)"/> as of <paramref name="now"/> (tests pass a fixed one).</summary>
+    internal static string HumanTime(DateTime when, DateTime now)
     {
-        var now = DateTime.Now;
         var delta = now - when;
         if (delta.TotalSeconds < 0)
         {

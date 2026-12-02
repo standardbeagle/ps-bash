@@ -200,6 +200,7 @@ internal static class FileIdentity
         }
         try
         {
+            PsBash.Core.Platform.FileFactOpens.Opened(path);
             using var handle = CreateFileW(path, 0, ShareAll, IntPtr.Zero, OpenExisting, BackupSemantics, IntPtr.Zero);
             if (handle.IsInvalid || !GetFileInformationByHandle(handle, out var info)) return false;
             count = info.NumberOfLinks;
@@ -257,6 +258,7 @@ internal static class FileIdentity
     {
         id = default;
         // Access 0: ask for metadata only, so a file another process holds open is still readable.
+        PsBash.Core.Platform.FileFactOpens.Opened(path);
         using var handle = CreateFileW(path, 0, ShareAll, IntPtr.Zero, OpenExisting, BackupSemantics, IntPtr.Zero);
         if (handle.IsInvalid || !GetFileInformationByHandle(handle, out var info)) return false;
         id = (info.VolumeSerialNumber, ((ulong)info.FileIndexHigh << 32) | info.FileIndexLow);

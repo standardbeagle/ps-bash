@@ -100,10 +100,10 @@ public class ModuleInstallLayoutTests
         proc.StandardInput.Close(); // EOF immediately — the child never reads the parent's stdin.
         var outTask = proc.StandardOutput.ReadToEndAsync();
         var errTask = proc.StandardError.ReadToEndAsync();
-        if (!proc.WaitForExit(60_000))
+        if (!proc.WaitForExit(PsBash.Testing.HangGuard.LimitMs))
         {
             try { proc.Kill(entireProcessTree: true); } catch { }
-            throw new TimeoutException("pwsh Import-Module did not finish in 60s.");
+            throw new TimeoutException("pwsh Import-Module did not finish (hang guard).");
         }
 
         return (outTask.GetAwaiter().GetResult(), errTask.GetAwaiter().GetResult(), proc.ExitCode);

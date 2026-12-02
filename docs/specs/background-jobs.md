@@ -767,11 +767,10 @@ one case timeout: "Async for loop", an `-Isolated` job that runs in a host proce
 alternating with these runs, was clean in 0 of 3, in 1 m 39 s-1 m 43 s. Its failures were "Invalid token" 3 times
 and one case timeout ("Start background pipeline").
 
-**Guards.** `BackgroundJobStartLatencyTests` (Host.Tests, runs alone) starts the warm-up and launches a job at once.
+**Guards.** `BackgroundJobStartLatencyTests` (Host.Tests) starts the warm-up and launches a job at once.
 It asserts that the job took the warm-up's runspace. It then launches `Spares` jobs back to back after the spares are
 idle and asserts:
 - no runspace opened on the launch path (`ColdOpens` unchanged);
-- each first statement within 150 ms of its `&` (a runspace open took 300-900 ms);
 - starts in launch order.
 
 `ConnectionJobRunspaceWarmTests` pins which commands warm the runspaces. `BackgroundJobPoolLifetimeTests`
