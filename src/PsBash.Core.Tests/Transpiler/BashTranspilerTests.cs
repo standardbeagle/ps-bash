@@ -432,7 +432,7 @@ public class BashTranspilerTests
         // RC-7: the `echo $MSG` operand is a bare unquoted env var → word-split
         // splat, wrapped in $(& { ... }) as a single and-or-list element.
         var result = BashTranspiler.Transpile("[ -f /etc/config ] && echo $MSG");
-        Assert.Equal("$(if ((Test-Path \"/etc/config\" -PathType Leaf)) { $global:LASTEXITCODE = 0 } else { $global:LASTEXITCODE = 1; Write-Error '' -ErrorAction SilentlyContinue }) && $(& { $__bashsplat0 = @(ConvertTo-BashWords $env:MSG); Invoke-BashEcho @__bashsplat0 })", result);
+        Assert.Equal("$(if ((Test-BashPath \"/etc/config\" -PathType Leaf)) { $global:LASTEXITCODE = 0 } else { $global:LASTEXITCODE = 1; Write-Error '' -ErrorAction SilentlyContinue }) && $(& { $__bashsplat0 = @(ConvertTo-BashWords $env:MSG); Invoke-BashEcho @__bashsplat0 })", result);
     }
 
     [Fact]
@@ -500,14 +500,14 @@ public class BashTranspilerTests
     public void FileTestWithAnd_WrapsInVoid()
     {
         var result = BashTranspiler.Transpile("[ -f ./README.md ] && echo \"exists\"");
-        Assert.Equal("$(if ((Test-Path \"./README.md\" -PathType Leaf)) { $global:LASTEXITCODE = 0 } else { $global:LASTEXITCODE = 1; Write-Error '' -ErrorAction SilentlyContinue }) && Invoke-BashEcho \"exists\"", result);
+        Assert.Equal("$(if ((Test-BashPath \"./README.md\" -PathType Leaf)) { $global:LASTEXITCODE = 0 } else { $global:LASTEXITCODE = 1; Write-Error '' -ErrorAction SilentlyContinue }) && Invoke-BashEcho \"exists\"", result);
     }
 
     [Fact]
     public void DirTestWithAnd_WrapsInVoid()
     {
         var result = BashTranspiler.Transpile("[ -d ./src ] && echo \"is dir\"");
-        Assert.Equal("$(if ((Test-Path \"./src\" -PathType Container)) { $global:LASTEXITCODE = 0 } else { $global:LASTEXITCODE = 1; Write-Error '' -ErrorAction SilentlyContinue }) && Invoke-BashEcho \"is dir\"", result);
+        Assert.Equal("$(if ((Test-BashPath \"./src\" -PathType Container)) { $global:LASTEXITCODE = 0 } else { $global:LASTEXITCODE = 1; Write-Error '' -ErrorAction SilentlyContinue }) && Invoke-BashEcho \"is dir\"", result);
     }
 
     [Fact]
@@ -527,7 +527,7 @@ public class BashTranspilerTests
     public void FileTestWithOr_WrapsInVoid()
     {
         var result = BashTranspiler.Transpile("[ -f missing ] || echo \"not found\"");
-        Assert.Equal("$(if ((Test-Path \"missing\" -PathType Leaf)) { $global:LASTEXITCODE = 0 } else { $global:LASTEXITCODE = 1; Write-Error '' -ErrorAction SilentlyContinue }) || Invoke-BashEcho \"not found\"", result);
+        Assert.Equal("$(if ((Test-BashPath \"missing\" -PathType Leaf)) { $global:LASTEXITCODE = 0 } else { $global:LASTEXITCODE = 1; Write-Error '' -ErrorAction SilentlyContinue }) || Invoke-BashEcho \"not found\"", result);
     }
 
     [Fact]

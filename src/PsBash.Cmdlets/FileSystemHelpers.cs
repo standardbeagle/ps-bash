@@ -49,7 +49,7 @@ internal static class FileSystemHelpers
         string typed = psPath;
         psPath = NormalizeOperandPath(psPath);
         string resolved;
-        try { resolved = cmdlet.SessionState.Path.GetUnresolvedProviderPathFromPSPath(psPath); }
+        try { resolved = ProviderPaths.Unresolved(cmdlet.SessionState.Path, psPath); }
         catch (System.Management.Automation.DriveNotFoundException) { return psPath; }
         catch (ArgumentException) when (ClimbsPastRoot(cmdlet, psPath) is { } clamped)
         {
@@ -139,11 +139,7 @@ internal static class FileSystemHelpers
         var matched = new List<string>();
         try
         {
-            foreach (var resolved in cmdlet.SessionState.Path
-                         .GetResolvedProviderPathFromPSPath(raw, out _))
-            {
-                matched.Add(resolved);
-            }
+            matched.AddRange(ProviderPaths.Resolved(cmdlet.SessionState.Path, raw));
         }
         catch
         {

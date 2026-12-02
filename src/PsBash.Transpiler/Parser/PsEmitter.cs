@@ -4416,15 +4416,17 @@ public static partial class PsEmitter
                 if (!TryGetPureLiteralText(words[1].Parts, out var fileTestLiteral) || fileTestLiteral == "/tmp"
                     || WindowsPath.TryMapUnixDrivePath(fileTestLiteral, out _))
                     path = PsBuild.RuntimeWindowsPath(path);
+                // Test-BashPath (psm1) is Test-Path / Get-Item, except off Windows for a name holding `\`, which
+                // PowerShell's provider folds to `/` (docs/specs/paths.md): `[ -f 'a\b' ]` looked for `a/b`.
                 return flag switch
                 {
-                    "-f" => $"Test-Path {path} -PathType Leaf",
-                    "-d" => $"Test-Path {path} -PathType Container",
-                    "-s" => $"((Test-Path {path} -PathType Leaf) -and ((Get-Item -LiteralPath {path} -Force -ErrorAction SilentlyContinue).Length -gt 0))",
-                    "-h" or "-L" => $"([bool]((Get-Item -LiteralPath {path} -Force -ErrorAction SilentlyContinue).Attributes -band [System.IO.FileAttributes]::ReparsePoint))",
+                    "-f" => $"Test-BashPath {path} -PathType Leaf",
+                    "-d" => $"Test-BashPath {path} -PathType Container",
+                    "-s" => $"(Test-BashPath {path} -NonEmpty)",
+                    "-h" or "-L" => $"(Test-BashPath {path} -Link)",
                     "-b" or "-c" or "-p" or "-S" or "-g" or "-u" or "-k" or "-t" or "-N" => "$false",
                     // -e -a -r -w -x -O -G and any remaining existence-class op.
-                    _ => $"Test-Path {path}",
+                    _ => $"Test-BashPath {path}",
                 };
             }
         }
