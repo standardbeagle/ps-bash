@@ -187,13 +187,13 @@ public class StyledShellPipelineTests : IClassFixture<SharedPwshFixture>
     }
 
     [SkippableFact]
-    public void Shell_BadStylesheet_IsStatusOne_AndNamesTheProblem()
+    public void Shell_BadStylesheet_WarnsAndRenders_StatusZero()
     {
         Skip.IfNot(StrataBuild.Enabled, StrataBuild.SkipReason);
         var lines = RunBash("seq 2 | Format-Styled 'X { colour: red }'; echo \"rc=$?\"", out var pwsh);
-        Assert.Equal("rc=1", lines[^1]);
-        var err = string.Join("\n", pwsh.Streams.Error.Select(e => e.ToString()));
-        Assert.Contains("colour", err);
+        Assert.Equal(new[] { "1", "2", "rc=0" }, lines);
+        var err = Assert.Single(pwsh.Streams.Error).ToString();
+        Assert.Equal("Format-Styled: warning: stylesheet (inline):1:5: Unknown property 'colour'", err);
     }
 
     [SkippableFact]

@@ -32,13 +32,19 @@ internal sealed class StyledSheet
     private readonly Cascade _cascade;
     private readonly Dictionary<(string Kind, string Classes, string? Id), StyledCellStyle> _memo = new();
 
-    private StyledSheet(IPropertyRegistry registry, IStylesheet sheet, bool usesIds)
+    private StyledSheet(IPropertyRegistry registry, IStylesheet sheet, bool usesIds, IReadOnlyList<string> problems)
     {
         _registry = registry;
         _sheet = sheet;
         _cascade = new Cascade(registry);
         UsesIds = usesIds;
+        Problems = problems;
     }
+
+    /// <summary>What Strata dropped while parsing, one line per problem
+    /// (<c>stylesheet './x.pcss':2:8: Unknown property 'colr'</c>); empty for a clean sheet. The sheet still applies
+    /// without them, so a styled cmdlet warns and renders.</summary>
+    public IReadOnlyList<string> Problems { get; }
 
     /// <summary>True when a selector names an <c>#id</c>: only then does a cell's id (its row's <c>Id</c>, else
     /// <c>Name</c>) take part in matching — and in the memo key, which then grows with the distinct ids.</summary>
@@ -69,9 +75,8 @@ internal sealed class StyledSheet
     /// and an unclosed rule in a user's sheet cannot swallow the built-in one after it.
     /// <para>
     /// Strata recovers from a CSS error (the bad declaration or rule is dropped, the rest applies) and reports it as a
-    /// diagnostic; a styled cmdlet's contract is that a bad stylesheet is an ERROR (stderr, status 1), so every problem
-    /// becomes one <see cref="StyledSheetException"/>, one line per problem:
-    /// <c>stylesheet './x.pcss':2:8: Unknown property 'colr'</c>.
+    /// diagnostic. A styled cmdlet renders with what is left and WARNS (stderr, status unchanged): every problem is one
+    /// line of <see cref="Problems"/>, e.g. <c>stylesheet './x.pcss':2:8: Unknown property 'colr'</c>.
     /// </para>
     /// </summary>
     public static StyledSheet Parse(IReadOnlyList<(string Label, string Css)> sources)
@@ -79,12 +84,8 @@ internal sealed class StyledSheet
         var registry = CreateRegistry();
         var result = new CssStylesheetParser(new CssSelectorLanguage(), registry)
             .Parse(sources.Select(s => new CssSource(s.Css, SourceName(s.Label))));
-        if (result.Diagnostics.Count > 0)
-        {
-            throw new StyledSheetException(string.Join("\n", result.Diagnostics.Select(d => d.ToString())));
-        }
-
-        return new StyledSheet(registry, result.Stylesheet, sources.Any(x => HasIdSelector(x.Css)));
+        return new StyledSheet(registry, result.Stylesheet, sources.Any(x => HasIdSelector(x.Css)),
+            result.Diagnostics.Select(d => d.ToString()).ToList());
     }
 
     /// <summary>The problems in one sheet, worded as <see cref="Parse"/> words them (for the interactive viewer, which

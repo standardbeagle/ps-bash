@@ -205,12 +205,15 @@ Leave it out and `Format-Styled` uses the family sheet for the rows' kind when e
 (processes, files, ping, git, media; see [the table below](#choosing-a-sheet-automatically)), and the `default`
 sheet otherwise.
 
-A sheet that does not parse, or a file that does not exist, is an error, and the command fails with status 1:
+A mistake in a sheet is a warning: the bad declaration or rule is left out, the rest of the sheet applies, and the
+status is 0. A sheet file that does not exist is an error, status 1:
 
 ```text
 $ seq 2 | Format-Styled "X { colour: red }"; echo $?
-Format-Styled: stylesheet (inline):1:5: Unknown property 'colour'
+Format-Styled: warning: stylesheet (inline):1:5: Unknown property 'colour'
 1
+2
+0
 $ seq 2 | Format-Styled ./nope.pcss; echo $?
 Format-Styled: ./nope.pcss: No such file or directory
 1
