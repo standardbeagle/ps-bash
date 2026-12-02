@@ -1379,10 +1379,22 @@ function Get-LsEntryFromFsi {
     } else {
         $mode = [int]$Item.UnixFileMode
         $perm = "$typeChar$(ConvertTo-PermissionString -Mode $mode)"
-        $owner = ''; $group = ''
-        $statArgs = if ($IsMacOS) { @('-f','%Su %Sg',$Item.FullName) } else { @('-c','%U %G',$Item.FullName) }
-        $statOut = & ([PsBash.Cmdlets.BashRuntime]::SystemToolPath('stat')) @statArgs 2>$null
-        if ($statOut) { $parts = $statOut -split ' ',2; $owner = $parts[0]; $group = $parts[1] }
+        $owner = ''; $group = ''; $links = 1
+        # lstat in-process + the per-id name cache (what the ls cmdlet does): this helper builds an entry per
+        # listed item for custom ls providers, and a `stat` child per call made each entry cost a process spawn.
+        $st = [Activator]::CreateInstance([PsBash.Core.Platform.PosixStatInfo])   # an out struct needs a value, not $null
+        if ([PsBash.Core.Platform.PosixStat]::Current -ne [PsBash.Core.Platform.StatLayout]::Unsupported) {
+            if ([PsBash.Core.Platform.PosixStat]::TryLStat($Item.FullName, [ref]$st)) {
+                $n = $null
+                $owner = if ([PsBash.Core.Platform.AccountNames]::TryUserName($st.Uid, [ref]$n)) { $n } else { "$($st.Uid)" }
+                $group = if ([PsBash.Core.Platform.AccountNames]::TryGroupName($st.Gid, [ref]$n)) { $n } else { "$($st.Gid)" }
+                $links = [int][Math]::Min($st.LinkCount, [int]::MaxValue)
+            }
+        } else {
+            $statArgs = if ($IsMacOS) { @('-f','%Su %Sg',$Item.FullName) } else { @('-c','%U %G',$Item.FullName) }
+            $statOut = & ([PsBash.Cmdlets.BashRuntime]::SystemToolPath('stat')) @statArgs 2>$null
+            if ($statOut) { $parts = $statOut -split ' ',2; $owner = $parts[0]; $group = $parts[1] }
+        }
     }
 
     [PSCustomObject]@{
@@ -1393,7 +1405,7 @@ function Get-LsEntryFromFsi {
         IsSymlink    = $isLink
         SizeBytes    = if ($isDir) { 4096L } else { ([System.IO.FileInfo]$Item).Length }
         Permissions  = $perm
-        LinkCount    = 1
+        LinkCount    = if ($IsWindows) { 1 } else { $links }
         Owner        = $owner
         Group        = $group
         LastModified = $Item.LastWriteTime

@@ -263,4 +263,51 @@ public class SameFileIdentityTests : IDisposable, IClassFixture<SharedPwshFixtur
         Assert.False(FileIdentity.SameEntryNotFollowing(P("nosuch"), P("a")));
         Assert.False(FileIdentity.SameFileFollowingLinks(P("nosuch1"), P("nosuch2")));
     }
+
+    /// <summary>
+    /// Oracle: GNU <c>stat -c %d:%i</c>, the very child the Unix check used to spawn — a hard link agrees with its
+    /// twin, a same-size same-mtime copy does not.
+    /// </summary>
+    [Fact]
+    public void FileIdentity_AgreesWithStatsDeviceAndInode()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        File1("h1");
+        MustHardLink("h1", "h2");
+        File.Copy(P("h1"), P("copy"));
+        File.SetLastWriteTimeUtc(P("copy"), File.GetLastWriteTimeUtc(P("h1")));
+        string Id(string rel) => StatNativeOracleTests.Tool("stat", "-c", "%d:%i", P(rel)).Trim();
+        Assert.Equal(Id("h1") == Id("h2"), FileIdentity.SameFileFollowingLinks(P("h1"), P("h2")));
+        Assert.Equal(Id("h1") == Id("copy"), FileIdentity.SameFileFollowingLinks(P("h1"), P("copy")));
+        Assert.True(FileIdentity.SameEntryNotFollowing(P("h1"), P("h2")));
+        Assert.False(FileIdentity.SameEntryNotFollowing(P("h1"), P("copy")));
+    }
+
+    /// <summary>
+    /// REGRESSION: a <c>cp -a</c> re-run onto an identical copy passes the size+mtime prefilter for every file, and
+    /// the Unix check then spawned <c>stat</c> twice per file. Now it starts no child, for any number of pairs.
+    /// </summary>
+    [Theory]
+    [InlineData(10)]
+    [InlineData(200)]
+    public void FileIdentity_IdenticalPairs_StartNoChild(int n)
+    {
+        if (OperatingSystem.IsWindows() || PsBash.Core.Platform.PosixStat.Current == PsBash.Core.Platform.StatLayout.Unsupported) return;
+        Directory.CreateDirectory(P("src"));
+        Directory.CreateDirectory(P("dst"));
+        var stamp = new DateTime(2020, 1, 2, 3, 4, 5, DateTimeKind.Utc);
+        for (int i = 0; i < n; i++)
+        {
+            foreach (var side in new[] { "src", "dst" })
+            {
+                File.WriteAllText(P($"{side}/f{i:D4}"), "x");
+                File.SetLastWriteTimeUtc(P($"{side}/f{i:D4}"), stamp);
+            }
+        }
+        using var spawns = ChildSpawnCount.WatchThisFlow();
+        for (int i = 0; i < n; i++)
+            Assert.False(FileIdentity.SameFileFollowingLinks(P($"src/f{i:D4}"), P($"dst/f{i:D4}")));
+        Assert.True(FileIdentity.SameFileFollowingLinks(P("src/f0000"), P("src/../src/f0000")));
+        Assert.True(spawns.Count == 0, $"{n} same-file checks started {spawns.Count} children");
+    }
 }

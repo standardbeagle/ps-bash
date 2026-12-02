@@ -192,6 +192,7 @@ public static class ChildStdio
             };
 
             JobProcess job;
+            ChildSpawnCount.Record();
             try { job = JobProcess.Start(spec); }
             catch (HostUnavailableException ex) when (ex.InnerException is System.ComponentModel.Win32Exception os)
             {

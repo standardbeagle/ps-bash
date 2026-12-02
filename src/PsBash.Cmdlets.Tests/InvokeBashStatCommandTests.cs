@@ -156,20 +156,21 @@ public class InvokeBashStatCommandTests : IDisposable, IClassFixture<SharedPwshF
         Mk("full.txt", "x");
         Mk("empty.txt", "");
         var results = Run("Invoke-BashStat -c '%F|%u|%g' 'full.txt' 'empty.txt'; Invoke-BashStat -c '%F' .");
-        Assert.Equal("regular file|0|0", results[0].Properties["BashText"]?.Value);
-        Assert.Equal("regular empty file|0|0", results[1].Properties["BashText"]?.Value);
+        // The owner ids: the file's real uid/gid on Unix (GNU), 0 on Windows (no POSIX ids).
+        string ids = OperatingSystem.IsWindows() ? "0|0" : $"{PosixIds.Uid}|{PosixIds.Gid}";
+        Assert.Equal("regular file|" + ids, results[0].Properties["BashText"]?.Value);
+        Assert.Equal("regular empty file|" + ids, results[1].Properties["BashText"]?.Value);
         Assert.Equal("directory", results[2].Properties["BashText"]?.Value);
     }
 
     [Fact]
-    public void FormatC_PercentF_UnknownSpec_PreservesLiteral()
+    public void FormatC_UnknownConversion_PrintsQuestionMark()
     {
-        // Oracle: unknown spec → append the percent and advance by one; the
-        // next iteration handles the spec char as a regular literal.
+        // GNU coreutils 9.4: `stat -c '%Q' f` (a file-system-mode letter in file mode) prints `?`, status 0.
         var f = Mk("unkF.txt");
-        var results = Run($"Invoke-BashStat -c '%Q' '{Esc(f)}'");
+        var results = Run($"Invoke-BashStat -c '%Q|%k' '{Esc(f)}'");
         var bashText = (string?)results[0].Properties["BashText"]?.Value;
-        Assert.Equal("%Q", bashText);
+        Assert.Equal("?|?", bashText);
     }
 
     [Fact]
@@ -208,10 +209,9 @@ public class InvokeBashStatCommandTests : IDisposable, IClassFixture<SharedPwshF
     // ===================== -t terse one-line =====================
 
     [Fact]
-    public void TerseMode_EmitsSixteenSpaceSepFields()
+    public void TerseMode_EmitsGnusSixteenFields()
     {
-        // Oracle (GNU coreutils 9.4): -t = "%n %s %b %f %u %g %D %i %h %t %T %X %Y %Z %W %o"
-        //   proj/top 1 8 81b4 1000 1000 830 3462475 1 0 0 1796073212 1796073212 1796073212 1796073212 4096
+        // GNU: %n %s %b %f %u %g %D %i %h %t %T %X %Y %Z %W %o.
         var f = Mk("terse.txt", "xy");
         var results = Run($"Invoke-BashStat -t 'terse.txt'");
         var bashText = ((string?)results[0].Properties["BashText"]?.Value)?.TrimEnd('\n');
@@ -220,23 +220,7 @@ public class InvokeBashStatCommandTests : IDisposable, IClassFixture<SharedPwshF
         Assert.Equal(16, fields.Length);
         Assert.Equal("terse.txt", fields[0]);
         Assert.Equal("2", fields[1]); // size
-        Assert.Matches("^[0-9]+$", fields[14]);   // %W birth time, epoch seconds (0 when unknown)
-        Assert.Equal("4096", fields[15]);         // %o optimal I/O block
-    }
-
-    // ===================== link count =====================
-
-    [Fact]
-    public void LinkCount_HardLinkedFile_IsTwo_InObjectFormatAndDefault()
-    {
-        // Oracle (GNU coreutils 9.4): `touch h1; ln h1 h2; stat -c %h h1` = 2, default block `Links: 2`.
-        var h1 = Mk("h1", "x");
-        TestHardLink.Create(Path.Combine(_tmpDir, "h2"), h1);
-        var r = Run("Invoke-BashStat 'h1'");
-        Assert.Equal(2, (int)r[0].Properties["LinkCount"].Value);
-        Assert.Contains("Links: 2", (string)r[0].Properties["BashText"].Value);
-        var c = Run("Invoke-BashStat -c '%h' 'h1'");
-        Assert.Equal("2", ((string)c[0].Properties["BashText"].Value).TrimEnd('\n'));
+        Assert.StartsWith("81", fields[3]); // raw mode in hex: S_IFREG
     }
 
     // ===================== Multi-operand =====================

@@ -14,10 +14,11 @@ namespace PsBash.Cmdlets;
 /// file", and so is a symlink moved onto its own target (<c>mv link target</c>); but moving a real
 /// file onto a symlink that merely points at it is fine — the symlink is replaced.
 /// </para>
-/// <para>Identity source: Windows asks the volume serial + file index of an open handle; Unix asks
-/// <c>stat</c> for device:inode through <see cref="BashRuntime.RunChildProcess(string, IReadOnlyList{string}?, TimeSpan?)"/>
-/// (bounded, kill-tree), after a cheap size + mtime prefilter — hard links always agree on both —
-/// so a copy into an existing tree does not spawn a process per file.</para>
+/// <para>Identity source: Windows asks the volume serial + file index of an open handle; Unix compares
+/// <c>st_dev</c>:<c>st_ino</c> from an in-process <c>lstat</c> (<see cref="PsBash.Core.Platform.PosixStat"/>). Only
+/// where no <c>struct stat</c> layout is decoded does it spawn <c>stat</c>, after a size + mtime prefilter.</para>
+/// <para>REGRESSION: the Unix path spawned <c>stat</c> twice for every pair that passed the size + mtime prefilter,
+/// and a <c>cp -a</c> re-run onto an identical copy passes it for every file: two processes per file.</para>
 /// </summary>
 internal static class FileIdentity
 {
@@ -77,8 +78,18 @@ internal static class FileIdentity
                 return TryGetWindowsId(a, out var ida) && TryGetWindowsId(b, out var idb) && ida == idb;
             }
 
-            // Hard links agree on size and modification time: rule out the overwhelmingly common
-            // "different files" case without spawning anything.
+            // lstat both in-process: device + inode IS the answer, and two lstat calls cost less than the two
+            // FileInfo stats the old size+mtime prefilter made before spawning `stat` twice for every pair that
+            // passed it (all of them on a `cp -a` re-run onto an identical copy). lstat, as `stat` without -L.
+            if (PsBash.Core.Platform.PosixStat.Current != PsBash.Core.Platform.StatLayout.Unsupported)
+            {
+                return PsBash.Core.Platform.PosixStat.TryLStat(a, out var sa)
+                    && PsBash.Core.Platform.PosixStat.TryLStat(b, out var sb)
+                    && sa.Device == sb.Device && sa.Inode == sb.Inode;
+            }
+
+            // No decoded struct stat: hard links agree on size and modification time, so rule out the common
+            // "different files" case before spawning the stat tool.
             var fa = new FileInfo(a);
             var fb = new FileInfo(b);
             if (fa.Length != fb.Length || fa.LastWriteTimeUtc != fb.LastWriteTimeUtc) return false;
