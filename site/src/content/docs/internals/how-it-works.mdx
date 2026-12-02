@@ -1,0 +1,302 @@
+---
+title: "How ps-bash turns a bash line into PowerShell"
+description: "Follow one bash pipeline through the ps-bash lexer, parser, PowerShell emitter, warm host and Invoke-Bash cmdlets, and see where typed objects become text."
+---
+
+import F from '../../../data/facts.json';
+
+You type a bash pipeline. A moment later you see the same columns GNU coreutils would print. Between the two, the line was tokenized, parsed into a syntax tree, rewritten as a PowerShell script, sent over a socket to a process that was already running, executed in a PowerShell runspace by compiled C# cmdlets that pass .NET objects to each other, and turned back into bytes at the last possible moment.
+
+This article follows one command line through each of those stages. At every stage it shows what the data actually looks like, taken from a run of the current build, and explains why the stage is built the way it is. It ends with the places where the design cost something, and one bug whose fix changed how the host starts.
+
+If you only want to use ps-bash, [Core concepts](/ps-bash/core-concepts/) is the shorter read. This page is for the moment you want to know why `ls | grep` keeps file sizes but `ls | cut` does not, or why the first command in a terminal is slower than the second.
+
+## The line we follow
+
+The example lists the C# sources in one directory of the ps-bash repository, keeps the `.cs` files, sorts them by size, and prints the three smallest:
+
+```bash
+ls -l src/PsBash.Transpiler/Parser | grep '\.cs$' | sort -k5 -n | head -3
+```
+
+```
+-rw-rw-r-- 1 you you    654 Nov 23 13:37 PsEmitter.ShellValues.cs
+-rw-rw-r-- 1 you you   1298 Nov 23 13:37 PositionalIndex.cs
+-rw-rw-r-- 1 you you   1324 Nov 23 13:37 PsEmitter.ErrTrapScope.cs
+```
+
+Nothing here is unusual for bash. Every stage reads text, and `sort -k5` finds the fifth whitespace-separated field, the size. In ps-bash, none of the four stages is a GNU program. `sort` still finds its key in the fifth field of each line's text, but what it reorders and passes on are the `LsEntry` records themselves. Here is the route the line takes:
+
+```
+ ps-bash (launcher process)                 ps-bash-host (resident process)
+ ┌──────────────────────────────┐           ┌───────────────────────────────────────┐
+ │ bash text                    │           │ SdkWorker: a warm PowerShell runspace  │
+ │   │                          │           │   │                                    │
+ │   ▼  BashLexer   → tokens    │   local   │   ▼  Invoke-BashLs   → LsEntry objects  │
+ │   ▼  BashParser  → AST       │  socket   │   ▼  Invoke-BashGrep → same objects     │
+ │   ▼  PsEmitter   → PS script ├──────────►│   ▼  Invoke-BashSort → same, reordered  │
+ │                              │  request  │   ▼  Invoke-BashHead → first 3          │
+ │   IpcWorker  ◄───────────────┤◄──────────┤   ▼  record → bytes (BashText + "\n")  │
+ │   │          stdout/stderr   │  frames + │                                        │
+ │   ▼          frames, EXIT:N  │  exit code└───────────────────────────────────────┘
+ │ your terminal, $?            │
+ └──────────────────────────────┘
+```
+
+The left box runs once per command and exits. The right box is started once per terminal or agent session and stays up. Everything that is expensive lives on the right.
+
+## Stage 1: the lexer
+
+`BashLexer.Tokenize` is a hand-written scanner in `src/PsBash.Transpiler/Parser/BashLexer.cs`. It produces a flat list of tokens, each with a kind, its source text and its offset (the first column below). Loading this build's transpiler assembly into PowerShell and calling it on our line gives:
+
+```
+0     Word   ls
+3     Word   -l
+6     Word   src/PsBash.Transpiler/Parser
+35    Pipe   |
+37    Word   grep
+42    Word   '\.cs$'
+50    Pipe   |
+52    Word   sort
+57    Word   -k5
+61    Word   -n
+64    Pipe   |
+66    Word   head
+71    Word   -3
+73    Eof
+```
+
+Two choices are visible. The lexer keeps quotes inside a word token (`'\.cs$'` still has its single quotes) because quote removal depends on context the lexer does not have: the parser decides what a quote means. And there is no token kind for "flag". To the lexer, `-k5` is a word like any other. That choice continues through every later stage until the cmdlet reads its own arguments.
+
+The lexer has to understand some structure, for example heredocs. The body of `<<EOF` is raw line text, not shell tokens, so the lexer records each heredoc delimiter, skips over the body when it reaches the end of the command line, and stores the body's span on the delimiter token. A heredoc body with an unbalanced quote therefore cannot swallow the rest of the script.
+
+## Stage 2: the parser
+
+`BashParser` is a recursive-descent parser that builds an immutable syntax tree. Its node types follow the Oils project's `syntax.asdl` (the comments in `Parser/Ast/Commands.cs` name the Oils variant each record copies). Our line becomes one `Pipeline` node holding four `Simple` commands:
+
+```
+Pipeline (Negated=False, Ops=[|, |, |])
+  Simple
+    CompoundWord: Literal(ls)
+    CompoundWord: Literal(-l)
+    CompoundWord: Literal(src/PsBash.Transpiler/Parser)
+  Simple
+    CompoundWord: Literal(grep)
+    CompoundWord: SingleQuoted(\.cs$)
+  Simple
+    CompoundWord: Literal(sort)
+    CompoundWord: Literal(-k5)
+    CompoundWord: Literal(-n)
+  Simple
+    CompoundWord: Literal(head)
+    CompoundWord: Literal(-3)
+```
+
+Each argument is a `CompoundWord`, a list of parts, because one bash word can mix several kinds of text: `"$HOME"/src/*.cs` is a double-quoted variable, the literal `/src/`, a glob `*` and the literal `.cs`, four parts in one word. The quotes from the lexer are now resolved: `SingleQuoted(\.cs$)` holds the pattern without its quotes and records that nothing inside it expands.
+
+Every recursive descent in the parser goes through a nesting guard. More than 1000 levels of `$( )` or nested compound commands is a parse error, not a stack overflow. That bound exists because of what runs the parser: in the interactive shell and in nested `bash -c` calls, the transpiler runs inside the shared host, and a .NET stack overflow cannot be caught. It would end every session on that host.
+
+## Stage 3: the emitter
+
+`PsEmitter` walks the tree and writes PowerShell text. Set `PSBASH_DEBUG=1` and the launcher prints both the input and the script it produced to stderr:
+
+```
+$ PSBASH_DEBUG=1 ps-bash -c "ls -l src/PsBash.Transpiler/Parser | grep '\\.cs$' | sort -k5 -n | head -3"
+[ps-bash] input:      ls -l src/PsBash.Transpiler/Parser | grep '\.cs$' | sort -k5 -n | head -3
+[ps-bash] transpiled: Invoke-BashLs '-l' src/PsBash.Transpiler/Parser | Invoke-BashGrep '\.cs$' | Invoke-BashSort '-k5' '-n' | Invoke-BashHead '-3'
+-rw-rw-r-- 1 you you    654 Nov 23 13:37 PsEmitter.ShellValues.cs
+-rw-rw-r-- 1 you you   1298 Nov 23 13:37 PositionalIndex.cs
+-rw-rw-r-- 1 you you   1324 Nov 23 13:37 PsEmitter.ErrTrapScope.cs
+[ps-bash] exit:       0
+```
+
+### The passthrough principle
+
+The most important rule in the emitter is what it does not do. It maps each command name to its cmdlet (`grep` to `Invoke-BashGrep`) and forwards every argument unchanged. It never rewrites `-k5 -n` into PowerShell parameters such as `-Key 5 -Numeric`. Flag parsing belongs to the cmdlet.
+
+The reason is that a flag's meaning depends on the command, and sometimes on the flag before it. In `sort -k5 -n`, `-n` is a flag. In `head -n 5`, `-n` takes the next word. In `grep -e -n`, the second word is a pattern. An emitter that translated flags would have to model every command's option grammar, and it would be wrong whenever its model and the cmdlet's disagreed. With passthrough there is one parser per command, in the cmdlet, and the emitter stays the same size as commands gain flags.
+
+You can see one detail in the output: the dash words are single-quoted, `'-l'`, `'-k5'`, `'-3'`. Without the quotes, PowerShell's parameter binder would see `-l` first and try to match it against the cmdlet's own parameters by prefix. That has happened. An inner `-a` in `xargs -0 basename -a` prefix-matched `Invoke-BashXargs`'s `-Arguments` parameter and failed with "Missing an argument for parameter 'Arguments'". Quoted, `'-l'` is a plain string that reaches the cmdlet's argument array in order.
+
+### The quoting problem PowerShell adds
+
+Bash and PowerShell disagree about which characters are quotes. PowerShell's tokenizer ends a single-quoted string at U+2018 through U+201B (the curly single quotes), ends a double-quoted string at U+201C through U+201E, and treats a token that starts with an en dash, em dash or horizontal bar as a `-parameter`. Bash treats all of them as ordinary characters. Text pasted from a chat window or a word processor is full of them.
+
+Before this was fixed, `echo it’s` with a typographic apostrophe was a PowerShell parse error that failed the whole script, `echo 'a‘’b'` silently printed `a’b`, and `echo –n x` with an en dash ran `echo -n`. The cause was that PowerShell quoting had been written separately at about twenty places in the transpiler, launcher and cmdlets, and each handled only the ASCII mark. The fix (commit `69e56bc6`) put every emitted literal through one set of primitives in `Parser/PsBuild.cs`, one per quoting context, and a guard test fails the build if a hand-written `.Replace("'", "''")` appears anywhere else. An unquoted word that contains a quote mark is now emitted as one double-quoted PowerShell string, where the single-quote mark is an ordinary character. Here is the line with the typographic apostrophe today:
+
+```
+[ps-bash] input:      echo it’s
+[ps-bash] transpiled: Invoke-BashEcho "it’s"
+it’s
+[ps-bash] exit:       0
+```
+
+### When the emitter does more than map names
+
+Our example is emitted almost one-to-one, but not every pipeline is. When every stage of a pipeline is a line-oriented text command (`cat grep sed head tail wc sort uniq tr cut seq rev tac nl`), the emitter wraps it in `Invoke-BashFusedPipeline`, which runs compiled C# line streams without creating a PowerShell object per line:
+
+```
+[ps-bash] input:      cat notes.txt | grep -v '^#' | sort | uniq -c | head -5
+[ps-bash] transpiled: Invoke-BashFusedPipeline -Stages @(@('cat', 'notes.txt'), @('grep', '-v', '^#'), @('sort'), @('uniq', '-c'), @('head', '-5')) -Fallback { Invoke-BashCat notes.txt | Invoke-BashGrep '-v' '^#' | Invoke-BashSort | Invoke-BashUniq '-c' | Invoke-BashHead '-5' }
+```
+
+The `-Fallback` block is the ordinary pipeline. Each compiled stage accepts only the argument combinations that tests have shown to be byte-identical to the cmdlet; any other argument sends the whole chain to the fallback. Our example does not fuse because `ls` is deliberately left off that list: its output is typed objects, and fusing would turn them into strings.
+
+Shell semantics that PowerShell lacks are emitted as code around the commands. `set -o pipefail` and `PIPESTATUS` are the clearest case, covered below in [Exit codes](#exit-codes-pipefail-and-pipestatus).
+
+## Stage 4: from launcher to host
+
+The launcher, `ps-bash`, is a small ahead-of-time compiled program. It does not contain PowerShell. It hands the script to `IpcWorker`, which connects over a local Unix-domain socket to a `ps-bash-host` process and sends a request: the script, the working directory and the environment. The host streams back stdout and stderr frames and ends with the exit status, which becomes the launcher's own exit code.
+
+Why a separate resident process? Because creating a PowerShell runspace and importing the ps-bash module is slow, and an AI agent may run hundreds of commands in a session. The first command in a session pays for starting the host, {F.containerColdStartSeconds} s in a Windows container and {F.coldStartSeconds} s on a Windows desktop; a later command pays only for the launcher's start and one round trip to the host, tens of milliseconds. Times vary by machine; [Agent Setup](/ps-bash/agents/setup/#startup-cost-in-a-container) has measurements from CI runners, first command and later ones. The launcher can show its own timings: `PSBASH_TIMING=1` prints milliseconds since process start at each phase.
+
+Here is the cold path on a Linux debug build, with the launcher forced to start a fresh host for this one command (`PSBASH_PER_INVOCATION=1`):
+
+```
+[ps-bash-timing] transpiled: 102 ms
+[ps-bash-timing] host connected: 991 ms
+...
+[ps-bash-timing] executed: 1253 ms
+```
+
+Lexing, parsing and emitting took about a tenth of a second. Starting a host and getting a runspace ready took most of the next 900 ms. With a warm host, the "host connected" step is a socket connect.
+
+So the first `ps-bash -c` in a terminal starts a host, and every later one reuses it. The host keeps a small pool of runspaces warmed in advance, gives each command a fresh one and discards it afterwards, so variables and `cd` do not leak from one `-c` into the next. The host finds "your session" by walking up the process tree to the nearest long-lived shell or agent process and exits a few seconds after that process does. Parallel commands spill over to extra executor slots. [The host daemon](/ps-bash/internals/host-daemon/) covers lifetimes, slots and the environment variables that control them.
+
+The cost of this design is that the host is shared. One badly behaved command could stall or kill every later command in the session, so the host defends itself in ways a forked bash never has to: the nesting bound mentioned earlier, a 15-second cap on a single regular-expression match (.NET's regex engine backtracks, GNU's does not), and a watchdog that ends the host if a command keeps running 20 seconds after its launcher has gone, so that new launchers start a fresh one.
+
+## Stage 5: the cmdlets
+
+Inside the host, `SdkWorker` runs the script in its runspace. The four commands in this pipeline, like most `Invoke-Bash*` commands, are compiled C# cmdlets in `src/PsBash.Cmdlets` (job control such as `fg` and `wait` stays in the module's `PsBash.psm1`), derived from a shared `BashCmdlet` base class, and each one parses its own argument array with a shared getopt-style parser (`Args/ArgParser.cs`).
+
+`Invoke-BashLs` does not produce lines. It produces one `PSObject` per entry, with the type name `PsBash.LsEntry` and properties such as `Name`, `FullPath`, `SizeBytes`, `Permissions`, `Owner` and `LastModified`. It also sets a `BashText` property to the exact line `ls -l` would print. For `-l`, `BashText` is filled in only after the whole listing is known, because the column widths depend on the widest entry.
+
+The other three cmdlets are filters. A filter is a command whose every output line is one of its input lines, unchanged. `grep` matches its pattern against each object's `BashText` and, on a match, writes out the original object. `sort -k5 -n` takes its key from the fifth field of `BashText` and reorders the original objects. `head -3` passes on the first three. What comes out of `head` is still three `LsEntry` objects.
+
+You can check this from PowerShell. When `ps-bash -c` is given text that is not valid bash but is clearly PowerShell, the launcher runs it as PowerShell in the same host, where `ls` and the other bash names are the ps-bash cmdlets:
+
+```
+$ ps-bash -c '$r = ls -l src/PsBash.Transpiler/Parser | grep "\.cs$" | sort -k5 -n | head -3; $r[0].PSObject.TypeNames[0]; $r | Select-Object Name,SizeBytes,LastModified; ($r | cut -c1-10)[0].PSObject.TypeNames[0]'
+PsBash.LsEntry
+Name                      SizeBytes LastModified
+------------------------- --------- ---------------------
+PsEmitter.ShellValues.cs  654       11/23/2026 1:37:31 PM
+PositionalIndex.cs        1298      11/23/2026 1:37:31 PM
+PsEmitter.ErrTrapScope.cs 1324      11/23/2026 1:37:31 PM
+System.String
+```
+
+The last line, `System.String`, comes from the extra stage at the end of the command and is explained [below](#change-one-stage-where-the-properties-go). The text the terminal printed for our line is just the `BashText` of those three objects. The sizes in it are the `SizeBytes` values; nothing was parsed back out of text. [Object types](/ps-bash/reference/object-types/) lists the type each command produces and its properties.
+
+## Text at the edge
+
+Objects are useful inside the pipeline, but a terminal, a file and a program at the other end of a pipe all receive bytes. ps-bash converts at the latest point it can. When the host writes output, each record becomes bytes by one rule, in `StdoutRecord.Bytes`: a plain record is its `BashText` plus a newline; a `PsBash.TextOutput` record with `NoTrailingNewline` set, which is what `printf` and `echo -n` make, is its text with nothing added. Redirects, `tee`, `$( )` and output to native programs all use the same rule, so a line looks the same on screen, in a file and through `| cat`.
+
+The reverse conversion, records back into lines, is where ps-bash once went wrong. A record is not a line. `printf a` writes one record that ends in the middle of a line, and bash's reader sees only bytes:
+
+```bash
+{ printf a; printf 'b\n'; } | sed s/x/y/
+```
+
+```
+ab
+```
+
+Counting lines with `grep -c .` on the same input prints `1`.
+
+`sed` saw one line, `ab`, as bash's `sed` does. For a long time ps-bash got this wrong: each cmdlet took each record as its own line, so `sed` printed `a` and `b` on two lines and `grep -c .` counted pieces. Every line-reading command had it. The fix was a single class, `LineAssembler`, that every line-reading cmdlet feeds its input through. It holds an unfinished piece until the rest of its line arrives and returns the original object untouched when a record is already a whole line. That second property keeps filters working: `grep` still writes out the upstream `LsEntry`, not a copy.
+
+## Change one stage: where the properties go
+
+Now add one stage, `cut -c1-10`, between `sort` and `head`:
+
+```bash
+ls -l src/PsBash.Transpiler/Parser | grep '\.cs$' | sort -k5 -n | cut -c1-10 | head -3
+```
+
+```
+-rw-rw-r--
+-rw-rw-r--
+-rw-rw-r--
+```
+
+The terminal output is what bash prints. The objects are not. The PowerShell check in [Stage 5](#stage-5-the-cmdlets) ended by piping the three `LsEntry` objects through `cut -c1-10` and asking for the type of the first result. The answer was `System.String`.
+
+`cut` is a transformer: its output lines are new text, not its input lines. An `LsEntry` whose `BashText` is cut to `-rw-rw-r--` no longer describes that text, so keeping its `SizeBytes` or `Name` would be wrong. A transformer therefore writes a fresh text record, here a plain string, and the typed properties end at `cut`. `head`, a filter, passes those text records on unchanged.
+
+The rule is about identity, not about which command you use. A filter command in a mode that rewrites lines is a transformer for that call: given piped records, `grep -n` and `uniq -c` emit strings and `cat -n` emits new `CatLine` objects, none of which is the upstream record. The table describes records arriving through a pipe. A command that reads a file itself has no upstream object to keep and makes its own: `grep TODO notes.txt` writes `GrepMatch` objects, `cat -n notes.txt` writes `CatLine` objects. The ones to remember:
+
+| Filters (pass the upstream object) | Transformers (emit new text) |
+|---|---|
+| `grep` (also with `-v`, `-i`, `-E`), `sort`, `head -n`, `tail -n`, `uniq`, `uniq -d`/`-u`/`-D`, `tac`, `shuf`, `tee`, `cat` with no options | `cut`, `sed`, `awk`, `tr`, `rev`, `nl`, `paste`, `join`, `comm`, `column`, `diff`, `grep -o`/`-n`/`-c`, `uniq -c`, `head -c`, `tail -c` |
+
+`cat -n` and `cat`'s other options also replace the record, with a new `PsBash.CatLine`. If you need a property, read it before the first transformer. The same table, with the object each command emits, is in [Object types](/ps-bash/reference/object-types/#filters-keep-the-object-transformers-make-text).
+
+## Exit codes, pipefail and PIPESTATUS
+
+PowerShell has no exit status for a pipeline stage. Bash has three related things: `$?` for the last command, `PIPESTATUS` with one status per stage, and `set -o pipefail`, which makes the pipeline fail if any stage failed. ps-bash keeps every status in `$global:LASTEXITCODE`, which each cmdlet sets, and the emitter builds the rest around the pipeline. Here is what the emitter writes for `set -o pipefail; false | true; echo $?`:
+
+```
+[ps-bash] input:      set -o pipefail; false | true; echo $?
+[ps-bash] transpiled: $global:__BashPipefail = $true; $global:LASTEXITCODE = 0; . { $__pf = [int[]]::new(2); Invoke-BashPipeStage -Slot $__pf -Index 0 -Script { & { & { $($global:LASTEXITCODE = 1; if ($global:__BashErrexit) { exit $global:LASTEXITCODE } else { Write-Error '' -ErrorAction SilentlyContinue }) } } } | Invoke-BashPipeStage -Slot $__pf -Index 1 -Script { & { Out-Null; $global:LASTEXITCODE = 0 } }; $global:PIPESTATUS = $__pf; if ($global:__BashPipefail) { $global:LASTEXITCODE = 0; foreach ($__s in $__pf) { if ($__s -ne 0) { $global:LASTEXITCODE = $__s } } } }; Invoke-BashEcho $global:LASTEXITCODE
+1
+[ps-bash] exit:       0
+```
+
+Each stage runs inside `Invoke-BashPipeStage`, which writes the stage's status into a slot array. After the pipeline, the array becomes `PIPESTATUS`, and under `pipefail` the rightmost non-zero slot becomes `$?`. The whole construct is a single dot-sourced block, so it is still one pipeline element and remains valid after `&&`, inside `$( )` or as an `if` condition. An earlier version emitted it as a list of statements, which PowerShell rejected with "Unexpected token '='" after `&&`. The `1` in the output is `$?`. A script that checks all three:
+
+```bash
+false | true; echo "status=$?"
+set -o pipefail
+false | true; echo "status=$?"
+true | false | true; echo "pipestatus=${PIPESTATUS[*]}"
+```
+
+```
+status=0
+status=1
+pipestatus=0 1 0
+```
+
+One difference remains by design. No stage dies of `SIGPIPE`, because stages are not processes. In `yes | head -1`, when `head` has its line, PowerShell stops the upstream stage. There is no signal to report, so `yes` reports 0 where bash reports 141, and ps-bash does not make one up:
+
+```bash
+yes | head -1; echo "${PIPESTATUS[*]}"
+```
+
+```
+y
+0 0
+```
+
+## A war story: the script that exited 0
+
+The warm host has a cost that shows up only under load. In September 2026 the test suite became flaky: one run had 12 failures, the next had 2 different ones, and reruns passed or failed with no code change. One of the failing tests ran a `.ps1` script that ends in `exit 42`. Sometimes the host reported 0.
+
+The cause was the warm pool. To keep commands fast, the host opens its spare runspaces at the same time, on separate threads. PowerShell resolves the effective execution policy from a process-wide cache that it fills lazily when the first runspace opens, and that first concurrent fill was racy. A runspace that lost the race resolved the policy to `Restricted`. The dot-sourced script then failed to load, but as a non-terminating error, so nothing threw, `$LASTEXITCODE` was never set, and the host reported success for a script that had not run. A regression test that started 12 cold hosts at once got the wrong exit code in 7 of the 12.
+
+Setting the policy inside the host's `Main` was not enough, because PowerShell reads it once when the process starts. The fix (commit `12d1be3d`) pins the process-scope policy with the `PSExecutionPolicyPreference` environment variable, and the launcher sets that variable before it starts a host so that the host has it from its first instruction. The comment above that line in `src/PsBash.Shell/Program.cs` still tells the story. The regression test does not retry: all 12 cold hosts must report 42 every time.
+
+The same investigation explains a second design decision. The suite had also been timing out on trivial scripts because every test spawned a cold host, about 3 seconds each on a test machine running the whole suite in parallel, against a fixed 15-second limit. Raising the limit would have made the suite sensitive to load again. The fix ran one warm host per test fixture instead, which removes the cost rather than making room for it.
+
+## What it deliberately does not do
+
+The design rules out some bash behavior. Where ps-bash differs from bash on purpose, the difference is written down along with the reason. The main ones:
+
+- **No fork.** Subshells and pipeline stages run inside the shared host, not in child processes. `$BASHPID` in a subshell is a synthetic number, not a process ID, and a signal sent to `$$` is delivered as a message to your script rather than killing a host that other scripts are using.
+- **No SIGPIPE status**, as described above.
+- **Native programs' output is line-decoded by PowerShell.** Bytes you pipe into a native program arrive exactly as bash would write them, but a native program's stdout loses a carriage return before a line feed and gains a missing final newline.
+- **Unsupported features are refused, not ignored.** `select` and `coproc` print a "not supported by ps-bash" error with status 2, and the rest of the script continues. A real GNU option that a command has not implemented fails with a message saying so (`cp: option '--copy-contents' is recognized but not supported by ps-bash`) instead of being ignored. [Known issues](/ps-bash/reference/known-issues/#deliberate-choices) gives the exit statuses and the few options that are accepted and ignored.
+- **Bounds that bash does not have**: 1000 levels of nesting, 256 pipeline stages, 4096 `&&`/`||` operators in one list, a one-million-word cap on brace expansion, and regex match timeouts, all because the host is shared. [Limits](/ps-bash/reference/shell-language/#limits) lists each bound and its error.
+
+[Known issues](/ps-bash/reference/known-issues/) lists these together with open bugs and workarounds.
+
+## Where to go next
+
+- [Core concepts](/ps-bash/core-concepts/): typed objects, `BashText`, and filters versus transformers from the user's side.
+- [Object types](/ps-bash/reference/object-types/): every type a command produces and its properties.
+- [The environment model](/ps-bash/internals/environment-model/): where scalars, arrays, exports, job copies and secrets live, and what a child process sees.
+- [Glossary](/ps-bash/reference/glossary/): the terms these pages use for ps-bash's parts.
+- [The host daemon](/ps-bash/internals/host-daemon/): host lifetimes, executor slots, and the `PSBASH_*` variables that control them.
+- [Known issues](/ps-bash/reference/known-issues/): intentional differences and open bugs.
+- The specs in the repository, for contributors: [`docs/specs/parser-grammar.md`](https://github.com/standardbeagle/ps-bash/blob/main/docs/specs/parser-grammar.md), [`docs/specs/emitter-strategy.md`](https://github.com/standardbeagle/ps-bash/blob/main/docs/specs/emitter-strategy.md) and [`docs/specs/runtime-functions.md`](https://github.com/standardbeagle/ps-bash/blob/main/docs/specs/runtime-functions.md).

@@ -129,6 +129,30 @@ public sealed class IpcWorker : IWorker
     /// <summary>OS pid of the private host this worker owns (<see cref="Lifetime.PerInvocation"/>); 0 otherwise.</summary>
     public int OwnedHostPid => _ownedHost?.Id ?? 0;
 
+    /// <summary>
+    /// Freeze (<paramref name="suspend"/>) or thaw the private host this worker owns and everything it started
+    /// (<c>kill -STOP</c> / <c>kill -CONT</c> on a background job in its own host, docs/specs/background-jobs.md §11).
+    /// Windows: every member of the host's Job Object. POSIX: the host, then each live descendant by parent pid (its
+    /// children lead process groups of their own, so a group signal would miss them). False when there is no owned
+    /// host or nothing could be reached.
+    /// </summary>
+    public bool SuspendOwnedHost(bool suspend)
+    {
+        if (_ownedHost is not { } host) return false;
+        int pid;
+        try { if (host.HasExited) return false; pid = host.Id; }
+        catch (InvalidOperationException) { return false; }
+        if (OperatingSystem.IsWindows())
+            return _ownedTree?.SetSuspended(suspend) ?? PsBash.Core.Runtime.Processes.JobProcess.SuspendProcess(pid, suspend);
+        // Stop the host first, so it starts nothing more while its tree is walked; resume the tree before the host.
+        bool any = false;
+        if (suspend) any |= PsBash.Core.Runtime.Processes.JobProcess.SuspendProcess(pid, true);
+        foreach (var child in PsBash.Core.Platform.ProcessInfo.Descendants(pid))
+            any |= PsBash.Core.Runtime.Processes.JobProcess.SuspendProcess(child, suspend);
+        if (!suspend) any |= PsBash.Core.Runtime.Processes.JobProcess.SuspendProcess(pid, false);
+        return any;
+    }
+
     /// <summary>The endpoint of the host this worker runs its command on (the executor slot it settled on).</summary>
     public string Endpoint => _endpoint;
 

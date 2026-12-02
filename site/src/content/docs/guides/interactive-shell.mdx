@@ -1,19 +1,16 @@
 ---
-title: "The Interactive Shell"
-description: "ps-bash's interactive REPL: emacs keybindings, Ctrl-R history search, inline autosuggestions, tab completion, prompt and on-cd hooks, aliases, bash history expansion, and AI command assist."
-head:
-  - tag: meta
-    attrs:
-      name: keywords
-      content: ps-bash interactive shell, bash repl powershell, ctrl-r history search, bash history expansion powershell, powershell prompt bash, oh-my-posh starship bash
+title: "Use ps-bash as an interactive bash shell"
+description: "Run ps-bash as your terminal shell: emacs line editing, Ctrl-R history search, autosuggestions, Tab completion, aliases, bang history, jobs, PowerShell mixing."
 ---
 
-import { Tabs, TabItem, Card, CardGrid, Aside, Badge } from '@astrojs/starlight/components';
+import { Aside, Badge } from '@astrojs/starlight/components';
 
-ps-bash ships two things: a **module** you import into PowerShell (`Import-Module PsBash`),
-and a standalone **interactive shell** (`ps-bash`) — a full REPL that reads bash, runs it on a
-warm PowerShell runspace, and gives you the line-editing, history, completion, and prompt
-experience a bash user expects. This page documents the interactive shell.
+ps-bash ships in two forms. The **module** (`Import-Module PsBash`) adds the bash commands to
+an ordinary PowerShell session. The **`ps-bash` executable** is a shell of its own: it reads
+bash, runs it in a PowerShell runspace that stays warm between commands, and provides the line
+editing, history, completion and prompt a bash user expects. This page covers the shell. To set
+it up as a terminal profile and configure it, see
+[Configure the interactive shell](/ps-bash/guides/shell-configuration/).
 
 ```powershell
 # Launch the interactive shell
@@ -21,20 +18,70 @@ ps-bash
 ```
 
 <Aside type="note">
-Everything here is for the **interactive `ps-bash` shell**. Inside an `Import-Module PsBash`
-session you get the commands and aliases, but the line editor, history search, and prompt
-hooks below belong to the standalone shell. Prompt/chpwd hooks (`Register-Bash*Hook`) and
-`cd` behavior work in both.
+The line editor, history search, autosuggestions, `z`, and the startup file belong to the
+standalone shell. Inside an `Import-Module PsBash` session you get the commands and their
+typed objects, with PSReadLine as the editor. `cd` behaves the same in both. Prompt and chpwd
+hooks (`Register-Bash*Hook`) work only in the module; the shell uses `PROMPT_COMMAND`
+([which works where](#prompt-and-chpwd-hooks)).
+</Aside>
+
+## Shell or module?
+
+| | **Module** | **Shell** |
+|---|---|---|
+| Install | `Install-Module PsBash` | Release binary ([Install](/ps-bash/install/)) |
+| Where it runs | Inside your PowerShell session | As its own terminal shell |
+| Line editor | PSReadLine | ps-bash's editor (this page) |
+| Startup file | `$PROFILE` | `~/.psbashrc` |
+| Aliases | PowerShell aliases | bash `alias`, expanded before parsing |
+| History | PSReadLine | SQLite, with `Ctrl-R` ranked search |
+| Programs such as `git`, `claude` | Run through PowerShell | Started directly on the console |
+| Prompt | Your PowerShell prompt | `user@host:cwd (branch) $`, or your `PS1` |
+
+Use the module when you live in PowerShell and want bash commands whose objects feed
+`Where-Object` and `ForEach-Object` script blocks, or in a CI job that already runs PowerShell. Use the shell when you want a
+terminal that reads bash, for example as a Windows Terminal profile or as the shell an AI
+coding agent runs commands in. Both run the same command implementations.
+
+## How a line runs
+
+When you press `Enter`, the shell expands history references (`!!`) and aliases, then decides
+how to run the line:
+
+```text
+typed line
+  │
+  ├─ a single program that ps-bash does not implement, with no redirects
+  │  (git, claude, npm, dotnet, python, code, …)
+  │      → started directly on the console
+  │
+  └─ anything else: builtins, ps-bash commands (ls, grep, sort, find, ps, …),
+     pipelines, redirects, compound commands, PowerShell
+         → transpiled to PowerShell and run in the shell's runspace
+```
+
+A program started directly owns the real console: its stdin, raw mode, colors, `Ctrl-C` and
+alternate screen all work, which is why `vim`, `claude` and `git add -p` behave as they do in
+bash. Everything else runs in one long-lived runspace, so variables, functions and the working
+directory persist from one prompt to the next for as long as the shell is open.
+
+<Aside type="note" title="State between ps-bash -c calls">
+Each `ps-bash -c '…'` invocation gets a fresh runspace, so variables and `cd` do not carry from
+one call to the next. To keep state across calls, create a stateful named session with
+`ps-bash session start NAME`, then run commands in it with `PSBASH_SESSION=NAME ps-bash -c '…'`.
+Setting `PSBASH_SESSION` without `session start` does not make the calls stateful. See
+[Named sessions](/ps-bash/agents/sessions/). To detach from an interactive shell and come back
+later, start it with `ps-bash session attach NAME`.
 </Aside>
 
 ## Line editing
 
-The line editor is a VT100 editor with emacs-style keybindings, a kill ring, and a persistent,
-CWD-aware history.
+The line editor is a VT100 editor with emacs-style keybindings, a kill ring, and a persistent
+history that is filtered by the current directory.
 
 | Key | Action |
 |-----|--------|
-| `←` / `→` | Move cursor one character (← / →; → also accepts an autosuggestion at end of line) |
+| `←` / `→` | Move the cursor one character; `→` at the end of the line accepts an autosuggestion |
 | `Ctrl-A` / `Home` | Jump to start of line |
 | `Ctrl-E` / `End` | Jump to end of line (also accepts an autosuggestion) |
 | `Alt-B` / `Alt-F` | Move back / forward one word |
@@ -44,25 +91,43 @@ CWD-aware history.
 | `Ctrl-W` | Kill the word before the cursor (text → kill ring) |
 | `Ctrl-Y` | Yank (paste) the kill ring at the cursor |
 | `Ctrl-D` | Delete forward; on an empty line, exit the shell (EOF) |
-| `↑` / `↓` | Previous / next command in history (CWD-filtered by default) |
-| `Ctrl-R` | Reverse history search (full-screen — see below) |
+| `↑` / `↓` | Previous / next command in history (current directory first) |
+| `Ctrl-R` | Reverse history search (full-screen; see below) |
 | `Tab` | Complete; press again to cycle matches |
-| `F1` | Open the man-page flag browser for the command under the cursor |
+| `F1` | Open the flag browser for the command under the cursor |
 | `Ctrl-L` | Clear the screen |
 | `Ctrl-C` | Cancel the current line, echo `^C`, redraw a fresh prompt |
 | `Enter` | Submit |
 
+### Multi-line input
+
+When a line ends inside an unfinished construct, the shell shows a `> ` continuation prompt
+until the construct is complete. This works for `if`/`fi`, `for`/`while` … `done`,
+`case`/`esac`, function bodies, braces, parentheses and unclosed quotes:
+
+```bash
+you@pc:~/app $ if [ -f package.json ]; then
+> echo "found it"
+> fi
+found it
+you@pc:~/app $ greet() {
+> echo "Hello, $1"
+> }
+you@pc:~/app $ greet World
+Hello, World
+```
+
 ## Reverse history search (Ctrl-R)
 
-`Ctrl-R` opens a **full-screen, fuzzy, ranked** search over your command history — closer to
-fzf/atuin than bash's one-line `(reverse-i-search)`.
+`Ctrl-R` opens a **full-screen, ranked** search over your command history. It works more like
+fzf or atuin than bash's one-line `(reverse-i-search)`.
 
-- **Type to filter.** Matching is incremental and ranked: exact > prefix > substring > fuzzy
-  subsequence, with a score that boosts commands run **in the current directory**, run
+- **Type to filter.** Matching is incremental and ranked: exact, then prefix, then substring,
+  then fuzzy subsequence. The score favors commands run **in the current directory**, run
   **recently**, and run **often**.
-- **Rich rows.** Each result shows the command, the directory it ran in (`~`-shortened), a
-  relative time (`2m ago`), the exit code (green `0` / red non-zero), and its history id.
-  Duplicate command lines are collapsed to the best-ranked occurrence.
+- **Rows.** Each result shows the command, the directory it ran in (`~`-shortened), a relative
+  time (`2m ago`), the exit code (green `0` / red non-zero), and its history id. Duplicate
+  command lines are collapsed to the best-ranked occurrence.
 
 | Key | Action |
 |-----|--------|
@@ -76,55 +141,72 @@ fzf/atuin than bash's one-line `(reverse-i-search)`.
 | `Enter` | Run the selected command |
 | `Esc` / `Ctrl-C` | Cancel, leaving your original line untouched |
 
-If a current-directory search returns nothing, it automatically falls back to global history.
+If a current-directory search returns nothing, it falls back to the whole history.
 
 ## Inline autosuggestions
 
-As you type, the shell suggests the most recent matching history command as **gray ghost text**
-(fish-style) after the cursor.
+As you type, the shell shows the most recent history command that starts with what you typed,
+as gray text after the cursor (as fish does):
 
-- The suggestion is the *suffix* needed to complete the match; it appears only when the cursor
-  is at the end of the line and a match exists.
-- **Accept** it with `→` (Right arrow), `End`, or `Ctrl-E`. Any other key dismisses it and edits
-  normally.
-- Suggestions prefer commands from the **current directory**, then fall back to global history.
+```text
+you@pc:~/app $ git comm
+                       it -m "fix parser bug"
+```
+
+- The suggestion is the rest of a history entry that begins with your input. It appears only
+  when the cursor is at the end of the line.
+- **Accept** it with `→`, `End`, or `Ctrl-E`. Any other key keeps editing and the suggestion
+  updates or disappears.
+- Commands run in the **current directory** are preferred, then the most recent match from the
+  whole history.
+- No suggestion is shown while the Tab completion menu is open.
 
 <Aside type="tip">
-Set `PSBASH_NO_PREDICT=1` to turn off all prediction — both the inline ghost text and the
-floating flag panel below. It's the kill switch if prediction ever gets in your way.
+Set `PSBASH_NO_PREDICT=1` to turn off all prediction: both the inline suggestion and the
+floating flag panel described below.
 </Aside>
 
 ## Tab completion
 
-Completion is context-aware. The engine composes a static base set with live queries against the
-runspace, and **every runspace round-trip is bounded by a 200 ms deadline** — Tab never hangs.
+Completion depends on what you are typing. The engine combines a static list with live
+queries against the runspace, and **each runspace query has a 200 ms deadline**, so Tab does
+not hang on a slow command.
 
 | You're typing… | Tab completes with… |
 |----------------|---------------------|
-| The first word | Command names — bash commands ∪ live `Get-Command` results ∪ your aliases |
+| The first word | Command names: bash commands, live `Get-Command` results and your aliases |
 | `-` after a bash command | That command's flags (from the bundled flag specs) |
 | `-` after a PowerShell cmdlet | The cmdlet's parameter names (live introspection) |
-| A value after `-Param` | Parameter values — `[ValidateSet]`, enum names, or anything a `Register-ArgumentCompleter` provides |
+| A value after `-Param` | Parameter values: `[ValidateSet]`, enum names, or anything a `Register-ArgumentCompleter` provides |
 | An argument of a `complete`-registered command | That command's word list (see below) |
 | A pattern after `grep -e` | A small set of regex snippets matched to the dialect (`-E`/`-F`) |
+| `cd`, `z`, `zi` arguments | Directories, most-visited first ([z and zi](/ps-bash/guides/directory-jumping/)) |
 | Anything else | File paths |
 
-### Floating flag panel + man-page browser
+### Floating flag panel and flag browser
 
-You don't have to press Tab to discover flags. As you type a flag token (`find -`), a **dim panel**
-appears below the prompt listing the matching flags and their descriptions — IDE-style parameter
-help that updates every keystroke. For PowerShell cmdlets it shows each parameter with its type
-and any `ValidateSet`/enum values (`tnc -C` → `-CommonTCPPort <String>  HTTP, RDP, SMB, WINRM`).
+As you type a flag token (`find -`), a **dim panel** appears below the prompt listing the
+matching flags and their descriptions, updated on every keystroke. For PowerShell cmdlets it
+shows each parameter with its type and any `ValidateSet`/enum values
+(`Test-NetConnection -C` → `-CommonTCPPort <String>  HTTP, RDP, SMB, WINRM`).
 
-- Press `↓` to **focus** the panel, then `↑↓`/`PgUp`/`PgDn` to scroll and `Enter` to insert the
-  selected flag. `Esc` returns to typing.
-- Press `F1` (at the prompt) or `→` (on a focused panel row) to open a scrollable **man-page
-  browser** for the command's flags — description, detail paragraph, and examples. `↑↓` switches
-  flags, `PgUp`/`PgDn` (or `j`/`k`) scrolls, `Enter` inserts, `Esc`/`q` closes.
+| Key | Action |
+|-----|--------|
+| `↓` | Focus the visible panel |
+| `↑` / `↓`, `PgUp` / `PgDn` | Move within a focused panel |
+| `→` | Open the details of the selected flag or parameter |
+| `Enter` | Insert the selected flag or parameter |
+| `Esc` | Leave the panel and return to editing |
+| `F1` | Open the flag browser for the current command |
+
+The flag browser is a scrollable page per flag with its description, a detail paragraph and
+examples. `↑`/`↓` switches flags, `PgUp`/`PgDn` (or `j`/`k`) scrolls, `Enter` inserts, `Esc` or
+`q` closes. The prompt legend shows `F1 details · ↓ focus` while a panel is visible but not
+focused.
 
 ### Programmable completion (`complete`)
 
-Bash's `complete` is supported for **static word lists** (Tier 1):
+Bash's `complete` is supported for **static word lists**:
 
 ```bash
 complete -W 'start stop restart status' svc
@@ -143,30 +225,40 @@ but contributes nothing at Tab.
 when nothing matches.
 
 ```bash
-compgen -W 'start stop restart status' -- st    # start, stop, status
+compgen -W 'start stop restart status' -- st
+```
+
+```text
+start
+stop
+status
 ```
 
 ## Aliases
 
-`alias` and `unalias` work with full bash syntax in the value — including pipes and redirects —
-because the shell expands the alias **before** transpiling, so the expansion is seen as ordinary
-bash.
+`alias` and `unalias` accept full bash syntax in the value, including pipes and redirects,
+because the shell expands an alias **before** transpiling the line: `ll` becomes `ls -la`, and
+then `ls` maps to the `ls` command as usual.
 
 ```bash
 alias ll='ls -la'
-alias gs='git status | head -20'      # pipes are fine in shell mode
+alias gs='git status | head -n 20'    # pipes are fine
 alias                                  # list all (also: alias -p)
 alias ll                               # show one
 unalias gs                             # remove one (also: unalias -a)
 ```
 
-Aliases defined in your startup file (`~/.psbashrc`) and via interactive `source FILE` land in the
-same table the completion engine reads, so they're immediately tab-completable.
+Aliases defined in your startup file (`~/.psbashrc`) or by an interactive `source FILE` land in
+the same table the completion engine reads, so Tab completes them immediately.
+
+These are bash aliases only. PowerShell's built-in aliases (`gci`, `iex`, `r`, `write`) are not
+commands in the shell: such a word runs a function or `PATH` program of that name, or fails with
+`command not found` (exit 127), as in bash. Full cmdlet names such as `Get-ChildItem` work.
 
 ## History expansion (bang commands)
 
-The shell expands bash "bang" history references on the typed line, before alias expansion —
-matching bash's order. The expanded line is echoed so you see what actually ran.
+The shell expands bash "bang" history references on the typed line before alias expansion, in
+the same order bash uses. The expanded line is echoed so you see what actually ran.
 
 | Form | Expands to |
 |------|-----------|
@@ -183,77 +275,168 @@ matching bash's order. The expanded line is echoed so you see what actually ran.
 git commit -m wip
 sudo !!                 # → sudo git commit -m wip
 cat !$                  # → cat wip   (last arg of previous command)
-^wip^done               # → git commit -m done
+^wip^done               # → cat done  (edits the previous command, here `cat wip`)
 ```
 
 Expansion is **suppressed inside single quotes** and after a backslash, and a `!` followed by a
-space, `=`, `(`, or end-of-line stays literal — so the `! cmd` negation operator and `a != b`
-comparisons are untouched. Expansion does happen inside double quotes (bash semantics). A failed
+space, `=`, `(`, or end of line stays literal, so the `! cmd` negation operator and `a != b`
+comparisons are untouched. Expansion does happen inside double quotes, as in bash. A failed
 reference prints `ps-bash: !x: event not found` and does not run.
 
 <Aside type="note">
-Ranged designators (`!!:2-4`) and modifiers (`:h`, `:t`, `:s/old/new`) are out of scope — this is
-the common 80/20 of history expansion.
+The substitution modifiers work: `!!:s/old/new/` replaces the first match, `!!:gs/old/new/` every
+match. Ranged word designators (`!!:2-4`) and the path modifiers `:h` and `:t` are not supported.
 </Aside>
 
 ## Persistent history
 
-Every command is recorded in a SQLite database at `~/.psbash/history.db` (override the home dir
-with `PSBASH_HOME`). Each row stores the typed command, the working directory, exit code, duration,
-timestamp, and a per-session id — which is what powers the CWD-aware ranking in `Ctrl-R`, the
-arrow-key navigation, and the inline autosuggestions. Consecutive duplicates are de-duplicated and
-the store uses WAL mode for safe concurrent access.
+Every command is recorded in a SQLite database at `~/.psbash/history.db` (`PSBASH_HOME` changes
+the directory that holds `.psbash`). Each row stores the command, the working directory, exit
+code, duration, timestamp and a per-session id; that is what the current-directory ranking in
+`Ctrl-R`, the arrow keys and the autosuggestions use. Consecutive duplicates are stored once, and
+the database uses WAL mode so several shells can write to it at once.
 
-<Aside type="note">
-A read-only **atuin** adapter (merge ps-bash history with an existing `atuin` database) is
-designed but not yet implemented.
-</Aside>
+A line that starts with a space is not recorded, as with bash's `HISTCONTROL=ignorespace`. Set
+`PSBASH_HISTORY_PRIVATE=1` to record nothing for as long as it is set.
 
 ## Directory navigation: `cd` and `$OLDPWD`
 
-`cd` updates `$PWD`, the process working directory and PowerShell's location together, and records
-the directory you're leaving in `$OLDPWD` on **every** successful `cd`. On Windows both print as
-forward-slash paths (`C:/Users/me/src`).
+`cd` updates `$PWD`, the process working directory and PowerShell's location together, and
+records the directory you are leaving in `$OLDPWD` on **every** successful `cd`. On Windows both
+print as forward-slash paths (`C:/Users/me/src`).
 
-Like bash, `cd` resolves a relative path, `CDPATH` and `cd -` against the logical `$PWD`, which is
-the path you used to get there with its symlinks left in place. `pwd -P` prints the physical path
+As in bash, `cd` resolves a relative path, `CDPATH` and `cd -` against the logical `$PWD`, the
+path you used to get there with its symlinks left in place. `pwd -P` prints the physical path
 with every link resolved.
 
 | Command | Behavior |
 |---------|----------|
 | `cd` / `cd ~` | Change to `$HOME` |
 | `cd ~/path` | Change relative to home |
-| `cd -` | Return to the previous directory (`$OLDPWD`) and echo it, like bash |
+| `cd -` | Return to the previous directory (`$OLDPWD`) and print it, as bash does |
 | `cd nope` | `cd: nope: No such file or directory`, exit code 1 |
 
 ```bash
 cd /var/log
 cd /etc
-cd -            # → /var/log   (printed), and another `cd -` toggles back
+cd -            # prints /var/log; another `cd -` toggles back
 ```
 
-If `$OLDPWD` is unset, `cd -` reports `cd: OLDPWD not set` instead of failing on an empty path.
-The tilde forms `~+` (`$PWD`) and `~-` (`$OLDPWD`) are also recognized.
+If `$OLDPWD` is unset, `cd -` reports `cd: OLDPWD not set`. The tilde forms `~+` (`$PWD`) and
+`~-` (`$OLDPWD`) are also recognized. To jump to a directory by keyword, see
+[z and zi](/ps-bash/guides/directory-jumping/).
+
+## Mixing bash and PowerShell
+
+The shell reads every line as bash. A PowerShell cmdlet is a command like any other, so a cmdlet
+with plain arguments works, and a cmdlet's text output can feed a bash filter:
+
+```bash
+Get-Date -Format 'yyyy'
+Get-Content log.txt | grep ERROR | sort | uniq -c
+```
+
+```text
+2026
+      2 ERROR one
+      1 ERROR two
+```
+
+PowerShell *syntax* is not available on a shell line, because the bash parser reads it first:
+
+- `{ … }` is a bash brace group, not a script block, so
+  `ls -la | Where-Object { $_.SizeBytes -gt 1000 }` fails with
+  `A positional parameter cannot be found that accepts argument '1000'.`
+- `$PSVersionTable.PSVersion` expands the bash variable `$PSVersionTable` and runs `.PSVersion`
+  as a command; `$procs = Get-Process` is not an assignment.
+- A line the bash parser rejects, such as `if (Test-Path x) { … }`, prints
+  `ps-bash: parse error: …` and does not run.
+
+When you want typed objects from bash commands flowing into `Where-Object`, `Sort-Object` and
+`ForEach-Object` script blocks, use the module in a PowerShell session
+(`Import-Module PsBash`), where every line is PowerShell:
+
+```powershell
+# In PowerShell with the module imported
+ls -la | Where-Object { $_.SizeBytes -gt 1MB } | ForEach-Object Name
+ps aux --sort=-rss | Select-Object -First 5 PID, MemoryMB, ProcessName
+```
+
+The property names of every object type are listed in [Object types](/ps-bash/reference/object-types/);
+[Core concepts](/ps-bash/core-concepts/) explains how text and objects travel together.
+
+## Background jobs
+
+`cmd &` starts a job; `wait`, `wait -n`, `$!` and `kill %1` work. A job's output prints as the
+job runs, above the prompt, and the line you are editing is redrawn. Jobs print in the order they
+were started. A job works on its own copy of the shell's variables, taken at the `&`:
+
+```bash
+x=a; { sleep .3; echo $x; } & x=b; wait     # prints a
+```
+
+Output of a job started inside a function, a pipeline, `$( )`, a redirected group or `eval` is
+collected and printed at `wait`.
+
+## Ctrl-C
+
+- **A running ps-bash command or pipeline:** `Ctrl-C` cancels it and prints `^C`.
+- **A program started directly** (`git`, `claude`, `python`): the program receives `Ctrl-C` and
+  handles it itself.
+- **At the prompt:** `Ctrl-C` discards the line. It never exits the shell; use `exit`, `logout`
+  or `Ctrl-D` on an empty line.
 
 ## Prompt customization and hooks
 
-ps-bash bridges bash's prompt model onto PowerShell's `prompt` function.
+The shell draws its own prompt, `you@pc:~/projects/my-app (main) $`, unless you set `PS1`; see
+[Set the prompt](/ps-bash/guides/shell-configuration/#set-the-prompt).
+
+Each mode has its own hook mechanism:
+
+| Mode | Run code before each prompt | Run code when the directory changes |
+|---|---|---|
+| `ps-bash` shell | `PROMPT_COMMAND` | `PROMPT_COMMAND` that compares `$PWD` |
+| PowerShell with `Import-Module PsBash` | `Register-BashPromptHook` | `Register-BashChpwdHook` |
 
 ### `PROMPT_COMMAND`
 
-A bash `PROMPT_COMMAND="cmd"` assignment is translated into a registered prompt hook that fires on
-every prompt. Appends (`PROMPT_COMMAND+="other"`) register additional hooks, preserving bash's
-additive semantics; `unset PROMPT_COMMAND` unregisters it.
+<Badge text="ps-bash shell" variant="note" />
 
-### Prompt + chpwd hooks
+The shell runs `$PROMPT_COMMAND` before it draws each prompt, as bash does. Set it on a shell line
+or in `~/.psbashrc`. `PROMPT_COMMAND+='; other'` appends to the text, so both commands run, and
+`unset PROMPT_COMMAND` stops it.
 
-You can register hooks directly (these work in module mode too):
+bash has no hook for a directory change. To run something when `$PWD` changes, compare it with
+the last value from `PROMPT_COMMAND`:
+
+```bash
+__last_pwd=$PWD
+__on_cd() { [ "$PWD" = "$__last_pwd" ] && return; __last_pwd=$PWD; echo "now in $PWD"; }
+PROMPT_COMMAND='__on_cd'
+```
+
+After `cd /c/Windows`, the next prompt is preceded by:
+
+```text
+now in C:/Windows
+```
+
+The `Register-Bash*Hook` cmdlets below do not work in the shell. A `{ … }` on a shell line is a
+bash brace group, so `-ScriptBlock { … }` fails with
+`Cannot convert the "{" value of type "System.String" to type "System.Management.Automation.ScriptBlock".`
+The shell also never calls PowerShell's `prompt` function, which is where those hooks fire.
+
+### Prompt and chpwd hooks
+
+<Badge text="module mode" variant="note" />
+
+In a PowerShell session with the module imported (`Import-Module PsBash`), register hooks with cmdlets:
 
 ```powershell
 # Run on every prompt
 Register-BashPromptHook -Name 'clock' -ScriptBlock { $host.UI.RawUI.WindowTitle = (Get-Date) }
 
-# Run when the directory changes — receives $OldPath, $NewPath
+# Run when the directory changes; receives the old and new path
 Register-BashChpwdHook -Name 'direnv' -ScriptBlock { direnv export pwsh | Invoke-Expression }
 Register-BashChpwdHook -Name 'fnm'    -ScriptBlock { fnm use --silent-if-unchanged }
 
@@ -261,23 +444,27 @@ Get-BashHook                       # list registered hooks
 Unregister-BashChpwdHook -Name 'fnm'
 ```
 
-chpwd hooks fire between prompts when `$PWD` changes, run in the **global process scope** (so
-`$env:` and `$global:` mutations persist), fire in name-sorted order, and a throwing hook is
-caught (the error is appended to `$global:BashHookErrors`, never crashing the shell).
+The first `Register-Bash*Hook` call wraps PowerShell's `prompt` function, and the hooks run each
+time PowerShell draws a prompt. chpwd hooks run when the location differs from the one at the
+previous prompt, and receive the old and new path as two arguments. Hooks run in order of
+name. A hook that throws is caught: the error is appended to `$global:BashHookErrors` and the
+session keeps running.
 
 ### Coexisting with oh-my-posh, Starship, and PSReadLine
 
-ps-bash installs its prompt as a **wrapper**: it stores any pre-existing `prompt` function in
-`$global:__BashOriginalPrompt`, runs the hooks, then calls the original. This means oh-my-posh and
-Starship prompts render fine alongside ps-bash hooks. Tools driven by `PROMPT_COMMAND` or directory
-changes — `direnv`, `fnm`, `nodenv`/`rbenv`, `pyenv-virtualenv`, `zoxide` — work through the prompt
-and chpwd hooks.
+<Badge text="module mode" variant="note" />
+
+The wrapper keeps the `prompt` function that existed when the first hook was registered, runs the
+hooks, then calls that function. Initialize oh-my-posh or Starship first and register hooks
+after; the themed prompt then renders as before, with the hooks running ahead of it. Tools driven
+by prompt or directory changes (`direnv`, `fnm`, `nodenv`/`rbenv`, `pyenv-virtualenv`,
+`zoxide`) can run from these hooks.
 
 <Aside type="caution">
-Two known gaps: (1) if you define your own `prompt` function *after* importing ps-bash, it replaces
-the wrapper and hooks stop firing — use `Register-BashPromptHook` instead. (2) Starship's
-command-**duration** display depends on a pre-command (`DEBUG`) trap, which PowerShell has no
-equivalent for; the prompt still renders, but duration is unavailable.
+Two known gaps: (1) a `prompt` function defined *after* the first hook is registered replaces the
+wrapper, and hooks stop firing; register a prompt hook instead of redefining `prompt`.
+(2) Starship's command-duration display depends on a pre-command (`DEBUG`) trap, which PowerShell
+has no equivalent for; the prompt still renders, but duration is unavailable.
 </Aside>
 
 ## Shell options and traps
@@ -286,7 +473,7 @@ Shell options and traps follow bash.
 
 | Construct | Behavior |
 |-----------|----------|
-| `set -e` / `set -o errexit` | Exit on the first failing command, with bash's exemptions (`if`, `&&`, `||`, `!`) |
+| `set -e` / `set -o errexit` | Exit on the first failing command, with bash's exemptions (`if`, `&&`, `\|\|`, `!`) |
 | `set -u` / `set -o nounset` | Expanding an unset variable is an error |
 | `set -x` / `set -o xtrace` | Print each command to stderr after expansion, prefixed with `+ ` |
 | `set -o pipefail` | A pipeline's status is the last non-zero stage status; `$PIPESTATUS` holds every stage |
@@ -298,35 +485,55 @@ Shell options and traps follow bash.
 
 Combined flags such as `set -euo pipefail` work as in bash.
 
-## AI command assist (Ctrl-^) <Badge text="opt-in" variant="tip" />
+## AI command assist
 
-AI assist is off until you set `PSBASH_AI_ENABLE=1`. `PSBASH_AI_DISABLE=1` turns it off even when
-`PSBASH_AI_ENABLE` is set.
+<Badge text="opt-in" variant="tip" />
 
-With it on, press `Ctrl-^` (also bindable as Ctrl-backtick or `Ctrl-6`) to send your current buffer to an external AI CLI and
-get back a bash command. The shell shows the suggestion, **flags risky patterns** (`rm`, `git push
---force`, `sudo`, `curl … | sh`, package installs, `Invoke-Expression`), and asks what to do:
-execute (a flagged command requires typing `EXECUTE` to confirm), insert into the buffer for
-editing, retry, switch providers, or cancel. Your original line is restored on cancel or error.
+Command assist is **off unless you set `PSBASH_AI_ENABLE=1`** before starting the shell. It sends
+the line you are typing to an external AI command-line tool, so it is a deliberate opt-in.
+`PSBASH_AI_DISABLE=1` turns it off even when `PSBASH_AI_ENABLE` is set; with assist off, the
+hotkey reports why and leaves your line as it was.
 
-- **Default provider** is the `claude` CLI (`claude -p "{{prompt}}"`); configure others in
-  `~/.psbash/ai-providers.json` (or `$PSBASH_AI_CONFIG`).
-- Prompts are **redacted** for obvious secrets (`API_KEY=…` → `<redacted>`) and the buffer/cwd are
-  truncated before sending.
+With it on, press `Ctrl-^` (terminals also deliver `Ctrl-6` and `` Ctrl-` `` as the same key) to
+send the current line, cursor position, working directory, shell name and OS to the provider.
+The default provider runs `claude -p "<prompt>"`; you can configure others
+([Command assist providers](/ps-bash/guides/shell-configuration/#command-assist-providers)).
+Before sending, the shell redacts obvious secrets (bearer tokens, JWTs, AWS access keys,
+`API_KEY=…`-style assignments, URL passwords) and truncates the line and directory.
 
-## Startup file
+The shell then shows the provider name, the directory, the suggested command and its explanation,
+and asks what to do:
 
-On launch the interactive shell sources `~/.psbashrc` (`PSBASH_HOME` changes the directory it is
-read from). `--rcfile FILE` or `--init-file FILE` sources FILE instead; `--norc` or `--noprofile`
-skips the startup file. A non-interactive `ps-bash -c` or `ps-bash script.sh` reads no startup file.
-`alias`/`unalias`/`complete` lines are applied to the interactive tables; the rest is transpiled
-and run. This is the same path used by interactive `source FILE`, so sourced aliases and completions
-are immediately live.
-
-```bash
-# ~/.psbashrc
-alias ll='ls -la'
-alias gl='git log --oneline | head -20'
-complete -W 'start stop restart status' svc
-export EDITOR=code
+```text
+Action [i]nsert/edit, [r]etry, [s]witch provider, [c]ancel:
 ```
+
+- **Insert** puts the suggestion on your command line to edit and run yourself. This is the
+  default, and without the opt-in below it is the only way to run a suggestion.
+- **Execute** is off by default. To get it, set `PSBASH_AI_ALLOW_EXEC=1` before starting the shell.
+  The prompt then begins `Action [e]xecute, …` whenever the provider returned one command: a single
+  line of plain text, or JSON with a non-empty `command` field. Multi-line text, a JSON refusal or a
+  clarifying question is offered for Insert only. Read the suggestion before you press `e`. A
+  suggestion that matches a risky pattern (`rm`, `git push --force`, `git reset --hard`, `sudo`,
+  `curl … | sh`, package installs, `Invoke-Expression`) prints a warning and must be confirmed by
+  typing `EXECUTE`. The pattern list is a warning, not a safety guarantee: a command it does not
+  list runs on `e` alone.
+- On cancel, or if the provider fails or times out, your original line is restored.
+
+## Limitations
+
+Open bugs and gaps are tracked in [Known issues](/ps-bash/reference/known-issues/). The ones
+specific to the interactive shell:
+
+- **`bind` changes nothing.** The line editor is ps-bash's own, not GNU readline, so there are no
+  readline functions, keymaps or variables to list or rebind. `bind` with any arguments prints
+  `bind: warning: line editing not enabled` and returns 0, as bash does in a script.
+- **No job suspension.** There is no `set -m`. `cmd &`, `wait` and `kill %1` work, but a running
+  command cannot be suspended with `Ctrl-Z` and resumed.
+- **Some prompt escapes.** The prompt expands `\u \h \w \W \$ \d \t \T \@ \n \s`. A `\[ … \]`
+  block is removed together with its contents, so color codes inside it do not show. `\v` and `\V` expand to nothing, and other escapes such as `\j`, `\!` and `\#` are
+  printed as typed.
+- **`set -v`.** The option is tracked (`$-`, `$SHELLOPTS`), but input lines are not echoed.
+- **PowerShell aliases.** A line the shell runs as bash does not resolve PowerShell's built-in
+  aliases (`gci`, `iex`). Type the full cmdlet name.
+- **`z` and `zi`** work only at the interactive prompt, not in `ps-bash -c` or scripts.

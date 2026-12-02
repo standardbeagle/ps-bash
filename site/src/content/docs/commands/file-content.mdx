@@ -1,9 +1,11 @@
 ---
-title: File Content
-description: cat, head, tail, tac, wc, nl, rev, strings, fold, expand, unexpand, and split commands for reading, counting, transforming, and splitting file content.
+title: "cat, head, tail, wc and friends in PowerShell"
+description: "GNU-compatible cat, head, tail, tac, wc, nl, rev, strings, fold, expand and split for PowerShell: flags, exit codes, typed output, and how records become lines."
+sidebar:
+  label: "File Content"
 ---
 
-import { Aside, Tabs, TabItem } from '@astrojs/starlight/components';
+import { Aside } from '@astrojs/starlight/components';
 
 Commands for reading file content, counting statistics, transforming text, and splitting files into pieces.
 
@@ -15,7 +17,7 @@ Except for `rev`, which takes only file names, they follow the GNU coreutils opt
 
 ## cat
 
-Concatenate files and pipeline input. Without flags, `cat` passes pipeline objects through unchanged and emits file lines as `PsBash.TextOutput`. With a formatting flag, every line becomes a `PsBash.CatLine`.
+Concatenate files and pipeline input. Without flags, `cat` passes pipeline objects through unchanged and emits file lines as plain `System.String` values (an unterminated last line is a `PsBash.TextOutput`). With a formatting flag, every line becomes a `PsBash.CatLine`.
 
 ### Syntax
 
@@ -43,12 +45,12 @@ Operands are written in argument order, so `cat head.txt - tail.txt` puts the pi
 ### Byte handling
 
 - A text file operand is read CRLF- and BOM-transparently: `cat crlf.txt | wc -c` is one byte short per CR. A `< file` redirect is read exactly. The same policy applies to every line tool on this page.
-- A file with a NUL byte in its first 8 KB is treated as binary and copied byte for byte, so `cat image.png > copy.png` produces an identical file.
+- A file with a NUL byte in its first 8 KiB is treated as binary and copied byte for byte, so `cat image.png > copy.png` produces an identical file.
 - With `-v`, `-A`, `-e`, or `-t` the file is read byte-exactly, so a carriage return shows as `^M`.
 
 ### Return type
 
-- **No flags**: pipeline objects pass through; file lines are `PsBash.TextOutput`.
+- **No flags**: pipeline objects pass through; file lines are `System.String` (an unterminated last line is a `PsBash.TextOutput`).
 - **Any formatting flag**: `PsBash.CatLine` with these properties:
 
 | Property | Type | Description |
@@ -129,11 +131,15 @@ On a pipe, `head -c N` stops the upstream command after the Nth byte, so `yes | 
 
 ### Return type
 
-- **File mode**: `PsBash.CatLine` objects
-- **Pipeline mode**: whatever type it receives
+| Input | `-n` (lines, the default) | `-c` (bytes) |
+|---|---|---|
+| Files | `PsBash.CatLine` | Text: a `System.String` per complete line, and a `PsBash.TextOutput` for a last line cut before its newline |
+| Pipeline | The original objects, unchanged | Text, as for files: the bytes no longer form whole records |
 
 <Aside type="tip">
-`head` preserves the type of its input. `ls -la | head -5` returns `LsEntry` objects and `ps aux | head -5` returns `PsEntry` objects.
+In line mode `head` keeps the type of its input: `ls -l | head -n 5` returns `LsEntry` objects and
+`ps aux | head -n 5` returns `PsEntry` objects. `ls -l README.md | head -c 5` returns text, and
+`.SizeBytes` is gone.
 </Aside>
 
 ### Differences from GNU
@@ -166,7 +172,8 @@ c
 ```
 
 ```powershell
-# Pipeline bridge: LsEntry objects, not strings
+# Pipeline bridge: the file lines are LsEntry objects.
+# ls -l's `total N` line is a string; with -rn it sorts last.
 $top5 = ls -la | sort -k5 -rn | head -n 5
 $top5[0].SizeBytes    # integer
 $top5[0].Name         # string
@@ -207,8 +214,10 @@ When following, tail prints GNU's notices: `has become inaccessible`, `has appea
 
 ### Return type
 
-- **File mode**: `PsBash.CatLine` objects
-- **Pipeline mode**: whatever type it receives
+| Input | `-n` (lines, the default) | `-c` (bytes) |
+|---|---|---|
+| Files | `PsBash.CatLine` | Text: a `System.String` per complete line, and a `PsBash.TextOutput` for a last line cut before its newline |
+| Pipeline | The original objects, unchanged | Text, as for files |
 
 ### Examples
 
@@ -258,7 +267,7 @@ With `-s SEP`, each record keeps the separator that ends it, as in GNU: `printf 
 
 ### Return type
 
-Pipeline input: the original records, in reverse order. File input: `PsBash.TextOutput`.
+Pipeline input: the original records, in reverse order. File input: `System.String`, one per line.
 
 ### Examples
 
@@ -377,7 +386,7 @@ A line that gets no number (an empty line under the default `-b t`) starts with 
 
 ### Return type
 
-`PsBash.TextOutput`
+`System.String`, one per line. An unterminated last input line is numbered and printed with a newline, as in GNU.
 
 ### Examples
 
@@ -405,7 +414,7 @@ rev [FILE]...
 
 ### Return type
 
-`PsBash.TextOutput`
+`System.String`, one per line; an unterminated last input line is a `PsBash.TextOutput`.
 
 ### Examples
 
@@ -444,7 +453,7 @@ strings [-n N] [FILE]...
 
 ### Return type
 
-`PsBash.TextOutput`
+`System.String`, one per string found. Each string ends with a newline, as in GNU.
 
 ### Examples
 
@@ -481,18 +490,36 @@ The width must be a positive decimal number; `-w 0` and `-w x` exit 1.
 
 ### Return type
 
-`PsBash.TextOutput`
+`System.String`, one per line; an unterminated last input line is a `PsBash.TextOutput`.
 
 ### Examples
 
+`-w 10` breaks every line at exactly 10 columns, in the middle of a word if need be:
+
 ```bash
-echo 'the quick brown fox jumps' | fold -w 10
+echo 'pack my box with five dozen liquor jugs' | fold -w 10
 ```
 
 ```text
-the quick
-brown fox
-jumps
+pack my bo
+x with fiv
+e dozen li
+quor jugs
+```
+
+With `-s`, fold breaks after the last blank inside the width, so words stay whole. The blank stays at the end of the line it ends:
+
+```bash
+echo 'pack my box with five dozen liquor jugs' | fold -s -w 10
+```
+
+```text
+pack my 
+box with 
+five 
+dozen 
+liquor 
+jugs
 ```
 
 ---
@@ -520,7 +547,7 @@ Several `-t` options are concatenated. Past the last plain stop, a tab becomes o
 
 ### Return type
 
-`PsBash.TextOutput`
+`System.String`, one per line; an unterminated last input line is a `PsBash.TextOutput`.
 
 ### Examples
 
@@ -555,7 +582,7 @@ unexpand [-a] [--first-only] [-t LIST] [FILE]...
 
 ### Return type
 
-`PsBash.TextOutput`
+`System.String`, one per line; an unterminated last input line is a `PsBash.TextOutput`.
 
 ### Examples
 

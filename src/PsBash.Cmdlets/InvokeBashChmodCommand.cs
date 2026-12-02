@@ -5,7 +5,7 @@ namespace PsBash.Cmdlets;
 
 /// <summary>What <c>chmod</c> was asked to do: flags, the mode word and the file operands, or the usage error.</summary>
 internal sealed record ChmodPlan(
-    bool Recursive, bool Verbose, bool Changes, bool Quiet, bool Help, bool Version,
+    bool Recursive, bool Verbose, bool Changes, bool Quiet, bool Help, bool Version, bool PreserveRoot,
     string? Mode, IReadOnlyList<string> Files, string? Error);
 
 /// <summary>
@@ -16,7 +16,10 @@ internal sealed record ChmodPlan(
 /// bit, kept as the read-only attribute (<c>chmod -w f</c> / <c>chmod 444 f</c> set it, <c>chmod +w f</c> /
 /// <c>chmod 644 f</c> clear it); every other bit is accepted and has nothing to change, so <c>chmod +x script</c>
 /// succeeds as it does in Git Bash. See docs/specs/intentional-differences.md.</para>
-/// <para>Not implemented: <c>--reference=FILE</c>. <c>--preserve-root</c> / <c>--no-preserve-root</c> are accepted.</para>
+/// <para>Not implemented: <c>--reference=FILE</c>. <c>--preserve-root</c> refuses a recursive change of a filesystem
+/// root (<c>/</c>, <c>//</c>, <c>/usr/..</c>, a drive root <c>C:/</c>; decided by <see cref="RmRootPolicyResolver"/>
+/// like rm) with GNU's two-line failsafe message, status 1, and goes on with the other operands;
+/// <c>--no-preserve-root</c> (GNU chmod's default) does not; the last of the two wins.</para>
 /// </summary>
 [Cmdlet(VerbsLifecycle.Invoke, "BashChmod")]
 [OutputType(typeof(PSObject))]
@@ -31,10 +34,17 @@ public sealed class InvokeBashChmodCommand : BashCmdlet
     [Parameter(ValueFromRemainingArguments = true)]
     public string[]? Arguments { get; set; }
 
+    /// <summary>GNU chmod 9.4's long options, in its table order (the ambiguity message lists matches in this order).</summary>
+    private static readonly string[] LongOptions =
+    {
+        "changes", "recursive", "no-preserve-root", "preserve-root", "quiet", "reference", "silent", "verbose", "help", "version",
+    };
+
     /// <summary>Pure argv scan (unit-test seam). A dash-leading word made only of mode characters is the MODE.</summary>
     internal static ChmodPlan Plan(string[] args)
     {
         bool recursive = false, verbose = false, changes = false, quiet = false, help = false, version = false;
+        bool preserveRoot = false; // GNU chmod's default is --no-preserve-root
         string? mode = null;
         var files = new List<string>();
         bool optionsDone = false;
@@ -43,19 +53,29 @@ public sealed class InvokeBashChmodCommand : BashCmdlet
             if (!optionsDone && a == "--") { optionsDone = true; continue; }
             if (!optionsDone && a.StartsWith("--", StringComparison.Ordinal))
             {
-                switch (a)
+                // getopt_long: an exact name, else a unique prefix (`--preserve` = --preserve-root).
+                int eq = a.IndexOf('=');
+                string name = eq < 0 ? a[2..] : a[2..eq];
+                var matches = LongOptions.Where(o => o == name).ToArray();
+                if (matches.Length == 0) matches = LongOptions.Where(o => name.Length > 0 && o.StartsWith(name, StringComparison.Ordinal)).ToArray();
+                if (matches.Length > 1)
+                    return Fail($"chmod: option '{a}' is ambiguous; possibilities: {string.Join(" ", matches.Select(m => $"'--{m}'"))}\nTry 'chmod --help' for more information.");
+                if (matches.Length == 0)
+                    return Fail($"chmod: unrecognized option '{a}'\nTry 'chmod --help' for more information.");
+                string opt = matches[0];
+                if (opt == "reference") return Fail("chmod: --reference is not supported by ps-bash");
+                if (eq >= 0)
+                    return Fail($"chmod: option '--{opt}' doesn't allow an argument\nTry 'chmod --help' for more information.");
+                switch (opt)
                 {
-                    case "--recursive": recursive = true; break;
-                    case "--verbose": verbose = true; break;
-                    case "--changes": changes = true; break;
-                    case "--silent" or "--quiet": quiet = true; break;
-                    case "--preserve-root" or "--no-preserve-root": break;
-                    case "--help": help = true; break;
-                    case "--version": version = true; break;
-                    default:
-                        if (a.StartsWith("--reference", StringComparison.Ordinal))
-                            return Fail("chmod: --reference is not supported by ps-bash");
-                        return Fail($"chmod: unrecognized option '{a}'\nTry 'chmod --help' for more information.");
+                    case "recursive": recursive = true; break;
+                    case "verbose": verbose = true; break;
+                    case "changes": changes = true; break;
+                    case "silent" or "quiet": quiet = true; break;
+                    case "preserve-root": preserveRoot = true; break;      // last of the two wins
+                    case "no-preserve-root": preserveRoot = false; break;
+                    case "help": help = true; break;
+                    case "version": version = true; break;
                 }
                 continue;
             }
@@ -77,12 +97,12 @@ public sealed class InvokeBashChmodCommand : BashCmdlet
             if (mode is null) mode = a; else files.Add(a);
         }
 
-        if (help || version) return new ChmodPlan(recursive, verbose, changes, quiet, help, version, mode, files, null);
+        if (help || version) return new ChmodPlan(recursive, verbose, changes, quiet, help, version, preserveRoot, mode, files, null);
         if (mode is null) return Fail(FileSystemHelpers.MissingOperandMessage("chmod"));
         if (files.Count == 0) return Fail(FileSystemHelpers.MissingOperandMessage("chmod", mode));
-        return new ChmodPlan(recursive, verbose, changes, quiet, false, false, mode, files, null);
+        return new ChmodPlan(recursive, verbose, changes, quiet, false, false, preserveRoot, mode, files, null);
 
-        ChmodPlan Fail(string message) => new(recursive, verbose, changes, quiet, false, false, mode, files, message);
+        ChmodPlan Fail(string message) => new(recursive, verbose, changes, quiet, false, false, preserveRoot, mode, files, message);
     }
 
     /// <summary><c>-x</c>, <c>-rw</c>, <c>-w,+x</c>: a dash-leading symbolic mode (GNU accepts it as the MODE operand).</summary>
@@ -122,8 +142,33 @@ public sealed class InvokeBashChmodCommand : BashCmdlet
         bool hadError = false;
         foreach (var raw in plan.Files)
         {
-            foreach (var op in FileSystemHelpers.ResolveOperands(this, raw))
+            // --preserve-root: a recursive change of the root is refused before it is looked up (an all-slash
+            // operand is the root by its text; on Windows `//` would otherwise read as a UNC prefix).
+            if (plan.Recursive && plan.PreserveRoot && RmRootPolicyResolver.IsAllSlashes(raw))
             {
+                FileSystemHelpers.WriteBashError(this, RmRootPolicyResolver.DangerousMessage(raw, "chmod"));
+                hadError = true;
+                continue;
+            }
+            // An operand that cannot even be named is that operand's failure (status 1), never an escaped .NET error
+            // with status 0.
+            List<FileSystemHelpers.OperandPath> resolvedOps;
+            try { resolvedOps = new List<FileSystemHelpers.OperandPath>(FileSystemHelpers.ResolveOperands(this, raw)); }
+            catch (Exception ex) when (!FileSystemHelpers.IsPipelineStop(ex))
+            {
+                if (!plan.Quiet)
+                    FileSystemHelpers.WriteBashError(this, $"chmod: cannot access '{raw}': {FileSystemHelpers.ReadErrorMessage(ex)}");
+                hadError = true;
+                continue;
+            }
+            foreach (var op in resolvedOps)
+            {
+                if (plan.Recursive && plan.PreserveRoot && IsRoot(op.Path))
+                {
+                    FileSystemHelpers.WriteBashError(this, RmRootPolicyResolver.DangerousMessage(op.Display, "chmod"));
+                    hadError = true;
+                    continue;
+                }
                 if (!File.Exists(op.Path) && !Directory.Exists(op.Path))
                 {
                     if (!plan.Quiet)
@@ -159,6 +204,13 @@ public sealed class InvokeBashChmodCommand : BashCmdlet
             if (Directory.Exists(entry)) ok &= ApplyTree(plan, entry, childDisplay);
         }
         return ok;
+    }
+
+    /// <summary>An existing directory that is a filesystem root (<c>/usr/..</c> resolves to <c>/</c> first).</summary>
+    private static bool IsRoot(string path)
+    {
+        try { return Directory.Exists(path) && RmRootPolicyResolver.IsRootPath(Path.GetFullPath(path)); }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException or IOException) { return false; }
     }
 
     private static bool IsLink(string path)

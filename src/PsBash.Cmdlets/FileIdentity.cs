@@ -14,10 +14,11 @@ namespace PsBash.Cmdlets;
 /// file", and so is a symlink moved onto its own target (<c>mv link target</c>); but moving a real
 /// file onto a symlink that merely points at it is fine — the symlink is replaced.
 /// </para>
-/// <para>Identity source: Windows asks the volume serial + file index of an open handle; Unix asks
-/// <c>stat</c> for device:inode through <see cref="BashRuntime.RunChildProcess(string, IReadOnlyList{string}?, TimeSpan?)"/>
-/// (bounded, kill-tree), after a cheap size + mtime prefilter — hard links always agree on both —
-/// so a copy into an existing tree does not spawn a process per file.</para>
+/// <para>Identity source: Windows asks the volume serial + file index of an open handle; Unix compares
+/// <c>st_dev</c>:<c>st_ino</c> from an in-process <c>lstat</c> (<see cref="PsBash.Core.Platform.PosixStat"/>). Only
+/// where no <c>struct stat</c> layout is decoded does it spawn <c>stat</c>, after a size + mtime prefilter.</para>
+/// <para>REGRESSION: the Unix path spawned <c>stat</c> twice for every pair that passed the size + mtime prefilter,
+/// and a <c>cp -a</c> re-run onto an identical copy passes it for every file: two processes per file.</para>
 /// </summary>
 internal static class FileIdentity
 {
@@ -77,8 +78,18 @@ internal static class FileIdentity
                 return TryGetWindowsId(a, out var ida) && TryGetWindowsId(b, out var idb) && ida == idb;
             }
 
-            // Hard links agree on size and modification time: rule out the overwhelmingly common
-            // "different files" case without spawning anything.
+            // lstat both in-process: device + inode IS the answer, and two lstat calls cost less than the two
+            // FileInfo stats the old size+mtime prefilter made before spawning `stat` twice for every pair that
+            // passed it (all of them on a `cp -a` re-run onto an identical copy). lstat, as `stat` without -L.
+            if (PsBash.Core.Platform.PosixStat.Current != PsBash.Core.Platform.StatLayout.Unsupported)
+            {
+                return PsBash.Core.Platform.PosixStat.TryLStat(a, out var sa)
+                    && PsBash.Core.Platform.PosixStat.TryLStat(b, out var sb)
+                    && sa.Device == sb.Device && sa.Inode == sb.Inode;
+            }
+
+            // No decoded struct stat: hard links agree on size and modification time, so rule out the common
+            // "different files" case before spawning the stat tool.
             var fa = new FileInfo(a);
             var fb = new FileInfo(b);
             if (fa.Length != fb.Length || fa.LastWriteTimeUtc != fb.LastWriteTimeUtc) return false;
@@ -159,16 +170,37 @@ internal static class FileIdentity
     }
 
     /// <summary>
-    /// Hard-link count of an existing path on Windows (<c>nNumberOfLinks</c> of an open handle; NTFS reports 1
-    /// for a directory — unlike a Linux directory, which counts <c>.</c> and each subdirectory). Always false on
-    /// Unix, where <c>ls</c> reads <c>stat %h</c> in the same call that fetches the owner.
+    /// The identity of a file that has OTHER hard links (link count &gt; 1; the link itself, not followed): equal for
+    /// every name of one file, null for a file with a single name or when unreadable. What <c>du</c> uses to count a
+    /// hard-linked file once and <c>cp --preserve=links</c> to re-link the copies.
+    /// </summary>
+    public static string? MultiLinkKey(string path)
+    {
+        if (!OperatingSystem.IsWindows())
+            return PsBash.Core.Platform.PosixStat.TryLStat(path, out var s) && s.LinkCount > 1 ? $"{s.Device}:{s.Inode}" : null;
+        return TryGetLinkCount(path, out var n) && n > 1 && TryGetInode(path, out var ino)
+            ? $"{Path.GetPathRoot(Path.GetFullPath(path))}:{ino}"
+            : null;
+    }
+
+    /// <summary>
+    /// Hard-link count of an existing path (the link itself, not followed): <c>st_nlink</c> of <c>lstat</c> on
+    /// Unix (<see cref="PsBash.Core.Platform.PosixStat"/>; a directory counts <c>.</c> and each subdirectory), and
+    /// <c>nNumberOfLinks</c> of an open handle on Windows (NTFS reports 1 for a directory). False when unreadable.
     /// </summary>
     public static bool TryGetLinkCount(string path, out uint count)
     {
         count = 0;
-        if (!OperatingSystem.IsWindows() || string.IsNullOrEmpty(path)) return false;
+        if (string.IsNullOrEmpty(path)) return false;
+        if (!OperatingSystem.IsWindows())
+        {
+            if (!PsBash.Core.Platform.PosixStat.TryLStat(path, out var st) || st.LinkCount == 0) return false;
+            count = (uint)st.LinkCount;
+            return true;
+        }
         try
         {
+            PsBash.Core.Platform.FileFactOpens.Opened(path);
             using var handle = CreateFileW(path, 0, ShareAll, IntPtr.Zero, OpenExisting, BackupSemantics, IntPtr.Zero);
             if (handle.IsInvalid || !GetFileInformationByHandle(handle, out var info)) return false;
             count = info.NumberOfLinks;
@@ -226,6 +258,7 @@ internal static class FileIdentity
     {
         id = default;
         // Access 0: ask for metadata only, so a file another process holds open is still readable.
+        PsBash.Core.Platform.FileFactOpens.Opened(path);
         using var handle = CreateFileW(path, 0, ShareAll, IntPtr.Zero, OpenExisting, BackupSemantics, IntPtr.Zero);
         if (handle.IsInvalid || !GetFileInformationByHandle(handle, out var info)) return false;
         id = (info.VolumeSerialNumber, ((ulong)info.FileIndexHigh << 32) | info.FileIndexLow);

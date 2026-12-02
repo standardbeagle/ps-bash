@@ -245,15 +245,17 @@ public sealed class InvokeBashSedCommand : BashCmdlet
 
     internal const string OptQuiet = "quiet", OptExpr = "expression", OptFile = "file",
         OptExtended = "extended", OptInPlace = "in-place", OptSeparate = "separate",
-        OptNullData = "null-data", OptLineLen = "line-length", OptNoop = "noop", OptDebug = "debug", OptFollowSymlinks = "follow-symlinks";
+        OptNullData = "null-data", OptLineLen = "line-length", OptNoop = "noop", OptDebug = "debug", OptFollowSymlinks = "follow-symlinks",
+        OptSandbox = "sandbox";
 
     /// <summary>GNU sed options ps-bash refuses (exit 2): none left — <c>--debug</c> is implemented.</summary>
     private static readonly string[] SedValidButUnsupported = Array.Empty<string>();
 
     /// <summary>
     /// sed's option surface (GNU sed 4.9). <c>-i[SUFFIX]</c> / <c>--in-place[=SUFFIX]</c> take an
-    /// ATTACHED suffix only (<c>-i.bak</c>; <c>-i -e x</c> means no suffix). <c>-u -b -l N --posix
-    /// --sandbox --follow-symlinks</c> are accepted no-ops. Usage errors exit 1. Ambiguity lists follow
+    /// ATTACHED suffix only (<c>-i.bak</c>; <c>-i -e x</c> means no suffix). <c>-u -b --posix</c> are
+    /// accepted no-ops; <c>--sandbox</c> refuses <c>e r R w W</c> and <c>s///e</c> / <c>s///w</c> at parse time
+    /// (<see cref="SandboxMessage"/>). Usage errors exit 1. Ambiguity lists follow
     /// GNU's <c>longopts[]</c> table order (<c>--s</c> = silent, sandbox, separate).
     /// </summary>
     private static readonly OptSpecSet SedSpec = new(
@@ -273,7 +275,7 @@ public sealed class InvokeBashSedCommand : BashCmdlet
             new OptSpec(OptNoop, 'u', "unbuffered"),
             new OptSpec(OptNoop, 'b', "binary"),
             new OptSpec(OptNoop, '\0', "posix"),
-            new OptSpec(OptNoop, '\0', "sandbox"),
+            new OptSpec(OptSandbox, '\0', "sandbox"),
             new OptSpec(OptFollowSymlinks, '\0', "follow-symlinks"),
             new OptSpec(OptDebug, '\0', "debug"),
         },
@@ -294,7 +296,7 @@ public sealed class InvokeBashSedCommand : BashCmdlet
     internal sealed class SedArgs
     {
         public ParsedArgs Parsed = null!;
-        public bool Quiet, Extended, Separate, NullData, InPlace, Debug, FollowSymlinks;
+        public bool Quiet, Extended, Separate, NullData, InPlace, Debug, FollowSymlinks, Sandbox;
 
         /// <summary>The <c>-l N</c> wrap width of the <c>l</c> command (GNU default 70, 0 = never wrap).</summary>
         public int LineLength = 70;
@@ -340,6 +342,7 @@ public sealed class InvokeBashSedCommand : BashCmdlet
                     break;
                 case OptDebug: s.Debug = true; break;
                 case OptFollowSymlinks: s.FollowSymlinks = true; break;
+                case OptSandbox: s.Sandbox = true; break;
                 case OptLineLen:
                     if (int.TryParse(tok.Value, out int ll) && ll >= 0) s.LineLength = ll;
                     break;
@@ -434,7 +437,7 @@ public sealed class InvokeBashSedCommand : BashCmdlet
             return;
         }
 
-        if (!BuildProgram(scripts, plan.Extended, out var commands, out string? buildError, out int buildCode))
+        if (!BuildProgram(scripts, plan.Extended, out var commands, out string? buildError, out int buildCode, plan.Sandbox))
         {
             EmitError(buildError!);
             FileSystemHelpers.SetLastExitCode(this, buildCode);
@@ -549,7 +552,21 @@ public sealed class InvokeBashSedCommand : BashCmdlet
 
     protected override void ProcessRecord()
     {
-        if (_lines.Feed(InputObject) is { } record) { InputObject = record; ProcessInputRecord(); }
+        if (_regexTimedOut) return;
+        try
+        {
+            if (_lines.Feed(InputObject) is { } record) { InputObject = record; ProcessInputRecord(); }
+        }
+        catch (Exception ex) when (RegexTimeout.Is(ex)) { RegexTimedOut(); }
+    }
+
+    // A match ran out of its time budget: GNU sed's runtime-error status (4) and one message; sed stops there.
+    private bool _regexTimedOut;
+
+    private void RegexTimedOut()
+    {
+        _regexTimedOut = true;
+        RegexTimeout.Report(this, "sed", 4);
     }
 
     private void ProcessInputRecord()
@@ -615,10 +632,17 @@ public sealed class InvokeBashSedCommand : BashCmdlet
 
     protected override void EndProcessing()
     {
-        if (_lines.Flush() is { } last) { InputObject = last; ProcessInputRecord(); }
-        if (_pipelineMode) FinishPipeline();
-        else _fileRun?.Invoke();
-        CloseFiles();
+        try
+        {
+            if (!_regexTimedOut)
+            {
+                if (_lines.Flush() is { } last) { InputObject = last; ProcessInputRecord(); }
+                if (_pipelineMode) FinishPipeline();
+                else _fileRun?.Invoke();
+            }
+        }
+        catch (Exception ex) when (RegexTimeout.Is(ex)) { RegexTimedOut(); }
+        finally { CloseFiles(); }
     }
 
     private void FinishPipeline()
@@ -914,7 +938,7 @@ public sealed class InvokeBashSedCommand : BashCmdlet
         }
         catch (Exception ex)
         {
-            if (FileSystemHelpers.IsPipelineStop(ex)) { TryDelete(tmp); throw; }
+            if (FileSystemHelpers.IsPipelineStop(ex) || RegexTimeout.Is(ex)) { TryDelete(tmp); throw; }
             TryDelete(tmp);
             EmitError($"sed: {BashPath.ToShell(target)}: {ex.Message}");
             return false;
@@ -1412,7 +1436,7 @@ public sealed class InvokeBashSedCommand : BashCmdlet
     /// </summary>
     internal static bool BuildProgram(
         IReadOnlyList<SedScript> scripts, bool extendedRegex, out List<SedCommand> commands,
-        out string? error, out int exitCode)
+        out string? error, out int exitCode, bool sandbox = false)
     {
         commands = new List<SedCommand>();
         error = null;
@@ -1425,7 +1449,7 @@ public sealed class InvokeBashSedCommand : BashCmdlet
             {
                 // A part is expr[start..end) (SplitSedCommands' Add), so its offset is its end less its length.
                 var site = new SedSite(script, ends[pi] - split[pi].Length);
-                var c = ParseExpressionCore(split[pi], extendedRegex, site, out string? err, out int code);
+                var c = ParseExpressionCore(split[pi], extendedRegex, site, out string? err, out int code, sandbox);
                 if (c == null)
                 {
                     error = err ?? "sed: bad expression";
@@ -1557,8 +1581,15 @@ public sealed class InvokeBashSedCommand : BashCmdlet
     /// <see cref="SplitSedCommands(string)"/> cut the command out with, and every regex is compiled here by
     /// <see cref="SedRegex.TryCompile"/>, so a bad one is a script error before any input is read.
     /// </summary>
+    /// <summary>
+    /// GNU sed 4.9's <c>--sandbox</c> refusal: the <c>e r R w W</c> commands and the <c>s</c> flags <c>e</c> / <c>w</c>
+    /// are script errors when the script is PARSED (status 1, nothing read or written, no <c>w</c> file truncated),
+    /// at the command's (or flag's) character.
+    /// </summary>
+    internal const string SandboxMessage = "e/r/w commands disabled in sandbox mode";
+
     private static SedCommand? ParseExpressionCore(
-        string expression, bool extendedRegex, SedSite site, out string? errMsg, out int errCode)
+        string expression, bool extendedRegex, SedSite site, out string? errMsg, out int errCode, bool sandbox = false)
     {
         string? err = null;
         int code = 0;
@@ -1802,13 +1833,18 @@ public sealed class InvokeBashSedCommand : BashCmdlet
                         if (printOnSub) return Fail(site.At(at, "multiple `p' options to `s' command"), 1);
                         printOnSub = true;
                     }
-                    else if (f == 'e') { evalFlag = true; }
+                    else if (f == 'e')
+                    {
+                        if (sandbox) return Fail(site.At(at, SandboxMessage), 1);
+                        evalFlag = true;
+                    }
                     else if (f == 'm' || f == 'M') { multiline = true; }
                     else if (f == 'i' || f == 'I') { ignoreCase = true; }
                     else if (f is ' ' or '\t') { }
                     else if (f == '#') { flagsEnd = replField.End + fi; break; }
                     else if (f == 'w')
                     {
+                        if (sandbox) return Fail(site.At(at, SandboxMessage), 1);
                         wFile = flags.Substring(fi + 1).TrimStart();
                         if (wFile.Length == 0)
                             return Fail(site.At(site.AfterCommand(pos + remaining.Length), "missing filename in r/R/w/W commands"), 1);
@@ -1940,12 +1976,14 @@ public sealed class InvokeBashSedCommand : BashCmdlet
             case 'w':
             case 'W':
             {
+                if (sandbox) return Fail(site.At(pos + 1, SandboxMessage), 1);
                 string file = remaining.Substring(1).TrimStart();
                 if (file.Length == 0)
                     return Fail(site.At(site.AfterCommand(pos + remaining.Length), "missing filename in r/R/w/W commands"), 1);
                 return new SedCommand { Type = cmdChar, Address = addr, Negate = negate, FileName = file };
             }
             case 'e':
+                if (sandbox) return Fail(site.At(pos + 1, SandboxMessage), 1);
                 return new SedCommand
                 {
                     Type = 'e', Address = addr, Negate = negate, Command = remaining.Substring(1).TrimStart(),

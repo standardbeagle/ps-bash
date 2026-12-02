@@ -53,6 +53,52 @@ public class InvokeBashSeqCommandTests : IClassFixture<SharedPwshFixture>
         Assert.Equal(expected, string.Join("\n", lines));
     }
 
+    // Oracle (GNU coreutils 9.4 seq): the precision is the widest fraction written in FIRST or INCREMENT (LAST's is
+    // ignored), an exponent shifts it; -w pads to the wider end point printed at that precision.
+    [Theory]
+    [InlineData("1.0 1.0 3.0", "1.0 2.0 3.0")]
+    [InlineData("1.0 3", "1.0 2.0 3.0")]
+    [InlineData("1 0.5 2", "1.0 1.5 2.0")]
+    [InlineData("1.50 2", "1.50")]
+    [InlineData("0.1 0.1 0.3", "0.1 0.2 0.3")]
+    [InlineData("1 1.00 3", "1.00 2.00 3.00")]
+    [InlineData("1 0.25 1.5", "1.00 1.25 1.50")]
+    [InlineData("1 3.00", "1 2 3")]
+    [InlineData("1e0 3", "1 2 3")]
+    [InlineData("1.5e1 16", "15 16")]
+    [InlineData("0.10e0 0.3", "0.10")]
+    [InlineData("1.5 -0.5 0", "1.5 1.0 0.5 0.0")]
+    [InlineData("-w 1.0 3", "1.0 2.0 3.0")]
+    [InlineData("-w 9.5 10", "09.5")]
+    [InlineData("-w -1.5 1", "-1.5 -0.5 00.5")]
+    [InlineData("-w 1 3.00", "1 2 3")]
+    [InlineData("-w 1 0.5 3", "1.0 1.5 2.0 2.5 3.0")]
+    [InlineData("-w 0.5 1 2", "0.5 1.5")]
+    public void Seq_FractionPrecision_FollowsTheWrittenOperands(string args, string expected)
+    {
+        var quoted = string.Join(" ", args.Split(' ').Select(a => $"'{a}'"));
+        var lines = RunLines($"Invoke-BashSeq {quoted} | ForEach-Object {{ $_.BashText }}");
+        Assert.Equal(expected, string.Join(" ", lines));
+    }
+
+    [Fact]
+    public void Seq_FractionPrecision_SeparatorJoinsTheSameText()
+    {
+        // Oracle: `seq -s, 1.0 3` = 1.0,2.0,3.0
+        var lines = RunLines("Invoke-BashSeq '-s,' '1.0' '3'");
+        Assert.Equal(new[] { "1.0,2.0,3.0" }, lines);
+    }
+
+    [Fact]
+    public void Seq_FractionPrecision_ValueIsDoubleWhenTextHasAFraction()
+    {
+        // ps-bash surface: Value is long only when the text is an integer (`seq 1.0 3` prints 1.0, so Value is 1.0 double).
+        var types = RunLines("Invoke-BashSeq '1.0' '2' | ForEach-Object { $_.Value.GetType().Name }");
+        Assert.Equal(new[] { "Double", "Double" }, types);
+        var ints = RunLines("Invoke-BashSeq '1' '2' | ForEach-Object { $_.Value.GetType().Name }");
+        Assert.Equal(new[] { "Int64", "Int64" }, ints);
+    }
+
     [Fact]
     public void Seq_TwoArgs_EmitsFirstToLast()
     {

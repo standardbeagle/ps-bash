@@ -3,12 +3,10 @@ using Xunit;
 namespace PsBash.Cmdlets.Tests;
 
 /// <summary>
-/// Tests for the interactive <c>Show-Styled</c> cmdlet. The xunit host always has redirected I/O,
-/// so these exercise the <b>headless</b> branch: the Strata node tree is built and projected through
-/// <c>TerminalGuiProjection</c> (proving the cmdlet wires the tree + family stylesheet + projection
-/// correctly), and a summary string is emitted instead of entering the interactive loop. The live
-/// Terminal.Gui loop needs a real terminal driver and is verified manually (see
-/// docs/specs/styled-output.md). Oracle note (Directive 1): ps-bash-specific cmdlet surface.
+/// Tests for <c>Show-Styled</c> off a terminal. The xunit host always has redirected I/O, and the documented rule is
+/// that a viewer of piped data never takes a terminal it does not have: like <c>less | cat</c>, it passes its input
+/// through unchanged, so <c>... | Show-Styled | next</c> loses nothing. The interactive loop is covered by the PTY
+/// tests (<c>ShowStyledPtyTests</c>). Oracle note (Directive 1): ps-bash-specific cmdlet surface.
 /// </summary>
 public class ShowStyledCommandTests : IClassFixture<SharedPwshFixture>
 {
@@ -20,7 +18,7 @@ public class ShowStyledCommandTests : IClassFixture<SharedPwshFixture>
     }
 
     [SkippableFact]
-    public void Headless_BuildsViewTreeAndSummarizes()
+    public void NotATerminal_PassesEveryRowThrough()
     {
         Skip.IfNot(StrataBuild.Enabled, StrataBuild.SkipReason);
         var pwsh = _fixture.AcquireFresh();
@@ -35,31 +33,18 @@ public class ShowStyledCommandTests : IClassFixture<SharedPwshFixture>
         var result = pwsh.AddScript(script).Invoke();
 
         Assert.False(pwsh.HadErrors, string.Join("; ", pwsh.Streams.Error.Select(e => e.ToString())));
-        Assert.Single(result);
-        var text = result[0].ToString() ?? string.Empty;
-        // Headless summary: proves the styled tree built and the cascade ran for the given rows.
-        Assert.Contains("headless", text);
-        Assert.Contains("2 rows", text);
+        Assert.Equal(new[] { "chrome", "vim" }, result.Select(r => r.Properties["Name"].Value?.ToString()));
     }
 
     [SkippableFact]
-    public void Headless_AutoPicksFamilySheetByKind()
+    public void NotATerminal_ThenNextStage_SeesTheSameObjects()
     {
         Skip.IfNot(StrataBuild.Enabled, StrataBuild.SkipReason);
         var pwsh = _fixture.AcquireFresh();
-        // No -Style: a Process row must auto-resolve to the `procsvc` family sheet without error
-        // (the auto-pick + cascade + projection path runs clean).
-        var script = """
-            [pscustomobject]@{ PSTypeName='Process'; Name='nginx'; Id=7 } | Show-Styled
-            """;
-
-        var result = pwsh.AddScript(script).Invoke();
+        var result = pwsh.AddScript("1..5 | Show-Styled | Measure-Object -Sum | ForEach-Object Sum").Invoke();
 
         Assert.False(pwsh.HadErrors, string.Join("; ", pwsh.Streams.Error.Select(e => e.ToString())));
-        Assert.Single(result);
-        var text = result[0].ToString() ?? string.Empty;
-        Assert.Contains("style 'procsvc'", text);
-        Assert.Contains("1 rows", text);
+        Assert.Equal("15", Assert.Single(result).ToString());
     }
 
     [SkippableFact]

@@ -247,7 +247,8 @@ internal sealed class WcStage : ILineStreamStage
             bytes += PsBash.Core.RawBytes.GetByteCount(line) + 1;
             int cp = InvokeBashWcCommand.CountCodePointsInLine(line);
             chars += cp + 1;
-            if (cp > maxLine) maxLine = cp;
+            int width = TextWidth.MaxLineWidth(line);   // display width, as the cmdlet's -L (a CR takes no cell)
+            if (width > maxLine) maxLine = width;
         }
         // Empty input still prints the zero counts (GNU: `seq 1 0 | wc` = 0 0 0), as the cmdlet does.
         // FormatWcText's parameter order is (lines, words, CHARS, BYTES, maxLine): -m before -c.

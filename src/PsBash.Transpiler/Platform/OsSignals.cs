@@ -10,7 +10,7 @@ namespace PsBash.Core.Platform;
 /// (or <see cref="AsPosixSignal"/>), and every signal read back from a wait status through <see cref="ExitStatusOf(int)"/>.
 /// Guard: <c>Core.Tests/OsSignalsGuardTests</c> (no signal constant or raw-number signal call outside this file).
 /// </summary>
-public static class OsSignals
+public static partial class OsSignals
 {
     public const int SIGHUP = 1, SIGINT = 2, SIGQUIT = 3, SIGABRT = 6, SIGBUS = 7, SIGKILL = 9, SIGUSR1 = 10,
         SIGSEGV = 11, SIGUSR2 = 12, SIGPIPE = 13, SIGALRM = 14, SIGTERM = 15, SIGCHLD = 17, SIGCONT = 18,
@@ -55,6 +55,32 @@ public static class OsSignals
 
     internal static int ExitStatusOf(int waitStatus, bool bsd)
         => (waitStatus & 0x7f) == 0 ? (waitStatus >> 8) & 0xff : 128 + FromNative(waitStatus & 0x7f, bsd);
+
+    /// <summary>
+    /// Stop-family signals (STOP, TSTP, TTIN, TTOU): their default action stops the process; CONT resumes it. Bash numbers.
+    /// </summary>
+    public static bool IsStopSignal(int bashSignal) => bashSignal is SIGSTOP or SIGTSTP or SIGTTIN or SIGTTOU;
+
+    /// <summary>errno of <c>kill(2)</c>: no such process / not permitted (the same on Linux and macOS).</summary>
+    public const int ESRCH = 3, EPERM = 1;
+
+    /// <summary>
+    /// POSIX: deliver bash signal <paramref name="bashSignal"/> (0 = existence probe) to process <paramref name="pid"/>
+    /// with <c>kill(2)</c>, numbered for this OS (<see cref="ToNative(int)"/>). Returns 0 on success, else the errno
+    /// (<see cref="ESRCH"/>, <see cref="EPERM"/>; EINVAL 22 for a signal this OS lacks). Never call on Windows.
+    /// </summary>
+    public static int Send(int pid, int bashSignal)
+    {
+        if (OperatingSystem.IsWindows()) throw new PlatformNotSupportedException("kill(2) is POSIX only");
+        int native = bashSignal == 0 ? 0 : ToNative(bashSignal);
+        if (bashSignal != 0 && native == 0) return EINVAL;
+        return KillSyscall(pid, native) == 0 ? 0 : Marshal.GetLastPInvokeError();
+    }
+
+    private const int EINVAL = 22;
+
+    [LibraryImport("libc", EntryPoint = "kill", SetLastError = true)]
+    private static partial int KillSyscall(int pid, int sig);
 
     /// <summary>errno values of <c>waitpid</c>, the same on Linux and macOS.</summary>
     public const int EINTR = 4, ECHILD = 10;

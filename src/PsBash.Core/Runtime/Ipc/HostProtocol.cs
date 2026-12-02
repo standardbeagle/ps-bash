@@ -894,11 +894,12 @@ public static class HostProtocol
                 {
                     line = await reader.ReadLineAsync(linked.Token).ConfigureAwait(false);
                 }
-                catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+                catch (OperationCanceledException)
                 {
-                    // Post-EXIT deadline elapsed with no sentinel — return what we have
-                    // instead of blocking forever. A genuine caller-cancel (ct fired)
-                    // is NOT swallowed by the `when` guard and propagates.
+                    // Post-EXIT deadline elapsed with no sentinel, or the caller's token fired: either way the
+                    // command already finished with this status. The caller's token carries the launcher's idle
+                    // timer (--timeout), armed only by data frames, so failing here turned a host that closed late
+                    // into exit 124 for a command that had completed (DEMOS.md R11; PostExitCancelTests).
                     return (exitCode.Value, promptReady);
                 }
             }

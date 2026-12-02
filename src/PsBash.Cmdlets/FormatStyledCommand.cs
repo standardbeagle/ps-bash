@@ -1,449 +1,240 @@
 using System.Management.Automation;
-using System.Text;
-using Spectre.Console;
-using Spectre.Console.Rendering;
-using Strata;
-using Strata.Adapters.PSObject;
-using Strata.Core;
-using Strata.Css;
-using Strata.Layout.Yoga;
-using Strata.Properties.Styling;
-using Strata.Render.Spectre;
 
 namespace PsBash.Cmdlets;
 
 /// <summary>
-/// Styles a pipeline of objects with a CSS stylesheet and renders them to the host
-/// via the Strata selector engine + Spectre.Console projection.
+/// Styles a pipeline of objects with a CSS stylesheet (the Strata cascade) and writes them as text lines: a table, a
+/// property list, or — for text records — the lines themselves. The engine is <see cref="StyledRenderer"/>; this cmdlet
+/// reads the parameters, picks the sheet, decides colour and width, and reports errors.
 /// </summary>
 /// <remarks>
-/// <para>Pipeline: input objects -&gt; <see cref="PsObjectTreeAdapter"/> (flat tree under a
-/// synthetic root) -&gt; CSS cascade -&gt; <see cref="SpectreProjection"/> -&gt; ANSI text.</para>
-/// <para>Selectors match each row by Strata <c>Kind</c> (the object's type name with the
-/// namespace stripped, e.g. <c>Process</c>), by <c>Id</c> (the <c>Id</c> or <c>Name</c>
-/// property), and by class labels read from the property named by <c>-ClassProperty</c>
-/// (default <c>class</c>, space-separated). Example stylesheet:</para>
-/// <code>
-/// Process { color: grey }
-/// .high-cpu { color: red; font-weight: bold }
-/// .zombie  { color: yellow; text-decoration: strikethrough }
-/// </code>
-/// <example>
-///   <code>Get-Process | Format-Styled procs.pcss -Property Name,CPU</code>
-/// </example>
+/// <para>Selectors match a row by its kind chain (each type name with the namespace stripped: <c>Process</c>,
+/// <c>Component</c>, <c>Object</c>) and by the class labels in its <c>-ClassProperty</c> property (a string of
+/// space-separated names, or a sequence). Cells also carry structural classes: <c>header</c>, <c>cell</c>,
+/// <c>primary</c> (the first column), <c>num</c> (a numeric column), <c>property-name</c> / <c>property-value</c>.</para>
+/// <para>Output is one string per line. Colour follows the terminal: on when the output is a terminal, off into a
+/// pipe or a file, with <c>NO_COLOR</c>, <c>FORCE_COLOR</c>, <c>TERM=dumb</c> and <c>-Color</c> as overrides
+/// (<see cref="StyledColor.Enabled"/>). Every data string is sanitized: control characters print as <c>?</c>.</para>
+/// <example><code>Get-Process | Format-Styled procs.pcss -Property Name,CPU</code></example>
 /// </remarks>
 [Cmdlet(VerbsCommon.Format, "Styled")]
 [OutputType(typeof(string))]
 public sealed class FormatStyledCommand : BashCmdlet
 {
     /// <summary>
-    /// The stylesheet to apply. Accepts inline CSS text, a path to a <c>.pcss</c>/<c>.css</c> file,
-    /// or the name of a built-in / user stylesheet (<c>default</c>, <c>ls</c>, <c>ps</c>,
-    /// …). Omitted entirely → the built-in <c>default</c> stylesheet. A value containing
-    /// <c>{</c> or a newline is treated as inline CSS; a value resolving to an existing
-    /// file is read as that file; otherwise it is a stylesheet name resolved against the
-    /// built-ins plus any user override (see <see cref="ResolveStylesheet"/>).
+    /// The stylesheet: inline CSS (any value containing <c>{</c> or a newline), a path to a <c>.pcss</c>/<c>.css</c> file
+    /// (relative to the current location), or the name of a built-in / user stylesheet (<c>ls</c>, <c>ps</c>, <c>git</c>,
+    /// …). Omitted → the sheet for the kind of object (<see cref="StyledStyles.AutoStyleForKind"/>), else <c>default</c>.
     /// </summary>
     [Parameter(Position = 0)]
     [Alias("Style", "Stylesheet")]
     public string? Css { get; set; }
 
-    /// <summary>The objects to style. Accumulated across the pipeline and rendered together.</summary>
+    /// <summary>The objects to style.</summary>
     [Parameter(ValueFromPipeline = true)]
     public PSObject? InputObject { get; set; }
 
-    /// <summary>
-    /// Properties to render per row, in order. When omitted, each row renders via its
-    /// <see cref="object.ToString"/>.
-    /// </summary>
+    /// <summary>The columns, in order. A bash word <c>Name,CPU</c> is split on commas. Omitted → the kind's curated view,
+    /// its <c>DefaultDisplayPropertySet</c>, or the union of the objects' properties.</summary>
     [Parameter]
     public string[]? Property { get; set; }
 
-    /// <summary>
-    /// Name of the property whose value supplies class labels (string of space-separated
-    /// names, or a string sequence). Defaults to <c>class</c>.
-    /// </summary>
+    /// <summary>The property whose value supplies class labels. Default <c>class</c>.</summary>
     [Parameter]
     public string ClassProperty { get; set; } = "class";
 
-    /// <summary>
-    /// Render each object as a property list (Format-List style): a two-column grid of
-    /// bold property names and their values, laid out via Strata's <c>display: grid</c>.
-    /// When no stylesheet is given, the built-in <c>list</c> sheet supplies the styling.
-    /// </summary>
+    /// <summary>A property list per object (Format-List style).</summary>
     [Parameter]
     public SwitchParameter List { get; set; }
 
-    /// <summary>
-    /// Render the objects as a grid table (Format-Table style): one column per property
-    /// with a bold header row, laid out via Strata's <c>display: grid</c>. When no
-    /// stylesheet is given, the built-in <c>table</c> sheet supplies the styling.
-    /// </summary>
+    /// <summary>A table, even for one object (Format-Table style).</summary>
     [Parameter]
     public SwitchParameter Table { get; set; }
 
-    /// <summary>Note-property name carrying a synthetic grid cell's display text.</summary>
-    private const string CellTextProperty = "__StrataCellText";
+    /// <summary><c>auto</c> (default: colour when the output is a terminal), <c>always</c> or <c>never</c>.</summary>
+    [Parameter]
+    [ValidateSet("auto", "always", "never", IgnoreCase = true)]
+    public string? Color { get; set; }
 
-    private readonly List<PSObject> _rows = new();
+    /// <summary>The width a table must fit. Default: the terminal's width; with no terminal, <c>$COLUMNS</c> when set,
+    /// else no limit (nothing is cut).</summary>
+    [Parameter]
+    [ValidateRange(10, 100000)]
+    public int Width { get; set; }
+
+    private StyledRenderer? _renderer;
+    private bool _failed;
+
+    /// <inheritdoc/>
+    protected override void BeginProcessing()
+    {
+        try
+        {
+            _renderer = CreateRenderer(this, Css, Property, ClassProperty,
+                List.IsPresent ? StyledLayout.List : Table.IsPresent ? StyledLayout.Table : StyledLayout.Auto,
+                Color, MyInvocation.BoundParameters.ContainsKey(nameof(Width)) ? Width : null, WriteObject);
+        }
+        catch (StyledSheetException ex)
+        {
+            Fail(ex.Message);
+        }
+    }
 
     /// <inheritdoc/>
     protected override void ProcessRecord()
     {
-        if (InputObject is not null)
+        if (_failed || _renderer is null)
         {
-            _rows.Add(InputObject);
+            return;
+        }
+
+        try
+        {
+            _renderer.Add(InputObject);
+        }
+        catch (StyledSheetException ex)
+        {
+            Fail(ex.Message);
         }
     }
 
     /// <inheritdoc/>
     protected override void EndProcessing()
     {
-        if (_rows.Count == 0)
+        if (_failed || _renderer is null)
         {
             return;
         }
 
-        // Curated per-type view: when the rows are a recognised output type (FileSystemInfo,
-        // ps-bash ls/find/du/ps/stat, or any BashText text-line type) and the user did not drive
-        // columns with -Property, replace the dump-every-property grid with a compact, human-oriented
-        // table (or the plain text lines) coloured by the type's auto-sheet. See TryBuildCuratedView.
-        if (TryBuildCuratedView(out var curatedRows, out var curatedColumns, out var curatedSheet, out var textOnly))
-        {
-            if (textOnly)
-            {
-                // A text-line type (grep/cat/tree/wc/…): the BashText string IS the record. Emit the
-                // lines, not a one-column grid — matches the un-styled default and avoids the huge
-                // every-property table the user hit piping `ls`/`grep`/… into Format-Styled.
-                foreach (var row in curatedRows)
-                {
-                    WriteObject(PropStr(row, "BashText"));
-                }
-                return;
-            }
-
-            _rows.Clear();
-            _rows.AddRange(curatedRows);
-            Property = curatedColumns;
-            if (string.IsNullOrEmpty(Css))
-            {
-                Css = curatedSheet; // apply the type's colours (the user gave no sheet).
-            }
-            RenderGridMode(asTable: true);
-            return;
-        }
-
-        // Auto-sheet for the generic grid: colour a recognised uniform kind (Process, Git*, ErrorRecord,
-        // ping/trace) with its family stylesheet even when the user named no sheet. Unknown kinds keep
-        // the neutral `default` palette, so this never recolours arbitrary objects.
-        if (string.IsNullOrEmpty(Css))
-        {
-            var kind = UniformKind();
-            var auto = kind is null ? null : StyledStyles.AutoStyleForKind(kind);
-            if (auto is not null && auto != "object")
-            {
-                Css = auto;
-            }
-        }
-
-        // Mode selection. Explicit -Table / -List win; otherwise auto-select the way PowerShell's
-        // own default formatting does — a single object renders as a property list, multiple
-        // objects as a table. This makes the no-flag default a real layout (columns / aligned
-        // key-value) instead of space-joined values.
-        bool asTable = Table.IsPresent || (!List.IsPresent && _rows.Count > 1);
-        RenderGridMode(asTable);
-    }
-
-    /// <summary>
-    /// Render <see cref="_rows"/> as a Strata <c>display: grid</c>: a property list (two-column
-    /// name/value grid, <paramref name="asTable"/> = false) or a grid table (one column per
-    /// property with a header row, <paramref name="asTable"/> = true). Cells are synthetic
-    /// single-leaf objects; the grid rule is injected on the synthetic root so the column count
-    /// matches the data, and the cascade + Yoga layout pass drive the Spectre grid projection.
-    /// </summary>
-    private void RenderGridMode(bool asTable)
-    {
-        var props = ResolveProperties();
-        if (props.Length == 0)
-        {
-            return;
-        }
-
-        var cells = new List<PSObject>();
-        int columns;
-        if (asTable)
-        {
-            columns = props.Length;
-
-            // A column is numeric when every non-empty value parses as a number; such columns
-            // (and their headers) are right-aligned so digits line up by place value.
-            var numeric = new bool[props.Length];
-            for (var c = 0; c < props.Length; c++)
-            {
-                numeric[c] = IsNumericColumn(props[c]);
-            }
-
-            // Header row: synthetic Kind so user/semantic Kind rules don't match it; numeric
-            // headers carry `num` so the column (its first cell) right-aligns.
-            for (var c = 0; c < props.Length; c++)
-            {
-                cells.Add(MakeCell(props[c], "StrataHeader", numeric[c] ? "header num" : "header"));
-            }
-
-            // Data rows: each value cell keeps the SOURCE object's Kind + class so semantic
-            // stylesheet rules (Process { … }, .busy { … }) still colour it, layered with the
-            // structural classes (cell / primary / num).
-            foreach (var row in _rows)
-            {
-                var kind = KindOf(row);
-                var rowClass = ClassOf(row);
-                for (var c = 0; c < props.Length; c++)
-                {
-                    cells.Add(MakeCell(CellText(row, props[c]), kind,
-                        CellClass(rowClass, "cell", isPrimary: c == 0, isNumeric: numeric[c])));
-                }
-            }
-        }
-        else
-        {
-            columns = 2;
-            foreach (var row in _rows)
-            {
-                var kind = KindOf(row);
-                var rowClass = ClassOf(row);
-                foreach (var p in props)
-                {
-                    cells.Add(MakeCell(p, "StrataName", "property-name"));
-                    cells.Add(MakeCell(CellText(row, p), kind,
-                        CellClass(rowClass, "property-value", isPrimary: false, isNumeric: false)));
-                }
-            }
-        }
-
-        // CSS cascade (later wins): the injected grid rule, then the SEMANTIC sheet (user -Css,
-        // else the built-in `default` palette) which colours data cells by Kind/class, then the
-        // structural sheet (table/list) which only sets structure — header weight/rule, primary
-        // weight, numeric alignment, key colour — and never colour on data cells, so semantic
-        // colours are not clobbered by the higher-specificity structural classes.
-        var gridRule = $"StrataRoot {{ display: grid; grid-template-columns: {string.Join(" ", Enumerable.Repeat("auto", columns))} }}";
-        var semanticCss = string.IsNullOrEmpty(Css) ? ResolveStylesheet("default") : ResolveCss(Css);
-        var structuralCss = ResolveStylesheet(asTable ? "table" : "list");
-        var css = $"{gridRule}\n{semanticCss}\n{structuralCss}";
-
-        var registry = StylingProperties.CreateRegistry();
-        // The grid path declares layout properties (display, grid-template-columns); register
-        // their descriptors too or the parser rejects them as unknown.
-        LayoutProperties.RegisterAll(registry);
-        // The button/expansion stylesheets (fs, procsvc, object, error) declare the `command:`
-        // interaction property. Register its descriptor so they parse here too; the bindings are
-        // inert under the static Spectre projection (no input loop) but must not be a parse error.
-        Strata.Interaction.InteractionProperties.RegisterAll(registry);
-        var stylesheet = new CssStylesheetParser(new CssSelectorLanguage(), registry).Parse(css);
-
-        var rootSource = new PSObject();
-        rootSource.TypeNames.Insert(0, "StrataRoot");
-
-        var adapter = new PsObjectTreeAdapter(
-            childAccessor: src => ReferenceEquals(src, rootSource)
-                ? cells
-                : Array.Empty<PSObject>(),
-            classes: PsObjectTreeAdapter.ClassesFromProperty(ClassProperty));
-
-        var root = adapter.Wrap(rootSource);
-        var cascade = new Cascade(registry).Compute(root, stylesheet);
-        // A grid container makes the tree non-trivial, so the 3-arg projection honours the grid.
-        var layout = YogaLayoutPass.Compute(root, cascade, Strata.Layout.Yoga.Size.Unbounded);
-
-        var projection = new SpectreProjection { TextSelector = CellTextSelector };
-        var renderable = projection.Project(root, cascade, layout);
-
-        WriteObject(RenderToAnsi(renderable));
-    }
-
-    /// <summary>
-    /// Properties to render: the explicit <see cref="Property"/> list; else the first row's
-    /// <c>DefaultDisplayPropertySet</c> (the same curated column set PowerShell's own Format-Table
-    /// uses, so a typed object — <c>PsBash.GitCommit</c>, <c>FileInfo</c>, … — shows its sensible
-    /// columns instead of every property); else all gettable properties.
-    /// </summary>
-    private string[] ResolveProperties()
-    {
-        if (Property is { Length: > 0 })
-        {
-            return Property;
-        }
-
-        var defaults = DefaultDisplayProperties(_rows[0]);
-        if (defaults is { Length: > 0 })
-        {
-            return defaults
-                .Where(n => !string.Equals(n, ClassProperty, StringComparison.OrdinalIgnoreCase)
-                    && !string.Equals(n, CellTextProperty, StringComparison.Ordinal))
-                .ToArray();
-        }
-
-        return _rows[0].Properties
-            .Where(p => p.IsGettable
-                && !string.Equals(p.Name, ClassProperty, StringComparison.OrdinalIgnoreCase)
-                && !string.Equals(p.Name, CellTextProperty, StringComparison.Ordinal))
-            .Select(p => p.Name)
-            .ToArray();
-    }
-
-    /// <summary>The object's <c>PSStandardMembers.DefaultDisplayPropertySet</c> column names, or null when it declares none.</summary>
-    private static string[]? DefaultDisplayProperties(PSObject row)
-    {
         try
         {
-            if (row.Members["PSStandardMembers"] is PSMemberSet standard
-                && standard.Members["DefaultDisplayPropertySet"] is PSPropertySet set
-                && set.ReferencedPropertyNames.Count > 0)
-            {
-                return set.ReferencedPropertyNames.ToArray();
-            }
+            _renderer.Complete();
+            FileSystemHelpers.SetLastExitCode(this, 0);
+        }
+        catch (StyledSheetException ex)
+        {
+            Fail(ex.Message);
+        }
+    }
+
+    private void Fail(string message)
+    {
+        _failed = true;
+        FileSystemHelpers.WriteBashError(this, $"Format-Styled: {message}");
+    }
+
+    /// <summary>
+    /// A renderer for <paramref name="cmdlet"/>'s output: the user's sheet resolved (a path against the current
+    /// location), colour and depth from the terminal and the environment, the width from the terminal or
+    /// <c>$COLUMNS</c>. Throws <see cref="StyledSheetException"/> for a sheet that cannot be read.
+    /// </summary>
+    internal static StyledRenderer CreateRenderer(PSCmdlet cmdlet, string? css, string[]? property, string classProperty,
+        StyledLayout layout, string? color, int? width, Action<string> emit)
+    {
+        static string? Env(string name) => BashVariableStore.GetExported(name);
+        bool tty = StyledColor.StdoutIsTerminal(cmdlet);
+        string? userCss = string.IsNullOrEmpty(css) ? null : ResolveCss(cmdlet, css!);
+        var options = new StyledRenderOptions
+        {
+            UserCss = userCss,
+            UserCssLabel = css,
+            Property = property,
+            ClassProperty = string.IsNullOrEmpty(classProperty) ? "class" : classProperty,
+            Layout = layout,
+            Width = width ?? DefaultWidth(cmdlet, tty, Env),
+            Color = StyledColor.Enabled(color, tty, Env),
+            Depth = StyledColor.Depth(Env),
+        };
+        return new StyledRenderer(options, emit);
+    }
+
+    /// <summary>The terminal's width when the output is one; otherwise <c>$COLUMNS</c> when set; otherwise no limit.</summary>
+    private static int? DefaultWidth(PSCmdlet cmdlet, bool tty, Func<string, string?> env)
+    {
+        if (int.TryParse(env("COLUMNS"), System.Globalization.NumberStyles.None,
+                System.Globalization.CultureInfo.InvariantCulture, out var columns) && columns > 0)
+        {
+            return columns;
+        }
+
+        if (!tty)
+        {
+            return null;
+        }
+
+        try
+        {
+            var w = cmdlet.Host?.UI?.RawUI?.WindowSize.Width ?? 0;
+            if (w > 0) return w;
         }
         catch
         {
-            // Malformed / inaccessible member set — fall back to all properties.
+            // A host without a console (the SDK runspace) throws: fall through.
         }
 
-        return null;
+        try
+        {
+            return Console.WindowWidth > 0 ? Console.WindowWidth : 80;
+        }
+        catch
+        {
+            return 80;
+        }
     }
-
-    // ── Curated per-type views (cross-indexed by object type) ─────────────────────────────────
-    //
-    // Format-Styled recognises the common output object types from both PowerShell and ps-bash and
-    // replaces the dump-every-property grid with a compact, human-oriented table (or, for the many
-    // text-line types, the plain lines). Adding a type is one `case` in the switch below plus a pure
-    // Project* row-builder — all unit-testable without a runspace.
-    //
-    //   FileSystemInfo / LsEntry / StatEntry  → fs view  (tag+name, size+meter, modified)   sheet fs
-    //   FindEntry                             → fs view over the match path                  sheet fs
-    //   DuEntry                               → size + path                                  sheet object
-    //   PsEntry                               → PID / User / %CPU / MEM / Command            sheet ps
-    //   any *.BashText text-line type         → the BashText lines (grep/cat/tree/wc/…)      (no grid)
-    //   everything else (Process/Git/…)       → generic grid, auto-coloured by AutoStyleForKind
-
-    private static readonly string[] FsColumns = { "Name", "Size", "Modified" };
 
     /// <summary>
-    /// Project the accumulated rows into a curated view when one applies (no explicit
-    /// <see cref="Property"/>, and the effective sheet permits it). On success sets
-    /// <paramref name="rows"/>/<paramref name="columns"/> to the curated table and
-    /// <paramref name="sheet"/> to the type's auto-sheet; <paramref name="textOnly"/> signals a
-    /// BashText-line type that should render as plain lines rather than a grid. Returns false to fall
-    /// through to the generic property grid.
+    /// The stylesheet argument as CSS text: inline CSS as-is; an existing file (resolved against the CURRENT LOCATION,
+    /// not the process directory) read; otherwise a built-in / user sheet by name. A value that looks like a path
+    /// (<c>/</c>, <c>\</c>, or a <c>.pcss</c>/<c>.css</c> suffix) and does not exist is "No such file or directory".
     /// </summary>
-    private bool TryBuildCuratedView(out List<PSObject> rows, out string[] columns, out string sheet, out bool textOnly)
+    internal static string ResolveCss(PSCmdlet cmdlet, string value)
     {
-        rows = new List<PSObject>();
-        columns = Array.Empty<string>();
-        sheet = "object";
-        textOnly = false;
-
-        if (Property is { Length: > 0 })
+        if (value.Contains('{') || value.Contains('\n'))
         {
-            return false; // explicit columns: the user is driving — don't override.
+            return value;
         }
 
-        // (1) Get-ChildItem output: every row is a live FileSystemInfo (kind may mix File/Directory).
-        var infos = new List<FileSystemInfo>(_rows.Count);
-        bool allFsi = _rows.Count > 0;
-        foreach (var row in _rows)
+        string? resolved = null;
+        try
         {
-            if (row.BaseObject is FileSystemInfo fsi) { infos.Add(fsi); }
-            else { allFsi = false; break; }
+            resolved = cmdlet.SessionState.Path.GetUnresolvedProviderPathFromPSPath(BashRuntime.MapPath(value));
         }
-        if (allFsi)
+        catch (Exception ex) when (ex is System.Management.Automation.DriveNotFoundException or ProviderNotFoundException or ItemNotFoundException
+                                       or NotSupportedException or ArgumentException or PSInvalidOperationException)
         {
-            if (!SheetAllows("fs")) { return false; }
-            long max = 0;
-            foreach (var i in infos) { if (i is FileInfo f) { long s; try { s = f.Length; } catch { s = 0; } max = Math.Max(max, s); } }
-            foreach (var i in infos) { rows.Add(BuildFsRow(i, max)); }
-            columns = (string[])FsColumns.Clone(); sheet = "fs"; return true;
+            // Not a provider path: a sheet name.
         }
 
-        // (2) ps-bash typed output: dispatch by the row's uniform Strata kind.
-        var kind = UniformKind();
-        if (kind is null)
+        if (resolved is not null && File.Exists(resolved))
         {
-            return false; // mixed kinds → generic grid.
+            try
+            {
+                return BashFileSystem.ReadAllTextRaw(resolved);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                throw new StyledSheetException($"{value}: {ex.Message}", ex);
+            }
         }
 
-        switch (kind)
+        bool looksLikePath = value.Contains('/') || value.Contains('\\')
+                             || value.EndsWith(".pcss", StringComparison.OrdinalIgnoreCase)
+                             || value.EndsWith(".css", StringComparison.OrdinalIgnoreCase);
+        if (looksLikePath)
         {
-            case "LsEntry":
-            case "StatEntry":
-                if (!SheetAllows("fs")) { return false; }
-                { long max = MaxSizeBytes(); foreach (var r in _rows) { rows.Add(ProjectFsLike(r, max)); } }
-                columns = (string[])FsColumns.Clone(); sheet = "fs"; return true;
+            throw new StyledSheetException($"{value}: No such file or directory");
+        }
 
-            case "FindEntry":
-                if (!SheetAllows("fs")) { return false; }
-                { long max = MaxSizeBytes(); foreach (var r in _rows) { rows.Add(ProjectFindEntry(r, max)); } }
-                columns = (string[])FsColumns.Clone(); sheet = "fs"; return true;
-
-            case "DuEntry":
-                if (!SheetAllows("object")) { return false; }
-                foreach (var r in _rows) { rows.Add(ProjectDuEntry(r)); }
-                columns = new[] { "Size", "Path" }; sheet = "object"; return true;
-
-            case "PsEntry":
-                if (!SheetAllows("ps")) { return false; }
-                foreach (var r in _rows) { rows.Add(ProjectPsEntry(r)); }
-                columns = new[] { "PID", "User", "%CPU", "MEM", "Command" }; sheet = "ps"; return true;
-
-            default:
-                // Text-line types (grep/rg/cat/tree/wc/env/date/…): a single BashText string is the
-                // whole record. Collapse to plain lines instead of a one-column property grid.
-                // Only when the user did not name a sheet (which would have nothing to colour anyway).
-                if (string.IsNullOrEmpty(Css) && AllHaveBashText())
-                {
-                    rows.AddRange(_rows);
-                    textOnly = true; return true;
-                }
-                return false;
+        try
+        {
+            return StyledStyles.Resolve(value);
+        }
+        catch (ItemNotFoundException ex)
+        {
+            throw new StyledSheetException(ex.Message, ex);
         }
     }
 
-    /// <summary>The shared Strata kind of every row, or null when the rows are of mixed kinds.</summary>
-    private string? UniformKind()
-    {
-        string? kind = null;
-        foreach (var row in _rows)
-        {
-            var k = KindOf(row);
-            if (kind is null) { kind = k; }
-            else if (!string.Equals(kind, k, StringComparison.Ordinal)) { return null; }
-        }
-        return kind;
-    }
-
-    /// <summary>True when the caller gave no sheet or named exactly <paramref name="name"/> — so a curated view for that sheet applies.</summary>
-    private bool SheetAllows(string name)
-        => string.IsNullOrEmpty(Css) || Css!.Equals(name, StringComparison.OrdinalIgnoreCase);
-
-    /// <summary>True when every row exposes a gettable <c>BashText</c> property (a text-line type).</summary>
-    private bool AllHaveBashText()
-    {
-        foreach (var row in _rows)
-        {
-            var p = row.Properties["BashText"];
-            if (p is null || !p.IsGettable) { return false; }
-        }
-        return true;
-    }
-
-    /// <summary>Largest <c>SizeBytes</c> across the rows (for the size meter's log scale); 0 when none.</summary>
-    private long MaxSizeBytes()
-    {
-        long max = 0;
-        foreach (var row in _rows)
-        {
-            if (!PropBool(row, "IsDirectory")) { max = Math.Max(max, PropLong(row, "SizeBytes")); }
-        }
-        return max;
-    }
 
     // ── property readers (null / type-mismatch safe) ──────────────────────────────────────────
     private static string PropStr(PSObject row, string name)
@@ -477,7 +268,7 @@ public sealed class FormatStyledCommand : BashCmdlet
     // ── row projectors (pure; unit-tested) ────────────────────────────────────────────────────
 
     /// <summary>Build the fs-view row for a live <see cref="FileSystemInfo"/> (Get-ChildItem path).</summary>
-    private static PSObject BuildFsRow(FileSystemInfo info, long max)
+    internal static PSObject BuildFsRow(FileSystemInfo info, long max)
     {
         bool isDir = info is DirectoryInfo;
         bool isLink = (info.Attributes & FileAttributes.ReparsePoint) != 0;
@@ -521,7 +312,7 @@ public sealed class FormatStyledCommand : BashCmdlet
         o.Properties.Add(new PSNoteProperty("PID", PropStr(row, "PID")));
         o.Properties.Add(new PSNoteProperty("User", PropStr(row, "User")));
         o.Properties.Add(new PSNoteProperty("%CPU", cpu));
-        o.Properties.Add(new PSNoteProperty("MEM", PropStr(row, "MemoryMB")));
+        o.Properties.Add(new PSNoteProperty("MemMB", PropStr(row, "MemoryMB")));
         o.Properties.Add(new PSNoteProperty("Command", PropStr(row, "Command")));
         o.Properties.Add(new PSNoteProperty("class", busy ? "busy" : string.Empty));
         return o;
@@ -711,182 +502,5 @@ public sealed class FormatStyledCommand : BashCmdlet
         return when.Year == now.Year
             ? when.ToString("MMM d", System.Globalization.CultureInfo.InvariantCulture)
             : when.ToString("MMM d yyyy", System.Globalization.CultureInfo.InvariantCulture);
-    }
-
-    /// <summary>Read property <paramref name="name"/> off <paramref name="row"/> as text; calculated-property failures render empty.</summary>
-    private static string CellText(PSObject row, string name)
-    {
-        try
-        {
-            return row.Properties[name]?.Value?.ToString() ?? string.Empty;
-        }
-        catch
-        {
-            return string.Empty;
-        }
-    }
-
-    /// <summary>Build a synthetic single-leaf grid cell: <paramref name="kind"/> as its Strata Kind, <paramref name="cssClass"/> as its class, and <paramref name="text"/> as its display text.</summary>
-    private static PSObject MakeCell(string text, string kind, string cssClass)
-    {
-        var cell = new PSObject();
-        cell.TypeNames.Insert(0, kind);
-        cell.Properties.Add(new PSNoteProperty("class", cssClass));
-        cell.Properties.Add(new PSNoteProperty(CellTextProperty, text));
-        return cell;
-    }
-
-    /// <summary>Text selector for synthetic grid cells: reads the cell's stored display text.</summary>
-    private static string CellTextSelector(ITreeNode node)
-    {
-        var source = node is PsObjectNode psNode ? psNode.Source : null;
-        return source?.Properties[CellTextProperty]?.Value?.ToString() ?? string.Empty;
-    }
-
-    /// <summary>The Strata Kind of a source row: its first type name with the namespace stripped (matches the adapter's Kind derivation), so semantic <c>Process { … }</c>-style rules match data cells.</summary>
-    private static string KindOf(PSObject row)
-    {
-        var type = row.TypeNames.Count > 0 ? row.TypeNames[0] : string.Empty;
-        var dot = type.LastIndexOf('.');
-        return dot >= 0 ? type[(dot + 1)..] : type;
-    }
-
-    /// <summary>The source row's class label(s) from the <see cref="ClassProperty"/> property, or empty.</summary>
-    private string ClassOf(PSObject row)
-    {
-        try
-        {
-            return row.Properties[ClassProperty]?.Value?.ToString() ?? string.Empty;
-        }
-        catch
-        {
-            return string.Empty;
-        }
-    }
-
-    /// <summary>Compose a data cell's class list: the source row's class(es) first (so semantic rules win), then the structural markers.</summary>
-    private static string CellClass(string rowClass, string structural, bool isPrimary, bool isNumeric)
-    {
-        var parts = new List<string>(4);
-        if (!string.IsNullOrEmpty(rowClass))
-        {
-            parts.Add(rowClass);
-        }
-
-        parts.Add(structural);
-        if (isPrimary)
-        {
-            parts.Add("primary");
-        }
-
-        if (isNumeric)
-        {
-            parts.Add("num");
-        }
-
-        return string.Join(" ", parts);
-    }
-
-    /// <summary>A column is numeric when it has at least one value and every non-empty value parses as a number (invariant culture).</summary>
-    private bool IsNumericColumn(string property)
-    {
-        var any = false;
-        foreach (var row in _rows)
-        {
-            var text = CellText(row, property);
-            if (string.IsNullOrEmpty(text))
-            {
-                continue;
-            }
-
-            any = true;
-            if (!double.TryParse(text, System.Globalization.NumberStyles.Any,
-                    System.Globalization.CultureInfo.InvariantCulture, out _))
-            {
-                return false;
-            }
-        }
-
-        return any;
-    }
-
-    /// <summary>
-    /// Resolve the stylesheet argument to CSS text: inline CSS as-is, an existing file's
-    /// contents, or a built-in / user stylesheet by name (via <see cref="ResolveStylesheet"/>).
-    /// </summary>
-    private string ResolveCss(string value)
-    {
-        // Inline CSS always contains a rule block (or spans lines); a path/name never does.
-        // Skipping path resolution here also avoids PowerShell reading the text before a
-        // `color:` declaration as a drive name (DriveNotFoundException).
-        if (value.Contains('{') || value.Contains('\n'))
-        {
-            return value;
-        }
-
-        try
-        {
-            var resolved = GetUnresolvedProviderPathFromPSPath(value);
-            if (File.Exists(resolved))
-            {
-                return BashFileSystem.ReadAllTextRaw(resolved);
-            }
-        }
-        catch (Exception ex) when (ex is System.Management.Automation.DriveNotFoundException or ProviderNotFoundException or ItemNotFoundException)
-        {
-            // Not a resolvable provider path — fall through and treat the argument as a name.
-        }
-
-        // Not inline and not a file: treat it as a built-in / user stylesheet name.
-        return ResolveStylesheet(value);
-    }
-
-    /// <summary>
-    /// Resolve a stylesheet <paramref name="name"/> (e.g. <c>default</c>, <c>ls</c>, <c>ps</c>)
-    /// to CSS text via the shared <see cref="StyledStyles.Resolve"/> (built-in + user override
-    /// cascade). Throws <see cref="ItemNotFoundException"/> when neither exists.
-    /// </summary>
-    private static string ResolveStylesheet(string name) => StyledStyles.Resolve(name);
-
-    /// <summary>Render a Spectre renderable to an ANSI string sized to the host width.</summary>
-    private string RenderToAnsi(IRenderable renderable)
-    {
-        var writer = new StringWriter();
-        var width = TryGetHostWidth();
-
-        // We always render into a StringWriter (not a terminal handle), so AnsiSupport.Detect
-        // would disable color even in a real terminal. Force ANSI on — the emitted string is
-        // handed to PowerShell, which prints the escapes in the host — and honor NO_COLOR.
-        var noColor = !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("NO_COLOR"));
-        var console = AnsiConsole.Create(new AnsiConsoleSettings
-        {
-            Ansi = noColor ? AnsiSupport.No : AnsiSupport.Yes,
-            ColorSystem = noColor ? ColorSystemSupport.NoColors : ColorSystemSupport.Standard,
-            Out = new AnsiConsoleOutput(writer),
-        });
-
-        if (width > 0)
-        {
-            console.Profile.Width = width;
-        }
-
-        console.Write(renderable);
-        return writer.ToString().TrimEnd('\r', '\n');
-    }
-
-    private int TryGetHostWidth()
-    {
-        // Best-effort probe. A non-interactive host (in-process SDK runspace, redirected
-        // output) throws HostException from RawUI.WindowSize; any failure means "unknown",
-        // and we let Spectre pick its default width. Width detection must never break render.
-        try
-        {
-            var width = Host?.UI?.RawUI?.WindowSize.Width ?? 0;
-            return width > 0 ? width : 0;
-        }
-        catch (Exception)
-        {
-            return 0;
-        }
     }
 }

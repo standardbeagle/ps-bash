@@ -1,0 +1,101 @@
+---
+title: "gtui: stage and unstage files from a keyboard list"
+description: "gtui is ps-bash's interactive git status pane: move through the changed files, stage with s, unstage with u, toggle with Space, without losing a partly staged change."
+---
+
+import { Aside } from '@astrojs/starlight/components';
+
+`gtui` shows the working tree's `git status` as a list you move through with the keyboard, and
+stages or unstages the focused file with one key. It is for the moment before a commit, when
+you want to choose which files go in.
+
+```bash
+cd my-repo
+gtui
+```
+
+<Aside type="caution" title="Strata builds only">
+`gtui` is built on the Strata styling engine, like `Show-Styled` and `avtui`. The release
+binaries and the PowerShell Gallery module do not include it; there, `gtui` answers
+`gtui: not included in this build (needs Strata; see …)` and exits 127.
+</Aside>
+
+## The screen
+
+```text
+> ## main
+   M a b.txt
+   D gone.txt
+  R  old name.txt -> new name.txt
+  MM staged.txt
+   M tracked.txt
+   M ünï cödé.txt
+  ?? new\nline.txt
+  ?? sub/
+  ?? untracked.txt
+[1/10]
+j/k move · s stage · u unstage · Space toggle · Enter detail · r refresh · q quit
+```
+
+A real capture (80×24, `NO_COLOR` look): the focus is on the branch row, `MM staged.txt` is
+partly staged, and `new\nline.txt` is a name with a newline in it.
+
+The first row is the branch, as `git status --branch` reports it. Each other row is one file:
+the two status letters (index, then working tree) and the path, relative to the repository
+root. A rename shows `old -> new`. The footer shows the position (`[3/7]`, plus the rows on
+screen when the list is longer than the window), the result of the last action, and the keys.
+
+Names arrive exactly as git stores them: gtui reads `git status --porcelain=v1 -z`, so a name
+with spaces, accented letters or even a newline is shown and staged as itself. A control
+character in a name is shown escaped (`new\nline.txt`) so that each file stays on one line.
+
+## Keys
+
+| Key | Action |
+|-----|--------|
+| `↑` `↓` / `j` `k` | Move |
+| `PgUp` `PgDn` / `Home` `End` | Move a page, or to the first / last row |
+| `s` | Stage the file's changes (`git add -A -- <file>`: new, changed and deleted alike) |
+| `u` | Unstage the file (`git reset -- <file>`; in a repository with no commit yet, `git rm --cached`) |
+| `Space` | Toggle: stage if the file has anything unstaged, otherwise unstage |
+| `Enter` | Show the row's detail |
+| `r` | Refresh |
+| `q` / `Esc` / `Ctrl+C` | Quit |
+
+After an action the list is read again and the focus stays on the same file, wherever it
+moved to.
+
+### A partly staged file
+
+A file can have staged and unstaged changes at once (`MM`). `Space` on it stages the rest, as
+git-gui and lazygit do: the part you had already staged is kept. Press `Space` again, or `u`,
+to unstage the whole file. `s` on a fully staged file and `u` on an untracked one do nothing
+and say so in the footer.
+
+gtui stages whole files. To stage part of a file, use `git add -p`.
+
+## When it does not open
+
+gtui needs a terminal on both stdin and stdout. Run anywhere else, it does not draw: it
+writes a reason to stderr and exits 1.
+
+```text
+$ gtui | cat
+gtui: needs an interactive terminal (stdout is not a terminal). For a static view: psgit status | Format-Styled git
+```
+
+The same rule covers `gtui > file`, `$(gtui)`, `gtui < /dev/null` and `ps-bash -c gtui` from
+a script. Outside a git repository, gtui opens and shows git's own message in the footer
+(`fatal: not a git repository …`).
+
+`gtui --help` prints the keys. gtui takes no other arguments; it works on the repository that
+contains the current directory.
+
+## Leaving
+
+gtui draws on the alternate screen, as `vim` does, and gives the terminal back on every way
+out: `q`, `Esc`, `Ctrl+C`, an error, or the shell being closed. Your scrollback is as it was
+before, and the cursor is visible again.
+
+See also [Interactive TUIs](/ps-bash/guides/interactive-tui/) for `browse` and `Show-Styled`,
+and [Media: psav & avtui](/ps-bash/commands/media/) for the media gallery.

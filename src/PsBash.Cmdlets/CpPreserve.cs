@@ -21,9 +21,13 @@ internal enum CpModePolicy
 /// <c>--preserve=LIST</c> and <c>--no-preserve=LIST</c> options name attributes (mode, timestamps,
 /// ownership, links, context, xattr, all — unique prefixes accepted) and are applied IN ORDER, so the
 /// last option naming an attribute wins (<c>--no-preserve=timestamps -p</c> preserves them again).
-/// Only mode and timestamps have an effect: ownership, links and xattr are accepted and do nothing
-/// here (no error, like GNU on a filesystem that cannot hold them); <c>context</c> requested BY NAME
-/// is GNU's "SELinux-enabled kernel" error, while <c>all</c> quietly skips it.
+/// Mode and timestamps work on every OS. On Linux/macOS ownership is <c>lchown</c> (a refused uid falls
+/// back to the group alone, and EPERM is silent as in GNU for a non-root user), xattr copies every
+/// extended attribute the caller may read and write, and links re-creates hard links between copied
+/// files (the second name of an inode becomes a hard link to the first copy, on every OS). On Windows
+/// ownership and xattr are accepted and do nothing (no error, like GNU on a filesystem that cannot hold
+/// them); <c>context</c> requested BY NAME is GNU's "SELinux-enabled kernel" error, while <c>all</c>
+/// quietly skips it.
 /// </summary>
 internal sealed class CpPreserve
 {
@@ -31,11 +35,20 @@ internal sealed class CpPreserve
 
     public bool Timestamps { get; private set; }
 
+    /// <summary><c>--preserve=ownership</c> (also <c>-p</c>, <c>-a</c>).</summary>
+    public bool Ownership { get; private set; }
+
+    /// <summary><c>--preserve=links</c> (also <c>-a</c>): copies that share an inode in the source share one in the copy.</summary>
+    public bool Links { get; private set; }
+
+    /// <summary><c>--preserve=xattr</c> (also <c>-a</c>).</summary>
+    public bool Xattr { get; private set; }
+
     /// <summary><c>--preserve=context</c> was named explicitly (never via <c>all</c>).</summary>
     public bool ContextRequested { get; private set; }
 
     /// <summary>True when any attribute needs work after the copy.</summary>
-    public bool Any => Mode != CpModePolicy.Default || Timestamps;
+    public bool Any => Mode != CpModePolicy.Default || Timestamps || Ownership || Xattr;
 
     private enum Attr { Mode, Timestamps, Ownership, Links, Context, Xattr, All }
 
@@ -108,14 +121,19 @@ internal sealed class CpPreserve
         {
             case Attr.Mode: Mode = on ? CpModePolicy.Preserve : CpModePolicy.Clear; break;
             case Attr.Timestamps: Timestamps = on; break;
+            case Attr.Ownership: Ownership = on; break;
+            case Attr.Links: Links = on; break;
+            case Attr.Xattr: Xattr = on; break;
             case Attr.Context: if (!on) ContextRequested = false; break;
             case Attr.All:
                 // `all` preserves everything that exists here; context is silently skipped.
                 Mode = on ? CpModePolicy.Preserve : CpModePolicy.Clear;
                 Timestamps = on;
+                Ownership = on;
+                Links = on;
+                Xattr = on;
                 if (!on) ContextRequested = false;
                 break;
-            // ownership, links, xattr: nothing to do on these filesystems.
         }
     }
 }

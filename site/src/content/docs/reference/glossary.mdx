@@ -1,0 +1,65 @@
+---
+title: "Glossary of ps-bash terms"
+description: "The words the ps-bash docs use for its parts: launcher, host, runspace, session anchor, BashText, filter and transformer, passthrough and more."
+---
+
+import F from '../../../data/facts.json';
+
+The ps-bash pages use a few words in a narrow sense. Each entry below gives the meaning used on this site and links to the page that explains it in full.
+
+**BashText**
+: The property on every ps-bash object that holds the exact line the GNU command would print, such as the `ls -l` line on a `PsBash.LsEntry`. When an object leaves the pipeline, ps-bash writes its `BashText` followed by a newline. See [Display, ToString and BashText](/ps-bash/reference/object-types/#display-tostring-and-bashtext).
+
+**Cmdlet**
+: A compiled PowerShell command. Most commands ps-bash implements, and many builtins, are cmdlets named `Invoke-Bash*`: `ls` is `Invoke-BashLs`, `grep` is `Invoke-BashGrep`. A few builtins, such as `wait`, `jobs`, `fg` and `bg`, are PowerShell functions in the PsBash module instead. Each command parses its own bash flags, with the shared `ArgParser` or with its own code. See [Each bash command maps to a cmdlet](/ps-bash/core-concepts/#each-bash-command-maps-to-a-cmdlet).
+
+**Emitter**
+: The stage of the transpiler that walks the parsed bash and writes PowerShell text. It maps command names to cmdlets and leaves the arguments alone. See [Stage 3: the emitter](/ps-bash/internals/how-it-works/#stage-3-the-emitter).
+
+**Executor slot**
+: An extra host started on demand for the same session when the main host is busy, so two commands from one session can run at once. See [Executor slots](/ps-bash/internals/host-daemon/#executor-slots-commands-in-parallel).
+
+**Filter**
+: A command that outputs only lines it received, unchanged: `grep`, `sort`, `head`, `tail`, `uniq`, `tee` and similar. A filter decides on each record's text and passes the original object on, so `ls -l | grep x` still yields `LsEntry` objects. Compare *transformer*. See [The typed pipeline](/ps-bash/core-concepts/#the-typed-pipeline).
+
+**Host** (`ps-bash-host`)
+: The long-lived process that runs commands for the `ps-bash` shell. It holds a warm PowerShell runtime so that only the first command in a session pays the startup cost, and it exits after {F.hostIdleMinutes} idle minutes. See [The host daemon](/ps-bash/internals/host-daemon/).
+
+**Intentional difference**
+: A place where ps-bash behaves differently from bash on purpose, usually because Windows or a shared host makes the bash behavior impossible or unsafe. These are listed apart from bugs. See [Intentional differences](/ps-bash/reference/known-issues/#intentional-differences).
+
+**Launcher** (`ps-bash`)
+: The small native program you run. It finds or starts a host for your session, sends it the script, and relays output, input and the exit status. See [Stage 4: from launcher to host](/ps-bash/internals/how-it-works/#stage-4-from-launcher-to-host).
+
+**Module mode**
+: Using ps-bash as the `PsBash` PowerShell module inside your own PowerShell session. Bash command names become aliases for the cmdlets, and you get objects back. Compare *shell mode*. See [Command names in a PowerShell session](/ps-bash/core-concepts/#command-names-in-a-powershell-session).
+
+**NoTrailingNewline**
+: A property on `PsBash.TextOutput` records. When it is `$true`, as for `printf a` or `echo -n`, the record is written without a newline after it. See [Plain text](/ps-bash/reference/object-types/#plain-text-systemstring-and-psbashtextoutput).
+
+**Oracle**
+: Real GNU bash and the GNU tools, run on Linux, used as the reference that ps-bash's tests compare against.
+
+**Passthrough principle**
+: The rule that the emitter forwards every argument to the cmdlet exactly as written and never turns a bash flag into a PowerShell parameter. Flag parsing lives in one place, the command itself. See [The passthrough principle](/ps-bash/core-concepts/#the-passthrough-principle).
+
+**Record**
+: One object in a ps-bash pipeline: a `System.String`, a `PsBash.TextOutput`, or a typed object such as `PsBash.LsEntry`. A record usually stands for one line of the GNU command's output. See [Object types](/ps-bash/reference/object-types/).
+
+**Runspace**
+: A PowerShell execution environment with its own variables, functions and scopes. The host keeps a few warm and gives each command a fresh one, which is why variables do not carry from one `ps-bash -c` to the next. See [One warm host per session](/ps-bash/internals/host-daemon/#one-warm-host-per-session).
+
+**Session**
+: The set of `ps-bash` commands that share one host. A plain session is stateless: each command starts clean. `ps-bash session start NAME` makes a stateful session, where variables, functions and the working directory carry over. See [Sessions](/ps-bash/agents/sessions/).
+
+**Session anchor**
+: The process the launcher treats as the owner of a session: the nearest long-lived shell or agent above it in the process tree. Every `ps-bash -c` under the same anchor shares one host, and the host ends soon after the anchor exits. See [One warm host per session](/ps-bash/internals/host-daemon/#one-warm-host-per-session).
+
+**Shell mode**
+: Running bash scripts and commands with the `ps-bash` program (`ps-bash script.sh`, `ps-bash -c '…'`, or the interactive shell). The script stays bash: at the end of a pipe, PowerShell commands and programs receive text. Compare *module mode*. See [What a script sees in the ps-bash shell](/ps-bash/core-concepts/#what-a-script-sees-in-the-ps-bash-shell).
+
+**Transformer**
+: A command that changes the text of what it receives, such as `cut`, `sed`, `awk`, `tr`, `grep -o` or `uniq -c`. The upstream object no longer describes the line, so a transformer writes a new string. Compare *filter*. See [The typed pipeline](/ps-bash/core-concepts/#the-typed-pipeline).
+
+**Transpiler**
+: The part of ps-bash that turns bash source into a PowerShell script: a lexer, a parser and the emitter. Set `PSBASH_DEBUG=1` to see its output. See [How it works](/ps-bash/internals/how-it-works/).

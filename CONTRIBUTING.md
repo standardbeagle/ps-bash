@@ -1,0 +1,43 @@
+# Contributing to ps-bash
+
+Issues and pull requests are welcome. For a bug, include the bash input, what ps-bash printed
+and its exit status, and what bash 5.2 prints for the same input. Check
+[Known Issues & Differences](https://dev.standardbeagle.com/ps-bash/reference/known-issues/)
+first; a deliberate difference is listed there with its reason.
+
+## Layout
+
+[CODE_MAP.md](CODE_MAP.md) maps the source: the transpiler (`src/PsBash.Transpiler`), the
+host and interactive shell (`src/PsBash.Host`), the commands (`src/PsBash.Cmdlets`, one
+`*Command.cs` per command) and the launcher (`src/PsBash.Shell`). The design specs are in
+[`docs/specs/`](docs/specs/README.md). The emitter only maps a command name to its cmdlet
+and forwards the arguments; flag parsing belongs in the cmdlet.
+
+## Build and test
+
+You need the .NET 10 SDK and PowerShell 7.4 or later.
+
+```bash
+dotnet build ps-bash.sln
+dotnet test src/PsBash.Core.Tests
+dotnet test src/PsBash.Differential.Tests --filter "FullyQualifiedName~Pipefail"   # compares output with real bash
+```
+
+Run one build or test command at a time. Two at once write the same `src/*/bin` folders
+and corrupt each other's output. A build can also fail to replace DLLs that a still-running
+`ps-bash-host` from your build holds open; stop that process and build again.
+
+The maintainers run these commands through `tman`, a local job queue that serializes builds
+and tests across checkouts. [CLAUDE.md](CLAUDE.md) holds those instructions; you do not need
+`tman` to contribute.
+
+## Documentation
+
+The user documentation is the website, built from `site/src/content/docs/`. Run
+`npm ci && npm run build` in `site/`. The build runs `scripts/lint-docs.mjs` first and checks
+every in-site link and anchor afterwards. Output shown on a page must come from a real run.
+For the getting-started, core-concepts, object-types and cookbook pages, and the hero listing,
+`site/scripts/capture/` holds the fixture and commands behind each output block; run them on
+Windows to refresh the output after a release (see its README). Numbers that several pages
+repeat, such as download sizes and the host's idle timeout, live in `site/src/data/facts.json`,
+and the lint rejects a page that writes one by hand.

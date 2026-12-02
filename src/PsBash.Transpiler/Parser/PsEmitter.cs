@@ -3538,10 +3538,17 @@ public static partial class PsEmitter
             return text;
 
         // `command cat` / `command -p sort`: the command it runs is the reader, and Invoke-BashCommand hands it the pipeline.
+        // A program it runs (`command git`, `command -p nosuch`) gets the stdin as its real process stdin, as a bare
+        // program does below: `feed | command prog` blocked until the shared stdin ENDED, so under an open, silent
+        // launcher stdin (ssh, an agent's shell tool) `command nosuchprog` hung where `nosuchprog` did not.
         if (name == "command")
-            return StdinReaders.CommandTarget(args) is { } target && StdinReaders.ShouldFeed(target.Name, target.Args)
-                ? PsBuild.StdinFeed + " | " + text
-                : text;
+        {
+            if (StdinReaders.CommandTarget(args) is not { } target || !StdinReaders.ShouldFeed(target.Name, target.Args))
+                return text;
+            return StdinReaders.Classify(target.Name) == StdinReaders.Kind.Native
+                ? PsBuild.NativeStdinScope(target.Name, text)
+                : PsBuild.StdinFeed + " | " + text;
+        }
         if (!StdinReaders.ShouldFeed(name, args))
             return text;
 
@@ -4403,7 +4410,11 @@ public static partial class PsEmitter
                 // here (TransformWordPath), so its emission stays unchanged.
                 // `path` is ARGUMENT-mode text (`$env:d/$env:f`), so it rides as a script-block
                 // argument — spliced into an expression its `/` would divide.
-                if (!TryGetPureLiteralText(words[1].Parts, out var fileTestLiteral) || fileTestLiteral == "/tmp")
+                // A literal drive path the emitter left alone (`[ -d /c/Windows ]` with PSBASH_UNIX_PATHS off) is mapped
+                // at run time too: `test -d /c/Windows` maps its operand (RuntimePath), so `[ ]` / `[[ ]]` were false
+                // where `test` was true on Windows. Off Windows the map is the identity.
+                if (!TryGetPureLiteralText(words[1].Parts, out var fileTestLiteral) || fileTestLiteral == "/tmp"
+                    || WindowsPath.TryMapUnixDrivePath(fileTestLiteral, out _))
                     path = PsBuild.RuntimeWindowsPath(path);
                 return flag switch
                 {
@@ -13900,9 +13911,13 @@ public static partial class PsEmitter
             // each object — a BashObject renders as its property table
             // ("BashText NoTrai…"), not its text. bash pipes bytes, so
             // convert every upstream object to its bash text first. This
-            // is the ONE shared rule for cmdlet-output → native stdin;
-            // Get-BashText is identity on a string and on any object with
-            // no BashText, so it is safe for every pipe target.
+            // is the ONE shared rule for cmdlet-output → native stdin. The
+            // runtime converter decides by what the name resolves to: a
+            // program gets bytes, a foreign cmdlet or function text (an object
+            // with no BashText is stringified), and ps-bash's OWN cmdlets
+            // (Format-Styled, …) the records unchanged
+            // (ConvertToBashNativeStdinCommand; spec emitter-strategy.md
+            // §Objects between stages).
             // A statement list or an expression is no pipe element, and in `& { }` its statements never see the stage's
             // records: it runs in a stdin scope, whose readers take them (as a compound stage's do, EmitCompoundStage).
             var emitted = Emit(simple);
@@ -15820,6 +15835,16 @@ public static partial class PsEmitter
         return value;
     }
 
+    /// <summary>
+    /// ps-bash commands that resolve a drive-path operand themselves (<c>FileSystemHelpers.ProviderPath</c>) and print
+    /// operands as typed: a literal <c>/c/x</c> reaches them unchanged under <c>PSBASH_UNIX_PATHS</c> too (EmitPassthrough).
+    /// </summary>
+    private static readonly HashSet<string> DriveOperandAsTypedCmdlets = new(StringComparer.Ordinal)
+    {
+        "Invoke-BashLs", "Invoke-BashDu", "Invoke-BashTree", "Invoke-BashFind", "Invoke-BashWc", "Invoke-BashFile",
+        "Invoke-BashGrep", "Invoke-BashRg",
+    };
+
     /// <summary>Set while the operands of a pure string-manipulation command are emitted: they are text, not filesystem paths.</summary>
     [ThreadStatic]
     private static bool _operandsAreText;
@@ -15861,6 +15886,15 @@ public static partial class PsEmitter
             // string, so no flag is ever a PowerShell parameter token. See OrderedArgCommands.
             if (orderedArgs && OrderedArgDashLiteral(args[i]) is { } dashLiteral)
                 return PsBuild.SingleQuote(dashLiteral);
+
+            // A literal MSYS / WSL drive path (`/c/Windows`) reaches a command that names its operands in its output
+            // AS TYPED: the cmdlet maps it itself (FileSystemHelpers.ProviderPath, RuntimePath), as it does with
+            // PSBASH_UNIX_PATHS off. Rewritten here to `C:\Windows`, `ls -d /c/Windows` printed the backslash form
+            // only in that mode. A bare `/x` is a switch and never a drive operand.
+            if (DriveOperandAsTypedCmdlets.Contains(cmdlet) && i != pipelineProcessSubIndex
+                && TryGetPureLiteralText(args[i].Parts, out var driveOperand) && driveOperand.Length > 2
+                && WindowsPath.TryMapUnixDrivePath(driveOperand, out _))
+                return PsBuild.SingleQuote(driveOperand);
 
             var emitted = i == pipelineProcessSubIndex
                 ? EmitProcessSubPipeline((WordPart.ProcessSub)args[i].Parts[0])

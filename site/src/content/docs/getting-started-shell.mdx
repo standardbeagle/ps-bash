@@ -1,0 +1,142 @@
+---
+title: Getting started with bash scripts
+description: Install the standalone ps-bash shell on Windows, Linux or macOS, check that it runs, and run a bash script with functions, set -euo pipefail and globs.
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+
+To use bash commands inside your own PowerShell session instead, see
+[Getting started in PowerShell](/ps-bash/getting-started/).
+
+This tutorial installs the standalone `ps-bash` shell and runs a short bash script with it. The shell
+runs whole scripts: functions, arrays, `trap`, `set -euo pipefail`, here-docs, process substitution
+and background jobs. It does not need the PowerShell module, and it does not need PowerShell to be
+installed to run.
+
+## Install
+
+The `ps-bash` executable is self-contained: it carries its own .NET runtime and
+PowerShell SDK, so PowerShell does not need to be installed.
+
+<Tabs syncKey="os">
+  <TabItem label="Windows">
+    Run the one-liner in PowerShell 7 (`pwsh`); it does not run in Windows
+    PowerShell 5.1. Without PowerShell 7, use the
+    [manual install](/ps-bash/install/#manual-install).
+
+    ```powershell
+    iwr https://raw.githubusercontent.com/standardbeagle/ps-bash/main/install.ps1 | iex
+    ```
+
+    The package goes to `%LOCALAPPDATA%\ps-bash`, and that directory is added to your user `PATH`.
+  </TabItem>
+  <TabItem label="Linux / macOS">
+    ```bash
+    curl -fsSL https://raw.githubusercontent.com/standardbeagle/ps-bash/main/install.sh | bash
+    ```
+
+    The package goes to `~/.local/opt/ps-bash/<version>`, and the `ps-bash` entry point to
+    `~/.local/bin`. If `~/.local/bin` is not on your `PATH`, the script adds it to your shell profile.
+  </TabItem>
+</Tabs>
+
+Release archives exist for Windows x64, Linux x64 and macOS arm64. Install options, pinned versions,
+upgrades, uninstalling and manual (no-script) installs are on
+[Install, Upgrade, Uninstall](/ps-bash/install/#install-the-standalone-shell).
+
+## Verify the install
+
+Open a new terminal so the updated `PATH` applies, then check that `ps-bash` runs its own
+commands. `type ls` prints `ls is ls` only in ps-bash; bash prints a path such as `/usr/bin/ls`:
+
+```bash
+$ ps-bash -c 'type ls; echo hello | wc -c'
+ls is ls
+6
+```
+
+{/* Moved verbatim from getting-started.mdx; output captured by site/scripts/capture/pages/shell-blocks.ps1. */}
+
+## Run a bash script
+
+Run `ps-bash` to start the shell, then type the commands below at its prompt.
+
+Make the log file the script reads first, in any empty folder:
+
+```bash
+$ mkdir -p logs
+$ printf '%s\n' '2026-11-02 ERROR db timeout' '2026-11-02 INFO started' \
+    '2026-11-03 ERROR db refused' '2026-11-03 ERROR auth expired' > logs/app.log
+```
+
+Save this as `count-errors.sh` in the folder that holds `logs/`:
+
+```bash
+#!/usr/bin/env bash
+set -euo pipefail
+
+# grep -c prints the count and exits 0 when it found a match, 1 when it found
+# none, and 2 when it could not read the file.
+count_errors() {
+  local n status=0
+  n=$(grep -c ERROR "$1") || status=$?
+  if (( status > 1 )); then
+    return "$status"
+  fi
+  printf '%s\n' "$n"
+}
+
+for f in logs/*.log; do
+  n=$(count_errors "$f")
+  printf '%s: %s errors\n' "$f" "$n"
+done
+```
+
+A file with no errors is a count of 0, not a failure; a file grep cannot read stops the script
+with status 2, as `set -e` intends.
+
+```bash
+$ ps-bash count-errors.sh
+logs/app.log: 3 errors
+```
+
+`ps-bash -c '...'` runs one command line, and `ps-bash` with no arguments starts an
+[interactive shell](/ps-bash/guides/interactive-shell/).
+
+## Exit status
+
+`ps-bash count-errors.sh` and `ps-bash -c '...'` exit with the status of the script or command, as
+bash does, so a calling script, a CI step or an agent can test it. The launcher adds a few statuses of
+its own, such as 2 for a usage or parse error and 127 for a script file that does not exist; the full
+list is in [the command line reference](/ps-bash/reference/cli/#exit-status).
+
+## Getting help
+
+Utilities such as `grep` and `sort` take `--help` and print a short summary of their own. It does not list the
+options, and its usage line is not GNU's. An invalid option gets GNU's exact usage error instead, as shown in
+[Core Concepts](/ps-bash/core-concepts/).
+Builtins follow bash: `echo --help` prints `--help`, and `help -s echo` prints the synopsis.
+`ps-bash --help` prints the launcher's own options. The [command index](/ps-bash/reference/commands/) lists
+every command with a link to its full reference.
+
+Most real GNU options that ps-bash does not implement are refused with an error that names them. A few, such as
+`sed --posix`, are accepted and do nothing ([details](/ps-bash/reference/known-issues/#deliberate-choices)).
+The pages under **Commands** list each command's supported and refused options.
+
+## Troubleshooting
+
+**`ps-bash` is not found after the install.** The install script changed `PATH` for new terminals only.
+Open a new terminal, or see [Install, Upgrade, Uninstall](/ps-bash/install/) for where the package went.
+
+**A script behaves differently from bash.** Check
+[Known Issues & Differences](/ps-bash/reference/known-issues/) first; it lists the
+known differences, each with a workaround. If you upgraded from 0.14.x, read
+[Upgrading from 0.14](/ps-bash/reference/upgrading/).
+
+## Next steps
+
+- [Agent Setup](/ps-bash/agents/setup/) — use ps-bash as the shell for Claude Code and other agents
+- [Command line](/ps-bash/reference/cli/) — options, script files, standard input and exit status
+- [Shell Language](/ps-bash/reference/shell-language/) — the bash syntax ps-bash supports
+- [Known Issues & Differences](/ps-bash/reference/known-issues/) — where ps-bash differs from bash
+- [Getting started in PowerShell](/ps-bash/getting-started/) — the same commands as typed objects in PowerShell

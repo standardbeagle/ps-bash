@@ -667,6 +667,28 @@ public class ProgramEndToEndTests
         finally { File.Delete(script); }
     }
 
+    /// <summary>
+    /// REGRESSION: `ps-bash p.ps1` (a bare name in the working directory) was "p.ps1: command not found", 127: the
+    /// host dot-sourced the bare name, which PowerShell looks up as a command, never in the working directory. bash
+    /// runs a script operand by path; `./p.ps1` already worked.
+    /// </summary>
+    [SkippableFact]
+    public async Task ScriptFile_Ps1_BareNameInTheWorkingDirectory_Runs()
+    {
+        var dir = Directory.CreateTempSubdirectory("ps-bash-ps1-").FullName;
+        try
+        {
+            File.WriteAllText(Path.Combine(dir, "p.ps1"), "Write-Output \"bare ps1 ran\"; exit 3");
+            var psi = PsBashTestProcess.Create(new[] { "p.ps1" }, workingDirectory: dir, isolatedIpc: true);
+            var (exitCode, stdout, stderr) = await ProcessRunHelper.RunAsync(psi, timeout: TimeSpan.FromSeconds(120));
+
+            Assert.True(exitCode == 3, $"exit {exitCode}, stderr: {stderr}");
+            Assert.Contains("bare ps1 ran", stdout);
+            Assert.DoesNotContain("command not found", stderr);
+        }
+        finally { Directory.Delete(dir, recursive: true); }
+    }
+
     [SkippableFact]
     public async Task ScriptFile_Ps1_ExitCodePropagates()
     {

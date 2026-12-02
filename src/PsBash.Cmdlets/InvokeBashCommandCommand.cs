@@ -22,8 +22,9 @@ namespace PsBash.Cmdlets;
 /// <item>Without them NAME is RUN with the remaining args, bypassing shell FUNCTIONS (bash: functions
 /// are skipped; <c>f() { …; }; command f</c> is "command not found", exit 127). Resolution is
 /// alias, then cmdlet, then external application/script, so <c>command ls</c> reaches the runtime's
-/// own ls. Pipeline input is forwarded to the inner command. <c>-p</c> (default PATH) is accepted and
-/// ignored.</item>
+/// own ls. Pipeline input is forwarded to the inner command. <c>-p</c> looks a program up in the default
+/// PATH (bash: <c>confstr(_CS_PATH)</c>; <see cref="PsBash.Core.Platform.SystemTools.DefaultPathDirectories"/>) instead
+/// of <c>$PATH</c>, for both forms.</item>
 /// </list>
 ///
 /// <para>
@@ -48,7 +49,7 @@ public sealed class InvokeBashCommandCommand : BashCmdlet
     [Parameter] public SwitchParameter V { get; set; }
 
     // Declared because the bare token -p prefix-matches -PipelineVariable /
-    // -ProgressAction. Accepted and ignored (use default PATH).
+    // -ProgressAction. Re-injected as `-p` (search the default PATH).
     [Parameter] public SwitchParameter P { get; set; }
 
     [Parameter(ValueFromRemainingArguments = true)]
@@ -108,7 +109,8 @@ public sealed class InvokeBashCommandCommand : BashCmdlet
                         if (a[k] == 'V') _verboseText = true;
                         break;
                     case 'p':
-                        break; // default PATH: accepted, ignored
+                        _defaultPath = PsBash.Core.Platform.SystemTools.DefaultPathDirectories;
+                        break;
                     default:
                         FileSystemHelpers.WriteBashError(this, ShellDiagnostic.Prefix(SessionState) + $"command: -{a[k]}: invalid option\n" +
                             "command: usage: command [-pVv] command [arg ...]");
@@ -130,6 +132,9 @@ public sealed class InvokeBashCommandCommand : BashCmdlet
     /// Exit 1 only when NO operand resolved (bash 5.2: <c>command -v bash nosuch</c> prints bash's path, exit 0).
     /// </summary>
     private bool _verboseText;
+
+    /// <summary><c>-p</c>: programs are looked up in the default PATH (<see cref="PsBash.Core.Platform.SystemTools.DefaultPathDirectories"/>).</summary>
+    private IReadOnlyList<string>? _defaultPath;
 
     private void LookUp(string[] operands)
     {
@@ -166,7 +171,7 @@ public sealed class InvokeBashCommandCommand : BashCmdlet
     private string? Describe(string name)
     {
         if (name.Length == 0) return null;
-        var match = InvokeBashTypeCommand.Resolve(this, name, pathSearchOnly: false, skipFunctions: false).FirstOrDefault();
+        var match = InvokeBashTypeCommand.Resolve(this, name, pathSearchOnly: false, skipFunctions: false, _defaultPath).FirstOrDefault();
         if (match is not null)
         {
             if (_verboseText) return match.Text;
@@ -181,7 +186,7 @@ public sealed class InvokeBashCommandCommand : BashCmdlet
         }
         // A file named with a slash was answered above (or is not executable). Otherwise, under -v, what
         // PowerShell itself can run: the runtime's functions and cmdlets.
-        if (_verboseText || name.Contains('/') || name.Contains('\\')) return null;
+        if (_verboseText || _defaultPath is not null || name.Contains('/') || name.Contains('\\')) return null;
         var cmd = ResolveCommand(name);
         if (cmd is null) return null;
         switch (cmd.CommandType)
@@ -199,7 +204,7 @@ public sealed class InvokeBashCommandCommand : BashCmdlet
 
     /// <summary>The inner command (<see cref="InnerCommand"/>), fed this cmdlet's pipeline records; a name nothing answers
     /// to is bash's <c>NAME: command not found</c>, 127.</summary>
-    private void RunInner(string[] argv) => InnerCommand.Run(this, CommandWrapper, argv, _stdin);
+    private void RunInner(string[] argv) => InnerCommand.Run(this, CommandWrapper, argv, _stdin, _defaultPath);
 
     private static readonly InnerCommand.Wrapper CommandWrapper = new("command", static (cmdlet, name) =>
     {

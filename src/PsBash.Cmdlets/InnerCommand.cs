@@ -29,7 +29,8 @@ internal static class InnerCommand
 
     /// <summary>Run <c>argv[0]</c> with <c>argv[1..]</c>, fed <paramref name="stdin"/> (the wrapper's pipeline records;
     /// empty = it inherits the caller's stdin).</summary>
-    internal static void Run(PSCmdlet cmdlet, Wrapper wrapper, string[] argv, List<object> stdin)
+    internal static void Run(PSCmdlet cmdlet, Wrapper wrapper, string[] argv, List<object> stdin,
+        IReadOnlyList<string>? searchPath = null)
     {
         // command command x, command builtin x: the wrappers only bypass functions, so peel them.
         while (argv.Length > 1 && argv[0] is "command" or "builtin" && !argv[1].StartsWith('-')) argv = argv[1..];
@@ -79,6 +80,11 @@ internal static class InnerCommand
         {
             if (FileSystemHelpers.IsPipelineStop(ex)) throw;
         }
+
+        // `command -p NAME`: a program is looked up in the default PATH, not $PATH (a ps-bash command, alias or builtin
+        // still answers first, as bash's builtins do).
+        if (searchPath is not null && target is null or ApplicationInfo && name.IndexOfAny(['/', '\\']) < 0)
+            target = PsBash.Core.ExecutableLookup.Find(name, searchPath) is { } onDefaultPath ? ApplicationAt(cmdlet, onDefaultPath) : null;
 
         if (target == null)
         {
@@ -157,6 +163,22 @@ internal static class InnerCommand
             if (FileSystemHelpers.IsPipelineStop(ex)) throw;
             FileSystemHelpers.WriteBashError(cmdlet, $"{wrapper.Name}: {name}: {ex.Message}");
         }
+    }
+
+    /// <summary>The program file at <paramref name="path"/> as PowerShell runs it (parameter-bound, Directive 12).</summary>
+    private static ApplicationInfo? ApplicationAt(PSCmdlet cmdlet, string path)
+    {
+        try
+        {
+            foreach (var r in cmdlet.InvokeCommand.InvokeScript(
+                         "param($p) Get-Command -Name ([WildcardPattern]::Escape($p)) -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1", path))
+                if (r?.BaseObject is ApplicationInfo app) return app;
+        }
+        catch (Exception ex)
+        {
+            if (FileSystemHelpers.IsPipelineStop(ex)) throw;
+        }
+        return null;
     }
 
     /// <summary>

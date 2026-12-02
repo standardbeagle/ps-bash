@@ -1,342 +1,262 @@
 ---
-title: Getting Started
-description: Install ps-bash and run your first bash-style commands in PowerShell.
+title: Getting started in PowerShell
+description: Install the PsBash module, then use ls, grep, sort, awk and jq with their bash flags in PowerShell and work with the typed objects they return.
 ---
 
-import { Tabs, TabItem, Aside, Steps } from '@astrojs/starlight/components';
+import { Aside } from '@astrojs/starlight/components';
+import F from '../../data/facts.json';
 
-## Prerequisites
+To run bash scripts with the standalone `ps-bash` shell instead, see
+[Getting started with bash scripts](/ps-bash/getting-started-shell/).
 
-The ps-bash module requires **PowerShell 7.4 or later**. Check your version:
+This tutorial takes about fifteen minutes. You install the PsBash module, build a small
+practice folder with bash commands, and see where the typed objects come from and where
+they stop. Every output block below was produced by running the command shown, on Windows 11
+with the {F.capturedRelease} release from the PowerShell Gallery.
+
+## Install
+
+The module needs **PowerShell 7.4 or later** (`$PSVersionTable.PSVersion` tells you
+which you have).
 
 ```powershell
-$PSVersionTable.PSVersion
+Install-Module PsBash
+Import-Module PsBash -DisableNameChecking
 ```
 
-If you need to install or update PowerShell, see the
-[official installation guide](https://learn.microsoft.com/en-us/powershell/scripting/install/installing-powershell).
+`-DisableNameChecking` only silences PowerShell's warning about unapproved verbs in
+the module's command names; the module works the same without it.
 
-The standalone `ps-bash` shell is self-contained and needs no .NET runtime.
+Importing the module points short names at the bash commands for the rest of the
+session. On Windows that replaces PowerShell's own aliases `ls`, `cat`, `type`, `echo`,
+`cp`, `mv`, `rm`, `rmdir`, `cd`, `pwd`, `pushd`, `popd`, `sort`, `diff`,
+`tee`, `sleep`, `kill`, `ps`, `history` and `fc`, and the `mkdir` function, and removes `chdir`. After the
+import, `rm` and `sort` take bash flags. The full cmdlet names
+(`Remove-Item`, `Sort-Object`, `Get-ChildItem`) are untouched. To load the module in
+every session, add the `Import-Module` line to your `$PROFILE`.
 
-<Aside type="caution" title="Upgrading to v0.15.0?">
-Three changes can alter what an existing script does. Read
-[Breaking changes in v0.15.0](#breaking-changes-in-v0150) first.
+Check that `ls` now means the bash command:
+
+```powershell
+PS> Get-Command ls | Format-Table CommandType, Name, Definition
+
+CommandType Name Definition
+----------- ---- ----------
+      Alias ls   Invoke-BashLs
+```
+
+If it still shows `Get-ChildItem`, the module is not imported in this session.
+
+Upgrades, uninstalling and manual (no-script) installs are on
+[Install, Upgrade, Uninstall](/ps-bash/install/).
+
+The rest of this page runs at a PowerShell prompt: the objects it shows exist only in a
+PowerShell session.
+
+## Build a practice folder
+
+The practice folder is a new one under your temp directory, so the files below cannot replace
+files of yours. `-ErrorAction Stop` ends the line if the folder cannot be created, instead of
+writing the files into the current folder. `mkdir -p` is the bash command; the files are written
+with PowerShell's `Set-Content`, one line per array element:
+
+```powershell
+$practice = Join-Path ([IO.Path]::GetTempPath()) "ps-bash-practice-$(Get-Random)"
+Set-Location (New-Item -ItemType Directory $practice -ErrorAction Stop)
+mkdir -p logs
+Set-Content notes.txt 'alpha', 'TODO: write tests', 'beta'
+Set-Content logs/app.log '2026-11-02 ERROR db timeout', '2026-11-02 INFO started',
+                         '2026-11-03 ERROR db refused', '2026-11-03 ERROR auth expired'
+Set-Content package.json '{"name":"practice","version":"1.2.0","deps":["jq","sed"]}'
+```
+
+`$practice` holds the folder's path. It stays after the tutorial; when you are done, leave it and
+remove it with `Set-Location ~; Remove-Item -Recurse $practice`.
+
+<Aside type="caution" title="In PowerShell, > is PowerShell's redirect">
+The module adds commands, not bash syntax. In a PowerShell session `>` is PowerShell's
+redirection operator (`Out-File`), which formats objects before writing them:
+`printf '%s\n' a b > f` writes extra blank lines. For a text file, use
+`printf '%s\n' a b | Set-Content f`. For bash's redirect, run the line in the shell:
+`ps-bash -c "printf '%s\n' a b > f"` writes the bytes exactly.
 </Aside>
 
-## Installation
+<Aside type="caution" title="In PowerShell, * reaches the command unexpanded">
+PowerShell does not expand `*`. Most file-reading commands (`cat`, `grep`, `head`, `wc`,
+`sort`, `ls`) expand it themselves, but not all do (`du -sh *` fails with `du: cannot access '*'`), and output
+for several files can lack GNU's per-file headers and totals. When globs matter, run the
+line in the `ps-bash` shell, which expands them as bash does.
+</Aside>
 
-<Tabs>
-  <TabItem label="PowerShell module">
-    Install from the PowerShell Gallery and import it:
-
-    ```powershell
-    Install-Module PsBash
-    Import-Module PsBash -DisableNameChecking
-    ```
-
-    This adds `ls`, `grep`, `awk` and the other commands to your PowerShell session.
-  </TabItem>
-  <TabItem label="Standalone shell">
-    The `ps-bash` binary runs bash scripts and an interactive bash shell.
-
-    <Tabs>
-      <TabItem label="Linux / macOS">
-        ```bash
-        curl -fsSL https://raw.githubusercontent.com/standardbeagle/ps-bash/main/install.sh | bash
-        ```
-      </TabItem>
-      <TabItem label="Windows">
-        ```powershell
-        iwr https://raw.githubusercontent.com/standardbeagle/ps-bash/main/install.ps1 | iex
-        ```
-      </TabItem>
-    </Tabs>
-
-    Release archives are built for Windows x64, Linux x64 and macOS arm64. Then:
-
-    ```bash
-    ps-bash -c 'ls -la | grep .md'   # one command
-    ps-bash script.sh                # a script file
-    ps-bash                          # an interactive shell
-    ```
-  </TabItem>
-  <TabItem label="Profile auto-load">
-    Add the import to your PowerShell profile so ps-bash loads every time you open a terminal:
-
-    ```powershell
-    Add-Content -Path $PROFILE -Value 'Import-Module PsBash -DisableNameChecking'
-    ```
-
-    Restart your terminal or reload the profile:
-
-    ```powershell
-    . $PROFILE
-    ```
-  </TabItem>
-</Tabs>
-
-## Verify installation
+## The output looks like bash
 
 ```powershell
-Get-Module PsBash          # Should list the PsBash module
-Get-Command ls             # Should show Alias -> Invoke-BashLs
-ls --help                  # Should display flag descriptions
-```
-
-If `Get-Module` returns nothing, run `Import-Module PsBash -DisableNameChecking` and try again.
-
-## Your first 5 commands
-
-### 1. List files with details
-
-```powershell
-ls -la
-```
-
-```text
+PS> ls -l
 total 12
-drwxr-xr-x  5 you you 4096 Apr  2 10:30 .
-drwxr-xr-x  3 you you 4096 Apr  1 09:15 ..
--rw-r--r--  1 you you 1084 Apr  2 10:30 README.md
-drwxr-xr-x  2 you you 4096 Apr  2 10:28 src
-drwxr-xr-x  2 you you 4096 Apr  2 10:29 tests
-```
 
-Each row is an `LsEntry` object. You can access its typed properties directly:
+drwxr-xr-x 1 you you 4096 Nov 30 11:26 logs
+-rw-r--r-- 1 you you   32 Nov 30 11:26 notes.txt
+-rw-r--r-- 1 you you   59 Nov 30 11:26 package.json
+```
 
 ```powershell
-$files = ls -la
-$files[2].Name        # README.md
-$files[2].SizeBytes   # 1084
-$files[2].Permissions # -rw-r--r--
-```
+PS> grep -n ERROR logs/app.log
 
-### 2. Pipeline composition
+1:2026-11-02 ERROR db timeout
+3:2026-11-03 ERROR db refused
+4:2026-11-03 ERROR auth expired
 
-```powershell
-cat README.md | grep 'bash' | wc -l
-```
+PS> cat logs/app.log | grep ERROR | wc -l
 
-```text
 3
 ```
 
-`cat` reads the file, `grep` filters lines containing "bash", and `wc -l` counts the matches. Each stage passes typed objects through the pipeline.
+This is Windows output. Windows has no Unix modes, so ps-bash synthesizes them
+(`-rw-r--r--` for files, `drwxr-xr-x` for directories) and shows your account name as owner and
+group; see [Cross-Platform](/ps-bash/reference/cross-platform/). On Linux and macOS you see the real
+modes and owner, and each file is a few bytes smaller, because `Set-Content` ends lines with LF
+there and CRLF on Windows.
 
-### 3. Find files by pattern
+## …but the results are objects
 
-```powershell
-find . -name '*.ps1' -type f
-```
-
-```text
-./src/PsBash.psm1
-./tests/PsBash.Tests.ps1
-```
-
-### 4. Top CPU processes
+Ask PowerShell what a row actually is:
 
 ```powershell
-ps aux | sort -k3 -rn | head -5
+PS> $dir = ls -l | Where-Object IsDirectory
+PS> $dir.PSObject.TypeNames[0]
+PsBash.LsEntry
+PS> $dir.Name
+logs
 ```
 
-```text
-USER       PID %CPU %MEM    VSZ   RSS TTY      STAT START   TIME COMMAND
-you       1234  8.2  1.4  45600 14200 pts/0    S    10:00   0:12 pwsh
-root         1  0.3  0.1   2400  1200 ?        Ss   09:00   0:01 init
-you       5678  0.1  0.5  12300  5100 pts/1    S    10:15   0:00 node
-root       890  0.0  0.2   5600  2400 ?        S    09:01   0:00 sshd
-you       9999  0.0  0.1   3400  1100 pts/0    R+   10:30   0:00 ps
-```
-
-Each row is a `PsEntry` with properties like `PID`, `CPU`, `Memory`, and `Command`.
-
-### 5. JSON processing
+Each `ls -l` row is an `LsEntry` with `Name`, `SizeBytes`, `Permissions`, `Owner`,
+`LastModified` and the rest, plus a `BashText` property holding the line you saw. The
+terminal prints `BashText`; your code reads the properties. That means ordinary PowerShell
+cmdlets work on bash output with no parsing:
 
 ```powershell
-echo '{"name":"ps-bash","version":"0.1.0"}' | jq '.name'
+PS> ls -l | Where-Object SizeBytes -gt 40 | ForEach-Object Name
+logs
+package.json
 ```
 
-```text
-"ps-bash"
-```
-
-## The typed-object difference
-
-Every ps-bash command returns structured PowerShell objects, not plain text. This is the key difference from real bash.
-
-```powershell
-$result = ls -la | grep '.ps1'
-$result[0].GetType().Name   # PSCustomObject
-$result.FileName             # Array of matched file paths
-```
-
-Because `grep` returns `GrepMatch` objects, you can access `.FileName`, `.LineNumber`, and `.Line` directly instead of parsing text with `awk` or `cut`.
-
-```powershell
-$sizes = ls -la
-$sizes.SizeBytes | Measure-Object -Sum -Average
-
-# Count  : 5
-# Sum    : 14488
-# Average: 2897.6
-```
-
-Standard PowerShell cmdlets like `Measure-Object`, `Where-Object`, and `Group-Object` work on the result because the pipeline carries typed data.
-
-## Running bash scripts
-
-The module gives you commands. The `ps-bash` shell runs whole scripts: functions, arrays,
-`trap`, `set -e`, `pipefail`, here-docs, process substitution and background jobs.
-
-```bash
-#!/usr/bin/env bash
-set -euo pipefail
-
-for f in *.log; do
-  count=$(grep -c ERROR "$f" || true)
-  if [ "$count" -gt 0 ]; then
-    echo "${f}: ${count} errors"
-  fi
-done | sort -t: -k2 -rn | head -5
-```
-
-```bash
-ps-bash count-errors.sh
-```
-
-Behavior is checked against bash 5.2. Where ps-bash differs on purpose, the difference
-is listed in
-[intentional-differences.md](https://github.com/standardbeagle/ps-bash/blob/main/docs/specs/intentional-differences.md).
-
-## Breaking changes in v0.15.0
-
-v0.15.0 moves three behaviors to what bash does. Each can change an existing script.
-
-### PowerShell aliases no longer run in bash code
-
-Bash code used to resolve PowerShell's built-in aliases (about 135) before functions and
-programs. Now `gci`, `iex`, `r` and `write` behave as in bash: a function or a program on
-`PATH` with that name runs, otherwise the command is not found (exit 127). `where` runs
-`where.exe`.
-
-```bash
-gci            # before: ran Get-ChildItem. Now: gci: command not found (127)
-iex 'echo x'   # before: evaluated its argument as PowerShell. Now: not found (127)
-```
-
-**What to change:** use the bash command (`ls`) or the full cmdlet name
-(`Get-ChildItem`). This applies to the `ps-bash` shell only. Importing the module into
-your own PowerShell session leaves that session's aliases alone.
-
-### A child process sees exported variables only
-
-```bash
-x=1
-sh -c 'echo "[$x]"'    # before: [1]   now: []
-export x
-sh -c 'echo "[$x]"'    # [1]
-```
-
-This holds for nested shells (`sh -c`, `bash script.sh`), programs started with `2>&1`,
-`&>` or `|&`, and for `env`, `printenv` and `compgen -e`.
-
-**What to change:** `export NAME`, or pass it for one command with `NAME=v cmd`.
-
-<Aside type="note">
-Not covered yet: a program started without a stderr merge (`prog args`, also inside
-`$( )`, `xargs` or `find -exec`) and any `.cmd` or `.bat` file still inherit unexported
-variables.
+<Aside type="note" title="The total line">
+`ls -l` emits its `total 12` line as a plain string ahead of the entries, so `$x = ls -l`
+puts that string at index 0. (The blank line under it is PowerShell's formatter starting a
+new block when the output switches from a string to objects; the `ps-bash` shell prints none.) Filter on a property (`Where-Object SizeBytes`,
+`Where-Object IsDirectory`) or use `ls` without `-l` when you only want entries.
 </Aside>
 
-### Paths use forward slashes on Windows
+## Objects survive grep, sort, head and tail
 
-Every path ps-bash hands a script is `C:/Users/x` instead of `C:\Users\x`. That covers `$PWD`,
-`$OLDPWD`, `~`, `$HOME`, `mktemp`, `realpath`, `readlink`, `type`, `which`, `$0` and glob
-results. The drive letter stays; ps-bash never prints `/c/Users/x`.
+Here is the property that makes ps-bash different from running bash in a subprocess.
+`grep` in a pipeline matches against each object's text, then passes the **original
+object** on:
 
-```bash
-echo "$PWD"          # before: C:\Users\x\proj   now: C:/Users/x/proj
-echo "${PWD##*/}"    # before: the whole path    now: proj
+```powershell
+PS> ls -l | grep json
+-rw-r--r-- 1 you you   59 Nov 30 11:26 package.json
+
+PS> (ls -l | grep json).PSObject.TypeNames[0]
+PsBash.LsEntry
+PS> (ls -l | grep json).SizeBytes
+59
 ```
 
-**What to change:** a script that matched on `\` in one of these values needs `/`.
-Input is unchanged: `C:/x`, `C:\x`, `/c/x` and `/mnt/c/x` name the same file. `PATH`
-keeps its Windows form, with `;` between entries.
+`sort`, `head -n`, `tail -n`, `uniq` and `tee` behave the same way. They are *filters*: they
+choose and order objects, and a line they pass on unchanged is still the original object. A mode
+that rewrites lines makes text instead: `ls | uniq -c` returns strings, and `ls -l | head -c 5`
+returns a `PsBash.TextOutput`.
 
-## Tab completion
+When `grep` reads files itself, there is no upstream object, so it creates its own —
+a `GrepMatch`:
 
-Type `ls -` and press **Tab** to cycle through available flags:
+```powershell
+PS> $m = grep -n ERROR logs/app.log
+PS> $m[0].PSObject.TypeNames[0]
+PsBash.GrepMatch
+PS> $m.LineNumber -join ','
+1,3,4
+PS> $m | Group-Object { $_.Line.Split(' ')[3] } | Select-Object Count, Name
 
-```text
--l   -a   -A   -h   -r   -R   -S   -t   -1   --help
+Count Name
+----- ----
+    1 expired
+    1 refused
+    1 timeout
 ```
 
-All ps-bash commands register argument completers, so your shell suggests valid flags as you type.
+## Text transformers return text
+
+`cut`, `sed`, `awk` and `tr` rewrite the text, so there is no object left to preserve.
+Their output is strings:
+
+```powershell
+PS> $c = cat logs/app.log | grep ERROR | cut -d' ' -f4
+PS> $c
+timeout
+refused
+expired
+PS> $c[0].GetType().FullName
+System.String
+```
+
+That is the whole model: producers (`ls`, `ps`, `find`, `grep FILE`, `wc`) create typed
+objects, filters pass them through, transformers turn them into text.
+[Object Types](/ps-bash/reference/object-types/) lists what each command returns.
+
+## The text tools are built in
+
+`awk`, `sed`, `jq`, `sort` and `uniq` are cmdlets, not external programs, so these work on
+a Windows machine with nothing else installed:
+
+```powershell
+PS> cat logs/app.log | awk '$2 == "ERROR" {print $1}' | sort | uniq -c
+      1 2026-11-02
+      2 2026-11-03
+
+PS> cat package.json | jq -r '.deps[]'
+jq
+sed
+```
 
 ## Getting help
 
-Every command supports the `--help` flag:
+Utilities such as `grep` and `sort` take `--help` and print a short summary of their own. It does not list the
+options, and its usage line is not GNU's. An invalid option gets GNU's exact usage error instead, as shown in
+[Core Concepts](/ps-bash/core-concepts/).
+Builtins follow bash: `echo --help` prints `--help`, and `help -s echo` prints the synopsis.
+The [command index](/ps-bash/reference/commands/) lists every command with a link to its full
+reference:
 
 ```powershell
-grep --help
+PS> grep --help | head -n 2
+Usage: grep [OPTION]... [ARG]...
+Print lines that match patterns.
 ```
 
-```text
-grep - search for patterns in text
-
-Usage: grep [OPTIONS] PATTERN [FILE...]
-
-Flags:
-  -i          case-insensitive matching
-  -v          invert match (select non-matching lines)
-  -c          print count of matching lines
-  -l          print only names of files with matches
-  -n          prefix each line with its line number
-  -r          recursive search
-  -w          match whole words only
-  -E          extended regular expressions (default)
-  --help      show this help
-```
+Most real GNU options that ps-bash does not implement are refused with an error that names them. A few, such as
+`sed --posix`, are accepted and do nothing ([details](/ps-bash/reference/known-issues/#deliberate-choices)).
+The pages under **Commands** list each command's supported and refused options.
 
 ## Troubleshooting
 
-**"gci: command not found" after upgrading to v0.15.0**
+**`ls` still runs `Get-ChildItem`.** The module is not imported in this session, or a
+profile re-defined `ls` after the import. Run `Import-Module PsBash -DisableNameChecking -Force`.
 
-Bash code no longer resolves PowerShell aliases. See
-[Breaking changes in v0.15.0](#breaking-changes-in-v0150).
+**Execution policy error on Windows.** Allow signed and local scripts for your account:
+`Set-ExecutionPolicy RemoteSigned -Scope CurrentUser`.
 
-**"ls still shows native output"**
+**A command behaves differently from bash.** Check
+[Known Issues & Differences](/ps-bash/reference/known-issues/) first; it lists the
+known differences, each with a workaround. If you upgraded from 0.14.x, read
+[Upgrading from 0.14](/ps-bash/reference/upgrading/).
 
-The module is not loaded, or it was loaded after your shell already resolved `ls` as a native alias. Run:
+## Next steps
 
-```powershell
-Import-Module PsBash -DisableNameChecking -Force
-```
+- [Core Concepts](/ps-bash/core-concepts/) — the pipeline bridge, in depth
+- [How It Works](/ps-bash/internals/how-it-works/) — from bash text to objects, stage by stage
+- [Pipeline Cookbook](/ps-bash/guides/cookbook/) — recipes for common tasks
+- [Getting started with bash scripts](/ps-bash/getting-started-shell/) — run whole scripts with the `ps-bash` shell
+- [Agent Setup](/ps-bash/agents/setup/) — use ps-bash as the shell for Claude Code and other agents
 
-If your shell has a built-in `ls` alias, remove it first:
-
-```powershell
-Remove-Alias ls -Force -ErrorAction SilentlyContinue
-Import-Module PsBash -DisableNameChecking -Force
-```
-
-**"Execution policy error"**
-
-On Windows, you may need to allow script execution:
-
-```powershell
-Set-ExecutionPolicy RemoteSigned -Scope CurrentUser
-```
-
-**"Alias conflicts with existing commands"**
-
-If another module defines the same alias, remove the conflict and reimport:
-
-```powershell
-Remove-Alias ls -Force -ErrorAction SilentlyContinue
-Remove-Alias cat -Force -ErrorAction SilentlyContinue
-Import-Module PsBash -DisableNameChecking -Force
-```
-
-To make this permanent, add the remove-and-import sequence to your `$PROFILE`.

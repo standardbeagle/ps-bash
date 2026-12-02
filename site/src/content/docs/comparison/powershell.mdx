@@ -1,0 +1,55 @@
+---
+title: "ps-bash vs native PowerShell cmdlets and Crescendo"
+description: "When to use Get-ChildItem, Select-String and Sort-Object or a Crescendo wrapper, and when ls, grep and sort with bash flags in PowerShell fit better."
+---
+
+The same tasks, side by side:
+
+| Task | ps-bash | Native PowerShell |
+|---|---|---|
+| List files, hidden included | `ls -la` | `Get-ChildItem -Force` |
+| Find text recursively | `grep -rn 'TODO' src/` | `Get-ChildItem src -Recurse -File \| Select-String TODO` |
+| Largest processes by memory | `ps aux --sort=-rss \| head -n 5` | `Get-Process \| Sort-Object WorkingSet64 -Descending \| Select-Object -First 5` |
+| Read a JSON field | `jq -r '.name' f.json` | `(Get-Content f.json -Raw \| ConvertFrom-Json).name` |
+| First 10 lines | `head -n 10 file.txt` | `Get-Content file.txt -TotalCount 10` |
+| Count lines | `wc -l file.txt` | `(Get-Content file.txt \| Measure-Object -Line).Lines` |
+| Find files by name | `find . -name '*.ps1'` | `Get-ChildItem -Recurse -Filter *.ps1` |
+
+In PowerShell with the module, both columns produce objects you can pipe into `Where-Object` or `Export-Csv`,
+with two exceptions: `ls -la` writes a `total` line (a string) before its entries, so filter with
+`Where-Object SizeBytes` before exporting, and `jq -r` returns strings. Bash syntax around the commands
+(`$( )`, `for`, `2>&1`) needs the `ps-bash` shell. The choice is which vocabulary you, your team, or your
+agent already writes.
+
+## Choose native PowerShell for
+
+- **Full parameter sets**: `Get-ChildItem -Depth`, `-Attributes`, `-Hidden` and other
+  options with no bash equivalent.
+- **Remoting**: `Invoke-Command -ComputerName` has no ps-bash counterpart.
+- **`-WhatIf` and `-Confirm`**: ps-bash commands act at once, as their bash originals do.
+- **Help**: Microsoft maintains documentation for every cmdlet parameter.
+
+## Choose ps-bash for
+
+- **Existing bash knowledge**: `-la`, `-rn`, `sort -k2 -rn` mean what they mean in bash.
+- **Existing bash text**: one-liners from READMEs, CI files and answers on the web run
+  without translation.
+- **Readable output**: the terminal shows the bash layout, while code reads properties.
+- **Tools PowerShell lacks**: `jq`, `yq`, `sed`, `awk` and `xargs` are built in.
+
+## PowerShell Crescendo
+
+Crescendo generates PowerShell cmdlets from a JSON description of a native command: you name the
+parameters, map them to the program's flags, and write an output handler that parses its text into
+objects. It fits one tool your team calls often, such as a vendor CLI, when you want PowerShell
+parameter names and tab completion for it.
+
+| | ps-bash | Crescendo |
+|---|---|---|
+| Who writes the parsing | Done: each command builds its own objects | You, per command, in an output handler |
+| Command line | GNU flags, unchanged | PowerShell parameters you define |
+| Needs the native program | No for built-in commands | Yes, always |
+| Runs bash scripts | Yes | No |
+
+The two do not overlap much: Crescendo wraps a program you already have, ps-bash replaces the GNU
+commands and the shell around them.

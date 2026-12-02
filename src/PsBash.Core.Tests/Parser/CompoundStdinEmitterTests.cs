@@ -204,6 +204,32 @@ public class CompoundStdinEmitterTests
         Assert.Contains("Enter-BashNativeStdin 'git'", ps);
     }
 
+    /// <summary>
+    /// REGRESSION: `command nosuchprog` (and `command -p prog`) in a script whose stdin is an open, silent pipe (ssh, an
+    /// agent's shell tool) hung: the emitter piped the shared stdin into Invoke-BashCommand, which collects its input
+    /// before it runs, so it waited for the stdin to END. A bare `nosuchprog` never did: a program gets the stdin as its
+    /// process stdin (Enter-BashNativeStdin). `command PROG` now takes that same form.
+    /// </summary>
+    [Theory]
+    [InlineData("command nosuchprog", "nosuchprog")]
+    [InlineData("command -p nosuchprog -x", "nosuchprog")]
+    [InlineData("command -- git --version", "git")]
+    public void Transpile_CommandRunningAProgram_GivesItTheStdinAsItsProcessStdin(string bash, string program)
+    {
+        var ps = PsEmitter.TranspileWithLauncherStdin(bash, TranspileContext.Default)!;
+
+        Assert.Contains("Enter-BashNativeStdin " + PsBuild.SingleQuote(program), ps);
+        Assert.DoesNotContain(PsBuild.StdinFeed + " | Invoke-BashCommand", ps);
+    }
+
+    [Fact]
+    public void Transpile_CommandRunningAPsBashReader_IsStillFed()
+    {
+        var ps = PsEmitter.TranspileWithLauncherStdin("command cat", TranspileContext.Default)!;
+
+        Assert.Contains(PsBuild.StdinFeed + " | Invoke-BashCommand", ps);
+    }
+
     // ---- `< /dev/null` --------------------------------------------------------------------------------
 
     [Theory]
@@ -323,6 +349,17 @@ public class CompoundStdinEmitterTests
     [InlineData("grep", new[] { "pat", "f" }, false)]
     [InlineData("grep", new[] { "-e", "a", "-e", "b" }, true)]
     [InlineData("grep", new[] { "-e", "a", "f" }, false)]
+    // GNU grep: -r with no file operand searches `.`, never stdin (it hung on an open, idle launcher stdin).
+    [InlineData("grep", new[] { "-r", "pat" }, false)]
+    [InlineData("grep", new[] { "-rn", "pat" }, false)]
+    [InlineData("grep", new[] { "-R", "pat" }, false)]
+    [InlineData("grep", new[] { "-nri", "pat" }, false)]
+    [InlineData("grep", new[] { "--recursive", "pat" }, false)]
+    [InlineData("grep", new[] { "-d", "recurse", "pat" }, false)]
+    [InlineData("grep", new[] { "--directories=recurse", "pat" }, false)]
+    [InlineData("egrep", new[] { "-r", "pat" }, false)]
+    [InlineData("grep", new[] { "-r", "pat", "-" }, true)]
+    [InlineData("grep", new[] { "-d", "skip", "pat" }, true)]
     [InlineData("sed", new[] { "-n", "1p" }, true)]
     [InlineData("sed", new[] { "s/a/b/", "f" }, false)]
     [InlineData("sed", new[] { "-e", "s/a/b/" }, true)]
@@ -372,6 +409,19 @@ public class CompoundStdinEmitterTests
         Assert.Contains("Resolve-BashCommand -Fed -Words", ps);
         Assert.Contains("$MyInvocation.ExpectingInput", ps);
         Assert.DoesNotContain("-Fed", PsEmitter.Transpile("$SH --rcfile /dev/null \"$@\"")!);
+    }
+
+    /// <summary>
+    /// `grep -r PAT` in a script whose stdin is an open pipe (an agent's shell tool, ssh): the script took the launcher's
+    /// stdin and grep waited for its end. GNU greps `.` there, so nothing in the script reads stdin.
+    /// </summary>
+    [Theory]
+    [InlineData("grep -r pat")]
+    [InlineData("grep -rn --include='*.cs' pat")]
+    [InlineData("command -p grep -R pat")]
+    public void Transpile_RecursiveGrepWithNoOperand_DoesNotForwardTheLauncherStdin(string bash)
+    {
+        Assert.Null(BashTranspiler.TranspileWithLauncherStdin(bash));
     }
 
     [Fact]

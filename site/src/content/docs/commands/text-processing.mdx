@@ -1,6 +1,8 @@
 ---
-title: Text Processing
-description: sed, awk, cut, tr, uniq, sort, column, join, paste, comm, and diff commands.
+title: "sed, awk, sort, cut and diff in PowerShell"
+description: "GNU-compatible sed, awk, sort, cut, tr, uniq, column, join, paste, comm and diff in PowerShell and on Windows, with nothing extra to install."
+sidebar:
+  label: "Text Processing"
 ---
 
 import { Aside } from '@astrojs/starlight/components';
@@ -9,8 +11,8 @@ Commands for transforming, filtering, sorting, and comparing text. Each one foll
 
 Output falls into two kinds:
 
-- **Filters** (`sort`, plain `uniq`, `uniq -d/-u/-D`) emit every output line as the original upstream object, so typed properties survive: `ls -la | sort -k5 -n` still yields `LsEntry` objects.
-- **Transformers** (`sed`, `awk`, `cut`, `tr`, `paste`, `join`, `comm`, `uniq -c`, `column`, `diff`) change the text and emit fresh text records.
+- **Filters** on this page (`sort`, plain `uniq`, `uniq -d/-u/-D`) emit every output line as the original upstream object, so typed properties survive: in `ls -la | sort -k5 -n`, every file line is still an `LsEntry`. The `total N` line was a plain string before the sort and stays one.
+- **Transformers** on this page (`sed`, `awk`, `cut`, `tr`, `paste`, `join`, `comm`, `uniq -c`, `column`, `diff`) change the text and emit fresh text records. The list for every command is in [Object types](/ps-bash/reference/object-types/#filters-keep-the-object-transformers-make-text).
 
 All of them read lines the way bash does: a trailing empty line is kept, a last line without a newline is still a line, and a piece written without a newline (`printf a`) joins the next piece into one line. In every command except `awk` and `tr`, options may follow operands, short options bundle (`-rk2`), and long options accept any unique prefix (`--rev` for `--reverse`).
 
@@ -37,7 +39,17 @@ sed [OPTION]... -e SCRIPT... [-f FILE]... [FILE...]
 | `-l N`, `--line-length=N` | Wrap width for the `l` command (default 70) |
 | `--follow-symlinks` | With `-i`, edit the link target instead of replacing the link |
 | `--debug` | Print GNU's annotated program and per-cycle trace |
-| `-u`, `-b`, `--posix`, `--sandbox` | Accepted, no effect |
+| `-u`, `-b`, `--posix` | Accepted, no effect |
+| `--sandbox` | Refuse the `e`, `r`, `R`, `w` and `W` commands and the `e` and `w` flags of `s` (see below) |
+
+With `--sandbox`, the script is checked when it is parsed, before any input is read or any `w` file is
+created. A refused command is a script error, status 1:
+
+```text
+sed: -e expression #1, char 1: e/r/w commands disabled in sandbox mode
+```
+
+An error in a `-f` script names the file and line instead (`sed: file s.sed line 2: ...`), as GNU sed does.
 
 The first operand is the script only when no `-e`/`-f` was given. A `#n` first line acts as `-n`.
 
@@ -128,9 +140,33 @@ awk [-F FS] [-v VAR=VAL]... -f PROGFILE... [FILE...]
 | `-F FS`, `--field-separator=FS` | Field separator (joined form `-F:` also works; last `-F` wins; `\t` escapes expanded) |
 | `-v VAR=VAL`, `--assign=VAR=VAL` | Assign a variable before `BEGIN` (repeatable) |
 | `-f FILE`, `--file=FILE` | Read the program from FILE (repeatable; files are concatenated) |
+| `-S`, `--sandbox` | Refuse `system()` and every redirection (see below) |
+| `-h`, `--help`, `-V`, `--version` | Print help or the version |
 | `--` | End of options |
 
-A long option takes its value after `=` or as the next word (`--file prog.awk`). Option parsing stops at the first operand (the program text), as POSIX requires.
+A long option takes its value after `=` or as the next word (`--file prog.awk`) and may be abbreviated to a
+unique prefix (`--sand`); `-W name` is the same as `--name`. Short options may be bundled (`-Sf prog.awk`,
+`-vx=1`). Option parsing stops at the first operand (the program text), as POSIX requires.
+
+With `--sandbox`, `system()` and every redirection are refused: `>`, `>>`, `| cmd`, `cmd | getline` and
+`getline < file`, including `/dev/stdout`, `/dev/stderr` and `-`. The check is made when the statement runs, so
+the program's earlier output is kept, and a program that never reaches such a statement runs normally. Input
+files named on the command line are still read. A refusal ends awk with status 2:
+
+```text
+awk: fatal: 'system' function not allowed in sandbox mode
+awk: fatal: redirection not allowed in sandbox mode
+```
+
+Any other gawk option (`-P`/`--posix`, `-e`/`--source`, `-b`, `--lint` and the rest) is refused with status 2
+before the program runs, with or without `-f`:
+
+```text
+awk: option '-P' is recognized but not supported by ps-bash
+```
+
+An option gawk does not have (`--bogus`), an ambiguous prefix, or no program at all prints gawk's usage
+text on stderr and exits 1, as gawk does.
 
 ### Language
 
@@ -170,7 +206,7 @@ Commands in `system()`, `cmd | getline`, and `print | "cmd"` run through ps-bash
 - Indirect calls (`@name()`) reach user functions only, not built-ins.
 - Warnings omit gawk's `cmd. line:N:` prefix.
 
-Exit codes follow gawk: 1 for syntax errors, 2 for fatal runtime errors.
+Exit codes follow gawk: 1 for syntax errors and unknown options, 2 for fatal runtime errors and a missing `-f` file. With no program at all, ps-bash prints the one line `awk: usage: awk [options] program [file ...]` and exits 2; gawk prints its full usage text and exits 1.
 
 ### Examples
 
@@ -409,7 +445,7 @@ sort [OPTION]... [FILE...]
 ```
 
 <Aside type="tip">
-Typed properties survive sorting. After `ls -la | sort -k5 -n`, each result is still an `LsEntry` with `.SizeBytes`, `.Permissions`, etc.
+Typed properties survive sorting. After `ls -la | sort -k5 -n`, each file line is still an `LsEntry` with `.SizeBytes`, `.Permissions`, etc. The `total N` line from `ls -l` is a string, and with `-n` it sorts first, so drop it with `Where-Object { $_ -isnot [string] }` before indexing.
 </Aside>
 
 ### Flags

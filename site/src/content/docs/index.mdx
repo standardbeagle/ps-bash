@@ -1,27 +1,18 @@
 ---
-title: PsBash
-description: Real bash commands, real PowerShell objects. 118 bash and Unix commands as native PowerShell cmdlets with typed pipeline output, and a shell that runs bash scripts. Windows, macOS, Linux.
+title: "ps-bash: bash scripts on Windows, bash commands in PowerShell"
+description: "Run bash scripts and common Unix commands (ls, grep, sed, awk, jq) on Windows without WSL. Scripts print text; in PowerShell the commands return typed objects."
 template: splash
-head:
-  - tag: meta
-    attrs:
-      name: keywords
-      content: PowerShell, bash, Unix, cross-platform, typed pipeline, cmdlets, ps-bash
-  - tag: meta
-    attrs:
-      property: og:image:alt
-      content: PsBash — Real bash commands, real PowerShell objects
-  - tag: link
-    attrs:
-      rel: canonical
-      href: https://dev.standardbeagle.com/ps-bash/
 hero:
-  tagline: Real bash commands. Real PowerShell objects.
+  tagline: Bash commands and scripts on Windows, Linux and macOS. GNU-compatible text at the terminal, typed .NET objects in PowerShell.
   actions:
-    - text: Get Started
+    - text: Get objects in PowerShell
       link: /ps-bash/getting-started/
       icon: right-arrow
       variant: primary
+    - text: Run a bash script
+      link: /ps-bash/getting-started-shell/
+      icon: right-arrow
+      variant: secondary
     - text: View on GitHub
       link: https://github.com/standardbeagle/ps-bash
       icon: external
@@ -30,139 +21,110 @@ hero:
 
 import { Card, CardGrid } from '@astrojs/starlight/components';
 
-## New in v0.15.0: closer to bash
+## Why bash flags fail in PowerShell
 
-Each line below behaved differently from bash in v0.14.5. In v0.15.0 it does what bash does:
+On Windows, PowerShell ships aliases named `ls`, `cat`, `sort` and `rm`, but they are `Get-ChildItem`,
+`Get-Content`, `Sort-Object` and `Remove-Item` under another name. `ls -l` fails,
+`sort -k5 -n` fails, `rm -rf build` fails. The usual workarounds each give something up:
+WSL runs your script in another operating system with another filesystem, Git Bash
+rewrites paths to `/c/...` and returns only text, and rewriting the script in PowerShell
+means maintaining two versions. [Comparison](/ps-bash/comparison/) sets ps-bash beside each of
+these and the other options.
+
+ps-bash takes a different route. It parses bash, emits equivalent PowerShell, and runs the
+common Unix commands as .NET cmdlets that accept GNU flags. At a terminal they print GNU-style
+text; inside PowerShell, the same commands hand you objects.
+
+## bash commands that return objects
+
+```powershell
+PS> ls -l demo | grep '\.ps1$' | sort -k5 -n
+
+-rwxr-xr-x 1 you you  301 Nov 30 11:28 deploy.ps1
+-rwxr-xr-x 1 you you 1205 Nov 30 11:28 build.ps1
+
+PS> $f = ls -l demo | grep '\.ps1$' | sort -k5 -n
+PS> $f[0].PSObject.TypeNames[0]
+PsBash.LsEntry
+PS> ($f | Measure-Object SizeBytes -Sum).Sum
+1506
+```
+
+`grep` and `sort` worked on the text you see, but what came out the other end is the
+`LsEntry` objects `ls` produced, with `Name`, `SizeBytes`, `Permissions`, `Owner` and
+`LastModified` as real properties. That is the *pipeline bridge*, explained in
+[Core Concepts](/ps-bash/core-concepts/). The output is from Windows, where ps-bash synthesizes the mode
+bits: a `.ps1` file gets `x` ([Cross-Platform](/ps-bash/reference/cross-platform/#file-permissions)).
+
+The same commands run whole bash scripts in the standalone `ps-bash` shell — functions,
+arrays, `set -euo pipefail`, traps, here-docs, process substitution and background jobs:
 
 ```bash
-x=1; sh -c 'echo "[$x]"'                 # printed [1]. Now [], x is not exported
-f() { echo x; exit 3; }
-f | cat; echo "after ${PIPESTATUS[*]}"   # exit ended the whole script. Now: x, after 3 0
-{ printf a; printf 'b\n'; } | sed s/x/y/ # printed a and b on two lines. Now ab
-yes | while read l; do break; done       # never ended. Now stops at the break
-echo "${PWD##*/}"                        # Windows: printed the whole C:\... path. Now the last component
+$ ps-bash -c 'set -o pipefail; printf "%s\n" b a c | sort | head -n 2; echo "status=$?"'
+a
+b
+status=0
 ```
 
+## Where to start
+
 <CardGrid>
-  <Card title="Checked against bash" icon="approve-check-circle">
-    The spec suite holds 4,826 cases with expected output recorded from bash 5.2. 79 carry
-    an XFAIL (expected failure) mark, down from 140 in v0.14.5, and each mark names its reason.
+  <Card title="Use it in PowerShell" icon="seti:powershell">
+    `Install-Module PsBash`, then use `ls`, `grep`, `sed`, `jq` with their bash flags and
+    keep working with the objects. [Getting Started →](/ps-bash/getting-started/)
   </Card>
-  <Card title="Three breaking changes" icon="warning">
-    PowerShell aliases no longer run in bash code, a child process sees exported
-    variables only, and Windows paths print as `C:/x`.
-    [What to change →](/ps-bash/getting-started/#breaking-changes-in-v0150)
+  <Card title="Give your AI agent a bash it can use on Windows" icon="rocket">
+    Claude Code, OpenCode and Copilot on Windows emit bash. Point them at ps-bash instead of
+    Git Bash. [Agent Setup →](/ps-bash/agents/setup/)
   </Card>
-  <Card title="macOS and background jobs" icon="laptop">
-    Scripts no longer die with status 138 on macOS. Job output prints as the job runs,
-    in launch order. Stopping a command ends its whole process tree.
+  <Card title="Run bash scripts on Windows" icon="document">
+    `ps-bash build.sh` runs an existing script without WSL. Paths print as `C:/Users/x`.
+    [Known differences →](/ps-bash/reference/known-issues/)
+  </Card>
+  <Card title="Understand the design" icon="open-book">
+    One pipeline traced from bash text to PowerShell to objects and back to text.
+    [How It Works →](/ps-bash/internals/how-it-works/)
   </Card>
 </CardGrid>
 
-## Why PsBash?
+## The same task in bash and in PowerShell
+
+| Task | bash / ps-bash | Native PowerShell |
+|------|----------------|-------------------|
+| Long listing, largest last | `ls -l \| sort -k5 -n` | `Get-ChildItem \| Sort-Object Length` |
+| Find text in files | `grep -rn TODO src` | `Get-ChildItem src -Recurse -File \| Select-String TODO` |
+| First 10 lines | `head -n 10 file.txt` | `Get-Content file.txt -TotalCount 10` |
+| Count lines | `wc -l build.ps1` | `Get-Content build.ps1 \| Measure-Object -Line` |
+| Delete a tree | `rm -rf dist` | `Remove-Item dist -Recurse -Force` |
+| A JSON field | `jq -r .name package.json` | `(Get-Content package.json \| ConvertFrom-Json).name` |
+
+Both columns give you objects in PowerShell. ps-bash lets you type the one you already know,
+and runs most bash scripts as they are; the differences are [listed](/ps-bash/reference/known-issues/).
+
+## An interactive shell, too
+
+The `ps-bash` executable is also an interactive shell on every platform, usable as a terminal's login shell.
 
 <CardGrid>
-  <Card title="Muscle Memory" icon="terminal">
-    Same `ls -la`, `grep -r`, `ps aux` commands you already know. Same flags, same output format. No new syntax to learn.
+  <Card title="Ranked Ctrl-R" icon="magnifier">
+    Full-screen history search that ranks commands run in this directory, recently and
+    often. [History search →](/ps-bash/guides/interactive-shell/#reverse-history-search-ctrl-r)
   </Card>
-  <Card title="Typed Pipeline" icon="rocket">
-    Objects survive through `grep`, `sort`, `head`, `tail`. Pipe `ls -la | grep '.ps1'` and get `LsEntry` objects back, not strings to parse.
+  <Card title="z and zi" icon="right-arrow">
+    Built-in frecency jumping: `z core` goes to the directory you most likely mean.
+    [Directory jumping →](/ps-bash/guides/directory-jumping/)
   </Card>
-  <Card title="Cross-Platform" icon="laptop">
-    Windows, Linux, macOS. No WSL overhead, no VM, no filesystem boundary. Runs everywhere PowerShell runs.
+  <Card title="Completion that knows both worlds" icon="list-format">
+    Bash flags and PowerShell cmdlet parameters, with a flag-doc panel and an `F1` man-page
+    browser. [Completion →](/ps-bash/guides/interactive-shell/#tab-completion)
+  </Card>
+  <Card title="History expansion and aliases" icon="seti:shell">
+    `!!`, `!$`, `^old^new`, and bash `alias` with pipes.
+    [History expansion →](/ps-bash/guides/interactive-shell/#history-expansion-bang-commands)
   </Card>
 </CardGrid>
 
-## See It in Action
+## Browse output in the terminal
 
-Bash-style commands that return real objects:
-
-```powershell
-PS> ls -la | grep '.ps1' | sort -k5 -h
--rw-r--r-- 1 beagle wheel   141234 Apr  2 09:46 PsBash.psm1
--rw-r--r-- 1 beagle wheel     4521 Apr  2 00:57 PsBash.psd1
-
-PS> $files = ls -la | grep '.ps1' | sort -k5 -h
-PS> $files.Name
-PsBash.psm1
-PsBash.psd1
-PS> $files[0].SizeBytes
-141234
-```
-
-The output looks like bash. The pipeline carries typed objects. You get both.
-
-## Quick Comparison
-
-| Task | Bash | PsBash | Native PowerShell |
-|------|------|--------|-------------------|
-| List files with details | `ls -la` | `ls -la` | `Get-ChildItem \| Format-List` |
-| Find text in files | `grep -r 'TODO' .` | `grep -r 'TODO' .` | `Get-ChildItem -Recurse -File \| Select-String 'TODO'` |
-| First 10 lines | `head -n 10 file.txt` | `head -n 10 file.txt` | `Get-Content file.txt -Head 10` |
-| Count lines | `wc -l *.ps1` | `wc -l *.ps1` | `(Get-Content *.ps1 \| Measure-Object -Line).Lines` |
-
-The command is the one you would type in bash, and the result is typed objects.
-
-## More than commands — a whole shell
-
-PsBash also ships a standalone interactive shell: type bash, run it on a warm PowerShell
-runspace, and get the line-editing, history, and completion experience a bash user expects —
-on every platform.
-
-<CardGrid>
-  <Card title="Fuzzy Ctrl-R" icon="magnifier">
-    A full-screen, ranked history search — closer to fzf/atuin than bash. Boosts commands run
-    in this directory, recently, and often. [History search →](/ps-bash/guides/interactive-shell/#reverse-history-search-ctrl-r)
-  </Card>
-  <Card title="Smart cd: z & zi" icon="rocket">
-    Zoxide-style jumping, built in. `z core` lands on the directory you most likely mean,
-    ranked by frecency. [Directory jumping →](/ps-bash/guides/directory-jumping/)
-  </Card>
-  <Card title="Real completion" icon="list-format">
-    Bash flags **and** PowerShell cmdlet parameters, ValidateSet values, and a floating
-    flag-doc panel with an `F1` man-page browser. [Completion →](/ps-bash/guides/interactive-shell/#tab-completion)
-  </Card>
-  <Card title="!! and aliases" icon="seti:shell">
-    `!!`, `!$`, `^old^new` bang-history in PowerShell, plus full-syntax bash `alias` (pipes
-    and all). [Bang history →](/ps-bash/guides/interactive-shell/#history-expansion-bang-commands)
-  </Card>
-</CardGrid>
-
-## Bash in, *styled objects* out
-
-Pipe a bash command's typed output into `Format-Styled` and theme your terminal with real
-**CSS** — selectors, classes, colors, alignment. Or open it as an interactive, navigable TUI.
-
-```powershell
-ps aux | Format-Styled -Style ps        # CSS-themed process table
-ping example.com | Show-Styled          # full-screen, auto-themed by latency
-ls -la | browse                         # arrow-key file workbench, with actions
-```
-
-<CardGrid>
-  <Card title="CSS-styled output" icon="seti:css">
-    Ten built-in stylesheets, custom themes from `~/.config/ps-bash/styles/`, `NO_COLOR`-aware.
-    [Styled output →](/ps-bash/guides/styled-output/)
-  </Card>
-  <Card title="Interactive TUIs from a .psm1" icon="open-book">
-    Build a navigable workbench by writing a PowerShell module — adapters and actions, no C#,
-    no TUI framework. [Interactive TUIs →](/ps-bash/guides/interactive-tui/)
-  </Card>
-</CardGrid>
-
-## By the Numbers
-
-<CardGrid>
-  <Card title="118 Commands" icon="setting">
-    `ls`, `grep`, `awk`, `jq`, `sed`, `find`, `tar` and the rest of the everyday set, as native PowerShell cmdlets.
-  </Card>
-  <Card title="4,826 Spec Cases" icon="approve-check-circle">
-    Bash behavior cases in 221 files, 2,538 of them imported from the Oils spec tests. Expected output is recorded from bash 5.2.
-  </Card>
-  <Card title="3 Platforms" icon="laptop">
-    Release archives for Windows x64, Linux x64 and macOS arm64. CI runs on all three systems.
-  </Card>
-  <Card title="24 Typed Objects" icon="document">
-    `LsEntry`, `GrepMatch`, `PsEntry`, `WcResult` and 20 more, each with its own format view and named, typed properties.
-  </Card>
-</CardGrid>
+`ls -l | browse` turns a command's output into an arrow-key list in the terminal, with actions for files and processes
+([Interactive TUIs](/ps-bash/guides/interactive-tui/)).

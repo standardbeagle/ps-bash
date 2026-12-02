@@ -64,7 +64,7 @@ The interactive shell's direct launch (`InteractiveShell.TryRunDirect`) and `Com
 A command that is an external program in bash runs in-process here and must see what that program would:
 
 - `env`, `printenv` (status 1 for a name that is not exported), `compgen -e`, `declare -p` / `export -p` (`x` flag);
-- `TZ` for `date` and `printf '%(…)T'` (`BashTimeZone`), `COLUMNS` / `TABSIZE` / `TIME_STYLE` (`ls`, `column`),
+- `TZ` for `printf '%(…)T'` (`BashTimeZone`; `date` still uses the system zone, a known gap), `COLUMNS` / `TABSIZE` / `TIME_STYLE` (`ls`, `column`),
   `GREP_COLOR(S)`, `VERSION_CONTROL` / `SIMPLE_BACKUP_SUFFIX` (`cp`, `mv`, `ln`), `TAPE`, `_POSIX2_VERSION`, `DISPLAY`.
 
 They read `BashVariableStore.GetExported` / `EnumerateExported`. Shell builtins and expansions (`IFS`, `OPTIND`,
@@ -89,7 +89,7 @@ against bash.
 
 **A program PowerShell itself starts inherits the whole process environment, unexported variables included.** That
 is a plain `prog args` with no stderr merge, in any position (statement, `$( )`, pipeline stage, `&`, `exec prog`,
-`env prog`, `command prog`, `xargs prog`, `find -exec prog`, `time prog`). PowerShell's
+`command prog`, `xargs prog`, `find -exec prog`, `time prog`). PowerShell's
 native-command processor copies the process environment and has no hook. Programs started with `2>&1` / `&>` / `|&`,
 and every nested shell, are not affected. Neither is a Windows `.cmd` / `.bat`: ps-bash always starts it itself
 (`program-files.md` §Batch files). In an in-process background job none of this applies: the job runspace's lookup

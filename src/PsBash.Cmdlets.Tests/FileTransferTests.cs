@@ -247,6 +247,19 @@ public class FileTransferTests : IDisposable, IClassFixture<SharedPwshFixture>
 
     // ───────────── pure ─────────────
 
+    [Fact]
+    public void Reason_AHeldFileNobodyCouldName_SaysSo_NeverPermissionDenied()
+    {
+        // What a holder outside this user's reach (another user, SYSTEM, a protected scanner) reads as when
+        // the open for DELETE proves the file is held but neither the Restart Manager nor the handle table
+        // names anyone.
+        var ex = new FileTransfer.FileBusyException(new UnauthorizedAccessException("Access to the path is denied."),
+            Array.Empty<LockHolders.Holder>(), P("d/held.txt"));
+
+        Assert.Equal("Device or resource busy ('d/held.txt' open in a process that cannot be identified)",
+            FileTransfer.Reason(ex, P("d"), "d"));
+    }
+
     [Theory]
     [InlineData("MsMpEng.exe", true)]
     [InlineData("searchprotocolhost", true)]

@@ -1,157 +1,361 @@
 ---
-title: "Styled Output: Bash Commands, CSS-Styled Objects"
-description: "Pipe ps-bash's typed objects into Format-Styled and style your terminal with real CSS — colors, weights, tables, and per-row classes. Built on the Strata cascade engine, cross-platform ANSI, NO_COLOR-aware."
-head:
-  - tag: meta
-    attrs:
-      name: keywords
-      content: powershell css output, format-styled, terminal css, ansi styling powershell, strata, ps-bash styled, colorize ps output
+title: "Style PowerShell output with CSS (Format-Styled)"
+description: "Color PowerShell and ps-bash objects in the terminal with CSS: Format-Styled, Show-Styled, built-in sheets, custom .pcss themes, NO_COLOR. Strata builds only."
 ---
 
-import { Tabs, TabItem, Card, CardGrid, Aside, Badge, Steps } from '@astrojs/starlight/components';
+import { Aside, Steps } from '@astrojs/starlight/components';
 
-This is where ps-bash's two halves meet. Bash commands give you the muscle memory; the
-**typed pipeline** gives you real objects; and **`Format-Styled`** lets you paint those
-objects with **actual CSS** — selectors, classes, colors, weights, alignment — straight to
-your terminal.
+<Aside type="caution" title="Requires a Strata-enabled build">
+`Format-Styled`, `Show-Styled`, `avtui` and `gtui` are compiled only when ps-bash is built with the
+Strata styling engine, which a source build restores from nuget.org
+([Strata repository](https://github.com/standardbeagle/strata)). **Older release binaries and PowerShell Gallery
+modules do not include them.** Check your build:
 
 ```powershell
-ps aux | Format-Styled -Style ps
-ls -la | Format-Styled -Style ls
-ping example.com | Show-Styled          # full-screen, navigable, auto-themed
+Get-Command Format-Styled, Show-Styled -ErrorAction SilentlyContinue
 ```
 
-Same bash command in. Styled, structured output out. No `awk '{print $1}'` to fake columns,
-no ANSI escape-code soup — a stylesheet does it.
+No output means they are not available. Everything else works without them: pipe the same
+objects into `Select-Object`, `Format-Table` or `Sort-Object`
+(`ps aux --sort=-rss | Select-Object -First 10 PID, MemoryMB, ProcessName | Format-Table`),
+or into [`browse`](/ps-bash/guides/interactive-tui/), which needs no Strata.
+</Aside>
 
-## The idea: a stylesheet is a theme
+`Format-Styled` prints objects as a table or a property list and colours them with a CSS stylesheet. The objects
+can come from a ps-bash command or from any cmdlet, in the ps-bash shell or in a PowerShell session that imported
+the module.
 
-`Format-Styled` treats every object like a tiny DOM node and runs a **CSS cascade** over it
-(powered by the [Strata](#strata-the-engine-underneath) selector engine). It matches three
-things about each object:
+```bash
+ls -l | Format-Styled
+```
+
+```text
+total 264
+Name            Size            Modified
+----            ----            --------
+src  app.cs       4.3K  ▄▄▄▄▁▁  just now
+lnk  link.cs        6B  ▃▁▁▁▁▁  just now
+doc  notes.md       3B  ▃▁▁▁▁▁  just now
+img  photo.png    244K  ▄▄▄▄▄▄  just now
+dir  src/            —          just now
+```
+
+The columns come from the objects, not from re-parsing text. In a terminal the rows are coloured: directories
+blue, links cyan, and so on. Piped or redirected, as above, the output is plain text with a dashed header rule, one
+line per row, so `head`, `grep` and `wc -l` work on it.
+
+## Objects reach Format-Styled
+
+In the ps-bash shell, a pipe between two ps-bash commands carries objects, and so does a pipe into any cmdlet that
+ships with ps-bash: `Format-Styled`, `Show-Styled`, `Invoke-Bash*`. A cmdlet from another module and a hand-written
+PowerShell function receive the text the command would print, and a program receives its exact bytes. So
+`ls -l | Format-Styled` sees `LsEntry` records, while `ls -l | Format-Table` sees lines.
+
+Arguments follow bash rules: `Name,Length` is one word. `Format-Styled -Property Name,Length` splits it on commas,
+but a cmdlet from another module, such as `Select-Object Name,Length`, receives the single string `Name,Length`.
+
+## What each record becomes
+
+`Format-Styled` picks a view per record:
+
+| Input | View |
+|-------|------|
+| ps-bash `ls`/`stat`/`find`/`Get-ChildItem` entries | name with a type tag, size with a meter, relative time (the `fs` view) |
+| ps-bash `ps` entries | `PID`, `User`, `%CPU`, `MemMB` (resident MB), `Command`; `.busy` above 50% CPU |
+| ps-bash `du` entries | size and path |
+| text records (`seq`, `printf`, `grep`, `ls -l`'s `total` line) | the line itself |
+| numbers and strings | the value, one per line |
+| a hashtable | `Name` / `Value` rows |
+| any other object | a table of its properties |
+
+```bash
+ps aux | Format-Styled | head -4
+```
+
+```text
+    PID  User        %CPU   MemMB  Command
+    ---  ----        ----   -----  -------
+      1  root           0    11.4  /sbin/init
+      2  root           0     1.9  /init
+```
+
+For other objects the columns are the type's default display set when it has one (`Get-Process` does), otherwise
+the union of every row's properties, in first-seen order. Rows of different shapes share one table; a missing
+value is a blank cell. Pick the columns yourself with `-Property`:
+
+```bash
+Get-ChildItem -File | Format-Styled -Property Name,Length
+```
+
+```text
+Name       Length
+----       ------
+app.cs       4400
+link.cs         6
+notes.md        3
+photo.png  250000
+```
+
+### Table or list
+
+A stream of objects is a table. When the whole input is one object, it is a property list:
+
+```bash
+ping -c 1 127.0.0.1 | Format-Styled
+```
+
+```text
+Seq      1
+Target   127.0.0.1
+Address  127.0.0.1
+Time     0
+Ttl      0
+Status   ok
+```
+
+`-Table` and `-List` force one or the other.
+
+### Width
+
+The line budget is `-Width N`, else `$COLUMNS`, else the terminal's width at a terminal. With none of those (a pipe
+in a script, CI), nothing is cut. When the table is wider than the budget, columns are dropped from the right and
+the rest share the space; a cut value ends in `…`.
+
+```bash
+Get-ChildItem -File | Format-Styled -Property Name,Length,LastWriteTime,FullName -Width 40
+```
+
+```text
+Name       Length  LastWrit…  FullName
+----       ------  ---------  --------
+app.cs       4400  11/30/20…  /tmp/tmp.…
+link.cs         6  11/30/20…  /tmp/tmp.…
+notes.md        3  11/30/20…  /tmp/tmp.…
+photo.png  250000  11/30/20…  /tmp/tmp.…
+```
+
+### Streaming
+
+`Format-Styled` reads the first 256 records to choose the columns and their widths, then writes each later record
+as it arrives. 100,000 objects take about as long as `Format-Table` and about as much memory (measured on Linux:
+2.8 s and 259 MB against 2.9 s and 256 MB).
+
+## Colour: only at a terminal
+
+`-Color auto` (the default) colours the output only when it is the last stage of the pipeline and stdout is a
+terminal. These settings change that, first match wins:
+
+| Setting | Colour |
+|---------|--------|
+| `-Color always` / `-Color never` | on / off |
+| `FORCE_COLOR` set (`0` or `false` means off) | on |
+| `NO_COLOR` set to anything | off |
+| `TERM=dumb` | off |
+| otherwise | on at a terminal, off in a pipe or file |
+
+So `-Color always` wins over `NO_COLOR`; the environment decides only for `-Color auto`.
+
+```bash
+ping -c 1 127.0.0.1 | Format-Styled -Table -Color always | cat -v
+```
+
+```text
+^[[1;4mSeq^[[0m  ^[[1;4mTarget^[[0m     ^[[1;4mAddress^[[0m    ^[[1;4mTime^[[0m  ^[[1;4mTtl^[[0m  ^[[1;4mStatus^[[0m
+  ^[[1;92m1^[[0m  ^[[92m127.0.0.1^[[0m  ^[[92m127.0.0.1^[[0m     ^[[92m0^[[0m    ^[[92m0^[[0m  ^[[92mok^[[0m
+```
+
+Named colours are written as the 16 standard codes. A hex colour such as `#ff8800` is written as 24-bit colour when
+`COLORTERM` or `WT_SESSION` says the terminal supports it, as the nearest of the 256 colours when `TERM` contains
+`256color`, and as the nearest of the 16 otherwise:
+
+| Terminal | `FileInfo { color: #ff8800 }` writes |
+|----------|--------------------------------------|
+| `COLORTERM=truecolor` | `ESC[1;38;2;255;136;0m` |
+| `TERM=xterm-256color` | `ESC[1;38;5;208m` |
+| `TERM=xterm` | `ESC[1;33m` |
+
+Output lines end in LF only, on Windows too.
+
+Control characters inside the data, such as an escape sequence in a file name, are printed as `?`, so a value
+cannot move the cursor, retitle the window or clear the screen.
+
+## Stylesheets
+
+The first argument (`-Css`, alias `-Style` or `-Stylesheet`) is one of:
+
+- **inline CSS**: any value containing `{` or a newline;
+- **a file path** to a `.pcss` or `.css` file, relative to the current directory (`../theme.pcss` works after `cd`);
+- **the name of a sheet**: a built-in, or a user sheet of that name (below).
+
+```bash
+Get-ChildItem -File |
+  Select-Object Name, Length, @{ n="class"; e={ if ($_.Length -gt 10000) { "big" } } } |
+  Format-Styled ".big { color: red; font-weight: bold }" -Property Name,Length -Color always | cat -v
+```
+
+```text
+^[[1;4mName^[[0m       ^[[1;4mLength^[[0m
+^[[1mapp.cs^[[0m       4400
+^[[1mlink.cs^[[0m         6
+^[[1mnotes.md^[[0m        3
+^[[1;31mphoto.png^[[0m  ^[[1;31m250000^[[0m
+```
+
+Leave it out and `Format-Styled` uses the family sheet for the rows' kind when every row is one known kind
+(processes, files, ping, git, media; see [the table below](#choosing-a-sheet-automatically)), and the `default`
+sheet otherwise.
+
+A sheet that does not parse, or a file that does not exist, is an error, and the command fails with status 1:
+
+```text
+$ seq 2 | Format-Styled "X { colour: red }"; echo $?
+Format-Styled: stylesheet 'X { colour: red }': Unknown property 'colour'. Register a descriptor via IPropertyRegistry.
+1
+$ seq 2 | Format-Styled ./nope.pcss; echo $?
+Format-Styled: ./nope.pcss: No such file or directory
+1
+```
+
+### Selectors
+
+Each row is matched on three things:
 
 | CSS selector | Matches | Example |
 |--------------|---------|---------|
-| `Kind { … }` | The object's type name, namespace stripped | `Process`, `FileInfo`, `DirectoryInfo` |
-| `#id { … }` | The object's `Id` then `Name` property | `#PsBash.psm1` |
-| `.class { … }` | Labels from the object's `class` property | `.busy`, `.error`, `.dir` |
+| `Kind { … }` | the object's type name, namespace stripped | `Process`, `FileInfo`, `PingReply` |
+| `.class { … }` | labels in the object's `class` property (space-separated) | `.busy`, `.error`, `.dir` |
+| `#id { … }` | the object's `Id`, else its `Name` | `#Makefile` |
 
-```powershell
-# Tag rows with a class, then style by class:
-Get-Process |
-  Select-Object *, @{ n='class'; e={ if ($_.CPU -gt 50) { 'busy' } } } |
-  Format-Styled 'Process { color: grey }  .busy { color: red; font-weight: bold }' `
-                -Property Name, Id, CPU
+```bash
+Get-ChildItem -File | Format-Styled "#Makefile { color: green }" -Property Name,Length -Color always | cat -v
 ```
 
-The `-Css` argument (alias `-Style` / `-Stylesheet`) accepts **a built-in sheet name**, an
-**inline CSS string** (anything containing `{` or a newline), or a **path to a `.pcss` or `.css` file**.
-Omit it and you get the built-in `default` sheet.
+```text
+^[[1;4mName^[[0m      ^[[1;4mLength^[[0m
+^[[1mapp.cs^[[0m      4400
+^[[1;32mMakefile^[[0m       ^[[32m2^[[0m
+^[[1mnotes.md^[[0m       3
+```
 
-## Layout: list vs table, chosen for you
+As in any CSS, `#app.cs` means id `app` with class `cs`, and escapes (`#app\.cs`) are rejected, so an id
+selector cannot name a file with a dot in it; tag those rows with a class instead.
 
-<CardGrid>
-  <Card title="One object → list" icon="document">
-    A single object renders as a two-column property list (key / value). Force it with `-List`.
-  </Card>
-  <Card title="Many objects → table" icon="list-format">
-    Multiple objects render as a grid table with a header row. Force it with `-Table`.
-  </Card>
-</CardGrid>
+`-ClassProperty` names a different property for the labels. Selectors that depend on a row's neighbours or position
+(`+`, `~`, `:first-child`, `:nth-child`) and attribute selectors do not match in `Format-Styled`: each cell is
+styled on its own.
 
-Pick the columns and their order with `-Property Name,Id,CPU`; omit it and each row uses its
-own `ToString()`. The structural sheet (`table.pcss` / `list.pcss`) handles header weight,
-primary-column bold, and right-aligning numeric cells — **without** coloring data cells, so
-your semantic colors always win the cascade.
+### Properties
+
+`Format-Styled` applies `color`, `background`, `font-weight: bold`, `font-style: italic`,
+`text-decoration: underline | strikethrough` and `text-align: right`. Colours are the 16 names (`black red green
+yellow blue magenta cyan white`, the same with a `bright` prefix, plus `gray`) or `#rrggbb`. A value Strata accepts
+for layout (`display`, `padding`, `grid-template-columns`, …) parses but does not change the static table.
+
+The structural sheet (`table` or `list`) comes first in the cascade: it makes the header bold and underlined, the
+first column bold and numbers right-aligned. The data sheet comes after it, so its colours win.
 
 ## Built-in stylesheets
 
-Twelve sheets ship embedded in the cmdlet. Name them with `-Style <name>`:
+These ship inside the cmdlet. Name one with `-Style <name>`:
 
 | Sheet | For | What it does |
 |-------|-----|--------------|
-| `default` | anything | Generic semantic palette: `.error .warn .ok .info .muted .busy …` |
-| `ls` | `ls` output | `DirectoryInfo` blue+bold, `.dir .exe .symlink .hidden .archive` |
-| `ps` | `ps` output | `.busy` red+bold, `.stuck` yellow+strikethrough, `.idle` gray |
-| `table` | grid structure | header bold+underline, `.primary` bold, `.num` right-aligned |
-| `list` | property lists | `.property-name` cyan+bold |
-| `net` | `ping` / `traceroute` | `.ok` under 80ms green, `.slow` under 200ms yellow, `.high` red+bold, `.timeout` strikethrough |
-| `git` | `psgit` status, log, branch, diff | `.staged` bright green, `.modified` bright yellow, `.untracked` gray, `.conflict` bright red+bold, `.current` branch bright green+bold |
-| `av` | `psav` media + artifacts | `.video` cyan, `.audio` magenta, `.image` green; `.ok` green, `.failed` red+bold, `.planned` gray italic |
-| `fs` | files (interactive) | adds `open`/`cd` buttons + size/dates/attrs/acl expansion |
-| `procsvc` | processes (interactive) | adds `stop`/`restart` buttons + path/memory/threads expansion |
-| `object` | any PSObject (interactive) | `copy`/`inspect` buttons + full property list |
-| `error` | `ErrorRecord` (interactive) | `dismiss` button + stack/invocation/category |
+| `default` | anything | generic palette: `.error .warn .ok .info .muted .busy …` |
+| `ls` | file listings | `DirectoryInfo` blue and bold, `.dir .exe .symlink .hidden .archive` |
+| `fs` | files | `DirectoryInfo` blue and bold; type buckets `.dir .image .video .audio .archive .app .code …` |
+| `ps` | processes | `.busy` red and bold, `.stuck` yellow struck through, `.idle` gray |
+| `procsvc` | processes, services | `.busy`, `.stuck`, `.idle`; `.running`, `.stopped`, `.paused` |
+| `net` | `ping`, `traceroute` | `.ok` under 80 ms green, `.slow` under 200 ms yellow, `.high` red and bold, `.timeout` struck through |
+| `git` | `psgit` | `.staged` bright green, `.modified` bright yellow, `.untracked` gray, `.conflict` bright red and bold, `.current` branch bright green and bold |
+| `av` | `psav` | `.video` bright cyan, `.audio` bright magenta, `.image` bright green; `.ok`, `.failed`, `.planned` |
+| `object` | any object | `.error .warn .ok .muted` |
+| `error` | `ErrorRecord` | red and bold |
+| `table`, `list` | layout | header, first column, numbers; property names in lists |
 
-### Supported CSS properties
-
-Strata implements a focused, terminal-meaningful subset of CSS:
-
-```css
-/* text (inherited) */
-color: red | brightcyan | gray | #88ccff | transparent;   /* 16 ANSI names, no hyphen (brightred) + hex */
-font-weight: bold;
-font-style: italic;
-text-decoration: underline | strikethrough | none;
-text-align: left | right | center;
-
-/* box */
-background: blue;
-overflow: visible | hidden | ellipsis;
-padding: …;  margin: …;
-
-/* layout */
-display: block | flex | grid | none;
-grid-template-columns: auto auto;
-flex-direction: …;  justify-content: …;  align-items: …;  gap: …;
-
-/* interactive sheets only */
-command: "stop" when "key.s";   /* keybindings, inert in the static path */
-```
-
-Pseudo-classes `:focused` and `:expanded` apply in the interactive viewer.
-
-## Auto-theming: the right sheet, automatically
-
-ps-bash's network commands already emit typed objects carrying a latency `class`, so they
-theme themselves — `ping` picks the `net` sheet with no `-Style` needed:
-
-```powershell
-ping example.com | Show-Styled        # green/yellow/red by latency, automatically
-```
-
-When you don't name a sheet, `Show-Styled` auto-selects from the first row's kind:
+## Choosing a sheet automatically
 
 | Object kind | Sheet |
 |-------------|-------|
-| `FileInfo` / `DirectoryInfo` / `FileSystemInfo` | `fs` |
-| `Process` / `Service` / `ServiceController` | `procsvc` |
+| `FileInfo`, `DirectoryInfo`, `FileSystemInfo`, ps-bash file entries | `fs` |
+| `Process`, `Service`, `ServiceController`, ps-bash `ps` entries | `procsvc` |
 | `ErrorRecord` | `error` |
-| `PingReply` / `TraceHop` | `net` |
-| anything else | `object` |
+| `PingReply`, `TraceHop` | `net` |
+| `MediaInfo`, `MediaArtifact` (`psav`) | `av` |
+| `GitStatusEntry`, `GitCommit`, `GitBranch`, `GitRemote`, `GitTag`, `GitStash`, `GitDiffStat` (`psgit`) | `git` |
+| a mix, or anything else | `default` (`Show-Styled`: `object`) |
+
+`ping` replies carry a latency class, so they are coloured by speed with no argument (green `92` above), and
+`psgit` records pick the `git` sheet:
+
+```bash
+psgit log -n 2 | Format-Styled
+```
+
+```text
+ShortHash  Date           Author        Subject
+---------  ----           ------        -------
+97398fc8   3 days ago     Andy Brummer  ci(security): every workflow's token defaults to read-only
+4e05ad40   3 days ago     Andy Brummer  release: v0.15.6 release notes
+```
+
+## Show-Styled: the interactive viewer
+
+`Show-Styled` opens a full-screen, keyboard-driven list of the same objects: Up/Down or `j`/`k` move, Enter or Space
+expands a row into its properties, `q` or Esc quits. It needs a terminal on both stdin and stdout.
+
+Without one (a pipe, a file, `ps-bash -c` under CI), it does not draw anything: it **passes the objects through
+unchanged**, so the next stage, or the shell's own formatting, gets them:
+
+```bash
+ls | Show-Styled | head -2
+```
+
+```text
+app.cs
+link.cs
+```
+
+Use `Format-Styled` when you want the coloured static view in a script.
+
+In the viewer, `:focused` and `:expanded` match the focused and expanded rows. An expanded row is followed by a
+`Detail` node holding one `DetailLine` per property (class `key`); the detail is the row's sibling, not its child,
+so style it with `Detail` / `DetailLine`, not `:expanded > Detail`. The built-in sheets also contain `command:`
+declarations; the viewer parses them, but its keys are fixed in code.
 
 ## Make it the default
 
-Two environment switches route *all* PowerShell object output through styling — bash
-commands stay on their fast text path untouched:
+`PSBASH_DEFAULT_FORMAT` routes PowerShell object output (cmdlet results, `[PSCustomObject]`) through styling.
+Set it before starting ps-bash, or with `export` inside the session:
 
-```powershell
-$env:PSBASH_DEFAULT_FORMAT = 'styled'       # static ANSI everywhere (-c, pipe, file, REPL)
-$env:PSBASH_DEFAULT_FORMAT = 'interactive'  # full-screen viewer in a TTY, static string otherwise
+```bash
+export PSBASH_DEFAULT_FORMAT=styled
+Get-Item notes.md
 ```
 
-`styled` works in every mode and never blocks; `interactive` only opens the full-screen
-viewer when a real terminal is present and only at end-of-pipeline, so it can't interrupt
-interleaved text. Either way, each path falls back to stock formatting on any failure — your
-data is never lost to a styling error.
+```text
+Name           Size            Modified
+----           ----            --------
+doc  notes.md      3B  ▃▃▃▃▃▃  just now
+```
+
+| Value | Object output |
+|-------|---------------|
+| `styled` | rendered by `Format-Styled` (colour per the policy above) |
+| `interactive` | the `Show-Styled` viewer at a terminal, at the end of the pipeline; `Format-Styled` otherwise |
+| unset | PowerShell's own formatting |
+
+It is read when the output is formatted, so an `export` earlier in the same command line counts. The prefix form (`PSBASH_DEFAULT_FORMAT=styled cmd`) has no effect, because the variable is restored before the
+output is formatted. Text from ps-bash's own commands is never restyled, and that includes their records: an
+`LsEntry` or a `PingReply` prints as its text. Pipe those to `Format-Styled` yourself. If styling fails, output
+falls back to PowerShell's formatting.
 
 ## Bring your own theme
 
-Drop a `.pcss` file (`.css` also works) with a built-in's name to extend it (cascade — your rules win), searched
-in order:
+Drop a `.pcss` file (`.css` also works) with a built-in's name to extend it. Your rules are appended after the
+built-in, so they win and you only write what you change. The directories searched, in order:
 
 <Steps>
-1. `$PSBASH_STYLE_PATH` — a directory or PATH-separated list of directories
+1. `$PSBASH_STYLE_PATH`: a directory or a PATH-separated list of directories
 2. `~/.config/ps-bash/styles/`
 3. `~/.psbash/styles/`
 </Steps>
@@ -163,38 +367,10 @@ in order:
 Process { color: brightwhite; }
 ```
 
-You don't recopy the whole sheet — your file appends after the built-in, so you only write
-the rules you want to change.
+## Strata underneath
 
-## Strata: the engine underneath
-
-`Format-Styled` and `Show-Styled` are thin shells over **[Strata](https://github.com/standardbeagle)**,
-a sibling CSS-cascade-for-terminals engine. The pipeline is:
-
-```text
-PowerShell objects
-  → PsObjectTreeAdapter   (wrap objects as a styled node tree, kind/id/class)
-  → Cascade               (match selectors, resolve specificity + inheritance)
-  → SpectreProjection     (project to Spectre.Console)
-  → ANSI text             (one string for static; a repaint loop for interactive)
-```
-
-<Aside type="note">
-Strata isn't on NuGet — it's consumed from a local package feed (`../strata/local-feed`,
-gated by `UseStrata=true` in the build). The Format-Styled / Show-Styled cmdlets are the
-public, cross-platform surface; you never touch Strata directly.
-</Aside>
-
-## Cross-platform and CI-safe
-
-- **ANSI everywhere** — output is one Spectre-rendered ANSI string, handed to PowerShell's
-  host. Works in `-c`, pipes, files, and the REPL on Windows, Linux, and macOS.
-- **`NO_COLOR` honored** — set `NO_COLOR` and `Format-Styled` emits plain text, no escapes.
-- **Width-aware** — it probes the host window width and falls back gracefully when there
-  isn't one (redirected output, CI).
-
-<Aside type="tip">
-`Format-Styled` is *static* — perfect for logs, CI, and `-c`. For a keyboard-navigable,
-expandable view of the same objects, see **[Interactive TUIs](/ps-bash/guides/interactive-tui/)**
-(`Show-Styled` and `browse`).
-</Aside>
+`Format-Styled` uses **[Strata](https://github.com/standardbeagle/strata)**'s CSS parser and cascade to compute each
+cell's style (one cascade per distinct kind, class list and id, then cached) and writes the table itself. `Show-Styled`
+also uses Strata's Spectre.Console projection to draw its frames. You never call Strata directly. Contributors can
+read the wiring in
+[docs/strata-integration.md](https://github.com/standardbeagle/ps-bash/blob/main/docs/strata-integration.md).

@@ -53,6 +53,11 @@ public sealed class InvokeBashExprCommand : BashCmdlet
             FileSystemHelpers.SetLastExitCode(this, ex.Status);
             return;
         }
+        catch (Exception ex) when (RegexTimeout.Is(ex))
+        {
+            RegexTimeout.Report(this, "expr", 2);   // `STRING : REGEX` ran out of its match budget
+            return;
+        }
 
         object value = result;
         if (long.TryParse(result, System.Globalization.NumberStyles.AllowLeadingSign,

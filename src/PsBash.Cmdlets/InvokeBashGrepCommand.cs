@@ -467,7 +467,21 @@ public sealed class InvokeBashGrepCommand : BashCmdlet
 
     protected override void ProcessRecord()
     {
-        if (_lines.Feed(InputObject) is { } record) { InputObject = record; ProcessInputRecord(); }
+        if (_regexTimedOut) return;
+        try
+        {
+            if (_lines.Feed(InputObject) is { } record) { InputObject = record; ProcessInputRecord(); }
+        }
+        catch (Exception ex) when (RegexTimeout.Is(ex)) { RegexTimedOut(); }
+    }
+
+    // A match ran out of its time budget: grep's trouble status (2) and one message; nothing more is searched.
+    private bool _regexTimedOut;
+
+    private void RegexTimedOut()
+    {
+        _regexTimedOut = true;
+        RegexTimeout.Report(this, "grep", 2);
     }
 
     private void ProcessInputRecord()
@@ -499,9 +513,14 @@ public sealed class InvokeBashGrepCommand : BashCmdlet
 
     protected override void EndProcessing()
     {
-        if (_lines.Flush() is { } last) { InputObject = last; ProcessInputRecord(); }
-        if (_pipelineMode) FinishPipeline();
-        else _fileModeRun?.Invoke();
+        if (_regexTimedOut) return;
+        try
+        {
+            if (_lines.Flush() is { } last) { InputObject = last; ProcessInputRecord(); }
+            if (_pipelineMode) FinishPipeline();
+            else _fileModeRun?.Invoke();
+        }
+        catch (Exception ex) when (RegexTimeout.Is(ex)) { RegexTimedOut(); }
     }
 
     /// <summary>
@@ -871,7 +890,7 @@ public sealed class InvokeBashGrepCommand : BashCmdlet
         }
         catch (Exception ex)
         {
-            if (FileSystemHelpers.IsPipelineStop(ex)) throw;
+            if (FileSystemHelpers.IsPipelineStop(ex) || RegexTimeout.Is(ex)) throw;   // a timeout is no read error
             EmitGrepReadError(path, ex);
             failed = true;
         }

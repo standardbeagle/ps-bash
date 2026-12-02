@@ -137,11 +137,15 @@ internal sealed partial class PtyHarness : IAsyncDisposable
     /// <param name="cols">Initial terminal width.</param>
     /// <param name="rows">Initial terminal height.</param>
     /// <param name="startTimeout">How long to wait for the initial prompt.</param>
+    /// <param name="arguments">The launcher's argv (default <c>-i --norc</c>).</param>
+    /// <param name="readyPattern">What to wait for before returning (default <see cref="PromptPattern"/>).</param>
     public static async Task<PtyHarness> StartAsync(
         string psBashPath,
         short cols = 120,
         short rows = 40,
-        TimeSpan? startTimeout = null)
+        TimeSpan? startTimeout = null,
+        string[]? arguments = null,
+        string? readyPattern = null)
     {
         ArgumentException.ThrowIfNullOrEmpty(psBashPath);
 
@@ -182,7 +186,7 @@ internal sealed partial class PtyHarness : IAsyncDisposable
             // slave; --norc keeps the shell hermetic (Directive 6).
             spawner = PtySpawner.Spawn(
                 executablePath: psBashPath,
-                arguments: new[] { "-i", "--norc" },
+                arguments: arguments ?? new[] { "-i", "--norc" },
                 pty: pty,
                 environment: env);
 
@@ -190,7 +194,7 @@ internal sealed partial class PtyHarness : IAsyncDisposable
             try
             {
                 await harness.WaitForRegexAsync(
-                    PromptPattern,
+                    readyPattern ?? PromptPattern,
                     startTimeout ?? DefaultStartTimeout).ConfigureAwait(false);
                 // The prompt is up, so the launcher has spawned the host by now.
                 // Capture the host PID for deterministic teardown — the host

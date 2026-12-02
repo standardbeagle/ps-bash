@@ -127,7 +127,9 @@ public sealed class InvokeBashTypeCommand : BashCmdlet
     }
 
     /// <summary>Every way NAME could run, in bash's lookup order (function, builtin, then files).</summary>
-    internal static List<Match> Resolve(PSCmdlet cmdlet, string name, bool pathSearchOnly, bool skipFunctions)
+    /// <param name="pathDirectories">The directories searched for a program (<c>command -p</c>: the default PATH); null = $PATH.</param>
+    internal static List<Match> Resolve(PSCmdlet cmdlet, string name, bool pathSearchOnly, bool skipFunctions,
+        IReadOnlyList<string>? pathDirectories = null)
     {
         var matches = new List<Match>();
         if (!pathSearchOnly)
@@ -150,7 +152,7 @@ public sealed class InvokeBashTypeCommand : BashCmdlet
             matches.Add(new Match("file", $"{name} is {name}", name));
 
         int before = matches.Count;
-        foreach (var path in PathFiles(name))
+        foreach (var path in PathFiles(name, pathDirectories))
             matches.Add(new Match("file", $"{name} is {path}", path));
 
         foreach (var cmd in ResolveCommands(cmdlet, name))
@@ -174,7 +176,7 @@ public sealed class InvokeBashTypeCommand : BashCmdlet
     /// (<c>C:\Windows</c> → <c>C:/Windows/x.exe</c>, docs/specs/paths.md); the entry is mapped only to find the file.
     /// A NAME with a slash is that file itself, never a directory.
     /// </summary>
-    private static List<string> PathFiles(string name)
+    private static List<string> PathFiles(string name, IReadOnlyList<string>? pathDirectories = null)
     {
         var found = new List<string>();
         if (name.Length == 0) return found;
@@ -183,7 +185,7 @@ public sealed class InvokeBashTypeCommand : BashCmdlet
             if (ExecutableLookup.IsExecutableFile(BashRuntime.MapPath(name))) found.Add(name);
             return found;
         }
-        foreach (var entry in ExecutableLookup.PathDirectories())
+        foreach (var entry in pathDirectories ?? ExecutableLookup.PathDirectories())
         {
             string dir = BashRuntime.MapPath(entry);
             foreach (var hit in ExecutableLookup.FindAll(name, [dir]))

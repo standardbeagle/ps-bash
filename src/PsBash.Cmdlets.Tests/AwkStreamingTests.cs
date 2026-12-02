@@ -42,6 +42,10 @@ public class AwkStreamingTests : IClassFixture<SharedPwshFixture>
         Assert.Equal("Tb P1 P2 Te3", log);
     }
 
+    /// <summary>
+    /// gawk reads no input after an <c>exit</c> in BEGIN: the producer is stopped at its first record (the earliest a
+    /// push-driven cmdlet gets control) instead of being drained to its end. REGRESSION: it was drained ("Tonly P1 P2").
+    /// </summary>
     [Fact]
     public void Awk_ExitInBegin_ConsumesNothing_AndSkipsRules()
     {
@@ -49,7 +53,60 @@ public class AwkStreamingTests : IClassFixture<SharedPwshFixture>
             "$log = [System.Collections.Generic.List[string]]::new(); " +
             "& { 1..2 | ForEach-Object { $log.Add(\"P$_\"); \"$_\" } } | " +
             "Invoke-BashAwk 'BEGIN { print \"only\"; exit } { print \"rule\" }' | " + Consumer);
-        Assert.Equal("Tonly P1 P2", log);
+        Assert.Equal("Tonly P1", log);
+    }
+
+    /// <summary>
+    /// A program with only BEGIN rules has no use for input (gawk never reads it): the producer is stopped at its first
+    /// record. REGRESSION: the cmdlet drained it, so <c>yes | awk 'BEGIN{print 1}'</c> never ended.
+    /// </summary>
+    [Fact]
+    public void Awk_BeginOnly_StopsTheProducer()
+    {
+        var log = Run(
+            "$log = [System.Collections.Generic.List[string]]::new(); " +
+            "& { 1..1000 | ForEach-Object { $log.Add(\"P$_\"); \"$_\" } } | " +
+            "Invoke-BashAwk 'BEGIN { print \"b\" }' | " + Consumer);
+        Assert.Equal("Tb P1", log);
+    }
+
+    /// <summary><c>exit</c> in a main rule stops the producer; END still runs and sees the records read so far.</summary>
+    [Fact]
+    public void Awk_ExitInRule_StopsTheProducer_AndRunsEnd()
+    {
+        var log = Run(
+            "$log = [System.Collections.Generic.List[string]]::new(); " +
+            "& { 1..1000 | ForEach-Object { $log.Add(\"P$_\"); \"$_\" } } | " +
+            "Invoke-BashAwk 'NR == 2 { exit } { print \"r\" $1 } END { print \"e\" NR }' | " + Consumer);
+        Assert.Equal("P1 Tr1 P2 Te2", log);
+    }
+
+    /// <summary>
+    /// File operands: awk never reads the pipe (gawk), so the producer is stopped, and the files, END and the status
+    /// still come (PowerShell does not run EndProcessing on the command that stops its upstream).
+    /// </summary>
+    [Fact]
+    public void Awk_FileOperands_StopTheProducer_AndStillReadTheFiles()
+    {
+        var file = Path.Combine(Path.GetTempPath(), "awk-op-" + Guid.NewGuid().ToString("N") + ".txt");
+        File.WriteAllText(file, "x\ny\n");
+        try
+        {
+            var log = Run(
+                "$log = [System.Collections.Generic.List[string]]::new(); " +
+                "& { 1..1000 | ForEach-Object { $log.Add(\"P$_\"); \"$_\" } } | " +
+                $"Invoke-BashAwk '{{ print \"f\" $0 }} END {{ print \"e\" NR }}' '{file}' | " + Consumer);
+            Assert.Equal("P1 Tfx Tfy Te2", log);
+        }
+        finally { File.Delete(file); }
+    }
+
+    /// <summary>The statement after a stopped producer still runs (the stop ends only the commands before awk).</summary>
+    [Fact]
+    public void Awk_BeginOnly_AfterStop_TheNextStatementRuns()
+    {
+        var o = Run("1..1000 | Invoke-BashAwk 'BEGIN { print 42 }' | ForEach-Object { $_.ToString().Trim() }; 'after'");
+        Assert.Equal("42|after", o);
     }
 
     [Fact]

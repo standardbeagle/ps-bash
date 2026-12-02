@@ -1,0 +1,62 @@
+---
+title: "ps-bash vs Git Bash on Windows"
+description: "Choose between Git Bash and ps-bash on Windows: real GNU tools on MSYS2, or reimplemented commands with typed output, Windows paths and AI agent support."
+---
+
+import F from '../../../data/facts.json';
+
+Git Bash ships with Git for Windows: real bash and GNU coreutils on the MSYS2 runtime. It
+is how most Windows developers get `grep`, `sed` and `awk`, and it is the shell Claude
+Code's Bash tool uses on Windows by default.
+
+| | ps-bash | Git Bash |
+|---|---|---|
+| Footprint | Shell: about {F.shellZipMB} MB zipped, {F.shellUnpackedMB} MB unpacked (win-x64). Module: {F.moduleInstalledMB} MB | About 60 MB installer, a few hundred MB installed, Git included |
+| Commands | Reimplemented in C# | Real GNU tools |
+| Output | Typed objects in PowerShell; text in the shell | Text |
+| PowerShell | Same process; objects flow into cmdlets | A separate process; only text crosses |
+| Paths in output | `C:/Users/...` | `/c/Users/...` |
+| `jq` | Built in | Not included |
+| Operating systems | Windows, Linux, macOS | Windows |
+| AI agent shell | Yes, by pointing the agent at it ([Agent setup](/ps-bash/agents/setup/)) | Yes: the Windows default for Claude Code |
+
+In a folder whose `src/` holds `build.sh` with one `TODO` line, `deploy.sh` with two and `clean.sh` with none,
+GNU `grep` counts matches per file directly, zero-count files included. It lists files in directory order:
+
+```bash
+$ grep -rc TODO src/
+src/deploy.sh:2
+src/clean.sh:0
+src/build.sh:1
+```
+
+Text is enough for a count. It gets harder when the next step needs more than one field per match, such as
+each file's line numbers. In PowerShell with the ps-bash module, `grep -rn` returns `GrepMatch` objects, so you
+can group on `FileName` and still read each match's `LineNumber`:
+
+```powershell
+PS> grep -rn TODO src/ | Group-Object FileName | Select-Object Count, Name, @{ n = 'Lines'; e = { $_.Group.LineNumber -join ',' } }
+
+Count Name          Lines
+----- ----          -----
+    1 src/build.sh  2
+    2 src/deploy.sh 2,4
+```
+
+In Git Bash the same result means splitting each `file:line:text` line, for example with `awk -F:`, which
+misreads a drive-letter path such as `C:/src/build.sh`, whose own colon is a separator too.
+
+## Choose Git Bash for
+
+- **Exact GNU options**, including the ones ps-bash refuses.
+- **MSYS path forms** (`/c/Users/...`) that a script prints or parses.
+- **No extra install**: you already have it with Git.
+
+## Choose ps-bash for
+
+- **Objects, not strings**, when the next step is PowerShell.
+- **Cross-platform scripts**: Git Bash is Windows-only.
+- **An agent shell and a PowerShell module with the same commands**: an agent that launches
+  `ps-bash -c` gets text and an exit status, as it would from bash. The objects exist only
+  inside a PowerShell session with the module imported (or inside the ps-bash host while a
+  command runs), so a person or script working in PowerShell gets them from the same commands.

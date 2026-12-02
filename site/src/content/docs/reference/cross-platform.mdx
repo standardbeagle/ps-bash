@@ -1,6 +1,8 @@
 ---
-title: Cross-Platform Guide
-description: "How ps-bash behaves on Linux, macOS, and Windows: supported targets, paths, file permissions, process listing, signals, symlinks, and CI testing."
+title: "Bash on Windows, Linux and macOS: platform differences"
+description: "How ps-bash behaves on Windows, Linux and macOS: drive-letter paths, synthesized permissions, signals, symlinks, case-insensitive variables and targets."
+sidebar:
+  label: "Cross-Platform"
 ---
 
 import { Aside, Tabs, TabItem } from '@astrojs/starlight/components';
@@ -31,9 +33,10 @@ Commands call these primitives instead of hard-coding a value:
 | `ProcessInfo` | parent pid, zombie state, process-group members, real uid, umask |
 | `TerminalIoctl`, `TermiosLayout` | the window-size `ioctl` and termios offsets |
 | `UnixSocketPath` | the AF_UNIX path budget: 103 bytes on macOS, 107 on Linux and Windows |
+| `KernelIdentity` | the `uname(2)` fields `uname` prints on Linux and macOS (Windows keeps an MSYS-style `MINGW64_NT-…` identity) |
 
 Guard tests fail the build when a signal number, a `struct stat` offset or a hard-coded system tool
-path appears anywhere else. The design is in `docs/specs/platform-dependencies.md`.
+path appears anywhere else. The design is in [`docs/specs/platform-dependencies.md`](https://github.com/standardbeagle/ps-bash/blob/main/docs/specs/platform-dependencies.md).
 
 ---
 
@@ -50,7 +53,11 @@ read it.
 
 ### What a script may pass
 
-Path operands are accepted in any of these forms:
+On Windows, ps-bash's own commands (`ls`, `cat`, `cp`, `grep`, …) accept a path operand in any of these forms,
+in every mode, and so do `cd`, a redirect target (`> /c/temp/x.log`) and the file tests of `test`, `[ ]` and
+`[[ ]]` (`[ -d /c/src ]`). An argument to a native program
+(`git -C /c/src/app`) is only text to ps-bash: it rewrites the MSYS and WSL forms there only when Unix-path
+translation is on ([path mode](/ps-bash/agents/setup/#path-mode)):
 
 | Form | Example |
 |------|---------|
@@ -116,11 +123,11 @@ Group and other get `r-x` or `r--`. Owner and group are both `%USERNAME%`. ACLs 
 | `%b` | Blocks | real | `ceil(size / 512)` |
 | `%d` | Device | real | drive letter (`C:` = 2, `D:` = 3) |
 | `%Y` | Mtime (epoch) | exact | exact |
-| `%h` | Hard links | `1` | `1` |
+| `%h` | Hard links | real | `nNumberOfLinks` (1 for a directory) |
 
 <Aside type="caution">
-`stat %h` reports `1` on every platform. `ls -l` shows the real hard-link count, including the NTFS
-link count on Windows.
+`stat %h`, `ls -l`, `find -printf %n` and the `LinkCount` property all report the real hard-link count.
+NTFS counts 1 for a directory, where Linux counts `.` and each subdirectory.
 </Aside>
 
 ---
@@ -168,11 +175,37 @@ Every signal number a script sees uses Linux numbering, on every OS: `kill -l`, 
 `kill -10`, and the `128+N` status of a child killed by a signal. ps-bash converts to the native
 number only at the OS call.
 
-<Aside type="caution" title="SIGUSR1 on macOS">
-On macOS the .NET runtime uses SIGUSR1 internally, so ps-bash never registers it. A SIGUSR1 sent
-from outside ps-bash does not reach `trap ... USR1`. `kill -USR1` sent from a ps-bash shell does.
-SIGUSR2 is caught on every platform.
-</Aside>
+Whether a signal reaches a script's `trap` depends on who sends it. `kill` in a ps-bash shell, aimed
+at another ps-bash shell's `$$` (or its own), does not send an OS signal: it sends the signal as a message
+to that shell, on every OS ([details](/ps-bash/reference/known-issues/#running-in-a-shared-host)). A
+signal from any other process is a real OS signal, and of those ps-bash catches only USR1 and USR2. Whether
+the signal reaches `trap … USR1` or `trap … USR2`:
+
+| Sent by | Linux | macOS | Windows |
+|---|---|---|---|
+| `kill -USR1` or `kill -USR2` from a ps-bash shell | Yes | Yes | Yes |
+| SIGUSR2 from another program (`/bin/kill`, a supervisor) | Yes | Yes | No such signal |
+| SIGUSR1 from another program | Yes | No: the .NET runtime uses SIGUSR1 to suspend its own threads, so ps-bash never registers it | No such signal |
+
+Windows has no POSIX signals, so there the first row is the only way to signal a script.
+
+`kill` aimed at an ordinary process (not a job, not a ps-bash shell) sends the real signal on Linux and macOS,
+through `kill(2)`. On Windows it carries out the signal's default action instead: `STOP`, `TSTP`, `TTIN` and
+`TTOU` suspend the process, `CONT` resumes it, `CHLD`, `URG` and `WINCH` do nothing, and every other signal ends
+it. The [kill reference](/ps-bash/commands/processes-and-jobs/#behavior) covers jobs and shells.
+
+---
+
+## Variable names
+
+On Windows, bash scalars live in the process environment, which ignores case, so `x=1; X=2` leaves one
+variable: `echo "$x"` prints `2`. A reserved name such as `PATH`, `TMP` or `HOME` is the exception. Its lower-case
+spelling is a separate variable, so `path=abc` does not break command lookup. On Linux and macOS scalar names are
+case-sensitive, as in bash.
+
+Array names ignore case on every OS, because arrays are PowerShell variables: `ta=(1); tA=(2)` leaves one array.
+The details are in [known issues](/ps-bash/reference/known-issues/#windows-platform) and in
+[the environment model](/ps-bash/internals/environment-model/#path-and-path-on-windows).
 
 ---
 
@@ -218,6 +251,6 @@ A hard link needs no elevation, but the target must be a file on the same NTFS v
 `.github/workflows/ci.yml` runs the Pester suite on `windows-latest`, `ubuntu-latest` and
 `macos-latest` on pushes and pull requests to `main` (Markdown-only changes are skipped). The
 release workflow, `publish.yml`, runs Pester and the Core, Cmdlets, Host and Differential xUnit
-suites on all three OSes, and publishes nothing unless they pass. The macOS Cmdlets suite is
-advisory for now. Tests that depend on the OS use Pester's `-Skip:` with
+suites on all three OSes, and publishes nothing unless they pass. The broader `PsBash.Shell.Tests`
+PTY suite is advisory on every OS; a short set of its shell safety and recovery tests blocks. Tests that depend on the OS use Pester's `-Skip:` with
 `$IsWindows`, `$IsMacOS` and `$IsLinux`.
