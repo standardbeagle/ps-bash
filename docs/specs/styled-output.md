@@ -59,7 +59,8 @@ Curated views apply unless `-Property` or `-List` is given; a named sheet only c
 No sheet named → the family sheet of the objects' kind when they are all one kind
 (`StyledStyles.AutoStyleForKind`: fs, procsvc, error, net, git, av), else `default`. The structural sheet (`table` or
 `list`) is parsed FIRST, then the chosen sheet, so the user's rules win a tie. Each source is parsed alone first so a
-parse error names its own sheet (`stylesheet './x.pcss': …`) and never quotes a built-in. A sheet path resolves
+problem names its own sheet with a line and column counted in it (`stylesheet './x.pcss':3:3: …`, inline CSS
+`(inline)`), one line per problem, and never quotes a built-in. A sheet path resolves
 against the current location (`Set-Location`, `cd`), not the process directory; a path-looking value that does not
 exist is "No such file or directory". Errors: stderr + status 1; success sets status 0.
 

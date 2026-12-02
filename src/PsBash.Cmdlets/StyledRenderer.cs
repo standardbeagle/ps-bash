@@ -355,7 +355,7 @@ internal sealed class StyledRenderer
         var structural = _plan is ListPlan ? "list" : "table";
         // The structural sheet first, so the user's (or the kind's) rules win a tie.
         var sources = new List<(string, string)> { ($"'{structural}'", _o.ResolveSheet(structural)) };
-        if (_o.UserCss is not null) sources.Add(($"'{_o.UserCssLabel}'", _o.UserCss));
+        if (_o.UserCss is not null) sources.Add((StyledSheet.Label(_o.UserCssLabel), _o.UserCss));
         else sources.Add(($"'{AutoSheet}'", _o.ResolveSheet(AutoSheet!)));
         _sheet = StyledSheet.Parse(sources);
     }

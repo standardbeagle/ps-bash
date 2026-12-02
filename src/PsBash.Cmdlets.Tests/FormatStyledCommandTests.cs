@@ -624,6 +624,63 @@ public class FormatStyledCommandTests : IClassFixture<SharedPwshFixture>
         Assert.True(pwsh.HadErrors);
         Assert.Empty(result);
     }
+
+    [Fact]
+    public void BadDeclaration_IsAnErrorWithItsSheetLineAndColumn()
+    {
+        // Strata no longer throws on a bad sheet (it recovers and reports diagnostics); Format-Styled keeps its
+        // contract — a bad stylesheet is an error, status 1 — and now says where each problem is.
+        var pwsh = _fixture.AcquireFresh();
+        var result = pwsh.AddScript(
+            "@([pscustomobject]@{ Name='Alpha' }) | Format-Styled \"PSCustomObject { color: red; }\nPSCustomObject { colr: blue; bold: x; }\" -Property Name; $global:LASTEXITCODE").Invoke();
+
+        var error = Assert.Single(pwsh.Streams.Error).ToString();
+        var lines = error.Split('\n');
+        Assert.Equal(2, lines.Length);
+        Assert.StartsWith("Format-Styled: stylesheet (inline):2:18: Unknown property 'colr'", lines[0]);
+        Assert.StartsWith("stylesheet (inline):2:30: Unknown property 'bold'", lines[1]);
+        Assert.Equal("1", Assert.Single(result)?.ToString());
+    }
+
+    [Fact]
+    public void UnclosedRuleInUserSheet_IsLocatedInThatSheet()
+    {
+        // Each source is parsed alone: a missing '}' in the user's sheet is reported against it, never the built-in.
+        var ex = Assert.Throws<StyledSheetException>(() =>
+            StyledSheet.Parse(new[] { ("'table'", "PSCustomObject { color: red; }"), ("'user'", ".x { color: blue") }));
+
+        Assert.StartsWith("stylesheet 'user':1:4: ", ex.Message);
+        Assert.DoesNotContain("'table'", ex.Message);
+    }
+
+    [Fact]
+    public void SheetFile_IsNamedAsGiven_InTheProblem()
+    {
+        var path = Path.Combine(Path.GetTempPath(), "psbash-bad-" + Guid.NewGuid().ToString("N") + ".pcss");
+        File.WriteAllText(path, "/* mine */\nPSCustomObject {\n  colr: red;\n}\n");
+        try
+        {
+            var pwsh = _fixture.AcquireFresh();
+            pwsh.AddScript($"@([pscustomobject]@{{ Name='Alpha' }}) | Format-Styled '{path}' -Property Name").Invoke();
+
+            var error = Assert.Single(pwsh.Streams.Error).ToString();
+            Assert.Equal($"Format-Styled: stylesheet '{path}':3:3: Unknown property 'colr'; the declaration was ignored", error);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void LaterSourceWinsATie()
+    {
+        var sheet = StyledSheet.Parse(new[] { ("'a'", "PSCustomObject { color: red; }"), ("'b'", "PSCustomObject { color: blue; }") });
+
+        var style = sheet.StyleFor("PSCustomObject", new[] { "PSCustomObject" }, string.Empty);
+        Assert.Equal(0, style.Foreground!.Value.R);
+        Assert.True(style.Foreground!.Value.B > 0);
+    }
 }
 
 /// <summary>User stylesheet overrides (<c>$PSBASH_STYLE_PATH</c>): these write the process environment, so they run
