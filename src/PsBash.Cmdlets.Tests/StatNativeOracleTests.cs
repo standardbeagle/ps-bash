@@ -60,7 +60,7 @@ public class StatNativeOracleTests : IDisposable, IClassFixture<SharedPwshFixtur
         return (o, err.Result, p.ExitCode);
     }
 
-    private static readonly Lazy<bool> GnuStat = new(() =>
+    internal static readonly Lazy<bool> GnuStat = new(() =>
     {
         if (OperatingSystem.IsWindows()) return false;
         try { return Tool("stat", "--version").Contains("GNU coreutils", StringComparison.Ordinal); }
@@ -83,6 +83,7 @@ public class StatNativeOracleTests : IDisposable, IClassFixture<SharedPwshFixtur
     /// <summary>The fixture: every file type stat names (no socket: nothing here can bind one portably).</summary>
     private string[] MakeEntries()
     {
+        if (OperatingSystem.IsWindows()) throw new PlatformNotSupportedException(); // callers skip on Windows; tells the analyzer
         File.WriteAllText(Path.Combine(_dir, "plain.txt"), new string('x', 5000));
         File.WriteAllText(Path.Combine(_dir, "empty"), "");
         File.WriteAllText(Path.Combine(_dir, "it's"), "q");
