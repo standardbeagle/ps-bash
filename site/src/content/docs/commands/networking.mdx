@@ -1,0 +1,152 @@
+---
+title: "ping and traceroute in PowerShell: network commands in ps-bash"
+description: "Bash ping and traceroute for PowerShell and Windows: ICMP probes as typed PingReply objects and route hops as TraceHop objects, with Linux ping exit statuses."
+sidebar:
+  label: "Networking"
+---
+
+import { Aside } from '@astrojs/starlight/components';
+
+Probe a host and trace the route to it. Each reply and each hop is an object, so results can be filtered and formatted in PowerShell.
+
+| Command | Does |
+|---------|------|
+| [`ping`](#ping) | Send ICMP echo requests |
+| [`traceroute` / `tracert`](#traceroute--tracert) | Trace the route to a host |
+
+---
+
+## ping
+
+Send ICMP echo requests and return one object per probe.
+
+### Syntax
+
+```text
+ping [-c COUNT | -n COUNT] [-W SECONDS] [-t] HOST
+```
+
+| Flag | Description |
+|------|-------------|
+| `-c N`, `-n N` | Number of probes (default 4) |
+| `-W SECS` | Per-probe timeout (default 4). A value that is not a number is warned about and ignored, as in iputils |
+| `-t` | Continuous mode, capped at 100 probes |
+
+Uses .NET's `Ping` class, not the system `ping`. Each line is `reply from ADDR: icmp_seq=N ttl=T time=MS ms` or `request timeout for icmp_seq N (STATUS)`. No summary is printed.
+
+### Exit status
+
+| Status | Meaning |
+|--------|---------|
+| 0 | At least one probe was answered |
+| 1 | No probe was answered, or HOST is missing (`ping: usage error: Destination address required`) |
+| 2 | HOST does not resolve (`ping: HOST: Name or service not known`) |
+
+These are the statuses of Linux `ping`.
+
+### Differences from Linux ping
+
+- The other iputils options (`-w`, `-i`, `-s`, `-q`, `-4`, `-6`, ...) are refused with exit 2. A bad count is `ping: invalid argument: 'x'`, exit 1.
+- On Linux, a process without raw-socket permission (`cap_net_raw`) gets no TTL from .NET's `Ping` class, so `ttl=0` is printed and `Ttl` is 0. Times under 1 ms print as `0`.
+
+### Examples
+
+```bash
+ping -c 2 127.0.0.1
+```
+
+On Linux, run as an ordinary user:
+
+```text
+reply from 127.0.0.1: icmp_seq=1 ttl=0 time=0 ms
+reply from 127.0.0.1: icmp_seq=2 ttl=0 time=0 ms
+```
+
+Each reply is an object, so the results can be filtered and formatted in PowerShell:
+
+```powershell
+ping -c 2 127.0.0.1 | Select-Object Seq, Address, Time, Ttl, Status, class | Format-Table
+```
+
+```text
+Seq Address   Time Ttl Status class
+--- -------   ---- --- ------ -----
+  1 127.0.0.1    0   0 ok     ok
+  2 127.0.0.1    0   0 ok     ok
+```
+
+### PingReply Properties
+
+| Property | Type | Description |
+|----------|------|-------------|
+| `Seq` | `int` | Probe number |
+| `Target` | `string` | HOST as given |
+| `Address` | `string` | Replying address |
+| `Time` | `long` | Round trip in ms (-1 on timeout) |
+| `Ttl` | `int` | TTL of the reply |
+| `Status` | `string` | `ok`, or the failure status |
+| `class` | `string` | `ok` (under 80 ms), `slow` (under 200 ms), `high`, `timeout` |
+| `BashText` | `string` | The printed line |
+
+The `class` property drives the `net` stylesheet of the styled viewer, which colors each reply by latency. See [Styled output](/ps-bash/guides/styled-output/).
+
+<Aside type="caution" title="Show-Styled requires a Strata-enabled build">
+`Show-Styled` is not in the public releases. In a build that has it:
+
+```powershell
+ping -c 4 example.com | Show-Styled
+```
+</Aside>
+
+---
+
+## traceroute / tracert
+
+Trace the route to a host, one object per hop.
+
+### Syntax
+
+```text
+traceroute [-m MAXHOPS | -h MAXHOPS] [-w SECS | -W SECS] HOST
+```
+
+| Flag | Description |
+|------|-------------|
+| `-m N`, `-h N` | Maximum hops (1-64, default 30) |
+| `-w`, `-W` | Accepted; the timeout is fixed |
+
+Runs the system `tracert` (Windows, with `-h MAXHOPS`) or `traceroute` (with `-m MAXHOPS`), and turns each numbered hop line into a `PsBash.TraceHop` object (`Hop`, `Target`, `Time`, `Status`, `class`, `BashText`). Header and blank lines are dropped. `BashText` is the tool's hop line, trimmed, and `Time` is its first round-trip time in milliseconds (`-1` when the hop timed out). Without a system tool, it falls back to TTL-limited pings, which also set `Address`. `tracert` is the same command.
+
+### Exit status
+
+| Status | Meaning |
+|--------|---------|
+| 0 | The trace ran, also when no hop answered |
+| 1 | No HOST: `traceroute: usage error: Destination address required` |
+
+### Examples
+
+On Windows, with the system `tracert`:
+
+```bash
+traceroute -m 2 127.0.0.1
+```
+
+```text
+1    <1 ms    <1 ms    <1 ms  127.0.0.1
+```
+
+On Linux, the fallback needs raw-socket permission (root, or `cap_net_raw`). Without it, every hop reports the .NET error and traceroute still exits 0. On a Linux machine with no `traceroute` installed, run as an ordinary user:
+
+```bash
+traceroute -m 2 127.0.0.1
+```
+
+```text
+ 1  *  (Unable to send custom ping payload. Run program under privileged user account or grant cap_net_raw capability using setcap(8).)
+ 2  *  (Unable to send custom ping payload. Run program under privileged user account or grant cap_net_raw capability using setcap(8).)
+```
+
+With a system `traceroute` on `PATH`, ps-bash runs it instead and needs no extra permission beyond what that tool needs.
+
+In a Strata-enabled build (not the public releases), `traceroute -m 15 example.com | Show-Styled` colors the hops by latency.

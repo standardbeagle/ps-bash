@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://dev.standardbeagle.com/ps-bash/sitemap-index.xml

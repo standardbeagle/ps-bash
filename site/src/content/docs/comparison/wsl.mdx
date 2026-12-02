@@ -1,0 +1,44 @@
+---
+title: "ps-bash vs WSL for bash on Windows"
+description: "Choose between WSL and ps-bash for bash on Windows: a real Linux kernel and packages, or bash commands that run natively and return PowerShell objects."
+---
+
+import F from '../../../data/facts.json';
+
+WSL 2, the default for new installs, runs a real Linux distribution on a Linux kernel in a lightweight
+virtual machine. (WSL 1 has no VM: it translates Linux system calls, and it is not compared here.)
+ps-bash runs bash on Windows itself, against Windows files and programs. This page compares the two
+on a Windows machine. (ps-bash also runs on Linux, where `/proc` and the system's programs are there
+as usual.)
+
+The deciding question: does the work need a Linux kernel (Linux binaries, `/proc`, Linux containers,
+systemd)? If yes, use WSL 2. If it needs bash commands over Windows files, or their output as
+PowerShell objects, ps-bash is enough.
+
+| | ps-bash on Windows | WSL 2 |
+|---|---|---|
+| Same scripts elsewhere | Linux and macOS builds | Any Linux system |
+| Runs on | The host OS, through PowerShell | A Linux kernel in a lightweight VM |
+| Startup | Module: an import. Shell: {F.containerColdStartSeconds} s (container) to {F.coldStartSeconds} s (desktop) for the first command, then {F.warmCommandMs} ms ([measured](/ps-bash/agents/setup/#startup-cost-in-a-container)) | VM boot on first use, then warm |
+| Output | Typed objects in PowerShell | Text |
+| Windows files | Native paths (`C:/project`) | Through `/mnt/c`, slower than the Linux file system |
+| Linux programs, `/proc`, real permission bits | No | Yes |
+| Package manager | PowerShell Gallery for the module | apt, dnf, pacman, … |
+| Services | Windows services | systemd, cron |
+| Docker | Docker Desktop | Native Linux Docker |
+| Install | `Install-Module PsBash` or the install script | `wsl --install`, then a distro |
+
+## Choose WSL 2 for
+
+- **Scripts that need Linux itself**: `/proc`, programs under `/bin`, real permission
+  bits, interactive job control.
+- **Linux containers** and software that needs a Linux kernel.
+- **Exact GNU behavior**, because the tools are GNU's.
+
+## Choose ps-bash for
+
+- **No VM**: nothing to boot, no distro to keep updated.
+- **Objects in PowerShell**: `ls -la | Where-Object { $_.SizeBytes -gt 1MB }` works
+  directly; WSL output is text.
+- **Windows paths**: no `/mnt/c` translation and no cross-boundary file access.
+- **One script for three OSes**: the same `ps-bash` script runs on Windows, Linux and macOS.

@@ -1,0 +1,430 @@
+---
+title: Known issues and differences from bash
+description: Open bugs and gaps in ps-bash, each with a short repro, what bash does and a workaround, plus the deliberate differences from bash 5.2 and GNU coreutils.
+---
+
+ps-bash aims to behave like bash 5.2 with GNU coreutils. This page lists where it does not, in two parts:
+
+- **[Open bugs and gaps](#open-bugs-and-gaps)**: behavior that is wrong or unfinished. It may change in a later
+  release. Each entry gives the behavior, a short command that shows it, what bash does, and a workaround where
+  there is one.
+- **[Intentional differences](#intentional-differences)**: settled choices. Windows has no equivalent, commands run
+  inside a shared PowerShell host, or an option is refused rather than half-implemented. These are not expected to
+  change.
+
+This page is the authoritative list for users. The contributor spec,
+[`docs/specs/intentional-differences.md`](https://github.com/standardbeagle/ps-bash/blob/main/docs/specs/intentional-differences.md),
+records the intentional differences with their reasons in source terms; where the two disagree, this page wins.
+Check both parts before you report a bug at [GitHub issues](https://github.com/standardbeagle/ps-bash/issues).
+
+## Open bugs and gaps
+
+Known problems that are not settled. A fix may change the behavior described here.
+
+### Pipelines
+
+#### Output order of `f 2>&1` when the function `f` runs a program
+
+When a function runs a program and the function's output is merged with `2>&1`, the program keeps separate
+stdout and stderr pipes. Lines it writes to both streams can come out in a different order than it wrote them.
+A program run directly under `2>&1`, `|&` or `&>` keeps its order. **Workaround:** put the `2>&1` on the program
+inside the function.
+
+### Redirection
+
+#### `exec` on stdin, stdout or stderr is only partly supported
+
+`exec > log` followed by more commands redirects those commands. At the top level of a script that is the rest of
+the script, as in bash. Inside a compound command or a function body it differs from bash in two ways.
+
+As the **last** statement of a compound command or function body, it is refused, and no redirection happens:
+
+```bash
+quiet=true
+if $quiet; then exec 2>/dev/null; fi
+```
+
+```text
+exec: 2: redirecting the shell's own stdin/stdout/stderr with exec is not supported
+```
+
+**Followed by other statements** in a compound command or function body, it covers only those statements. Bash
+keeps the redirection after the block or function ends:
+
+```bash
+g() { exec 2>/dev/null; echo inside >&2; }
+g; echo "after g" >&2
+```
+
+Bash prints nothing (stderr stays closed off). ps-bash hides `inside` but prints `after g`.
+
+An interactive line that holds only the `exec`, and `exec 1>&-`, are refused the same way.
+**Workaround:** put the commands to redirect in a group: `{ cmds; } 2>/dev/null`. `exec` on descriptors 3 and up
+(`exec 3>f`, `exec {fd}>f`, `exec 3>&1`, `exec 3>&-`, read-write `exec 5<>f`) works as in bash.
+
+#### `/dev/stdin` as a file operand
+
+Only `cat` and awk's `getline < "/dev/stdin"` read `/dev/stdin` as a file name. The other line tools refuse it:
+
+```bash
+printf 'a\nb\n' | head -n1 /dev/stdin
+```
+
+```text
+head: cannot open '/dev/stdin' for reading: /dev/stdin is the command's own stream, not a file this command can open
+```
+
+Bash prints `a`. **Workaround:** use `-` or leave the operand out: `printf 'a\nb\n' | head -n1`.
+
+### Processes and environment
+
+#### A program started as plain `prog args` inherits unexported variables
+
+In bash only exported variables reach a child process. ps-bash gets this right for nested shells, for programs
+started under `2>&1`, `|&` or `&>`, and for programs that `timeout`, `nohup` and awk's `system()` start; `env`,
+`printenv` and `compgen -e` list only exported names. A program started plainly is the exception:
+
+```bash
+x=1
+printenv x      # prints nothing: printenv is a ps-bash command and sees exports only
+python3 -c 'import os; print(os.environ.get("x"))'   # prints 1 in ps-bash, None in bash
+```
+
+PowerShell starts such a program and hands it the whole process environment, where every shell variable lives.
+
+- The same happens for `command prog`, `xargs prog` and `time prog`.
+- `env prog` is not affected: `env` builds the program's environment from the exported variables.
+- A program started this way is also the one process stopped on Ctrl+C; its children are not.
+
+**Workaround:** do not rely on a variable staying private from a program; `unset` it, or start the program with
+`2>&1`.
+
+#### Foreground `nohup CMD` into a pipe is not detached
+
+`nohup CMD` waits and returns CMD's status, as GNU nohup does. When its output is a pipe or a capture
+(`nohup CMD | cat`, `$(nohup CMD)`), CMD runs in the shell's own process tree, so closing the session ends it.
+**Workaround:** redirect its output (`nohup CMD > log`), or use `nohup CMD > log 2>&1 &` for a command that must
+outlive the session.
+
+#### A nested shell is slow to start
+
+Each `bash -c`, `sh -c` and `#!` shell script runs in a ps-bash process of its own: about 1 s on a warm host, more
+for the first one on a cold host. A top-level command on a warm host takes tens of milliseconds, but a nested
+shell cannot use that host: it is busy running the script that started the nested shell, and waits for it. So
+the nested launcher moves to an [executor slot](/ps-bash/internals/host-daemon/#executor-slots-commands-in-parallel),
+a second host for the same session, and pays for a runspace there. A loop that starts hundreds of them takes minutes. **Workaround:** call a
+function instead of `bash -c`, or `source` the script.
+
+### Signals and background jobs
+
+#### A background job starts a little after its `&`
+
+A job starts about 1 ms after its `&` (median on Windows; up to about 35 ms under load), and two `&` in a row are
+about 2 ms apart. Bash forks at once. A `sleep` in the job is shortened by its start lag, so longer sleeps keep
+bash's order, but jobs whose sleeps differ by less than the gap between their launches can finish in another order
+than in bash.
+
+#### `kill -STOP` cannot stop a job that runs in the shell's own process
+
+A background job that cannot change shell state runs inside the host's own process, and a runspace cannot be
+frozen. `kill -STOP %1` (also `TSTP`, `TTIN`, `TTOU`) on such a job prints
+`kill: %1: cannot stop a job that runs in the shell's own process (PSBASH_BG_MODE=process can): Operation not supported`,
+returns 1, and the job keeps running. Bash stops it. A job in a host process of its own stops and resumes as in
+bash. **Workaround:** set `PSBASH_BG_MODE=process`, which runs every job in its own process.
+[Target table](/ps-bash/commands/processes-and-jobs/#behavior).
+
+#### The report for a killed job shows a synthetic pid
+
+```bash
+sleep 30 & kill -9 $!; wait $!; echo "rc=$?"
+```
+
+```text
+script.sh: line 1: 1000 Killed                  sleep 30
+rc=137
+```
+
+Bash prints the real process id in place of `1000`. The status, 137, is the same.
+
+### Shell language
+
+#### `select` and `coproc` are not supported
+
+```bash
+select a in x; do break; done; echo "rc=$?"
+```
+
+```text
+script.sh: line 1: select: not supported by ps-bash
+rc=2
+```
+
+`coproc` prints the same message. The rest of the script runs. ps-bash has no runtime for either, so both are refused instead of run partway.
+
+#### `BASH_ARGV`, `BASH_ARGC`, `BASH_COMMAND` and `HISTCMD` are unset
+
+`echo "${BASH_COMMAND-unset}"` prints `unset`. Bash sets all four.
+
+#### `declare -A m=([a]b]=3)` reads the key as `a]b`
+
+```bash
+declare -A m=([a]b]=3); declare -p m
+```
+
+ps-bash prints `declare -A m=(["a]b"]="3" )`. Bash takes the whole word `[a]b]=3` as a key with an empty value:
+`declare -A m=(["[a]b]=3"]="" )`.
+
+#### A sourced file that turns on `pipefail` does not turn it on for the caller
+
+`pipefail` set inside a file you `source` is not in effect for the calling script, unless the calling script has a
+`set` or `shopt` command of its own that names `pipefail`. The word in a comment or a quoted string does not count.
+**Workaround:** `set -o pipefail` in the calling script itself.
+
+### Commands
+
+#### `< empty-file wc` pads its counts as for a pipe
+
+ps-bash prints `      0       0       0`. GNU `wc` sees a regular file on its stdin and prints `0 0 0`.
+
+#### `date` ignores `$TZ`
+
+```bash
+TZ=UTC date +%H; date -u +%H
+```
+
+The two lines differ unless your local zone is UTC: the first prints local time. An exported `TZ`
+(`export TZ=Asia/Tokyo`) is ignored too. **Workaround:** `date -u` for UTC. For another zone, use bash's
+`printf '%(FMT)T'`, which reads an exported `TZ`:
+
+```bash
+export TZ=Asia/Tokyo; date +%H; printf '%(%H)T\n' -1
+```
+
+At noon on a machine set to US Central time, `date` prints the local hour, `12`, and `printf` the Tokyo hour, `03`.
+
+#### `timeout -s SIG` and `-k DUR` have no effect
+
+They are checked, but the command is stopped the same way for every signal:
+
+```bash
+timeout -s KILL 1 sleep 5; echo $?
+```
+
+ps-bash prints `124`. GNU coreutils prints `137` for KILL, the status of a process killed by signal 9. With `--preserve-status` ps-bash prints `143` for every signal, where GNU prints `128+N` for the
+signal sent (`137` for KILL). Without `-s`, both print `124`, or `143` with `--preserve-status`.
+
+## Intentional differences
+
+These are deliberate. Each follows from Windows lacking a Unix concept, from commands running inside a shared
+PowerShell host, or from a choice to fail loudly rather than be silently wrong. They are listed here so you can tell
+them from bugs. Some entries still give a workaround.
+
+### Windows platform
+
+- **Paths are printed `C:/Users/x`.** `$PWD`, `~`, `pwd`, `mktemp`, `realpath`, `type` and file names in output use
+  forward slashes and keep the drive letter (UNC: `//server/share/x`). `/` is `C:/` and `/tmp` is `%TEMP%`. ps-bash's
+  own commands, `cd` and redirections accept `C:/x`, `C:\x`, `/c/x` and `/mnt/c/x`; a native program's argument
+  is rewritten from `/c/x` or `/mnt/c/x` only with `--unix-paths` or `PSBASH_UNIX_PATHS=1`. See [Cross-platform](/ps-bash/reference/cross-platform/).
+- **`PATH` keeps the Windows `;` separator.** A `:` that a script writes between entries
+  (`export PATH="$HOME/bin:$PATH"`) becomes `;`. A drive colon (`C:\x`) is kept.
+- **Variable names are case-insensitive.** `x=1; X=2` is one variable, because bash variables live in the process
+  environment and the Windows environment ignores case. A lower-case spelling of a reserved name (`path`, `tmp`,
+  `home`) is the exception: it is its own variable, as in bash, so `path=abc` does not break command lookup.
+- **No mode bits.** `chmod +x` succeeds and changes nothing; only the owner-write bit maps, to the read-only
+  attribute. `ls -l` and `stat` show synthesized modes: 0644 for files, 0755 for directories and executables.
+- **File names follow NTFS rules.** A name cannot contain `" * ? | < > :`, a trailing dot or space is dropped, and
+  `touch a A` makes one file.
+- **`uname` reports `MINGW64_NT-<version>`,** the Git Bash identity, because scripts written for Git Bash test for
+  `MINGW*` to detect Windows.
+- **`~otheruser` stays literal.** There is no passwd database to look a home directory up in.
+- **`kill` emulates signals.** Windows has no POSIX signals, so `kill -SIG PID` on an ordinary process does what
+  the signal's default action would: `STOP`, `TSTP`, `TTIN` and `TTOU` suspend the process, `CONT` resumes it,
+  `CHLD`, `URG` and `WINCH` do nothing, and every other signal ends it. A handler the program installed never
+  runs, so `kill -HUP PID` cannot ask a program to reload. On Linux and macOS the signal is delivered with
+  `kill(2)`. [Target table](/ps-bash/commands/processes-and-jobs/#behavior).
+
+#### `tput setaf N` on Windows uses the 256-color form for colors 0-15
+
+On Windows `tput setaf 1` prints `ESC[38;5;1m`. ncurses prints `ESC[31m` (and `ESC[9Nm` for 8-15). Both select the
+same color.
+
+#### No `nice` on Windows
+
+ps-bash has no `nice` of its own. On Linux and macOS `nice cmd` runs the system's `nice`; on Windows it is "command
+not found" (127). **Workaround:** run the command without `nice`.
+
+### Linux and macOS
+
+#### On macOS, a SIGUSR1 from another program does not reach `trap … USR1`
+
+The .NET runtime uses SIGUSR1 to suspend its own threads on macOS, so ps-bash never registers it. On Linux an outside
+SIGUSR1 is caught. `kill -USR1` from a ps-bash shell reaches the trap on every OS, because it is sent as a message,
+not an OS signal. **Workaround:** have the other program send USR2. Who can reach a trap on each OS:
+[Cross-platform behavior](/ps-bash/reference/cross-platform/#signals).
+
+#### A raw byte in a variable becomes U+FFFD on Linux and macOS
+
+```bash
+x=$(printf '\xe9'); printf %s "$x" | od -An -tx1
+```
+
+On Linux and macOS ps-bash prints ` ef bf bd` (U+FFFD); bash prints ` e9`. Windows keeps the byte. Variables live
+in the process environment, and .NET re-encodes it as UTF-8 on Unix. **Workaround:** keep binary data in files or
+pipes, not variables.
+
+### Running in a shared host
+
+- **No SIGPIPE status.** `yes | head -n 1; echo ${PIPESTATUS[*]}` prints `0 0`; bash prints `141 0`. The output is
+  the same. A pipe stage is a PowerShell pipeline stage, not a process, so there is no signal to report.
+- **`$$` is the host's pid.** It is shared by every command of the session. A signal sent to it from a ps-bash shell
+  is delivered as a message to your script, not as an OS signal (see [Named sessions](/ps-bash/agents/sessions/#signals)).
+  `$BASHPID` in a subshell is a synthetic id, not a process.
+- **A native program's stdout is line-decoded.** PowerShell drops a CR before an LF and adds a missing final
+  newline, so `ssh host cat f > f` is not byte-exact for such a file. Its stdin is exact.
+- **`> file` output in a fast burst is buffered for up to 50 ms.** Any ps-bash command that reads the file sees all
+  of it; a native program or a size check (`test -s`, `stat`, `ls -l`) run right after the burst inside the same
+  redirected group may not.
+- **Array names are case-insensitive on every OS.** `ta=(1); tA=(2)` leaves one array, also on Linux and macOS.
+  Arrays are PowerShell variables, and PowerShell variable names ignore case.
+- **`<(cmd)` is a temp file,** such as `/tmp/ps-bash/proc-sub/psub-…`, not `/dev/fd/63`, and it holds cmd's whole
+  output before the reader starts.
+- **`{ head -n1; cat; } < file` prints only the first line.** GNU `head` seeks the file back so `cat` gets the
+  rest; ps-bash treats the input as a pipe, where the two agree.
+- **Limits protect the shared host.** Script size and shape (nesting depth, pipeline length, `&&`/`||` chains,
+  brace expansion) and regex match time have fixed limits, listed in one table under
+  [Limits](/ps-bash/reference/shell-language/#limits). A command that
+  ignores a stop for 20 s after its launcher left makes the host exit, and the next command gets a fresh one.
+- **PowerShell typed to a top-level launcher runs as PowerShell.** `ps-bash -c 'Get-Date'` text that is not valid
+  bash but is clearly PowerShell runs as PowerShell, because some agents send PowerShell to their "bash" tool.
+  Text built at run time (`bash -c "$x"`, `eval`, `trap`) never does. `PSBASH_NO_PS_FALLBACK=1` turns this off.
+- **`source x.ps1` dot-sources PowerShell.** The `.ps1` name selects it, never the content.
+
+#### A `NAME=value` prefix on a pipe stage collects its input first
+
+The stage starts only after its upstream has finished, so an endless producer never reaches it.
+
+```bash
+yes | FOO=1 head -n1
+```
+
+Bash prints `y` and exits. ps-bash waits for `yes` to end, which it never does.
+**Workaround:** set and export the variable before the pipeline: `export FOO=1; yes | head -n1`.
+
+#### A trapped signal runs at the next top-level statement
+
+ps-bash checks for a signal between the top-level statements of a script. A signal that arrives during a loop,
+an `if`, a `( )` or `$( )` body or one long command runs its trap only after that whole statement finishes. Bash
+runs the trap after the current command, which inside a loop is before the next iteration. With no trap, STOP, TSTP, TTIN, TTOU and CONT are ignored, so a command in the host cannot be
+suspended.
+
+#### Some job output is printed only at `wait`
+
+A job streams its output as it runs when its stdout is the shell's own. A job started inside a function, a
+redirected group, a multi-stage pipeline, `$( )`, `<( )`, `eval`, `source`, a trap, or after `exec > file` is
+collected and printed in one piece at `wait` or when the shell exits. ps-bash cannot know at transpile time where
+such a job's output goes, and a live write would bypass that redirect.
+
+#### `-c` scripts give unfinished jobs 1 second
+
+When a `-c` script ends with jobs still running, the jobs get 1 s. Then they are stopped, and output they had not
+delivered is dropped. **Workaround:** `wait` for them, or use `nohup cmd &` for a process that must outlive the
+shell.
+
+#### Ctrl+C ends a program's whole process tree
+
+Ctrl+C stops the program and every process under it, including a child its script started with `&`. Bash leaves
+that child running. A child started with `setsid` survives in both. A plain `prog args` is the exception: only that
+process is stopped (see [the open issue](#a-program-started-as-plain-prog-args-inherits-unexported-variables)).
+
+### Deliberate choices
+
+- **An unsupported option fails.** A real GNU option that ps-bash does not implement prints an error such as
+  `cp: option '--copy-contents' is recognized but not supported by ps-bash`, so a script fails instead of getting
+  wrong output. The status is usually 2; a few commands use their own error status (`env --split-string` exits
+  125, `chmod --reference` exits 1), and 2 is also many commands' ordinary error status, so test the message, not
+  only the status. A few options are accepted and ignored instead. GNU's safety options are implemented:
+  `sed --sandbox` and `awk --sandbox` refuse the commands and functions that run programs or touch files,
+  `chmod -R --preserve-root` refuses the filesystem root, and `find -xdev` stays on one filesystem.
+
+  The [command index](/ps-bash/reference/commands/) links each command's supported and refused options.
+- **Signal numbers are Linux's on every OS.** `kill -l`, `kill -10` and a `128+N` status use bash's
+  Linux numbering, also on macOS: `USR1` is 10, and a child killed by it reports 138, where macOS bash says 30 and
+  158. Numbers are converted only when a signal is sent to or reported by the OS. `trap -l` prints a fixed line of ten
+  names (`EXIT ERR INT TERM HUP QUIT PIPE ALRM USR1 USR2`) with no numbers; `kill -l` prints the numbered table.
+- **`type ls` prints `ls is ls`.** A ps-bash command has no file; real programs print their path.
+- **`shopt -s failglob` skips less than bash.** Both print `no match: PAT`, set status 1 and skip the rest
+  of the line. When the failing word is inside a `{ }` group or a loop body, ps-bash skips only the rest of that
+  body: a command after the group on the same line still runs, and a loop goes on to its next iteration. Bash
+  discards the whole top-level line, loop included.
+- **`${x:?msg}` at the top level ends the script with status 1,** where bash gives 127.
+- **`xargs -P N` runs serially,** so output order equals input order.
+- **`rm --no-preserve-root /` is still refused.**
+- **Syntax errors are worded by ps-bash's parser:** `ps-bash: parse error: Unexpected token 'then' (Word) at line 2, col 4`.
+  The status (2) and the lines that run before it match bash.
+- **`declare -f fn` prints the body as written,** re-indented, not re-printed from a syntax tree. It runs again
+  under `eval`.
+- **`set -v` is tracked but does not echo input lines,** because the whole script is transpiled before it runs.
+
+#### `set -e` in the caller does not reach sourced or `eval`ed code
+
+```bash
+set -e; eval 'false; echo after'
+```
+
+ps-bash prints `after` and goes on; bash exits at `false` with status 1. The same holds for a file you `source`:
+its commands run without the caller's `set -e` checks. A failing function call in that code still counts at the
+caller's statement. **Workaround:** put `set -e` in the sourced file too, or test the status yourself
+(`false || exit 1`).
+
+#### `help NAME` prints only the synopsis
+
+`help cd` prints the synopsis line and the one-line description. Bash goes on with the long text. **Workaround:**
+read `man bash` or the [bash manual](https://www.gnu.org/software/bash/manual/).
+
+#### `grep -r` skips build and VCS folders and binary files
+
+```bash
+mkdir -p g/src g/node_modules; echo TODO > g/src/a.txt; echo TODO > g/node_modules/b.txt
+grep -r TODO g
+```
+
+ps-bash prints only `g/src/a.txt:TODO`. GNU grep also prints the `node_modules` hit. `grep -r` (and `rg`)
+skip `.git`, `.hg`, `.svn`, `.vs`, `node_modules`, `bin` and `obj` before descending, and skip binary
+files met during the walk without the `binary file matches` message. **Workaround:**
+`PSBASH_SEARCH_NO_IGNORE=1` searches everything.
+
+#### `du` reports apparent size, not disk usage
+
+```bash
+printf x > one; du one
+```
+
+GNU `du` prints the allocated blocks (`4` on most Linux file systems); ps-bash prints the size of the
+content rounded up to 1 KiB (`1`), as if `--apparent-size` were always given. `-l`, `-x` and
+`--apparent-size` are accepted and have no effect. **Workaround:** none; compare totals between ps-bash
+runs, not with GNU `du`.
+
+#### `mktemp` uses ps-bash's own temp folder
+
+With no TEMPLATE, or with `-t` or `--tmpdir` and no DIR, and no exported `TMPDIR`, `mktemp` creates the file under
+ps-bash's temp folder (`/tmp/ps-bash/proc-sub/` on Linux, `…/Temp/ps-bash/proc-sub` on Windows), not directly in
+`/tmp`. **Workaround:** `export TMPDIR=/tmp`, or pass a template with a directory.
+
+#### `install -v` reports a replaced file differently
+
+```bash
+install -v a b      # b already exists
+```
+
+```text
+install: swapped '/tmp/b' -> '/tmp/b.old'
+'/tmp/a' -> '/tmp/b'
+```
+
+GNU prints `removed '/tmp/b'` as the first line. The other `-v` lines match.
+
+### Interactive shell
+
+`bind` changes nothing (it prints `bind: warning: line editing not enabled`, as a non-interactive bash does), there
+is no `set -m` job control, and opening an editor with `fc` is refused. The
+[interactive shell guide](/ps-bash/guides/interactive-shell/) covers what the line editor does instead.

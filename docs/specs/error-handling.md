@@ -55,7 +55,7 @@ Section 3).
 |---------|-------------|-----------|-------|
 | `grep` | `grep: path: No such file or directory` | 2 | Exit 1 = no match, 2 = error. Any unreadable operand makes it 2 even if another operand matched (also under `-s`); only `-q` with a selected line stays 0 |
 | `sed` | `sed: bad substitution` | 2 | Syntax errors in expressions |
-| `awk` | `awk: usage: awk [options] program [file ...]` | 2 | Missing program argument |
+| `awk` | gawk's usage text (`Usage: awk [POSIX or GNU style options] -f progfile [--] file ...` …) | 1 | Missing program argument, unknown option |
 | `sort` | (via file helpers) | 1 | File not found |
 | `head` | (via file helpers) | 1 | File not found |
 | `tail` | (via file helpers) | 1 | File not found |

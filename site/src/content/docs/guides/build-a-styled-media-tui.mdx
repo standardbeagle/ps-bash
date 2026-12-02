@@ -1,25 +1,36 @@
 ---
-title: "Style it and make it interactive"
-description: "Part 2 of building psav: give your typed objects a CSS stylesheet, auto-select it by object kind, and turn the list into a full-screen interactive gallery with single-key actions."
-head:
-  - tag: meta
-    attrs:
-      name: keywords
-      content: terminal css powershell, strata cascade, build terminal ui dotnet, show-styled, interactive tui cmdlet, ps-bash avtui
+title: "Style it and make it interactive: a styled terminal UI in C#"
+description: "Part 2 of building psav: style typed PowerShell objects with a CSS stylesheet, pick it by object kind, and add a full-screen gallery in C#. Strata builds only."
 ---
 
-import { Aside, Card, CardGrid, Steps, Tabs, TabItem } from '@astrojs/starlight/components';
+import { Aside, Card, CardGrid } from '@astrojs/starlight/components';
+
+<Aside type="caution" title="Requires a Strata-enabled build">
+Everything in this part (`Format-Styled`, `Show-Styled`, the stylesheets and `avtui`) compiles
+only when ps-bash is built with the Strata styling engine, which a source build restores from nuget.org
+([Strata repository](https://github.com/standardbeagle/strata)). Older release binaries and PowerShell Gallery
+modules do not include it; check with
+`Get-Command Format-Styled -ErrorAction SilentlyContinue` (no output means it is absent).
+The wrapper from Part 1, `psav`, ships in every build.
+</Aside>
 
 [Part 1](/ps-bash/guides/build-a-cli-wrapper/) ended with a wrapper that emits typed objects
-carrying a `class` property. That is already the whole contract the styling engine needs. This part
+carrying a `class` property. That is all the styling engine needs. This part
 spends it twice: once on a **stylesheet** (about thirty lines of CSS) and once on a **full-screen
 interactive gallery** (about eighty lines of C#).
 
 ```bash
-psav probe *.mp4 | Format-Styled     # coloured by media kind
+psav probe *.mp4 | Format-Styled     # colored by media kind
 psav probe *.mp4 | Show-Styled       # navigable, expandable
 avtui                                 # the gallery: browse, then s / g / c to capture
 ```
+
+<Aside type="note" title="A capture never replaces a file">
+`s`, `g` and `c` write next to the focused file, with a name made from its own:
+`clip.mov` gives `clip-shot-<time>.png`, `clip-demo.gif` and `clip-demo.mp4`. When that name is
+taken, the capture uses the first free one (`clip-demo-2.mp4`, …), and the footer names the file it
+wrote. ffmpeg runs with `-n`, so nothing already on disk is replaced.
+</Aside>
 
 ---
 
@@ -30,7 +41,7 @@ over it ([Strata](/ps-bash/guides/styled-output/)). Three selectors match:
 
 | Selector | Matches |
 |----------|---------|
-| `Kind { … }` | the object's first type name, namespace stripped — `PsBash.MediaInfo` → `MediaInfo` |
+| `Kind { … }` | the object's first type name, namespace stripped: `PsBash.MediaInfo` → `MediaInfo` |
 | `#id { … }` | its `Id`, then `Name` |
 | `.class { … }` | labels from its `class` property (space-separated) |
 
@@ -46,7 +57,7 @@ o.Properties.Add(new PSNoteProperty("class", "video"));    // video · audio · 
 
 ## Step 1 — Design the class vocabulary before the CSS
 
-This is the only design decision that matters, and it is not a colour decision.
+Choose the class names first; the colors follow from them.
 
 A wrapper naturally has **two** independent vocabularies, and conflating them produces a stylesheet
 nobody can reason about:
@@ -56,20 +67,19 @@ nobody can reason about:
 | **what the thing is** | what kind of media? | `video` `audio` `image` `unknown` |
 | **how the run went** | did the encode work? | `ok` `failed` `planned` |
 
-They never appear on the same object — `MediaInfo` rows carry the first, `MediaArtifact` rows the
-second — so they can share one sheet without colliding.
+They never appear on the same object (`MediaInfo` rows carry the first, `MediaArtifact` rows the
+second), so they can share one sheet without colliding.
 
 The subtle one is `planned`, the `--dry-run` state. It is tempting to leave it unstyled or to reuse
-`ok`. Both are wrong: a dry run *did nothing*, so it must read as **inert**, never as success. It
-gets gray italic, and that single rule is the difference between a dry run you trust and one you
-misread at 2am.
+`ok`. Both are wrong: a dry run did not run ffmpeg, so it must read as **inert**, never as success. It
+gets gray italic, so a planned row cannot be mistaken for a finished one.
 
 ---
 
 ## Step 2 — Write the sheet
 
 Built-in sheets live in `src/PsBash.Cmdlets/styles/<name>.pcss` and are embedded into the DLL by one
-glob already in the csproj — adding a file is the whole registration step.
+glob already in the csproj, so adding the file registers it.
 
 <Aside type="note">
 `.pcss` marks the ps-bash dialect: CSS-like, but with Strata **Kind** selectors and `command:`
@@ -96,7 +106,6 @@ MediaArtifact { color: white }
 /* Expandable detail + focus cursor — shared with every other sheet. */
 Detail      { color: gray }
 Detail .key { color: cyan }
-:expanded > Detail { color: white }
 
 :focused { color: black; background: brightcyan }
 Surface {
@@ -111,10 +120,13 @@ Surface {
 Three conventions worth copying from the existing sheets:
 
 - **Style the Kind neutrally, the class semantically.** `MediaInfo { color: white }` is a baseline;
-  every meaningful colour comes from a class. That keeps the sheet readable and lets a user override
+  every meaningful color comes from a class. That keeps the sheet readable and lets a user override
   one class without unpicking a cascade.
-- **Keep the `Detail` / `:focused` / `Surface` block identical across sheets.** It is the shared
-  interaction chrome. Copy it verbatim from `net.pcss` and move on.
+- **Keep the `Detail` / `:focused` / `Surface` block the same across sheets.** It styles the parts
+  every viewer shares, so copy it from `net.pcss`, leaving out its `:expanded > Detail` rule. The `command:` lines document the key map; the
+  viewer parses them, but its keys are fixed in C# (Step 4 below). Style the detail with `Detail` and
+  `Detail .key`. The viewer inserts it as a sibling after the expanded row, so a rule written as
+  `:expanded > Detail` never matches, although every built-in sheet still carries one.
 - **Comment the vocabulary at the top of the file.** The person reading the sheet is trying to learn
   what classes exist. Tell them there.
 
@@ -122,30 +134,37 @@ Three conventions worth copying from the existing sheets:
 
 ## Step 3 — Auto-select the sheet by object kind
 
-`Show-Styled` with no argument picks a sheet from the first row's kind. One line in
+`Show-Styled` with no argument picks a sheet from the first row's kind. One arm in
 `StyledStyles.AutoStyleForKind`:
 
 ```csharp
 public static string AutoStyleForKind(string kind) => kind switch
 {
-    "FileInfo" or "DirectoryInfo" => "fs",
-    "Process" or "Service"        => "procsvc",
-    "PingReply" or "TraceHop"     => "net",
+    "FileInfo" or "DirectoryInfo" or "FileSystemInfo" => "fs",
+    "Process" or "Service" or "ServiceController" => "procsvc",
+    "ErrorRecord" => "error",
+    "PingReply" or "TraceHop" => "net",
     "MediaInfo" or "MediaArtifact" => "av",     // ← new
+    // … the git arm …
     _ => "object",
 };
 ```
 
-Now `psav probe *.mp4 | Show-Styled` is styled with zero ceremony, and so is
-`PSBASH_DEFAULT_FORMAT=interactive; psav probe demo.mp4`.
+Now `psav probe *.mp4 | Show-Styled` (and `Format-Styled`, which uses the same switch when every
+row has one kind) is styled with no arguments. `PSBASH_DEFAULT_FORMAT=interactive` does not
+change a plain `psav probe demo.mp4`: a `MediaInfo` row carries `BashText`, and the host prints
+a record with `BashText` as text without styling it (see
+[Make it the default](/ps-bash/guides/styled-output/#make-it-the-default)). Pipe it to
+`Show-Styled` to get the viewer. With no terminal (a pipe, a file, CI), `Show-Styled` passes the objects
+through unchanged; `Format-Styled` is the static view.
 
-Guard it with a test — it is a switch arm, which is exactly the kind of thing a refactor drops:
+Guard it with a test. It is a switch arm, which is the kind of thing a refactor drops:
 
 ```csharp
 [Theory]
 [InlineData("MediaInfo")]
 [InlineData("MediaArtifact")]
-internal void MediaKinds_AutoSelectTheAvSheet(string kind)
+public void MediaKinds_AutoSelectTheAvSheet(string kind)
     => Assert.Equal("av", StyledStyles.AutoStyleForKind(kind));
 ```
 
@@ -166,8 +185,8 @@ You do not implement this. You get it by putting the sheet in the right place.
 
 ## Step 4 — The interactive gallery
 
-`Show-Styled` already gives you navigation and expansion for free. You write your own loop when the
-list needs **actions** — here, "take a screenshot of the thing I am looking at".
+`Show-Styled` already handles navigation and expansion. You write your own loop when the
+list needs **actions**, here "take a screenshot of the thing I am looking at".
 
 The proven pattern in this codebase (`StyledInteractiveSession`) is deliberately **not** a TUI
 framework:
@@ -175,7 +194,7 @@ framework:
 ```text
 alt-screen on
   loop:
-    rebuild the node tree     (rows, plus a Detail block under each expanded row)
+    rebuild the node tree     (rows, plus a Detail block after each expanded row)
     run the Strata cascade
     project to a Spectre frame, print it with a footer
     Console.ReadKey(intercept: true)  →  mutate state
@@ -184,9 +203,9 @@ alt-screen off (in a finally)
 
 <Aside type="caution" title="Why not Terminal.Gui">
 Terminal.Gui v2 drives the tty through its own input loop and native termios calls, and leaves the
-host's stdin unusable after it exits — which breaks the REPL you were launched from. A
+host's stdin unusable after it exits, which breaks the REPL you were launched from. A
 `Console.ReadKey` loop over a Spectre frame shares the exact terminal path the line editor uses and
-exits cleanly. Pick the boring one.
+exits cleanly. Use the `Console.ReadKey` loop.
 </Aside>
 
 ### Split the keymap out, and test it
@@ -214,13 +233,14 @@ public static AvTuiAction Decide(ConsoleKey key, char ch) => (key, ch) switch
 [InlineData(ConsoleKey.J, 'j', AvGallery.AvTuiAction.Down)]
 [InlineData(ConsoleKey.S, 's', AvGallery.AvTuiAction.Screenshot)]
 [InlineData(ConsoleKey.X, 'x', AvGallery.AvTuiAction.None)]
-internal void Gallery_MapsKeysToActions(ConsoleKey k, char c, AvGallery.AvTuiAction expected)
+public void Gallery_MapsKeysToActions(ConsoleKey k, char c, AvGallery.AvTuiAction expected)
     => Assert.Equal(expected, AvGallery.Decide(k, c));
 ```
 
-That is the whole testing strategy for a TUI: **pure decisions, tested; pixels, not.**
+The testing strategy follows from that split: the key-to-action decisions are pure functions with unit tests,
+and the drawing code is checked by eye.
 
-### Actions reuse the wrapper, not a copy of it
+### Actions call the wrapper
 
 An action is a plan plus the same runner the cmdlet uses. `s` is four lines:
 
@@ -228,21 +248,21 @@ An action is a plan plus the same runner the cmdlet uses. `s` is four lines:
 AvTuiAction.Screenshot => FfmpegPlan.Shot(
     path,
     duration > 0 ? duration / 2 : 0,
-    FfmpegPlan.DefaultOutput(path, "shot", ".png", duration / 2)),
+    FfmpegPlan.DefaultOutput(path, "shot", ".png", duration > 0 ? duration / 2 : 0)),
 ```
 
 Because Part 1 kept plan-building free of any `PSCmdlet` dependency, the gallery gets identical
-behaviour — same filter graphs, same naming, same bounded spawn — without a second implementation
+behavior (same filter graphs, same naming, same bounded spawn) without a second implementation
 to keep in sync.
 
-Refuse impossible actions with a *reason*, not a black frame:
+Refuse impossible actions with a *reason* instead of a black frame:
 
 ```csharp
 if (kind is "audio" or "unknown")
     return new ActionResult(false, $"{Path.GetFileName(path)} has no video track");
 ```
 
-### Three small manners that make it feel finished
+### Report progress, refresh the list, restore the terminal
 
 ```csharp
 // 1. An encode blocks the loop; say so before it starts, so a multi-second GIF build
@@ -256,15 +276,15 @@ rows = AvGallery.FetchMedia(target, workingDir);
 finally { Console.Write("\x1b[2J\x1b[H\x1b[?1049l"); Console.CursorVisible = true; }
 ```
 
-The `finally` is not optional. A TUI that leaves the alt-screen buffer on after an exception has
-destroyed the user's shell session, and they will not thank you for the feature.
+The `finally` is required. A TUI that leaves the alternate screen buffer on after an exception
+leaves the user's terminal unusable until they reset it.
 
 ---
 
-## Step 5 — Degrade honestly when there is no terminal
+## Step 5 — Do something useful when there is no terminal
 
 Every interactive surface in ps-bash follows one rule: **under redirected I/O, do something useful
-and return** — never block a test, a CI job, or a pipe.
+and return**. Never block a test, a CI job, or a pipe.
 
 ```csharp
 if (Console.IsInputRedirected || Console.IsOutputRedirected)
@@ -277,15 +297,15 @@ if (StyledInteractiveSession.RunMediaGallery(target, cwd) < 0)
         "avtui: needs an interactive terminal. Use `psav probe *.mp4 | Format-Styled av` for a static view."));
 ```
 
-The hint names the command that *does* work headless. That is the difference between an error and
-an answer.
+The hint names the command that *does* work headless. The user learns what to run instead as well as that this
+command failed.
 
 ---
 
 ## Step 6 — Gate it on the styling engine
 
-The styled cmdlets compile only when Strata is available (CI has no local feed), so an interactive
-cmdlet joins the same gate — one line in the csproj:
+The styled cmdlets compile only when Strata is available (`UseStrata=true`), so an interactive
+cmdlet joins the same gate with one line in the csproj:
 
 ```xml
 <ItemGroup Condition="'$(UseStrata)' != 'true'">
@@ -295,20 +315,20 @@ cmdlet joins the same gate — one line in the csproj:
 ```
 
 Keep the **non-interactive** cmdlet ungated. `psav` ships everywhere; `avtui` ships where the
-styling engine does. Objects always flow; colour is the enhancement.
+styling engine does. A build without it still returns the same objects; only the colored view is missing.
 
 ---
 
 ## The checklist
 
-- [ ] Two class vocabularies, named before any colour is chosen.
-- [ ] A `.pcss` in `styles/` — neutral Kind rules, semantic class rules, the shared `Detail` /
+- [ ] Two class vocabularies, named before any color is chosen.
+- [ ] A `.pcss` in `styles/` with neutral Kind rules, semantic class rules, the shared `Detail` /
       `:focused` / `Surface` block copied verbatim.
 - [ ] One arm in `AutoStyleForKind`, with a test.
 - [ ] User overrides: free, because the sheet is in the right directory.
 - [ ] A gallery only if the list needs **actions**; otherwise `Show-Styled` is already the answer.
 - [ ] Keymap in a pure `Decide`, unit-tested; the ReadKey loop, not.
-- [ ] Actions reuse the wrapper's plan builders — never a second implementation.
+- [ ] Actions reuse the wrapper's plan builders, never a second implementation.
 - [ ] Progress line before a blocking action, refreshed list after it.
 - [ ] `finally` restores the terminal on every path.
 - [ ] Redirected I/O returns a hint naming the headless command.

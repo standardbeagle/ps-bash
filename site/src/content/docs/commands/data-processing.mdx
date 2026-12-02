@@ -1,14 +1,11 @@
 ---
-title: "Data Processing: jq, yq & xan"
-description: "jq, yq, and xan commands for JSON, YAML, and CSV processing in PowerShell. Use jq in PowerShell to query and transform JSON data with the same filter syntax you know from the command line."
-head:
-  - tag: meta
-    attrs:
-      name: keywords
-      content: jq in powershell, powershell json processing, powershell jq, yq powershell, powershell yaml, powershell csv, xan csv toolkit, json filter powershell, yaml to json powershell
+title: "jq, yq and xan in PowerShell: JSON, YAML and CSV"
+description: "Use jq on JSON, yq on YAML and xan on CSV in PowerShell or a bash script on Windows, with nothing extra to install: flags, output and differences."
+sidebar:
+  label: "Data: jq, yq & xan"
 ---
 
-import { Aside, Tabs, TabItem } from '@astrojs/starlight/components';
+import { Aside } from '@astrojs/starlight/components';
 
 `jq` for JSON, `yq` for simple YAML, and `xan` for simple CSV. None of them needs an external binary.
 
@@ -60,7 +57,7 @@ Options can appear anywhere and short options can be bundled (`-nr`). The first 
 | 0 | Success |
 | 1 | With `-e`: the last output was `false` or `null` |
 | 2 | Usage error, unknown option, missing input file |
-| 3 | Compile error (undefined function or variable, syntax error), reported before any input is read |
+| 3 | Compile error (undefined function or variable, syntax error). Reported before any input file is opened, so it wins over a missing file. Input piped from another command is collected first, so the error appears after that command finishes |
 | 4 | With `-e`: no output |
 | 5 | Runtime error or malformed input, from the last input processed |
 
@@ -250,8 +247,35 @@ printf 'error: disk\nok\nerror: net\n' | jq -R 'select(test("^error")) | sub("^e
 
 **Fail a script when a field is missing:**
 
+`has("version")` tests that the key exists, and `-e` makes the result the status: 0 for `true`, 1 for `false`.
+A missing file (2) or invalid JSON (5) keeps jq's own status and message. (`-e '.version'` would test the value
+instead, so `"version": false` or `null` would also fail.)
+
 ```bash
-jq -e '.version' package.json >/dev/null || echo 'no version'
+check_version() {
+  jq -e 'has("version")' "$1" >/dev/null
+  local status=$?
+  if [ "$status" -eq 1 ]; then
+    echo "$1: no \"version\" field" >&2
+  fi
+  return "$status"
+}
+check_version package.json || exit
+```
+
+The function's status, for a file without the key and for a file that does not exist:
+
+```bash
+echo '{"name":"app"}' > nover.json
+check_version nover.json; echo "rc=$?"
+check_version missing.json; echo "rc=$?"
+```
+
+```text
+nover.json: no "version" field
+rc=1
+jq: error: Could not open missing.json: No such file or directory
+rc=2
 ```
 
 ---

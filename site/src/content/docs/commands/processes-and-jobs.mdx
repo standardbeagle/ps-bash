@@ -1,0 +1,450 @@
+---
+title: "ps, kill and timeout on Windows: process commands in ps-bash"
+description: "Bash ps aux, kill, timeout, nohup, flock, time and sleep for PowerShell and Windows: list processes as typed PsEntry objects, send signals, set time limits and lock files."
+sidebar:
+  label: "Processes & Jobs"
+---
+
+import { Aside } from '@astrojs/starlight/components';
+
+List processes, signal them, run a command with a time limit, in the background or under a lock, and time it.
+
+| Group | Commands |
+|-------|----------|
+| Processes | [`ps`](#ps), [`kill`](#kill) |
+| Running commands | [`nohup`](#nohup), [`timeout`](#timeout), [`flock`](#flock) |
+| Timing | [`time`](#time), [`sleep`](#sleep) |
+
+Background jobs (`&`, `jobs`, `fg`, `bg`, `wait`) are shell builtins: see [Builtins](/ps-bash/reference/builtins/). Environment and identity commands are on [System & Environment](/ps-bash/commands/system-and-environment/); `ping` and `traceroute` are on [Networking](/ps-bash/commands/networking/).
+
+---
+
+## ps
+
+List processes as `PsEntry` objects.
+
+### Syntax
+
+```text
+ps [OPTIONS]
+```
+
+With no options, lists the current user's processes. On Linux, only those with a terminal are listed.
+
+### Flags
+
+| Flag | Description |
+|------|-------------|
+| `aux`, `-aux` | All processes, BSD-style columns |
+| `-e`, `-A` | All processes |
+| `-f` | Same columns as `aux`; without `-e` lists every process of the current user |
+| `-ef` | All processes, `aux` columns (bundles of `e`, `A`, `f` are accepted) |
+| `-u USER` | Processes owned by USER |
+| `-p PIDLIST` | Processes with these PIDs (comma- or space-separated) |
+| `--sort=KEY`, `--sort KEY` | Sort by KEY; a leading `-` sorts descending |
+| `-o COLS` | Custom columns, comma-separated |
+
+**Sort keys:** `pid`, `ppid`, `cpu`, `%cpu`, `mem`, `%mem`, `rss`, `vsz`, `user`, `comm`, `time`
+
+**Columns for `-o`:** `pid`, `ppid`, `user`, `%cpu`, `cpu`, `%mem`, `mem`, `vsz`, `rss`, `tty`, `stat`, `start`, `time`, `command`, `cmd`, `comm`, `args`
+
+A long option procps does not have (`--bogus`) prints `error: unknown gnu long option` with procps' usage text and exits 1. Other short and BSD-style options are ignored.
+
+### Differences from procps
+
+- No header line is printed.
+- `%CPU` is always `0.0`; sorting by `cpu` does not reorder anything.
+- `-f` prints the `aux` columns, not procps' `UID PID PPID C STIME TTY TIME CMD`.
+- `STAT` is the kernel state letter on Linux. On Windows and macOS it is approximate: `S`, `Sl` for a multi-threaded process, and on macOS `D` for one that is not responding.
+
+### Exit status
+
+0. A malformed `-p` list prints `ps: error: process ID list syntax error` and an unknown `--sort` key prints `ps: error: unknown sort specifier`; both exit 1, as does an unknown long option.
+
+### PsEntry Properties
+
+| Property | Type | Description |
+|----------|------|-------------|
+| `PID` | `int` | Process ID |
+| `PPID` | `int` | Parent process ID |
+| `User` | `string` | Owner (`?` when unknown) |
+| `CPU` | `double` | Always `0.0` |
+| `Memory` | `double` | Resident memory as a percentage of total memory |
+| `MemoryMB` | `double` | Resident memory in MiB |
+| `VSZ` | `long` | Virtual memory size in KiB |
+| `RSS` | `long` | Resident set size in KiB |
+| `TTY` | `string` | Controlling terminal |
+| `Stat` | `string` | Process state code |
+| `Start` | `DateTime` | Start time |
+| `Time` | `string` | Cumulative CPU time |
+| `Command` | `string` | Command line (newlines collapsed to spaces) |
+| `CommandLine` | `string` | Command line |
+| `ProcessName` | `string` | Short process name |
+| `WorkingSet` | `long` | Working set in bytes |
+| `BashText` | `string` | The printed line |
+
+<Aside type="note">
+On Linux, `ps` reads `/proc`. On Windows and macOS it uses `System.Diagnostics.Process`, with CIM (`Win32_Process`) on Windows and `/bin/ps` on macOS for owner, parent, and terminal.
+</Aside>
+
+### Examples
+
+Output on this page was captured with a ps-bash release on Windows 11, from a session opened over ssh, unless a block says it is from Linux. `ps`, `time` and `uname` print values that differ on every machine, so their blocks are excerpts of one run.
+
+**All processes, largest resident memory first:**
+
+```bash
+ps aux --sort=-rss | head -n 5
+```
+
+```text
+you        10208  0.0 42.3 29360064 14073036 ?       Sl   12:50     0:00 vmmemWSL
+?          18208  0.0  5.9 2156661136 1974104 con1    Sl   08:36  3212:42 "C:\Program Files\Mozilla Firefox\firefox.exe" -contentproc -parentBuildID 20261102144711 -prefsHandle 2040:38426 -prefMapHandle 2044:312184 -ipcHandle 1984 -initialChannelId {b99eced5-e8c2-4144-ba0f-2f21ac738c96} -parentPid 18024 -crashHelperPid 0 -crashHelper 2068 -crashReporter "\\.\pipe\gecko-crash-server-pipe.18024" -appDir "C:\Program Files\Mozilla Firefox\browser" - 1 gpu
+you        17684  0.0  1.7 2219726560 551344 ?       Sl   12:50     0:00 SupportAssistAgent
+you         3440  0.0  1.1  739584 367564 ?       Sl   12:50     0:00 Memory Compression
+?          18024  0.0  1.0 2155092884 342032 con1    Sl   08:36    92:19 "C:\Program Files\Mozilla Firefox\firefox.exe" -os-autostart
+```
+
+The rows are still `PsEntry` objects after `sort` and `head`:
+
+```powershell
+$top = ps aux --sort=-rss | head -n 1
+$top.PID
+$top.MemoryMB
+```
+
+```text
+10208
+13743.2
+```
+
+**Selected processes and columns:**
+
+```bash
+ps -p 1,$$ -o pid,user,rss,comm
+```
+
+On Windows there is no process 1, so only `$$`, the ps-bash host process, is listed:
+
+```text
+   8704 you      139776 ps-bash-host
+```
+
+---
+
+## kill
+
+Send a signal to processes or jobs.
+
+### Syntax
+
+```text
+kill [-s SIGNAL | -n SIGNUM | -SIGNAL] PID|JOBSPEC...
+kill -l [SIGNAL...]
+```
+
+### Flags
+
+| Flag | Description |
+|------|-------------|
+| `-s SIG`, `-n NUM`, `--signal SIG` | Signal by name (`TERM`, `SIGTERM`) or number |
+| `-SIG`, `-NUM` | Short forms: `-9`, `-KILL`, `-SIGINT` |
+| `-l`, `-L`, `--list` | List signals; with arguments, translate numbers to names and names to numbers (`128+N` is accepted) |
+
+Signal names and numbers follow bash on Linux (1-31, then `RTMIN` ... `RTMAX` for 34-64) on every platform.
+
+### Behavior
+
+What a signal does depends on the target:
+
+| Target | What happens |
+|--------|--------------|
+| A background job in a host process of its own: `%N`, `%%`, `%+`, or the job's `$!` | `0` checks that the job exists. `STOP`, `TSTP`, `TTIN` and `TTOU` suspend the job and everything it started, and `jobs` shows it as `Stopped`; `CONT`, `bg` or `fg` resumes it. `CHLD`, `URG` and `WINCH` have no effect. Every other signal ends the job, and `wait` reports status 128+N (129 for `HUP`). |
+| A background job that runs in the shell's own process | As above, except that it cannot be suspended: `STOP`, `TSTP`, `TTIN` and `TTOU` print `kill: %1: cannot stop a job that runs in the shell's own process (PSBASH_BG_MODE=process can): Operation not supported`, set status 1, and leave the job running. `CONT` has no effect. A job that can change shell state runs in its own process by default; `PSBASH_BG_MODE=process` puts every job there ([environment variables](/ps-bash/reference/environment-variables/)). |
+| The current script (`kill -USR1 $$`) or another ps-bash shell (its `$$`) | The signal is delivered as a message. A `trap` for it runs. Without one, `CHLD`, `URG`, `WINCH`, `CONT`, `STOP`, `TSTP`, `TTIN` and `TTOU` are ignored and any other signal ends that script with status 128+N ([details](/ps-bash/agents/sessions/)). |
+| A ps-bash host process that the message route cannot reach | Not killed, because the host runs every script in its session. `kill` reports `signal not delivered`. |
+| Any other process, on Linux and macOS | The signal is delivered with `kill(2)`, numbered for the OS, so the process's own disposition decides: an unhandled `TERM` ends it (a parent's `wait` reports 143), `STOP` suspends it, `CONT` resumes it, and a handler for `HUP` or `USR1` runs. A process you may not signal gives `kill: (PID) - Operation not permitted`. |
+| Any other process, on Windows | Windows has no signals, so `kill` carries out the signal's default action. `0` checks that the process exists. `STOP`, `TSTP`, `TTIN` and `TTOU` suspend the process and `CONT` resumes it. `CHLD`, `URG` and `WINCH` do nothing. Every other signal, `HUP` and `USR1` included, ends the process with `TerminateProcess`; a handler it installed never runs. |
+
+A signal that does not exist is rejected in every form (`-FOO`, `-99`, `-s FOO`, `-n 99`, `--signal=FOO`): `kill` prints `kill: FOO: invalid signal specification`, exits 1 and signals nothing, as bash does.
+
+### Exit status
+
+| Status | Meaning |
+|--------|---------|
+| 0 | Every target was signalled |
+| 1 | A target did not exist (`kill: (PID) - No such process`) or could not be signalled (`Operation not permitted`, or a stop signal for a job in the shell's own process), an argument was not a PID or jobspec, or the signal was invalid (`kill: FOO: invalid signal specification`) |
+| 2 | No PID or jobspec given (usage message) |
+
+### Examples
+
+```bash
+sleep 60 &
+kill $!
+kill -l 15        # TERM
+kill -l TERM      # 15
+kill -0 1234 2>/dev/null && echo running
+```
+
+---
+
+## nohup
+
+Start a command that outlives the shell.
+
+### Syntax
+
+```text
+nohup COMMAND [ARG]...
+```
+
+The command starts as a detached process that survives the shell. With `&` (`nohup cmd > log 2>&1 &`), `nohup` returns at once and `$!` is the new process's OS PID. Without `&`, `nohup` waits for the command and its exit status is the command's, as in GNU; Ctrl+C ends the wait but not the command, which was started to survive it (the status is then 130). Output goes to the redirect targets on the `nohup` command line (`nohup cmd > log 2>&1 &`), or, without a stdout redirect, is appended to `nohup.out` in the current directory with the message `nohup: ignoring input and appending output to 'nohup.out'`. The child inherits none of the shell's pipes, so a caller waiting for the shell's output to end does not hang on it.
+
+A ps-bash builtin or mapped command (`sleep`, `seq`, ...) runs in a new `ps-bash -c`. A `#!` script on Windows runs through its interpreter.
+
+### Exit status
+
+| Status | Meaning |
+|--------|---------|
+| 0 | Background: command started. Foreground: command exited 0 |
+| *N* | Foreground: the command's own exit status |
+| 125 | Missing operand |
+| 126 | Command found but could not be started |
+| 127 | Command not found |
+
+### Example
+
+```bash
+nohup ./server.sh > server.log 2>&1 &
+echo "started $!"
+```
+
+```text
+started 932
+```
+
+---
+
+## timeout
+
+Run a command with a time limit.
+
+### Syntax
+
+```text
+timeout [OPTION] DURATION COMMAND [ARG]...
+```
+
+DURATION is a number (fractions allowed) with an optional `s`, `m`, `h`, or `d` suffix. `0` disables the limit.
+
+### Flags
+
+| Flag | Description |
+|------|-------------|
+| `--preserve-status` | On timeout, exit 143 instead of 124 |
+| `-s SIG`, `--signal=SIG` | SIG is checked, then ignored: the command is stopped the same way for every signal |
+| `-k DUR`, `--kill-after=DUR` | DUR is checked, then ignored |
+| `--foreground` | Accepted, ignored |
+| `-v`, `--verbose` | Accepted, ignored |
+
+`-s` and `-k` take their value attached or separate (`-sKILL`, `-s KILL`, `--signal=KILL`, `--signal KILL`). An unknown signal prints `timeout: ‘FOO’: invalid signal`, and a bad DUR prints `timeout: invalid time interval ‘x’`. Both exit 125.
+
+### Behavior
+
+COMMAND runs as bash text in a nested pipeline of the current shell, so builtins, functions, mapped commands, and programs all work. When the time is up, the pipeline is stopped and any programs it started are killed. Piped input becomes COMMAND's stdin, and COMMAND's stderr reaches `timeout`'s stderr, where a redirect (`timeout 5 prog 2>err.log`) captures it. The name never falls through to Windows' `timeout.exe`.
+
+### Exit status
+
+| Status | Meaning |
+|--------|---------|
+| 124 | Timed out (143 with `--preserve-status`) |
+| 125 | Usage error: an invalid duration, signal, or option |
+| 127 | Command not found |
+| other | COMMAND's own status |
+
+Because `-s` does not change how the command is stopped, `timeout -s KILL 1 sleep 5` exits 124 and `timeout --preserve-status -s KILL 1 sleep 5` exits 143. GNU coreutils exits 137 for both.
+
+### Examples
+
+```bash
+timeout 5 curl -s https://example.com/health
+timeout 0.5 sleep 2; echo $?    # 124
+```
+
+---
+
+## flock
+
+Run a command while holding a file lock.
+
+### Syntax
+
+```text
+flock [OPTION]... FILE COMMAND [ARG]...
+flock [OPTION]... FILE -c STRING
+```
+
+### Flags
+
+| Flag | Description |
+|------|-------------|
+| `-x`, `-e`, `--exclusive` | Exclusive lock (default) |
+| `-s`, `--shared` | Shared lock |
+| `-n`, `--nb`, `--nonblock` | Fail at once if the lock is held |
+| `-w SECS`, `--timeout SECS` | Give up after SECS (fractions allowed) |
+| `-E CODE`, `--conflict-exit-code CODE` | Exit status when the lock is not obtained (default 1) |
+| `-c STRING`, `--command STRING` | Run STRING as bash |
+| `-o`, `--close`, `-F`, `--no-fork` | Accepted, no effect |
+
+FILE is created if it does not exist. The lock is taken by opening FILE with a share mode that denies other writers (readers too, for an exclusive lock), and released when the command ends.
+
+### Differences from util-linux
+
+- The `flock FD` form (lock an open descriptor) and `-u`/`--unlock` are not supported.
+- Because the lock is a share mode, any process that opens FILE for writing is blocked, not only other `flock` callers.
+- COMMAND runs as a program or a ps-bash command (`flock FILE true` and `flock FILE echo hi` work). A shell builtin that is not also a command, such as `export`, is not found: `flock: failed to execute export: No such file or directory`, exit 69. Use `-c` to run builtins.
+- On Windows a directory cannot be the lock file: `flock DIR -c true` reports `Permission denied` and exits 66. util-linux locks a directory.
+
+### Exit status
+
+The command's status; the `-E` code (default 1) when `-n`/`-w` could not get the lock; 66 when FILE cannot be opened (util-linux's `EX_NOINPUT`); 64 for a usage error; 69 when the command is not found (`EX_UNAVAILABLE`, `flock: failed to execute NAME: No such file or directory`).
+
+### Example
+
+`flock -n FILE ./deploy.sh || echo "deploy already running"` reports a failed deploy as "already running" and then
+exits 0. Give lock contention its own status with `-E` (one the command never uses) and pass every other status on:
+
+```bash
+deploy() {
+  flock -n -E 75 /tmp/deploy.lock "$@" || {
+    status=$?
+    [ "$status" -eq 75 ] && echo "deploy already running" >&2
+    return "$status"
+  }
+}
+deploy ./deploy.sh || exit
+```
+
+With a `deploy-fail.sh` that prints `deploying` and exits 3, and a `deploy.sh` that prints `deploying`, sleeps 2
+seconds and prints `deployed`:
+
+```bash
+deploy ./deploy-fail.sh; echo "failed deploy: $?"
+flock /tmp/deploy.lock sleep 2 &     # someone else holds the lock
+sleep 0.5
+deploy ./deploy.sh; echo "while locked: $?"
+wait
+deploy ./deploy.sh; echo "after: $?"
+```
+
+```text
+deploying
+failed deploy: 3
+deploy already running
+while locked: 75
+deploying
+deployed
+after: 0
+```
+
+---
+
+## time
+
+Time a pipeline or a command.
+
+### The `time` keyword
+
+In a bash script, `time` in front of a pipeline is the bash keyword. It times the whole pipeline (`time a | b`, `time { ...; }`) and writes the report to stderr after it finishes, so `2>` on an enclosing group redirects it.
+
+```text
+time [-p] PIPELINE
+```
+
+The default report is bash's:
+
+```text
+
+real	0m0.012s
+user	0m0.000s
+sys	0m0.000s
+```
+
+`time -p` prints the POSIX form (`real 0.01`, `user 0.00`, `sys 0.00`). `TIMEFORMAT` is honored (`%[p][l]R`, `%U`, `%S`, `%P`, `%%`); an empty `TIMEFORMAT` prints nothing.
+
+User and system times are the CPU time of the ps-bash host process, which includes in-process commands but not separate programs.
+
+### The `time` command
+
+`command time ...`, `env time ...`, and a direct PowerShell call run the time command instead. It accepts GNU time's options:
+
+| Flag | Description |
+|------|-------------|
+| `-p`, `--portability` | POSIX report (`real`, `user`, `sys`) |
+| `-f FORMAT`, `--format=FORMAT` | GNU time format: `%e %E %U %S %P %M %x %C %Z %%`; other GNU directives print `0` |
+| `-q`, `--quiet` | Omit `Command exited with non-zero status N` |
+
+`-o`, `-a`, and `-v` are rejected (`recognized but not supported`, exit 2). Without `-p` or `-f`, the report is one line, `real    0.045s`. The status is the command's.
+
+From PowerShell, the command returns a `PsBash.TimeOutput` object:
+
+| Property | Type | Description |
+|----------|------|-------------|
+| `RealTime` | `TimeSpan` | Wall-clock time |
+| `Command` | `string` | The command name |
+| `ExitCode` | `int` | The command's status |
+| `BashText` | `string` | The command's output |
+
+### Examples
+
+```bash
+time sort -u big.txt > /dev/null
+TIMEFORMAT='%R s'; time make
+command time -f '%e s, %M KB' ./build.sh
+```
+
+For the first line, with a 200,000-line `big.txt`, the report starts with a blank line, as in bash:
+
+```text
+
+real	0m0.903s
+user	0m1.359s
+sys	0m0.187s
+```
+
+```powershell
+$t = time sleep 2
+$t.RealTime.TotalSeconds    # about 2
+```
+
+---
+
+## sleep
+
+Pause for a time.
+
+### Syntax
+
+```text
+sleep NUMBER[SUFFIX]...
+```
+
+| Suffix | Meaning |
+|--------|---------|
+| `s` | Seconds (default) |
+| `m` | Minutes |
+| `h` | Hours |
+| `d` | Days |
+
+NUMBER may be fractional. Several arguments are added together. `sleep` can be interrupted (Ctrl-C, a pipeline stop, `timeout`) within about 100 ms. In a background job, the time counts from the `&` that started the job.
+
+### Exit status
+
+0. 1 for a missing operand (`sleep: missing operand`) or an invalid interval (`sleep: invalid time interval 'X'`).
+
+### Examples
+
+```bash
+sleep 0.5
+sleep 1m 30s     # 90 seconds
+```

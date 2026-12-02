@@ -1,11 +1,13 @@
 ---
-title: File Operations
-description: "cp, mv, rm, mkdir, rmdir, touch, ln, chmod, install, and mktemp: copy, move, delete, create, timestamp, link, change modes, install files, and make temporary files."
+title: "rm -rf, cp, mv, mkdir -p and chmod in PowerShell"
+description: "GNU-compatible cp, mv, rm, mkdir, rmdir, touch, ln, chmod, install and mktemp for PowerShell and Windows. rm -rf and mkdir -p work with their bash flags."
+sidebar:
+  label: "File Operations"
 ---
 
 import { Aside, Tabs, TabItem } from '@astrojs/starlight/components';
 
-Commands that change the filesystem. They print nothing unless asked to (`-v`, prompts, errors). Verbose lines are `PsBash.TextOutput` objects whose `BashText` is GNU's exact wording.
+Commands that change the filesystem. They print nothing unless asked to (`-v`, prompts, errors). Verbose lines are plain strings in GNU's exact wording.
 
 Shared conventions (coreutils 9.4):
 
@@ -31,9 +33,9 @@ cp [OPTION]... -t DIRECTORY SOURCE...
 | Flag | Description |
 |------|-------------|
 | `-r`, `-R`, `--recursive` | Copy directories recursively |
-| `-a`, `--archive` | `-dR --preserve=all` |
+| `-a`, `--archive` | `-dR --preserve=all`: copy recursively, keep symbolic links as links, keep mode and timestamps (see below for the attributes that are not kept) |
 | `-p` | `--preserve=mode,ownership,timestamps` |
-| `--preserve[=LIST]`, `--no-preserve=LIST` | Attributes to keep: `mode`, `timestamps`, `ownership`, `links`, `context`, `xattr`, `all` |
+| `--preserve[=LIST]`, `--no-preserve=LIST` | Attributes to keep: `mode`, `timestamps`, `ownership`, `links`, `context`, `xattr`, `all`. Only `mode` and `timestamps` have an effect |
 | `-f`, `--force` | Overwrite a read-only destination; with `-l`/`-s`, replace an existing destination |
 | `-n`, `--no-clobber` | Do not overwrite an existing file |
 | `-i`, `--interactive` | Ask before overwriting |
@@ -48,7 +50,7 @@ cp [OPTION]... -t DIRECTORY SOURCE...
 | `-x`, `--one-file-system` | Do not descend into another device |
 | `--remove-destination` | Remove the destination before copying |
 | `--attributes-only` | Copy attributes, not data |
-| `--reflink[=WHEN]`, `--sparse=WHEN` | Accepted. `--reflink` and `--reflink=always` fail: no supported filesystem clones |
+| `--reflink[=WHEN]`, `--sparse=WHEN` | `--reflink` and `--reflink=always` fail: no supported filesystem clones. `--reflink=auto`, `--reflink=never` and `--sparse=WHEN` are accepted and do nothing; the file is copied byte for byte |
 | `--strip-trailing-slashes`, `--debug` | As GNU |
 
 Refused (exit 2): `-Z`/`--context`, `--copy-contents`.
@@ -60,7 +62,8 @@ Refused (exit 2): `-Z`/`--context`, `--copy-contents`.
 - `cp a b` where `b` is the same file (a hard link, or a symlink to it) fails with `'a' and 'b' are the same file`, status 1.
 - A missing destination parent is an error (`cp: cannot create regular file 'nodir/x': No such file or directory`). Parent directories are not created for you.
 - A copy that does not preserve timestamps gets the current time, as in GNU.
-- On Windows, `mode` preservation copies the read-only, hidden and archive attributes. `ownership`, `links` and `xattr` are accepted and do nothing. `--preserve=context` fails, as on a kernel without SELinux.
+- `links` (in `-a`) keeps names that are hard links to one file as hard links in the copy, on every OS. On Linux and macOS `ownership` keeps the owner and group where permitted (a non-root user's give-away fails silently, as in GNU, and the group is still kept when the user belongs to it), and `xattr` copies extended attributes.
+- On Windows, `mode` preservation copies the read-only, hidden and archive attributes. `ownership` and `xattr` are accepted and do nothing. `--preserve=context` fails, as on a kernel without SELinux.
 
 ### Examples
 
@@ -270,17 +273,17 @@ touch [OPTION]... FILE...
 
 ### Flags
 
-| Flag | Argument | Description |
-|------|----------|-------------|
-| `-a` | -- | Change only the access time |
-| `-m` | -- | Change only the modification time |
-| `--time` | WORD | `atime`/`access`/`use` = `-a`, `mtime`/`modify` = `-m` |
-| `-c`, `--no-create` | -- | Do not create missing files |
-| `-d`, `--date` | STRING | Use a GNU date string instead of now |
-| `-t` | STAMP | `[[CC]YY]MMDDhhmm[.ss]`, local time |
-| `-r`, `--reference` | FILE | Use FILE's times |
-| `-h`, `--no-dereference` | -- | Change a symlink itself, not its target |
-| `-f` | -- | Ignored, as in GNU |
+| Flag | Description |
+|------|-------------|
+| `-a` | Change only the access time |
+| `-m` | Change only the modification time |
+| `--time=WORD` | `atime`/`access`/`use` = `-a`, `mtime`/`modify` = `-m` |
+| `-c`, `--no-create` | Do not create missing files |
+| `-d STRING`, `--date=STRING` | Use a GNU date string instead of now |
+| `-t STAMP` | `[[CC]YY]MMDDhhmm[.ss]`, local time |
+| `-r FILE`, `--reference=FILE` | Use FILE's times |
+| `-h`, `--no-dereference` | Change a symlink itself, not its target |
+| `-f` | Ignored, as in GNU |
 
 ### Behavior
 
@@ -364,11 +367,21 @@ chmod [OPTION]... MODE FILE...
 | `-v`, `--verbose` | Report every file |
 | `-c`, `--changes` | Report only files whose mode changed |
 | `-f`, `--silent`, `--quiet` | Suppress most error messages |
-| `--preserve-root`, `--no-preserve-root` | Accepted |
+| `--preserve-root` | With `-R`, refuse to operate on the filesystem root |
+| `--no-preserve-root` | Do not treat the root specially (default). The last of the two options wins |
 
 MODE is octal (`644`) or symbolic (`u+x`, `go-w`, `a=r`, `+x`, `g=u`, and comma lists). A dash-leading symbolic mode such as `-w` or `-x` is taken as the MODE, not as an option. An invalid mode is `chmod: invalid mode: 'X'` (exit 1) and no file is touched. A missing file is `chmod: cannot access 'x': No such file or directory`. The other files are still changed and the status is 1.
 
 Not supported: `--reference=FILE` (an error, exit 1).
+
+Long options may be abbreviated to a unique prefix (`--preserve`). With `-R --preserve-root`, an operand that is the root (`/`, `//`, a drive root such as `C:/`, or a path such as `/usr/..` that resolves to one) is skipped with GNU's two-line message, the other operands are still changed, and the status is 1:
+
+```text
+chmod: it is dangerous to operate recursively on '/'
+chmod: use --no-preserve-root to override this failsafe
+```
+
+For another spelling of the root (`/usr/..`, `C:/`), the first line names the operand as given and adds `(same as '/')`.
 
 ### Differences from GNU
 
@@ -404,21 +417,21 @@ install -d [OPTION]... DIRECTORY...
 
 ### Flags
 
-| Flag | Argument | Description |
-|------|----------|-------------|
-| `-d` | -- | Create each operand as a directory, with parents |
-| `-D` | -- | Create the destination's leading directories, then copy |
-| `-t` | DIR | Copy all sources into DIR (created if missing) |
-| `-m` | MODE | Accepted; the mode is not applied |
-| `-s` | -- | Accepted; binaries are not stripped |
-| `-S` | SUFFIX | Suffix for the swapped-aside old file (default `.old`) |
-| `-v` | -- | Report each copy and directory |
+| Flag | Description |
+|------|-------------|
+| `-d` | Create each operand as a directory, with parents |
+| `-D` | Create the destination's leading directories, then copy |
+| `-t DIR` | Copy all sources into DIR (created if missing) |
+| `-m MODE` | Accepted; the mode is not applied |
+| `-s` | Accepted; binaries are not stripped |
+| `-S SUFFIX` | Suffix for the swapped-aside old file (default `.old`) |
+| `-v` | Report each copy and directory |
 
 ### Behavior
 
 - When the destination exists, it is renamed to `DEST.old` (the `-S` suffix) and the new file is copied in, so `install` can replace a binary that is in use. On Linux and macOS the old file is then deleted. On Windows its deletion is scheduled for the next reboot, so `DEST.old` stays on disk until then; it is deleted at once only if the scheduling call fails.
 - A copy creates the destination's parent directory if it is missing.
-- Options are matched case-sensitively and cannot be bundled: write `-d -v`, not `-dv`.
+- Options cannot be bundled: write `-d -v`, not `-dv`. `-s` and `-S` are told apart by case; `-d` and `-D` are not (see below).
 
 ### Differences from GNU
 
@@ -459,6 +472,8 @@ mktemp [OPTION]... [TEMPLATE]
 | `-u`, `--dry-run` | Print a free name without creating anything |
 | `-q`, `--quiet` | Print no message when creation fails |
 
+Short options bundle (`-du`) and may follow the TEMPLATE (`mktemp app.XXX -d`). Long options must be spelled in full: `--dir` is `mktemp: unrecognized option '--dir'`, exit 1. `--tmpdir` takes its DIR only after `=`. `-D` is read as `-d`.
+
 ### Behavior
 
 - A TEMPLATE needs a run of at least three `X`. The last run is replaced with random letters and digits, one for each `X`: `mktemp app.XXXXXX` gives a name such as `app.lEqs45`. The default TEMPLATE is `tmp.XXXXXXXXXX`.
@@ -473,6 +488,7 @@ Errors exit 1 with GNU's messages: `mktemp: too few X's in template ‘app.XX’
 ### Differences from GNU
 
 - The default directory is ps-bash's temp folder, not `/tmp`. Set and export `TMPDIR` to choose another.
+- Long options cannot be abbreviated; GNU accepts `--dir` for `--directory`. `-D` creates a directory, where GNU reports an invalid option.
 
 ### Examples
 

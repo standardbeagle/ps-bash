@@ -77,8 +77,10 @@ names the only exceptions: tar member names, which are archive data, not filesys
 
 `RuntimePath.Map` (Windows: `/tmp` → `%TEMP%`, then `WindowsPath.Normalize`: `/c/x`, `/mnt/c/x`, `C:/x` → `C:\x`;
 `PSBASH_UNIX_PATHS=1` also maps other `/x` forms). Callers: `FileSystemHelpers.NormalizeOperandPath` /
-`ProviderPath` (every cmdlet operand), `BashRuntime.MapPath` (emitted `cd`, `[[ -f ]]`, redirects), the
-interactive shell's cwd sync.
+`ProviderPath` (every cmdlet operand), `BashRuntime.MapPath` (emitted `cd`, `[ -f ]` / `[[ -f ]]` — a literal `/c/x` too, as `test` maps it — redirects), the
+interactive shell's cwd sync. Under `PSBASH_UNIX_PATHS=1` the emitter leaves a literal drive operand of a command
+that maps it itself and prints operands as typed (`ls du tree find wc file grep rg`, `PsEmitter.DriveOperandAsTypedCmdlets`)
+unchanged, so `ls -d /c/Windows` prints `/c/Windows` in both modes.
 
 One comparison-only inverse exists: `RuntimePath.TryUnmapTmp` lets `[[ $PWD == /tmp* ]]` and `case` match a
 temp-directory value against the `/tmp` spelling (`BashPatternMatch`). It never produces output.

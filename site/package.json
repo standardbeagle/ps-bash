@@ -5,9 +5,10 @@
   "scripts": {
     "dev": "astro dev",
     "start": "astro dev",
-    "build": "astro build",
+    "build": "node scripts/lint-docs.mjs && astro build && node scripts/check-anchors.mjs",
     "preview": "astro preview",
-    "astro": "astro"
+    "astro": "astro",
+    "lint:docs": "node scripts/lint-docs.mjs"
   },
   "dependencies": {
     "@astrojs/starlight": "^0.43.2",

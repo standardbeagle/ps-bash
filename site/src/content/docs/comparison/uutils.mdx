@@ -1,0 +1,46 @@
+---
+title: "ps-bash vs uutils coreutils on Windows"
+description: "Choose between uutils coreutils and ps-bash: GNU-compatible native executables, or in-process cmdlets that return objects and run whole bash scripts."
+---
+
+[uutils/coreutils](https://github.com/uutils/coreutils) is an MIT-licensed Rust
+reimplementation of GNU coreutils that builds native executables for Windows, Linux and
+macOS. It replaces the commands; ps-bash also runs the bash language around them.
+
+| | uutils coreutils | ps-bash |
+|---|---|---|
+| Goal | Match GNU output for each command | Run bash scripts and sessions on PowerShell |
+| Unit of compatibility | The single command | The whole script: control flow, quoting, expansion, pipelines |
+| Data model | Text streams | Typed objects in PowerShell; text in the shell |
+| What it is | Standalone executables | A translator, a runtime and an interactive shell |
+| Pipeline | OS pipes between processes | A PowerShell pipeline |
+| Is a shell | No: bash or PowerShell still drives it | Yes: `ps-bash` runs scripts and an interactive prompt |
+
+uutils replaces commands one at a time. It does not parse `if`/`for`/`case`, here-docs,
+`$(...)`, `${x:-default}`, brace expansion or `trap`; those belong to the shell that runs
+it. ps-bash covers that layer, so a script like this runs as a whole:
+
+```bash
+set -euo pipefail
+shopt -s nullglob
+for f in *.log; do
+  count=$(grep -c ERROR "$f") || [ $? -eq 1 ]   # 1 = no match; 2 (unreadable file) stops the script
+  if [ "$count" -gt 0 ]; then
+    echo "${f}: ${count} errors"
+  fi
+done | sort -t: -k2 -rn | head -n 5
+```
+
+## Choose uutils for
+
+- **No runtime**: each command is one native executable. ps-bash needs its host process, and the module
+  needs PowerShell 7.
+- **Process-per-command tools**: Makefiles, CI steps and other shells that call `sort` or `cut` as a
+  program get a GNU-compatible binary without starting a PowerShell host.
+- **GNU output as the goal**: uutils runs the GNU test suite against each command; ps-bash's commands
+  aim at GNU's text but also build objects.
+
+## Use both
+
+The two combine: ps-bash runs an external program like any shell, so a uutils binary on
+the `PATH` can sit inside a ps-bash script when you need its exact output.

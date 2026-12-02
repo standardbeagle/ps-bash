@@ -1,0 +1,242 @@
+---
+title: "Configure the ps-bash shell: .psbashrc, prompt and env vars"
+description: "Set up ps-bash as a Windows Terminal profile and configure it: the ~/.psbashrc startup file, PS1 prompt, compact output, AI providers and environment variables."
+---
+
+import { Steps } from '@astrojs/starlight/components';
+
+This page covers setting up the interactive `ps-bash` shell and changing how it behaves. For
+what the shell does once it is running (line editing, history, completion, jobs) see
+[Use ps-bash as an interactive bash shell](/ps-bash/guides/interactive-shell/).
+
+## Make ps-bash a Windows Terminal profile
+
+<Steps>
+
+1. Install the release binary; [Install, upgrade, uninstall](/ps-bash/install/) has the
+   one-line installer. On Windows it installs to `%LOCALAPPDATA%\ps-bash`.
+
+2. In Windows Terminal, open **Settings → Add a new profile → New empty profile** and set:
+
+   | Setting | Value |
+   |---------|-------|
+   | Name | `ps-bash` |
+   | Command line | `%LOCALAPPDATA%\ps-bash\ps-bash.exe` |
+   | Starting directory | `%USERPROFILE%` |
+
+3. Optionally create `~/.psbashrc` (next section), then open a new tab with the profile.
+
+</Steps>
+
+On Linux or macOS the installer puts `ps-bash` in `~/.local/bin`; point your terminal
+emulator's command at that path the same way.
+
+## The startup file: `~/.psbashrc`
+
+When the interactive shell starts, it sources `~/.psbashrc` before the first command runs. A
+non-interactive `ps-bash -c '…'` or `ps-bash script.sh` reads no startup file, as with bash's
+`~/.bashrc`.
+
+```bash
+# ~/.psbashrc: sourced when an interactive ps-bash starts
+alias ll='ls -la'
+alias gl='git log --oneline | head -n 20'
+complete -W 'start stop restart status' svc
+export EDITOR=code
+```
+
+`alias`, `unalias` and `complete` lines go into the shell's own tables, so they work at the
+first prompt and Tab completes them. The rest of the file is transpiled and run in the shell's
+runspace, like an interactive `source FILE`.
+
+| To… | Use |
+|-----|-----|
+| Read a different file | `ps-bash --rcfile FILE` (or `--init-file FILE`); a missing FILE is skipped silently |
+| Skip the startup file | `ps-bash --norc` (or `--noprofile`); this wins over `--rcfile` |
+| Move the file | Set `PSBASH_HOME`; the shell then reads `$PSBASH_HOME/.psbashrc` |
+
+`--rcfile` also works with `-i -c`, which is a quick way to test a startup file:
+
+```bash
+printf "alias hi='echo hi-from-rc'\nexport EDITOR=code\n" > rc
+ps-bash --rcfile rc -i -c 'hi; echo "EDITOR=$EDITOR"'
+```
+
+```text
+hi-from-rc
+EDITOR=code
+```
+
+## Set the prompt
+
+With no `PS1`, the shell draws a built-in prompt:
+
+```text
+you@pc:~/projects/my-app (main) $
+```
+
+| Part | Meaning |
+|------|---------|
+| `you@pc` | User and host, green and bold |
+| `~/projects/my-app` | Working directory, with your home shown as `~`, cyan and bold |
+| `(main)` | Current git branch: green when the work tree is clean, red when it has changes |
+| `$` | `#` when the shell runs as an administrator on Windows, otherwise `$` |
+
+Set `PS1`, in `~/.psbashrc` or the environment, to replace it. The prompt expands `\u` (user),
+`\h` (host), `\w` (directory, `~`-shortened), `\W` (its last component), `\$`, `\d`, `\t`, `\T`,
+`\@`, `\n` and `\s` (`ps-bash`). It drops `\v` and `\V` (bash's version). A `\[ … \]` block is dropped with everything inside it,
+so a bash prompt that wraps color codes in `\[ \]` shows no color in ps-bash. A plain prompt works:
+
+```bash
+PS1='\u@\h:\W\$ '
+```
+
+`PROMPT_COMMAND` and the prompt and directory-change hooks are described in
+[Prompt customization and hooks](/ps-bash/guides/interactive-shell/#prompt-customization-and-hooks).
+
+## Environment and exported variables
+
+`export` works as in bash. A nested shell, or a program started with `2>&1`, `&>` or `|&`,
+sees exported variables only; `NAME=value cmd` exports for that one command:
+
+```bash
+x=1; sh -c 'echo "[$x]"'           # []
+export x; sh -c 'echo "[$x]"'      # [1]
+```
+
+A program started plainly (`prog args`) still inherits unexported variables too; see
+[Known issues](/ps-bash/reference/known-issues/). Paths the shell hands to a script use forward
+slashes on Windows (`$PWD`, `~` and `$HOME` are `C:/Users/you`), while `PATH` keeps the Windows
+`;` separator: a `:` you write between entries becomes `;` after the assignment.
+[Core concepts](/ps-bash/core-concepts/#what-a-script-sees-in-the-ps-bash-shell) explains both
+rules.
+
+## Compact output for agents and CI
+
+Compact output summarizes what a command printed, for an AI agent or a CI log where every line
+costs tokens. It is off by default. Turn it on per invocation with `--compact-output`, or for every
+invocation with `PSBASH_COMPACT_OUTPUT=1`; `--no-compact-output` turns it off even when the
+variable is set.
+
+```bash
+ps-bash --compact-output -c 'for i in 1 2 3 4 5; do echo same line; done
+  echo "src/a.cs(3,5): error CS1002: ; expected" >&2; exit 3'
+```
+
+```text
+ps-bash compact-output: exit=3 stdout_lines=5 stderr_lines=1 command="for i in 1 2 3 4 5; do echo same line; done; echo "src/a.cs(3,5): error CS1002: ; expected" >&2; exit 3"
+[err] src/a.cs(3,5): error CS1002: ; expected
+[full output: /run/user/1000/ps-bash/tee/…_for.log]
+```
+
+The summary line carries the exit code and line counts. Diagnostics such as `file(line,col):
+error` lines are kept and labeled by stream; repeated lines and progress or listing noise are
+collapsed; and the full, unabridged output is saved to the file named on the last line. Short
+output passes through with its stream label:
+
+```bash
+PSBASH_COMPACT_OUTPUT=1 ps-bash -c 'echo one; echo two'
+PSBASH_COMPACT_OUTPUT=1 ps-bash --no-compact-output -c 'echo one; echo two'
+```
+
+```text
+[out] one
+[out] two
+one
+two
+```
+
+Compact mode also shortens status commands such as `ps-bash host status` to one summary line.
+Leave it off for interactive use, and whenever a later step needs the exact stdout and stderr
+bytes.
+
+## Command assist providers
+
+[AI command assist](/ps-bash/guides/interactive-shell/#ai-command-assist) is off unless
+`PSBASH_AI_ENABLE=1` is set when the shell starts. Once it is on, the shell reads its provider
+list from the file named by `PSBASH_AI_CONFIG`, or else `~/.psbash/ai-providers.json`
+(`$PSBASH_HOME/.psbash/ai-providers.json` when `PSBASH_HOME` is set). Without a file it uses one
+provider, `claude`, run as `claude -p "<prompt>"`.
+
+```json
+{
+  "defaultProvider": "claude",
+  "providers": [
+    {
+      "name": "claude",
+      "executable": "claude",
+      "args": ["-p", "{{prompt}}"],
+      "timeoutMs": 30000,
+      "outputLimit": 8192
+    },
+    {
+      "name": "local",
+      "executable": "C:/tools/my-llm.exe",
+      "args": ["--prompt", "{{prompt}}"],
+      "environment": { "MY_LLM_MODEL": "small", "HTTP_PROXY": null }
+    }
+  ]
+}
+```
+
+| Field | Meaning | Default |
+|-------|---------|---------|
+| `defaultProvider` | The provider used first; the review prompt can switch to another | The first provider |
+| `name` | The provider's name in the review prompt | Required |
+| `executable` | The program to run, found on `PATH` or given as an absolute path | Required |
+| `args` | Arguments; `{{prompt}}` is replaced by the rendered prompt | `["{{prompt}}"]` |
+| `promptTemplate` | The prompt text; may use `{{buffer}}`, `{{cursor}}`, `{{cwd}}`, `{{shell}}`, `{{os}}` | A template that asks for JSON (below) |
+| `environment` | Variables to set for the provider; `null` removes one | The provider inherits the shell's environment |
+| `workingDirectory` | Where the provider runs | The current directory |
+| `timeoutMs` | How long to wait | `30000` |
+| `outputLimit` | Maximum characters read from the provider | `8192` |
+
+The default template asks the provider for compact JSON:
+`{"command": "…", "explanation": "…", "refusal": "…", "clarification": "…", "plan": ["…"]}`.
+A response with a non-empty `command` is a runnable suggestion. A refusal, clarification, plan,
+malformed JSON or multi-line plain text is shown for review only: you can insert it to edit, but
+never execute it. A single line of plain text is accepted as a command, for simple providers.
+
+If the provider is missing, exits non-zero or times out, the shell reports it at the prompt and
+restores your line. Common fixes:
+
+- **Missing executable:** install the CLI, or set `executable` to an absolute path.
+- **Slow provider:** raise `timeoutMs` so it can finish, or use a faster local model. Lower it only to give up sooner.
+- **Truncated answer:** raise `outputLimit`.
+- **Suggestion shown as review-only:** make the provider return JSON with a non-empty `command`.
+
+## Environment variable reference
+
+These variables change how the interactive shell behaves. A *flag* variable is on when set to
+`1`, `true`, `yes` or `on`; the others take the values shown.
+[Environment variables](/ps-bash/reference/environment-variables/) lists every variable ps-bash reads.
+
+| Variable | Effect |
+|----------|--------|
+| `PSBASH_HOME` | Directory that holds `.psbashrc` and `.psbash/` (history, directory frecency, `ai-providers.json`). Default: your home directory |
+| `PS1` | Replaces the built-in prompt ([Set the prompt](#set-the-prompt)) |
+| `PSBASH_NO_PREDICT` | `1` or `true` turns off inline autosuggestions and the floating flag panel |
+| `PSBASH_HISTORY_PRIVATE` | Flag. While set, commands are not recorded in history |
+| `PSBASH_NO_TITLE` | `1` stops the shell from setting the terminal window title |
+| `PSBASH_PS_PARAMETER_INSERT` | `full` (or `canonical`) makes Tab insert a PowerShell parameter's full name instead of its shortest unambiguous form |
+| `PSBASH_AI_ENABLE` | Flag. Turns on AI command assist |
+| `PSBASH_AI_DISABLE` | Flag. Turns command assist off, even when `PSBASH_AI_ENABLE` is set |
+| `PSBASH_AI_ALLOW_EXEC` | Flag. Offers the execute action for a suggestion; without it a suggestion can only be inserted |
+| `PSBASH_AI_CONFIG` | Path of the provider file, in place of `~/.psbash/ai-providers.json` |
+| `PSBASH_COMPACT_OUTPUT` | Flag. Turns on [compact output](#compact-output-for-agents-and-ci); `--compact-output` / `--no-compact-output` override it |
+| `PSBASH_DEFAULT_FORMAT` | `styled` or `interactive` renders PowerShell object output with `Format-Styled` / `Show-Styled` (Strata builds only; see [Styled output](/ps-bash/guides/styled-output/)) |
+| `PSBASH_STYLE_PATH` | Directories searched for your `.pcss` stylesheets (Strata builds only) |
+
+## Command-line options
+
+`ps-bash --help` lists the options. The ones that matter for the interactive shell:
+
+| Option | Effect |
+|--------|--------|
+| `-i` | Force interactive mode |
+| `-l`, `--login` | Accepted for compatibility with `bash -l`; it has no effect (no profile is read) |
+| `--norc`, `--noprofile` | Do not read the startup file |
+| `--rcfile FILE`, `--init-file FILE` | Read FILE in place of `~/.psbashrc` |
+| `--compact-output`, `--no-compact-output` | Turn compact output on or off for this invocation |
+| `--timeout VALUE` | Per-command idle timeout in seconds; off by default |
+| `--version` | Print the version and exit |

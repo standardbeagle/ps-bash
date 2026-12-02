@@ -1,0 +1,15 @@
+{
+  "_comment": "Numbers stated on more than one docs page. Pages import this file; lint-docs.mjs rejects a hard-coded copy and checks the source-backed values against src/.",
+  "measuredRelease": "v0.15.6",
+  "shellZipMB": 60,
+  "shellUnpackedMB": 144,
+  "moduleDownloadMB": 1.3,
+  "moduleInstalledMB": 3.4,
+  "coldStartSeconds": "4–5",
+  "containerColdStartSeconds": "1.6–1.9",
+  "warmCommandMs": "90–180",
+  "hostIdleMinutes": 10,
+  "hostAnchorGraceSeconds": 5,
+  "capturedRelease": "v0.15.6",
+  "containerTimingRelease": "v0.15.1"
+}

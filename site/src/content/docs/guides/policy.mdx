@@ -1,6 +1,8 @@
 ---
-title: Running Untrusted Shell Text
-description: "What ps-bash does and does not protect when it runs shell text you did not write (from an LLM agent, an npm script or a CI job), and which OS controls to add."
+title: "AI agent shell commands: what ps-bash guards"
+description: "ps-bash is not a sandbox. What it guards when it runs shell text from an LLM agent, npm script or CI job, what it does not, and which OS controls to add."
+sidebar:
+  label: "Running Untrusted Shell Text"
 ---
 
 import { Aside } from '@astrojs/starlight/components';
@@ -33,9 +35,9 @@ env | grep -c '^TOKEN='     # 0
 ```
 
 <Aside type="caution" title="A plain prog args still inherits every variable">
-A program started without a stderr merge (`prog args`, also through `env`, `command`, `xargs`,
-`time`, `$( )` or `find -exec`) and any `.cmd` or `.bat` file inherit every shell variable,
-unexported ones included. Do not rely on a missing `export` to keep a secret from a program.
+A program started without a stderr merge (`prog args`, also through `command`, `xargs`,
+`time`, `$( )` or `find -exec`) inherits every shell variable, unexported ones included; see
+[Known issues](/ps-bash/reference/known-issues/). Do not rely on a missing `export` to keep a secret from a program.
 </Aside>
 
 Variables the shell inherited at startup are exported, so a secret in the agent's own
@@ -55,18 +57,65 @@ in bash. `iex '…'` does not evaluate PowerShell. Full cmdlet names still run (
 directory itself with `rm: refusing to remove '…': protected path`. Only the directory itself is
 protected. `rm -rf ~/*` deletes everything in your home directory.
 
+### GNU safety options are applied
+
+The safety options of GNU sed, gawk, chmod and find work as they do in GNU:
+
+- `sed --sandbox` refuses the `e`, `r`, `R`, `w` and `W` commands and the `e` and `w` flags of `s` when the
+  script is parsed, before any input is read or any file created (status 1)
+  ([details](/ps-bash/commands/text-processing/#sed)).
+- `awk --sandbox` (`-S`) stops the program at the first `system()` call or redirection it reaches, with
+  `awk: fatal: ... not allowed in sandbox mode` (status 2). Any gawk option ps-bash does not implement is
+  refused, so a command line written for gawk never runs with an option silently dropped
+  ([details](/ps-bash/commands/text-processing/#awk)).
+- `chmod -R --preserve-root` refuses `/` and a drive root with GNU's failsafe message (status 1). As in GNU,
+  it is off unless you give it ([details](/ps-bash/commands/file-operations/#chmod)).
+- `find -xdev` (`-mount`) lists a mount point but does not descend into another filesystem or volume, so
+  `find / -xdev -delete` stays on the starting point's filesystem ([details](/ps-bash/commands/file-listing/#find)).
+
+Each option limits one command. A script that is free to choose its own command line can leave them out.
+
+### Batch-file arguments are passed as text
+
+A Windows `.cmd` or `.bat` file (`npm`, `npx`, `yarn`, `mvn`) is started through the system
+`cmd.exe`, never `%ComSpec%`, with each argument quoted so that `&`, `|`, `<`, `>`, `^`,
+`%NAME%` and an empty argument reach the batch file as literal text instead of acting as
+`cmd.exe` syntax (the class of bug known as BatBadBut, CVE-2024-24576). An argument that contains
+a line break is refused. This holds for scripts, the interactive shell, `less` and command assist.
+
+### A bare name never runs a program from the working directory
+
+As in bash, `foo` looks only on `PATH`; a `foo.exe` in the current folder runs only as `./foo`.
+Windows' own rule would run it.
+
+### Private state files
+
+On Linux and macOS, `~/.psbash` is mode `0700`, and the history file, the history and
+frecency databases and the host log are `0600`, as bash keeps `~/.bash_history`.
+
 ### Bounds on a runaway command
 
 | Control | Effect |
 |---------|--------|
-| `--timeout N` / `PSBASH_TIMEOUT=N` | Kill a command that prints nothing for N seconds (exit 124) |
-| `PSBASH_HOST_MAX_MB` | Stop a command whose host passes the memory limit (exit 137) |
-| `PSBASH_PER_INVOCATION=1` | Give each command its own host that exits with it, so nothing stays running |
+| `--timeout N` / `PSBASH_TIMEOUT=N` | Kill a command that prints nothing for N seconds (exit 124). Each line of output restarts the clock, so a command that keeps printing is never stopped: this is not a limit on total run time. A nested `bash -c` or `sh -c` does not inherit the variable, but its silence counts against the outer command's timeout |
+| `PSBASH_HOST_MAX_MB` | Stop a command that holds too much managed memory in the shared host (exit 137). While a command runs, the host checks its own working set every 500 ms; past the limit it runs a full garbage collection, and stops the command only if the managed memory still live is also over the limit. Default: a quarter of available memory, at most 2048 MB; `0` turns it off. Child processes, including native programs, are not measured or capped |
+| `PSBASH_PER_INVOCATION=1` | Give each command its own host that exits with it, so no idle host stays running (a [`nohup`](/ps-bash/agents/setup/#detached-processes-with-nohup) child still can) |
 
-Script text cannot crash the shared host either: nesting deeper than 1000 levels and a brace
-expansion of more than 1,000,000 words are parse errors, and a command that ignores Ctrl+C is
-ended together with its host. See
-[The Host Daemon](/ps-bash/reference/host-daemon/#a-command-cannot-take-the-host-down).
+The shared host has three more protections against script text:
+
+- **A nesting guard.** Every recursive step of the parser and emitter is counted; past 1000 levels of
+  nesting the script is refused with `ps-bash: parse error:` (status 2) before its first line runs,
+  instead of overflowing the stack.
+- **Size and time limits.** Pipeline length, `&&`/`||` list length, arithmetic operator chains,
+  `[[ ]]` word counts and brace expansions (1,000,000 words) are capped at transpile time, and one
+  regex match times out after 15 s. The [limits table](/ps-bash/reference/shell-language/#limits)
+  lists each bound.
+- **A stuck-command watchdog.** A command that has not stopped 20 s after it was cancelled
+  (`PSBASH_STUCK_GRACE_SECS`) makes the host log the reason and exit with code 70; the next command
+  starts a fresh host.
+
+PowerShell run in-process (a `.ps1`, or a cmdlet called by name) is outside these guards. See
+[The Host Daemon](/ps-bash/internals/host-daemon/#how-the-host-handles-runaway-commands).
 
 ### AI assist is off by default
 
@@ -80,9 +129,14 @@ you set `PSBASH_AI_ENABLE=1`, and `PSBASH_AI_DISABLE=1` overrides that. See
 
 - **No command, argument or path restrictions.** Any program on `PATH` can run. A command word that
   names a PowerShell cmdlet, such as `Remove-Item` or `Invoke-Expression`, runs that cmdlet.
+- **No sandbox for the script as a whole.** `sed --sandbox`, `awk --sandbox`, `chmod --preserve-root` and
+  `find -xdev` constrain the command they are given to (see above); nothing stops a script from running the
+  same command without them. Only `rm` guards the root and your home directory without being asked.
 - **No network control.** `curl`, `wget` and any native program reach the network as the user can.
 - **No filtering of inherited secrets.** Variables in the environment ps-bash started with are
   exported to every child, and a plain `prog args` also receives unexported shell variables.
+- **No execution policy.** The ps-bash launcher and host run PowerShell with the `Bypass` execution policy,
+  so a `.ps1` file a script runs is not checked against your `AllSigned` or `RemoteSigned` policy.
 - **No isolation of in-process PowerShell.** A `.ps1` file, or a cmdlet called by name, runs with
   the host's full rights and is outside the host's crash guards.
 
@@ -103,6 +157,6 @@ you set `PSBASH_AI_ENABLE=1`, and `PSBASH_AI_DISABLE=1` overrides that. See
 
 ## See also
 
-- [The Host Daemon](/ps-bash/reference/host-daemon/): host lifecycle, timeouts and memory limits.
+- [The Host Daemon](/ps-bash/internals/host-daemon/): host lifecycle, timeouts and memory limits.
 - [Cross-Platform Guide](/ps-bash/reference/cross-platform/): paths, permissions and processes per OS.
 - [Cookbook](/ps-bash/guides/cookbook/): common pipeline recipes.
