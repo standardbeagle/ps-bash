@@ -78,19 +78,19 @@ public class SdkWorkerTests : IAsyncLifetime
     [Fact]
     public async Task SdkRunspace_ModuleLoadedExactlyOnce_AcrossMultipleCalls()
     {
-        // Reset the counter before this test (in case other tests ran first)
-        var countBefore = SdkRunspace.ModuleLoadCount;
+        // Count only this test's loads: the process-wide counter also moves when a test running in parallel opens a
+        // runspace (CI saw +2 for one CreateWorker).
+        var loads = SdkRunspace.CountModuleLoadsInThisFlow();
 
         // Create a brand-new worker (forces a new SdkRunspace + module load)
         var freshWorker = _fixture.CreateWorker();
-        var countAfterCreate = SdkRunspace.ModuleLoadCount;
-        Assert.Equal(countBefore + 1, countAfterCreate);
+        Assert.Equal(1, loads.Value);
 
-        // Execute N commands — counter must not increase further
+        // Execute N commands — the module is not loaded again
         for (int i = 0; i < 5; i++)
             await freshWorker.ExecuteAsync($"Write-Output 'call-{i}'");
 
-        Assert.Equal(countAfterCreate, SdkRunspace.ModuleLoadCount);
+        Assert.Equal(1, loads.Value);
     }
 
     // Dispose guard: ExecuteAsync after DisposeAsync throws ObjectDisposedException
