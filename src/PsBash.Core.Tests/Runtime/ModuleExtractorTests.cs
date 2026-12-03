@@ -84,8 +84,9 @@ public class ModuleExtractorTests
     public void EmbeddedCmdletsFolder_CoversEveryNonFrameworkReference()
     {
         // The embedded PsBash.Cmdlets.dll is extracted into a module dir that must hold every
-        // non-framework assembly it references (Parlot, PsBash.Transpiler, Strata.* ...), or an
-        // importer that does not already have them loaded fails at first use. Read references
+        // non-framework assembly it needs (Parlot, PsBash.Transpiler, Strata.* ...), or an importer
+        // that does not already have them loaded fails at first use. TRANSITIVELY: a Strata package's
+        // own dependency (Strata.Layout.Yoga -> Wcwidth) is loaded from the same dir. Read references
         // from metadata only, so nothing is loaded.
         var asm = typeof(ModuleExtractor).Assembly;
         var tfm = $"net{Environment.Version.Major}.0";
@@ -94,28 +95,39 @@ public class ModuleExtractorTests
         var cmdletsRes = prefix + "PsBash.Cmdlets.dll";
         Assert.Contains(cmdletsRes, names);
 
-        var embedded = names.Where(n => n.StartsWith(prefix, StringComparison.Ordinal))
-            .Select(n => Path.GetFileNameWithoutExtension(n.Substring(prefix.Length)))
-            .ToHashSet(StringComparer.OrdinalIgnoreCase);
-
-        using var stream = asm.GetManifestResourceStream(cmdletsRes)!;
-        using var pe = new System.Reflection.PortableExecutable.PEReader(stream);
-        var md = System.Reflection.Metadata.PEReaderExtensions.GetMetadataReader(pe);
+        var embedded = names.Where(n => n.StartsWith(prefix, StringComparison.Ordinal)
+                                        && n.EndsWith(".dll", StringComparison.OrdinalIgnoreCase))
+            .ToDictionary(n => Path.GetFileNameWithoutExtension(n.Substring(prefix.Length)), n => n,
+                StringComparer.OrdinalIgnoreCase);
 
         var runtimeDir = System.Runtime.InteropServices.RuntimeEnvironment.GetRuntimeDirectory();
-        var missing = new List<string>();
-        foreach (var handle in md.AssemblyReferences)
+        var missing = new SortedSet<string>(StringComparer.Ordinal);
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "PsBash.Cmdlets" };
+        var pending = new Queue<(string Name, string Resource)>();
+        pending.Enqueue(("PsBash.Cmdlets", cmdletsRes));
+        while (pending.Count > 0)
         {
-            var name = md.GetString(md.GetAssemblyReference(handle).Name);
-            // Framework (shared runtime dir) and the PowerShell host (System.Management.Automation,
-            // provided by the importing process) are not ours to ship.
-            if (File.Exists(Path.Combine(runtimeDir, name + ".dll"))) continue;
-            if (name == "System.Management.Automation" || name == "netstandard" || name == "mscorlib") continue;
-            if (!embedded.Contains(name)) missing.Add(name);
+            var (from, resource) = pending.Dequeue();
+            using var stream = asm.GetManifestResourceStream(resource)!;
+            using var pe = new System.Reflection.PortableExecutable.PEReader(stream);
+            if (!pe.HasMetadata) continue;
+            var md = System.Reflection.Metadata.PEReaderExtensions.GetMetadataReader(pe);
+            foreach (var handle in md.AssemblyReferences)
+            {
+                var name = md.GetString(md.GetAssemblyReference(handle).Name);
+                // Framework (shared runtime dir) and the PowerShell host (System.Management.Automation and
+                // the assemblies it ships, provided by the importing process) are not ours to ship.
+                if (File.Exists(Path.Combine(runtimeDir, name + ".dll"))) continue;
+                if (name is "System.Management.Automation" or "netstandard" or "mscorlib") continue;
+                if (name.StartsWith("Microsoft.PowerShell.", StringComparison.Ordinal)) continue;
+                if (!seen.Add(name)) continue;
+                if (embedded.TryGetValue(name, out var res)) pending.Enqueue((name, res));
+                else missing.Add($"{name} (needed by {from})");
+            }
         }
 
         Assert.True(missing.Count == 0,
-            "PsBash.Cmdlets references assemblies that are not embedded next to it (extracted module would " +
-            "lack them): " + string.Join(", ", missing) + ". Add them to EmbedCmdletsDll in PsBash.Core.csproj.");
+            "Assemblies the extracted module needs are not embedded next to PsBash.Cmdlets.dll: " +
+            string.Join(", ", missing) + ". Add them to EmbedCmdletsDll in PsBash.Core.csproj.");
     }
 }

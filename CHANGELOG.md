@@ -8,7 +8,7 @@ https://github.com/standardbeagle/ps-bash/releases
 
 ## Unreleased
 
-**Styled output.** Strata 0.1.0-alpha.5. A problem in a stylesheet is now a warning, not an error: `Format-Styled` and `Show-Styled`
+**Styled output.** Strata 0.1.0-alpha.6. A problem in a stylesheet is now a warning, not an error: `Format-Styled` and `Show-Styled`
 name each problem by sheet, line and column on stderr (`Format-Styled: warning: stylesheet (inline):1:5: Unknown property
 'colour'`) and render with the rest of the sheet, status 0. A sheet file that does not exist is still an error. Every CSS named colour and `rgb()` in CSS Color 4 syntax are accepted. Strata's own fixes come with it:
 selectors match as browsers do (combinators backtrack, `:has()` is anchored at its element), `#1234` selects by a numeric

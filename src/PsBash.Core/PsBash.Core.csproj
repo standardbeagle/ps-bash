@@ -141,6 +141,11 @@
                   Condition="Exists('$(_PsBashCmdletsBin)\Yoga.Net.dll')" />
       <_StrataDep Include="$(_PsBashCmdletsBin)\System.Reactive.dll"
                   Condition="Exists('$(_PsBashCmdletsBin)\System.Reactive.dll')" />
+      <!-- Wcwidth (terminal cell widths) comes with Strata.Layout.Yoga / Strata.Render.Spectre since Strata
+           0.1.0-alpha.5. EmbeddedCmdletsFolder_CoversEveryNonFrameworkReference follows references
+           transitively and names any dependency missing from this list. -->
+      <_StrataDep Include="$(_PsBashCmdletsBin)\Wcwidth.dll"
+                  Condition="Exists('$(_PsBashCmdletsBin)\Wcwidth.dll')" />
       <EmbeddedResource Include="@(_StrataDep)"
                         LogicalName="PsBash.Module/cmdlets/$(TargetFramework)/%(_StrataDep.Filename)%(_StrataDep.Extension)"
                         Type="Non-Resx"
