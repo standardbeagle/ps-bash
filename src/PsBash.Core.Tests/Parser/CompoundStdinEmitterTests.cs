@@ -12,6 +12,19 @@ public class CompoundStdinEmitterTests
 {
     private static string T(string bash) => PsEmitter.Transpile(bash)!;
 
+    // REGRESSION: the stage drained the pipe before du ran, so a list on stdin read as empty.
+    [Theory]
+    [InlineData("printf x | du --files0-from=-", true)]
+    [InlineData("printf x | du --files0 -", true)]
+    [InlineData("printf x | du -X - d", true)]
+    [InlineData("printf x | du -bX- d", true)]
+    [InlineData("printf x | du -b d", false)]
+    [InlineData("printf x | du -X pats d", false)]
+    [InlineData("printf x | du --exclude=- d", false)]
+    [InlineData("printf x | du -- -X -", false)]
+    public void Transpile_PipeIntoDu_IsFedOnlyWhenAnOptionNamesStdin(string bash, bool fed) =>
+        Assert.Equal(fed, !T(bash).Contains("$null = @($input)"));
+
     [Theory]
     [InlineData("printf 'b\\na\\n' | { sort; }")]
     [InlineData("printf 'x\\n' | ( cat )")]

@@ -400,9 +400,8 @@ printf x > one; du one
 ```
 
 GNU `du` prints the allocated blocks (`4` on most Linux file systems); ps-bash prints the size of the
-content rounded up to 1 KiB (`1`), as if `--apparent-size` were always given. `-l`, `-x` and
-`--apparent-size` are accepted and have no effect. **Workaround:** none; compare totals between ps-bash
-runs, not with GNU `du`.
+content rounded up to 1 KiB (`1`), as if `--apparent-size` were always given. Every other option of GNU
+`du` 9.4 behaves as there. **Workaround:** compare with GNU `du --apparent-size`.
 
 #### `mktemp` uses ps-bash's own temp folder
 

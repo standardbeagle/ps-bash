@@ -135,6 +135,7 @@ public class LineAssemblerGuardTests
         ["InvokeBashCommandCommand.cs"] = "hands the pipeline to the command it runs",
         ["InvokeBashCpCommand.cs"] = "names",
         ["InvokeBashDiffCommand.cs"] = "whole stream (RecordStreamText)",
+        ["InvokeBashDuCommand.cs"] = "whole stream (a list of names or patterns)",
         ["InvokeBashEnvCommand.cs"] = "hands the pipeline to the command it runs",
         ["InvokeBashEvalCommand.cs"] = "hands the pipeline to the code it runs",
         ["InvokeBashExecFdCommand.cs"] = "bytes to a descriptor",

@@ -481,12 +481,23 @@ du [OPTION]... [FILE]...
 | `-a`, `--all` | Report files too, not only directories |
 | `-c`, `--total` | Add a grand `total` line |
 | `-d N`, `--max-depth=N` | Report only N levels deep (`-1` = unlimited) |
-| `-h`, `--human-readable` | `4.0K`, `1.2M` |
-| `-k` / `-m` / `-b`, `--bytes` | Units: KiB (default) / MiB / bytes; the last of `-h -k -m -b` wins |
-| `--exclude=GLOB` | Skip matching files and directories |
-| `--apparent-size`, `-l`, `-x` | Accepted; no effect |
+| `-S`, `--separate-dirs` | Leave subdirectories out of a directory's size |
+| `-t SIZE`, `--threshold=SIZE` | Only entries of at least SIZE, or at most SIZE when negative (`-t 10M`, `-t -4K`) |
+| `-h`, `--human-readable` / `--si` | `4.0K`, `1.2M` in powers of 1024 / of 1000 |
+| `-k` / `-m` / `-b`, `--bytes` | Units: KiB (default) / MiB / bytes |
+| `-B SIZE`, `--block-size=SIZE` | Units of SIZE: `K`, `M`, `G`, ... (1024), `KB`, `MB`, ... (1000), or a number. `-BM` prints `3M`, `-B1M` prints `3` |
+| `--inodes` | Count files and directories instead of bytes |
+| `--time[=WORD]`, `--time-style=STYLE` | Show the latest modification time below each entry (`atime`, `ctime` for others), as `full-iso`, `long-iso`, `iso` or `+FORMAT` |
+| `--exclude=GLOB`, `-X FILE`, `--exclude-from=FILE` | Skip files and directories that match GLOB, or a pattern in FILE |
+| `-D`, `-H`, `--dereference-args` / `-L`, `--dereference` / `-P` | Follow symbolic links named as operands / all links / none (default) |
+| `-l`, `--count-links` | Count a file once per name; without it a file found twice counts once |
+| `-x`, `--one-file-system` | Skip directories on other file systems |
+| `--files0-from=FILE` | Read NUL-separated operands from FILE (`-` = stdin) |
+| `-0`, `--null` | End each line with NUL, not newline |
+| `--apparent-size` | Accepted; ps-bash always reports the apparent size, not allocated disk blocks |
 
-`-a` with `-s`, and `-s` with a non-zero `-d`, are GNU usage errors. Refused (exit 2): `-B`/`--block-size`, `-D -H -L -P -S -t -X -0`, `--threshold`, `--exclude-from`, `--files0-from`, `--inodes`, `--si`, `--time`, `--time-style`.
+The last of `-h --si -k -m -b -B` wins. `DU_BLOCK_SIZE`, `BLOCK_SIZE` and `BLOCKSIZE` set the default unit, `TIME_STYLE` the default
+time style. `-a` with `-s`, and `-s` with a non-zero `-d`, are GNU usage errors.
 
 ### Return type: `PsBash.DuEntry`
 

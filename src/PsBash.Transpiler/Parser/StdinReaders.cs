@@ -125,9 +125,28 @@ public static class StdinReaders
             case Kind.Native:
             case Kind.Always: return true;
             // `tar xf -`, `diff - f`: an explicit stdin operand (`cd -` and `echo -` are not one).
+            case Kind.Never when name == "du": return DuReadsStdin(args);
             case Kind.Never: return name is "tar" or "diff" or "cmp" or "xan" && args.Contains("-");
             default: return ShouldFeed(name, args);
         }
+    }
+
+    /// <summary>du reads its stdin only as a list: the names of <c>--files0-from=-</c>, the patterns of <c>-X -</c>.</summary>
+    private static bool DuReadsStdin(IReadOnlyList<string?> args)
+    {
+        for (int i = 0; i < args.Count; i++)
+        {
+            if (args[i] is not { } arg) continue;
+            if (arg == "--") return false;
+            string option = arg == "-" && i > 0 ? args[i - 1] ?? "" : arg.EndsWith('-') ? arg[..^1].TrimEnd('=') : "";
+            // A unique prefix names a long option; -X may end a bundle (-bX -).
+            if (option.StartsWith("--", StringComparison.Ordinal)
+                    ? option.Length > 3 && "--files0-from".StartsWith(option, StringComparison.Ordinal)
+                        || option.Length > 9 && "--exclude-from".StartsWith(option, StringComparison.Ordinal)
+                    : option.StartsWith('-') && option.EndsWith('X'))
+                return true;
+        }
+        return false;
     }
 
     /// <summary>True for <c>command -v NAME</c> / <c>command -V NAME</c> (also bundled, <c>-pv</c>): a lookup that runs nothing.</summary>
@@ -169,7 +188,7 @@ public static class StdinReaders
     {
         switch (Classify(name))
         {
-            case Kind.Never: return false;
+            case Kind.Never: return name == "du" && DuReadsStdin(args);
             case Kind.Always:
             case Kind.Native: return true;
         }

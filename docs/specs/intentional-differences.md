@@ -85,7 +85,7 @@ model in [runtime-functions.md](runtime-functions.md) "Raw bytes".
 | Command | Behaviour | Why |
 |---|---|---|
 | `rm --no-preserve-root /` | Still refused | ps-bash's protected-path guard is unconditional |
-| `du` sizes | Always the apparent size rounded up to 1 KiB (`printf x > one; du one` prints `1`; GNU prints allocated blocks, `4`); `--apparent-size`, `-l`, `-x` are accepted no-ops (every hard link counted, mounts crossed) | A design choice stated in `InvokeBashDuCommand`; allocated size is not read |
+| `du` sizes | Always the apparent size, what GNU prints under `--apparent-size` (`printf x > one; du one` prints `1`; GNU prints allocated blocks, `4`), so `--apparent-size` changes nothing. Entries of a directory come in name order (GNU: readdir order). Every option of du 9.4 is implemented | Allocated size is not read, and would differ per file system |
 | `mktemp` default directory | With no TEMPLATE (or `-t`/`--tmpdir` without DIR) and no `TMPDIR`, the file goes under ps-bash's `/tmp` stand-in `{temp}/ps-bash/proc-sub`, not `/tmp` | The host reaps stale entries there (`InvokeBashMktempCommand`) |
 | `install -v` onto an existing file | First line `install: swapped 'b' -> 'b.old'` where GNU prints `removed 'b'`; the other lines match | The destination is moved aside before the copy so a running binary can be replaced (`InvokeBashInstallCommand`) |
 | `tput setaf N` on Windows | `ESC[38;5;Nm` for every N (ncurses: `ESC[3Nm` / `ESC[9Nm` for 0-15); same color | Windows skips the native `tput` and uses the emulator's fixed bytes (`InvokeBashTputCommand`) |
@@ -142,7 +142,6 @@ subsystem; each fails loudly.
 | `head -z`, `tail -z`, `uniq -z`, `sort -z`, `comm`, `join` | implemented, but stdin is buffered rather than streamed |
 | `tac`, `nl`, `paste`, `fold`, `expand`, `unexpand`, `strings` | `tac -b/-r`, `nl -b pREGEX -d -f -h -l -p`, and the remaining refused options of these tools |
 | `split` | `-C -t -e -u --filter --verbose` |
-| `du` | `-B -D -H -L -P -S -t -X -0 --si --time --time-style --inodes --files0-from` |
 | `stat` | `-L`, `-f` |
 | `column` | `-n -N -O -C -E -m -H -R -T -W -J -r -i -p` |
 | `file` | `-z -Z -s -k -r -c -C -d -E -l -m -e -P --extension`; no zip-subtype (EPUB/ODF/OOXML/APK), Exif, or source-code (C/JSON/XML/HTML) detection |

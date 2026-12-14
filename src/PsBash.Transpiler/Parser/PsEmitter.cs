@@ -13591,7 +13591,8 @@ public static partial class PsEmitter
         return TryEmitMappedCommand(producer, out var producerText) ? producerText : null;
     }
 
-    // Mapped commands whose cmdlet has no pipeline-input parameter (bash ignores stdin for them too).
+    // Mapped commands whose cmdlet has no pipeline-input parameter (bash ignores stdin for them too). du has one, used only
+    // when its operands name stdin (StdinReaders.ShouldFeed).
     private static readonly HashSet<string> StdinIgnoringCommands = new(StringComparer.Ordinal)
     {
         "seq", "sleep", "pwd", "date", "basename", "dirname", "uname", "whoami", "hostname", "id", "echo",
@@ -13683,7 +13684,9 @@ public static partial class PsEmitter
                 // records (`echo a | seq 2`), and a ProcessRecord cmdlet with an empty upstream never runs (`sleep 0.1 | seq 3`).
                 // Drain the input inside a block and run the command once, as bash does.
                 bool ignoresStdin = simple.Words.Length >= 1 && simple.EnvPairs.IsEmpty && GetLiteralValue(simple.Words[0]) is { } stdinName
-                    && StdinIgnoringCommands.Contains(stdinName);
+                    && StdinIgnoringCommands.Contains(stdinName)
+                    // `... | du --files0-from=-`: the operands can still name the pipe.
+                    && !(StdinOperands(simple) is ({ } fedName, var fedArgs) && StdinReaders.ShouldFeed(fedName, fedArgs));
                 // `... | cmd < file`, `... | cmd <<< text`, `... | cmd <<EOF`: the redirect replaces the pipe as the stage's stdin, so the
                 // upstream records are drained and the command runs exactly as it would on its own.
                 bool ownStdin = HasOwnStdin(simple.Redirects)
