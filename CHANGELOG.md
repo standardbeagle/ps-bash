@@ -8,6 +8,11 @@ https://github.com/standardbeagle/ps-bash/releases
 
 ## Unreleased
 
+**du.** Every option of GNU du 9.4. `-B`/`--block-size`, `--si`, `-D -H -L -P`, `-S`, `-t`, `-X`, `-0`, `--inodes`, `--time`, `--time-style`
+and `--files0-from` were refused with status 2, so `du -sBM d 2>/dev/null` printed nothing. `-l` and `-x` now take effect. A symbolic link
+named as an operand is no longer followed without `-D` or `-L`, `du d d/sub` counts each file once, `--exclude` matches paths as well as
+names, and a directory that cannot be read is reported with status 1. Sizes are still apparent sizes.
+
 **Styled output.** Strata 0.1.0-alpha.6. A problem in a stylesheet is now a warning, not an error: `Format-Styled` and `Show-Styled`
 name each problem by sheet, line and column on stderr (`Format-Styled: warning: stylesheet (inline):1:5: Unknown property
 'colour'`) and render with the rest of the sheet, status 0. A sheet file that does not exist is still an error. Every CSS named colour and `rgb()` in CSS Color 4 syntax are accepted. Strata's own fixes come with it:

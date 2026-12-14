@@ -421,6 +421,58 @@
     {
       "flag": "-d",
       "desc": "max depth"
+    },
+    {
+      "flag": "-b",
+      "desc": "bytes"
+    },
+    {
+      "flag": "-k",
+      "desc": "KiB blocks"
+    },
+    {
+      "flag": "-m",
+      "desc": "MiB blocks"
+    },
+    {
+      "flag": "-B",
+      "desc": "block size"
+    },
+    {
+      "flag": "-S",
+      "desc": "exclude subdirectories from sizes"
+    },
+    {
+      "flag": "-t",
+      "desc": "size threshold"
+    },
+    {
+      "flag": "-x",
+      "desc": "one file system"
+    },
+    {
+      "flag": "-l",
+      "desc": "count hard links"
+    },
+    {
+      "flag": "-L",
+      "desc": "follow symlinks"
+    },
+    {
+      "flag": "-D",
+      "desc": "follow operand symlinks"
+    },
+    {
+      "flag": "-P",
+      "desc": "do not follow symlinks"
+    },
+    {
+      "flag": "-X",
+      "desc": "exclude patterns from file"
+    },
+    {
+      "flag": "-0",
+      "desc": "end lines with NUL"
     }
   ],
   "echo": [

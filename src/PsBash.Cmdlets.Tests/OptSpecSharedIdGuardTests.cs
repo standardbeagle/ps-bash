@@ -45,7 +45,6 @@ public class OptSpecSharedIdGuardTests
         // that, so a new member that creates one fails here). The other candidates of any shared
         // prefix carry different ids, so the parser reports it ambiguous like GNU does.
         "InvokeBashColumnCommand.ColumnSpec noop: table-header-repeat table-noheadings", // oracle: --table-h / --table-n ambiguous
-        "InvokeBashDuCommand.DuSpec noop: apparent-size count-links one-file-system",
         "InvokeBashExpandCommand.ExpandSpec initial: initial first-only",           // --first-only is a ps-bash extension (GNU expand: unrecognized)
         "InvokeBashGrepCommand.GrepSpec recursive: recursive dereference-recursive",
         "InvokeBashGzipCommand.GzipSpec version: license version",

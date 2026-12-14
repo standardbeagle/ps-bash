@@ -48,8 +48,6 @@ public class BinderDecoyClassifierTests : IClassFixture<SharedPwshFixture>
     [InlineData("Invoke-BashTree -p")]
     [InlineData("Invoke-BashTree -C")]
     // grep directories / devices
-    // du no-dereference (bare -P prefix-collides with -ProgressAction)
-    [InlineData("Invoke-BashDu -P .")]
     public void CollidingClassifierFlag_FiresExit2_WithoutBinderCrash(string script)
     {
         var (err, exit) = Run(script);

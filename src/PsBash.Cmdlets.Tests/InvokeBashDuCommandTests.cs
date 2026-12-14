@@ -329,21 +329,6 @@ public class InvokeBashDuCommandTests : IClassFixture<SharedPwshFixture>, IDispo
     }
 
     [Fact]
-    public void Du_ValidButUnsupportedOption_WritesError()
-    {
-        // Catalog flag (valid GNU, not implemented): classified as "recognized but not supported", exit 2.
-        // --block-size (-B) is a valid GNU option ps-bash refuses (exit 2).
-        var pwsh = _fixture.AcquireFresh();
-        pwsh.AddScript("$ErrorActionPreference='Continue'").Invoke();
-        pwsh.Commands.Clear();
-        var result = pwsh.AddScript(
-            "Invoke-BashDu --block-size=1 2>$null; $LASTEXITCODE").Invoke();
-        pwsh.Commands.Clear();
-        Assert.Single(result);
-        Assert.Equal(2, (int)result[0].BaseObject);
-    }
-
-    [Fact]
     public void Du_Exclude_PrunesMatchingSubtree()
     {
         // --exclude=GLOB prunes a matching directory (and its subtree) from the
