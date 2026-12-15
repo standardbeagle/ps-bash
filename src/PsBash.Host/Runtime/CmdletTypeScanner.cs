@@ -36,9 +36,14 @@ internal static class CmdletTypeScanner
         foreach (var name in names)
         {
             Type? type;
-            try { type = assembly.GetType(name, throwOnError: false); }
-            catch { continue; }
-            if (Accept(type) is { } attr) result.Add((type!, attr));
+            CmdletAttribute? attr;
+            try
+            {
+                type = assembly.GetType(name, throwOnError: false);
+                attr = Accept(type);
+            }
+            catch { continue; } // a type that cannot load is no cmdlet, as in the eager scan
+            if (attr is not null) result.Add((type!, attr));
         }
         return result;
     }
@@ -107,6 +112,16 @@ internal static class CmdletTypeScanner
         foreach (var attrHandle in def.GetCustomAttributes())
         {
             var attr = md.GetCustomAttribute(attrHandle);
+            // Inside System.Management.Automation itself the attribute is a local type: its constructor is a definition.
+            if (attr.Constructor.Kind == HandleKind.MethodDefinition)
+            {
+                var ctor = md.GetMethodDefinition((MethodDefinitionHandle)attr.Constructor);
+                var local = md.GetTypeDefinition(ctor.GetDeclaringType());
+                if (md.StringComparer.Equals(local.Name, "CmdletAttribute")
+                    && md.StringComparer.Equals(local.Namespace, "System.Management.Automation"))
+                    return true;
+                continue;
+            }
             if (attr.Constructor.Kind != HandleKind.MemberReference) continue;
             var member = md.GetMemberReference((MemberReferenceHandle)attr.Constructor);
             if (member.Parent.Kind != HandleKind.TypeReference) continue;

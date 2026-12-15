@@ -76,12 +76,13 @@ public class NestedInvocationTests
         // The hosts' idle window is the hang guard's (the nested daemon's is then the product's own 60 s cap,
         // HostIdleWindow.NestedSecs): with 3 s, a loaded box that took over 3 s between the two calls retired the nested
         // daemon in between, and "reused" depended on speed. The hosts are killed at the end instead of idling out.
-        var r = await RunAsync(
-            ExplicitEndpoint(
-                "a=$(bash -c 'echo $$'); b=$(bash -c 'echo $$'); " +
-                "c=$(bash -c \"bash -c 'echo \\$\\$'\"); echo \"$a $b $c $$\"",
-                idleSecs: (int)PsBash.Testing.HangGuard.Limit.TotalSeconds),
-            PsBash.Testing.HangGuard.Limit);
+        var psi = ExplicitEndpoint(
+            "a=$(bash -c 'echo $$'); b=$(bash -c 'echo $$'); " +
+            "c=$(bash -c \"bash -c 'echo \\$\\$'\"); echo \"$a $b $c $$\"",
+            idleSecs: (int)PsBash.Testing.HangGuard.Limit.TotalSeconds);
+        // The launcher path under test: a plain nested `bash -c` now runs in the caller's host (NestedShell).
+        psi.Environment["PSBASH_NESTED"] = "process";
+        var r = await RunAsync(psi, PsBash.Testing.HangGuard.Limit);
         var pids = r.Out.Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries);
         foreach (var pid in pids)
             if (int.TryParse(pid, out var id))

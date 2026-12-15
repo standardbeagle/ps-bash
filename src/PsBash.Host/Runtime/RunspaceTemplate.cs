@@ -85,14 +85,25 @@ internal sealed class RunspaceTemplate
     private static RunspaceTemplate Build(string? psm1Path, string cmdletsDllPath, Func<InitialSessionState> createBase)
     {
         Interlocked.Increment(ref BuildCount);
+        // The psm1 is read and parsed (~0.1 s cold) beside the session state's construction: neither needs the other,
+        // and on a cold host both are on the way to its first command.
+        var psm1 = psm1Path is not null && File.Exists(psm1Path)
+            ? Task.Run(() =>
+            {
+                var text = SdkRunspace.ReadStartupModule(psm1Path);
+                return (Text: text, Parts: Split(text));
+            })
+            : null;
         var iss = createBase();
+        PsBash.Host.Server.StartupTrace.Mark("template base-session-state");
         bool preRegistered = RegisterPsBashCmdlets(iss, cmdletsDllPath);
+        PsBash.Host.Server.StartupTrace.Mark("template cmdlets-registered");
 
-        if (psm1Path is null || !File.Exists(psm1Path))
+        if (psm1 is null)
             return new RunspaceTemplate(iss, "", split: false, preRegistered);
 
-        var text = SdkRunspace.ReadStartupModule(psm1Path);
-        var parts = Split(text);
+        var (text, parts) = psm1.GetAwaiter().GetResult();
+        PsBash.Host.Server.StartupTrace.Mark("template psm1-split");
         if (parts is null) return new RunspaceTemplate(iss, text, split: false, preRegistered);
 
         foreach (var fn in parts.Functions)

@@ -12,6 +12,7 @@ internal sealed class Program
     {
         // Before anything that can fail: every exit (and unhandled crash) is logged with its reason.
         HostLog.InstallProcessHandlers();
+        StartupTrace.Mark("main");
         // Before ANY Regex is constructed (the default is read once): user patterns from grep/sed/awk/
         // [[ =~ ]] run on .NET's backtracking engine, where `(a+)+$` against "aaaa…!" never finishes —
         // and a managed regex loop cannot be stopped, so the command held the host's process-wide exec
@@ -185,8 +186,12 @@ internal sealed class Program
         // A spill slot (endpoint -x{k}) serves bursts of parallel or nested commands and runs one at a time: one warm
         // runspace, not two (its launcher passes --idle-secs=60, HostIdleWindow.NestedHostArgument).
         bool slotHost = IsSlotHost(args);
+        StartupTrace.Mark("pool-create");
+        // Beside the first runspace's template: the script engine's one-time start (EnginePrimer).
+        EnginePrimer.Start();
         await using var pool = WorkerPool.FromEnvironment(warmOverride: stateful ? 0 : null,
             defaultWarm: slotHost ? WorkerPool.SlotHostWarm : 2);
+        if (StartupTrace.Enabled) _ = pool.WhenFirstWarm.ContinueWith(static _ => StartupTrace.Mark("pool-ready"), TaskScheduler.Default);
 
         // Janitor: reap endpoint sockets / sidecars / spawn locks left behind by
         // hosts and launchers that were killed before they could clean up. Only
@@ -233,6 +238,7 @@ internal sealed class Program
             HostLog.Write("exit: endpoint already served by another host");
             return 0;
         }
+        StartupTrace.Mark("listening");
         if (!listening)
         {
             // Defensive: RunAsync returned before binding without faulting —

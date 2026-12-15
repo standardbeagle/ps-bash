@@ -76,6 +76,7 @@ internal sealed class SdkRunspace : IAsyncDisposable
         int pid = Environment.ProcessId;
         void Trace(string phase)
         {
+            PsBash.Host.Server.StartupTrace.MarkFirstCommand("runspace " + phase);
             if (!trace) return;
             var now = sw.ElapsedMilliseconds;
             var delta = now - last;
@@ -210,6 +211,7 @@ internal sealed class SdkRunspace : IAsyncDisposable
     internal static InitialSessionState CreateBaseSessionState()
     {
         var iss = InitialSessionState.CreateDefault2();
+        PsBash.Host.Server.StartupTrace.Mark("template default2");
         if (OperatingSystem.IsWindows())
             iss.ExecutionPolicy = ExecutionPolicy.Bypass;
 
@@ -437,33 +439,21 @@ internal sealed class SdkRunspace : IAsyncDisposable
         }
         catch { /* best-effort: SMA location unavailable in some hosts */ }
 
+        // From the metadata (CmdletTypeScanner), not GetTypes(), which materialised every type of System.Management.Automation
+        // and the command assemblies on a cold host's way to its first command. Same cmdlets, same order (SdkCmdletScanTests).
+        foreach (var assembly in SdkCmdletAssemblies())
+            foreach (var (type, attr) in CmdletTypeScanner.FindCmdletTypes(assembly))
+                iss.Commands.Add(new SessionStateCmdletEntry($"{attr.VerbName}-{attr.NounName}", type, null));
+    }
+
+    /// <summary>The loaded PowerShell assemblies whose cmdlets <see cref="RegisterSdkCmdlets"/> registers.</summary>
+    internal static IEnumerable<Assembly> SdkCmdletAssemblies()
+    {
         foreach (var assembly in AppDomain.CurrentDomain.GetAssemblies())
         {
             var asmName = assembly.GetName().Name ?? "";
-            if (!asmName.StartsWith("Microsoft.PowerShell") &&
-                asmName != "System.Management.Automation")
-                continue;
-
-            Type[] types;
-            try { types = assembly.GetTypes(); }
-            catch (ReflectionTypeLoadException ex)
-            {
-                types = ex.Types.Where(t => t != null).ToArray()!;
-            }
-
-            foreach (var type in types)
-            {
-                if (type?.IsAbstract != false) continue;
-                try
-                {
-                    if (!typeof(Cmdlet).IsAssignableFrom(type)) continue;
-                    var attr = type.GetCustomAttribute<CmdletAttribute>();
-                    if (attr == null) continue;
-                    iss.Commands.Add(new SessionStateCmdletEntry(
-                        $"{attr.VerbName}-{attr.NounName}", type, null));
-                }
-                catch { }
-            }
+            if (asmName.StartsWith("Microsoft.PowerShell") || asmName == "System.Management.Automation")
+                yield return assembly;
         }
     }
 }

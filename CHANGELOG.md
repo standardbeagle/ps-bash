@@ -8,6 +8,11 @@ https://github.com/standardbeagle/ps-bash/releases
 
 ## Unreleased
 
+**Faster cold start.** The first command when no ps-bash host is running took about 2.1 s on Windows on one core or four;
+it now takes 1.3 s on one core and 0.9 s on four. The host ships precompiled (ReadyToRun), builds the two halves of its
+session state in parallel, and starts PowerShell's engine on a side thread while it does. `PSBASH_TRACE_STARTUP=1` logs
+each start phase to the host log.
+
 **Nested shells run in the host.** `bash -c`, `bash script.sh` and a `#!` script now run inside the host that runs
 their caller, instead of in a new launcher process that needed a host of its own. Eight scripts started at once from one
 script took 15-22 s on Windows since v0.14.2, queued for slot hosts; they no longer start any. A nested shell is still a
