@@ -41,7 +41,7 @@ namespace PsBash.Cmdlets;
 /// <see cref="ILineStreamStage.ExitCode"/>), so emitting the error is impossible here —
 /// declining is the only way to keep the exit code honest.</item>
 /// <item><b>A file whose last line has NO trailing newline.</b> The lane's contract is
-/// one string per line, rendered as <c>line + Environment.NewLine</c>; the cmdlet marks
+/// one string per line, rendered as <c>line + "\n"</c>; the cmdlet marks
 /// that final line <c>noTrailingNewline</c> and the renderer appends nothing. The
 /// streaming lane cannot express "this line has no terminator", so such a file would
 /// gain a byte. Declining is not a nicety — it is the difference between byte parity

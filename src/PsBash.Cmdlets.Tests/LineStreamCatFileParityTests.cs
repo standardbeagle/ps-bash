@@ -118,7 +118,7 @@ public class LineStreamCatFileParityTests : LineStreamParityHarness, IDisposable
             Environment.CurrentDirectory = _dir;
             var actual = string.Concat(
                 RunCore("cat", new[] { "rel.txt" }, Array.Empty<string>())
-                    .Select(l => l + Environment.NewLine));
+                    .Select(l => l + "\n"));
             Assert.Equal(expected, actual);
         }
         finally

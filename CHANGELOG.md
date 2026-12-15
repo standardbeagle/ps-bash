@@ -16,6 +16,12 @@ its own `$$` (its `$PPID` is the caller's `$$`), and nothing it sets comes back.
 `umask` or `ulimit`, interactive and login shells, and options other than `-e -u -x -v -f -o` still run in a launcher;
 `PSBASH_NESTED=process` restores the old behavior for all of them.
 
+**Windows text in the line tools.** A line reader now drops the CR of a CRLF line ending wherever the line comes from, not
+only from a file operand: `grep -c 'x$' < f` counted 0 on a Windows file, `while read -r l; do …; done < f` and `mapfile -t a < f`
+kept a CR at the end of every line, `sed 's/$/!/' < f` printed `ab x\r!`, and `cut -d' ' -f2 < f` printed `x\r`. Byte tools (`cat`,
+`cat -v`, `tr`, `od`, `wc -c`, checksums) and a program's stdin still get every byte. On Windows, `cat f | grep -c x` also printed its
+count with a CRLF; a pipeline of ps-bash commands now ends its lines with LF, as every other command does.
+
 **du.** Every option of GNU du 9.4. `-B`/`--block-size`, `--si`, `-D -H -L -P`, `-S`, `-t`, `-X`, `-0`, `--inodes`, `--time`, `--time-style`
 and `--files0-from` were refused with status 2, so `du -sBM d 2>/dev/null` printed nothing. `-l` and `-x` now take effect. A symbolic link
 named as an operand is no longer followed without `-D` or `-L`, `du d d/sub` counts each file once, `--exclude` matches paths as well as

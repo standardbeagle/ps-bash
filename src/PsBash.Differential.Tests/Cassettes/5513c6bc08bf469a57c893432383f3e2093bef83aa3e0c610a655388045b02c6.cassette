@@ -1,0 +1,15 @@
+PSBASH-ORACLE-CASSETTE v1
+bash-version: 5.2.21(1)-release
+exit-code: 0
+script-length: 84
+stdout-length: 40
+stderr-length: 0
+==== SCRIPT ====
+cd "$(mktemp -d)" || exit; printf 'ab x\ncd y\nab x\n' > f
+cut -d' ' -f2 < f | od -c
+==== STDOUT ====
+0000000   x  \n   y  \n   x  \n
+0000006
+
+==== STDERR ====
+

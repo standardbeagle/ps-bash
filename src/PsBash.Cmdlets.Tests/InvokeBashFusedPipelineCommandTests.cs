@@ -47,7 +47,7 @@ public class InvokeBashFusedPipelineCommandTests : IClassFixture<SharedPwshFixtu
 
     /// <summary>
     /// Mirrors <c>PsBash.Host.Runtime.SdkWorker.GetOutputText</c>: a BashText object
-    /// renders as its text plus <c>Environment.NewLine</c> unless it carries
+    /// renders as its text plus the LF record boundary of the framed stream unless it carries
     /// <c>NoTrailingNewline</c>; a bare string as string + newline; anything else via
     /// ToString() + newline. This is the exact serialization the launcher receives, so
     /// diffing two Renders is a byte-level parity check.
@@ -63,15 +63,15 @@ public class InvokeBashFusedPipelineCommandTests : IClassFixture<SharedPwshFixtu
             {
                 sb.Append(bt.ToString());
                 if (o.Properties["NoTrailingNewline"]?.Value is not true)
-                    sb.Append(Environment.NewLine);
+                    sb.Append('\n');
                 continue;
             }
             if (o.BaseObject is string s)
             {
-                sb.Append(s).Append(Environment.NewLine);
+                sb.Append(s).Append('\n');
                 continue;
             }
-            sb.Append(o.ToString()).Append(Environment.NewLine);
+            sb.Append(o.ToString()).Append('\n');
         }
         return sb.ToString();
     }
@@ -298,7 +298,7 @@ public class InvokeBashFusedPipelineCommandTests : IClassFixture<SharedPwshFixtu
         // early-exit; the byte parity is covered above.)
         var streamed = Render(Run(
             "Invoke-BashFusedPipeline -Stages @(@('seq','1','2000000'),@('head','-n','3')) -Fallback { throw 'fb' }"));
-        Assert.Equal("1" + Environment.NewLine + "2" + Environment.NewLine + "3" + Environment.NewLine, streamed);
+        Assert.Equal("1\n2\n3\n", streamed);
     }
 
     [Fact]

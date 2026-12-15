@@ -80,11 +80,11 @@ public abstract class LineStreamParityHarness : IClassFixture<SharedPwshFixture>
             if (bt is not null)
             {
                 sb.Append(bt.ToString());
-                if (o.Properties["NoTrailingNewline"]?.Value is not true) sb.Append(Environment.NewLine);
+                if (o.Properties["NoTrailingNewline"]?.Value is not true) sb.Append('\n');
                 continue;
             }
-            if (o.BaseObject is string s) { sb.Append(s).Append(Environment.NewLine); continue; }
-            sb.Append(o.ToString()).Append(Environment.NewLine);
+            if (o.BaseObject is string s) { sb.Append(s).Append('\n'); continue; }
+            sb.Append(o.ToString()).Append('\n');
         }
         return sb.ToString();
     }

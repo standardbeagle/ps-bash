@@ -122,7 +122,7 @@ public class LineStreamTrParityTests : LineStreamParityHarness
         Assert.True(LineStreamRegistry.TryCreate("tr", new[] { "x", "y" }, out var tr));
         Assert.True(LineStreamRegistry.TryCreate("wc", new[] { "-l" }, out var wc));
         var actual = string.Concat(
-            wc.Run(tr.Run(input)).Select(l => l + Environment.NewLine));
+            wc.Run(tr.Run(input)).Select(l => l + "\n"));
 
         Assert.Equal(expected, actual);
         // The count itself is the regression: a record-splitting tr answers 4.

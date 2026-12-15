@@ -39,12 +39,11 @@ public class FusedFallbackStreamingTests : IClassFixture<SharedPwshFixture>
     public void Fallback_RendersTerminatedAndUnterminatedRecords_ExactlyLikeTheHostSerializer()
     {
         // printf's multi-line record and `echo -n` carry NoTrailingNewline (no boundary); a bare string gets
-        // Environment.NewLine. One frame holds the lot.
+        // the LF record boundary, on every platform. One frame holds the lot.
         var got = Run(
             "$f = @(Invoke-BashFusedPipeline { Invoke-BashPrintf 'a\\nb'; 'plain'; Invoke-BashEcho '-n' 'z' }); " +
             "$f.Count.ToString() + ' ' + (($f[0].BashText -replace \"`r\", '<CR>') -replace \"`n\", '<LF>')");
-        string nl = Environment.NewLine.Replace("\r", "<CR>").Replace("\n", "<LF>");
-        Assert.Equal($"1 a<LF>bplain{nl}z", got[0]);
+        Assert.Equal("1 a<LF>bplain<LF>z", got[0]);
     }
 
     [Fact]

@@ -3892,10 +3892,10 @@ public static partial class PsEmitter
                 : BindLoopVariable(varNames[0], $"$_.Trim([char[]]@({string.Join(",", trimChars)}))")
             : BuildReadFieldBindings(varNames, ifs);
 
-        // The lines of one record: its BashText (null-safe), the trailing newline dropped, split.
+        // The lines of one record (BashRuntime.ReadLoopLines): its text, the trailing newline dropped, split, and the CR of
+        // a CRLF ending dropped (PsBash.Core.CrLf: `while read -r l; do …; done < f` of a Windows file kept a CR per line).
         string rec = "$__psbash_rec" + depth;
-        // `\z`, not `$`: .NET's `$` also matches before a final newline, so `a\n\n` lost its empty last line.
-        string lines = $"@(($(if ($null -ne {rec} -and {rec}.PSObject.Properties['BashText']) {{ {rec}.BashText }} else {{ \"{rec}\" }}) -replace \"`n\\z\",\"\") -split \"`n\")";
+        string lines = $"[PsBash.Cmdlets.BashRuntime]::ReadLoopLines({rec})";
         // Each pass starts after `read` succeeded: the body's `$?` is 0 (not the previous pass's last status).
         string inner = $":{lineLabel} foreach ($_ in {lines}) {{ {PsBuild.SetStatus(0)}; {bind}{bodyText} }}";
 

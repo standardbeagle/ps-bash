@@ -77,22 +77,25 @@ internal static class SharedStdin
         if (stdin is not null && PSObject.AsPSObject(stdin).BaseObject is var b && b is StdinCursor or Queue<object>) stdin = b;
         if (stdin is not (StdinCursor or Queue<object>)) return false;
         if (!TryTake(stdin, out var item)) return false;
-        var text = BashRuntime.GetBashText(item).Replace("\r\n", "\n");
+        var text = CrLf.ToLf(BashRuntime.GetBashText(item));
         bool unterminated = BashRuntime.IsUnterminated(item);
         // Join the records that continue an unterminated one until a newline arrives (or the input ends).
         while (unterminated && text.IndexOf('\n') < 0 && TryTake(stdin, out var next))
         {
-            text += BashRuntime.GetBashText(next).Replace("\r\n", "\n");
+            text += CrLf.ToLf(BashRuntime.GetBashText(next));
             unterminated = BashRuntime.IsUnterminated(next);
         }
         int nl = text.IndexOf('\n');
         if (nl < 0 && unterminated) terminated = false;
+        // A plain record is a whole line (its boundary is the LF), so a CR it ends in is a CRLF's (CrLf); an unterminated
+        // end of input keeps its CR.
         if (nl < 0 || nl == text.Length - 1)
         {
             line = nl < 0 ? text : text.Substring(0, nl);
+            if (terminated) line = CrLf.TrimLineEnd(line);
             return true;
         }
-        line = text.Substring(0, nl);
+        line = CrLf.TrimLineEnd(text.Substring(0, nl));
         object rest = BashRuntime.TextRecord(text.Substring(nl + 1), unterminated);
         switch (stdin)
         {
@@ -121,7 +124,7 @@ internal static class SharedStdin
         var items = TakeAll(stdin);
         if (items.Count == 0) return false;
         // Each record ends in a newline unless it is the unterminated tail (printf abc): the stream's exact bytes.
-        var text = BashRuntime.RecordStreamText(items).Replace("\r\n", "\n");
+        var text = CrLf.ToLf(BashRuntime.RecordStreamText(items));
         int at = text.IndexOf(delim);
         string rest = "";
         if (at >= 0) { record = text.Substring(0, at); rest = text.Substring(at + 1); terminated = true; }
@@ -149,7 +152,7 @@ internal static class SharedStdin
         if (stdin is null) return false;
         var items = TakeAll(stdin);
         if (items.Count == 0) return false;
-        var text = BashRuntime.RecordStreamText(items).Replace("\r\n", "\n");
+        var text = CrLf.ToLf(BashRuntime.RecordStreamText(items));
         if (text.Length <= count) { chars = text; complete = text.Length == count; return true; }
         chars = text.Substring(0, count);
         complete = true;
