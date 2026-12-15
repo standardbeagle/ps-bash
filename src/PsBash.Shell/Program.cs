@@ -62,7 +62,13 @@ if (!string.IsNullOrEmpty(tracePath))
 
 if (HostCommands.IsHostCommand(args))
 {
-    return await HostCommands.RunAsync(args);
+    // No usable socket directory (unwritable, insecure, too long): the reason in one line, not a stack trace.
+    try { return await HostCommands.RunAsync(args); }
+    catch (IOException ex)
+    {
+        Console.Error.WriteLine($"ps-bash: {ex.Message}");
+        return 1;
+    }
 }
 
 if (SessionCommands.IsSessionCommand(args))
@@ -203,6 +209,7 @@ Func<Task<IWorker>> workerFactory = async () =>
         ?? throw new HostUnavailableException(
             "ps-bash-host binary not found. Set PSBASH_HOST=<path> or install alongside ps-bash.");
 
+    if (hostLifetime == Lifetime.Daemon) StartupWarnings.ShowOnce(Console.Error);
     return await IpcWorker.StartAsync(hostBinary, lifetime: hostLifetime).ConfigureAwait(false);
 };
 

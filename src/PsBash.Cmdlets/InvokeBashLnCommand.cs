@@ -68,6 +68,7 @@ public sealed class InvokeBashLnCommand : BashCmdlet
     public PSObject? InputObject { get; set; }
 
     private readonly List<PSObject> _stdin = new();
+    private bool _warnedSymlinkPrivilege;
 
     /// <summary>
     /// Valid GNU <c>ln</c> options ps-bash does not implement; refused loudly (exit 2). GNU 9.4 ln has
@@ -452,6 +453,7 @@ public sealed class InvokeBashLnCommand : BashCmdlet
             if (FileSystemHelpers.IsPipelineStop(ex)) throw;
             FileSystemHelpers.WriteBashError(this,
                 $"ln: failed to create {(symbolic ? "symbolic" : "hard")} link '{linkName}': {ex.Message}");
+            FileSystemHelpers.WarnSymlinkPrivilege(this, ex, ref _warnedSymlinkPrivilege);
             return false;
         }
 

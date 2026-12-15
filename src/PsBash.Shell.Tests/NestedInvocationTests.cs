@@ -159,10 +159,7 @@ public class NestedInvocationTests
     public async Task NestedBashC_DefaultSessionEndpoint_JoinsTheSessionSlots_NoSecondDaemon()
     {
         Skip.If(PsBashExe is null, "built ps-bash required");
-        // A short root: under a long $TMPDIR (macOS, a tman job) the slot's name overflows the socket path limit and is
-        // hashed, and a hashed slot name does not map back to its base (IpcTransportFactory.BaseOfSlotEndpoint).
-        var shortTemp = OperatingSystem.IsWindows() ? Path.GetTempPath() : "/tmp";
-        var tempRoot = Path.Combine(shortTemp, "psb-nest-" + Guid.NewGuid().ToString("N")[..8]);
+        var tempRoot = Path.Combine(Path.GetTempPath(), "psb-nest-" + Guid.NewGuid().ToString("N")[..8]);
         Directory.CreateDirectory(tempRoot);
         try
         {

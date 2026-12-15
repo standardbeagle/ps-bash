@@ -41,6 +41,7 @@ internal static class HostCommands
         var (exitCode, lines) = await SendControlRequestAsync(new Mode.Health(), ct).ConfigureAwait(false);
         foreach (var line in BuildStatusLines(scheme, endpoint, meta, exitCode, lines, compactOutput))
             Console.WriteLine(line);
+        foreach (var (_, warning) in StartupWarnings.Active()) Console.Error.WriteLine(warning);
         return exitCode == 0 ? 0 : 1;
     }
 
@@ -185,7 +186,7 @@ internal static class HostCommands
     private static Dictionary<int, HostMetadata> RegisteredHosts()
     {
         var byPid = new Dictionary<int, HostMetadata>();
-        foreach (var meta in HostMetadata.ReadAll(PsBashRuntimeDirectory.GetPath()))
+        foreach (var meta in HostMetadata.ReadAll(IpcTransportFactory.SocketDirectory()))
             byPid[meta.Pid] = meta;
         return byPid;
     }

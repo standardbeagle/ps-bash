@@ -437,8 +437,12 @@ public static class FileTransfer
             var target = Path.Combine(dest, entry.Name);
             if (entry.LinkTarget is { } link)
             {
-                var reason = FileLinks.TryCreateSymlink(target, link, entry is DirectoryInfo);
-                if (reason is not null) throw new IOException($"cannot create symbolic link '{target}': {reason}");
+                var reason = FileLinks.TryCreateSymlink(target, link, entry is DirectoryInfo, out bool noPrivilege);
+                if (reason is not null)
+                {
+                    var message = $"cannot create symbolic link '{target}': {reason}";
+                    throw noPrivilege ? new IOException(message, FileLinks.PrivilegeNotHeld) : new IOException(message);
+                }
             }
             else if (entry is DirectoryInfo sub)
             {

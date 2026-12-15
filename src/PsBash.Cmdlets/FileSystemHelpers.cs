@@ -1191,22 +1191,12 @@ internal static class FileSystemHelpers
         }
     }
 
-    /// <summary>
-    /// Best-effort recreate a directory symlink / junction at <paramref name="destLink"/> pointing
-    /// at the same target as <paramref name="srcLink"/>, WITHOUT copying the target's contents.
-    /// Used by <c>cp -r</c> so a junction in the source tree is copied as a link, never followed.
-    /// If the platform / privileges disallow link creation (Windows without Developer Mode), the
-    /// link is silently skipped — safer than recursing into the target.
-    /// </summary>
-    public static void TryCopyDirectoryLink(string srcLink, string destLink)
+    /// <summary>After a link failed with <paramref name="ex"/>: when Windows lacked the symlink privilege, says which
+    /// setting grants it, once per command (<paramref name="warned"/>).</summary>
+    internal static void WarnSymlinkPrivilege(PSCmdlet cmdlet, Exception ex, ref bool warned)
     {
-        try
-        {
-            string? target = new DirectoryInfo(srcLink).LinkTarget;
-            if (string.IsNullOrEmpty(target)) return;
-            if (Directory.Exists(destLink) || File.Exists(destLink)) return;
-            Directory.CreateSymbolicLink(destLink, target);
-        }
-        catch { /* best-effort: unsupported / unprivileged — skip rather than follow the link */ }
+        if (warned || !FileLinks.IsSymlinkPrivilegeMissing(ex)) return;
+        warned = true;
+        if (PsBash.Core.SystemWarnings.SymlinkPrivilegeLine() is { } line) WriteStderr(cmdlet, line);
     }
 }

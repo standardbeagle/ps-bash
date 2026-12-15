@@ -100,6 +100,9 @@ public static class CanonicalEnv
         // cleanup and the isolation the oracle/differential suites already assume.
         env["PSBASH_PER_INVOCATION"] = "1";
 
+        // Warnings about the runner's own settings (a long TMPDIR) are not command output.
+        env["PSBASH_NO_WARN"] = "1";
+
         // The differential suites assert output parity, not the host memory guard (it has its own unit tests).
         // On a 6 GB CI runner the default (a quarter of RAM = 1.5 GB) stopped ordinary commands with exit 137,
         // so give the test hosts the same headroom the old 4 GB default had.

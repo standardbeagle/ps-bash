@@ -1080,6 +1080,14 @@ public sealed class IpcWorker : IWorker
                 var obs = _lastHostObservation;
                 obs?.Refresh();
                 bool aliveNow = obs is { Pid: > 0 } && !obs.Exited && IsProcessAlive(obs.Pid);
+                // A dying process closes its socket before it is gone, so one look right after the reset said "still
+                // running" of a host that was killed. A host that only dropped us is still there after the wait.
+                for (int waited = 0; aliveNow && waited < HostExitGraceMs; waited += 25)
+                {
+                    await Task.Delay(25, CancellationToken.None).ConfigureAwait(false);
+                    obs!.Refresh();
+                    aliveNow = !obs.Exited && IsProcessAlive(obs.Pid);
+                }
                 // Output already streamed (unsafe to retry) or retries exhausted:
                 // retire so the next invocation self-heals, then surface the
                 // failure (Program.cs maps it to a one-line diagnostic + exit 125).
@@ -1097,6 +1105,9 @@ public sealed class IpcWorker : IWorker
             }
         }
     }
+
+    /// <summary>How long a host whose connection was reset gets to finish exiting before it is reported as still running.</summary>
+    private const int HostExitGraceMs = 500;
 
     // Compact-output intake caps (M6): OutputCompactor caps on EMIT, not intake, so without a
     // ceiling a high-volume command grows compactFrames until the launcher OOMs. Crossing either

@@ -45,8 +45,8 @@ public sealed class UnixSocketTransport : IIpcTransport
             // pre-create the path or replace the socket. An explicit
             // PSBASH_IPC_ENDPOINT override is the user's own choice and is left
             // to plain creation.
-            if (string.Equals(dir, PsBashRuntimeDirectory.GetPath(), StringComparison.Ordinal))
-                PsBashRuntimeDirectory.EnsureDirectory();
+            if (string.Equals(dir, IpcTransportFactory.SocketDirectory(), StringComparison.Ordinal))
+                PsBashRuntimeDirectory.EnsureDirectory(dir);
             else
                 Directory.CreateDirectory(dir);
         }

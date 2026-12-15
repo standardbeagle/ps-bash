@@ -243,10 +243,21 @@ internal sealed class CpEngine
             _error($"cp: {destDisplay}: can make relative symbolic links only in current directory");
             return false;
         }
-        var sym = FileLinks.TryCreateSymlink(dest, srcDisplay, Directory.Exists(src));
+        var sym = FileLinks.TryCreateSymlink(dest, srcDisplay, Directory.Exists(src), out bool noPrivilege);
         if (sym is null) return true;
         _error($"cp: cannot create symbolic link '{destDisplay}' to '{srcDisplay}': {sym}");
+        if (noPrivilege) WarnSymlinkPrivilege();
         return false;
+    }
+
+    private bool _warnedSymlinkPrivilege;
+
+    /// <summary>The setting behind the failed links, once however many links the tree holds.</summary>
+    private void WarnSymlinkPrivilege()
+    {
+        if (_warnedSymlinkPrivilege) return;
+        _warnedSymlinkPrivilege = true;
+        if (PsBash.Core.SystemWarnings.SymlinkPrivilegeLine() is { } line) _error(line);
     }
 
     private static readonly StringComparison PathComparison =
@@ -299,10 +310,11 @@ internal sealed class CpEngine
             }
         }
 
-        var reason = FileLinks.TryCreateSymlink(dest, text, Directory.Exists(src));
+        var reason = FileLinks.TryCreateSymlink(dest, text, Directory.Exists(src), out bool noPrivilege);
         if (reason is not null)
         {
             _error($"cp: cannot create symbolic link '{destDisplay}': {reason}");
+            if (noPrivilege) WarnSymlinkPrivilege();
             return false;
         }
         if (_plan.Verbose || _plan.Debug)
