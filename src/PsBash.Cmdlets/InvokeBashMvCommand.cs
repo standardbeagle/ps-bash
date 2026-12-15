@@ -254,7 +254,7 @@ public sealed class InvokeBashMvCommand : BashCmdlet
                 sources.Add(expanded);
         }
 
-        bool hadError = false;
+        bool hadError = false, warnedSymlinkPrivilege = false;
         var destAbs = FileSystemHelpers.ProviderPath(this, destRaw);
         bool destIsExistingDir = forceDirectory || (!plan.NoTargetDirectory && Directory.Exists(destAbs));
 
@@ -418,6 +418,7 @@ public sealed class InvokeBashMvCommand : BashCmdlet
                     FileSystemHelpers.WriteBashError(this,
                         $"mv: cannot move '{srcDisplay}' to '{targetDisplay}': {FileTransfer.Reason(ex, src, srcDisplay)}");
                 }
+                FileSystemHelpers.WarnSymlinkPrivilege(this, ex, ref warnedSymlinkPrivilege);
                 hadError = true;
             }
         }

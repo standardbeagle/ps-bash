@@ -105,7 +105,7 @@ public static class IpcTransportFactory
     /// </summary>
     private static void EnsureRuntimeDirectory()
     {
-        try { PsBashRuntimeDirectory.EnsureDirectory(); }
+        try { PsBashRuntimeDirectory.EnsureDirectory(SocketDirectory()); }
         catch (UnauthorizedAccessException ex)
         {
             throw new IOException(
@@ -184,6 +184,19 @@ public static class IpcTransportFactory
         // or replace the socket file.
         EnsureRuntimeDirectory();
         var sockDir = SocketDirectory();
+        // The shared short directory serves several temp settings: a host keeps its own temp directory for its lifetime,
+        // so a launcher under another setting must not join it.
+        if (SocketsAreMoved()) user = ShortHash(user + "\n" + PsBashRuntimeDirectory.GetPath(), 8);
+        // An automatic session's name must also leave room for its executor slots' "-x{k}": a slot name hashed for length
+        // does not map back to its base (BaseOfSlotEndpoint), so a launcher nested in a slot chained new hosts from it.
+        // Only the start time is shortened; a name the user chose stays readable, and its nested launchers resolve it
+        // from PSBASH_SESSION, not from a slot's name.
+        if (sessionAnchor is { } auto && RuntimeDirectoryIsLong())
+        {
+            suffix = $"-s{auto.Pid}-{ShortStartTime(auto.StartTimeUtcTicks)}";
+            if (Path.Combine(sockDir, $"host-{user}{suffix}.sock").Length + SlotSuffixRoom > UnixSocketPathBudget())
+                user = ShortHash(user, 8);
+        }
         var candidate = Path.Combine(sockDir, $"host-{user}{suffix}.sock");
         // A long user name can overflow sun_path; hash it (the session token stays
         // readable so `ps-bash session list` still names the session). Deterministic
@@ -192,6 +205,28 @@ public static class IpcTransportFactory
             candidate = Path.Combine(sockDir, $"host-{ShortHash(user, 8)}{suffix}.sock");
         return ("unix", RequireFits(candidate));
     }
+
+    /// <summary>The longest <c>-x{k}</c> a session's slots need (the last overflow slot's).</summary>
+    private static readonly int SlotSuffixRoom = SlotMarker.Length
+        + OverflowSlot(ExecOverflowTicket.Ceiling - 1).ToString(System.Globalization.CultureInfo.InvariantCulture).Length;
+
+    /// <summary>
+    /// True when the runtime directory is too long for an automatic session's full socket name plus a slot suffix.
+    /// Measured with the longest pid in use and a current start time (18 digits), so the answer depends on the machine's settings alone and every
+    /// launcher of a user agrees. Reported to the user as <see cref="SystemWarnings.LongTempPath"/>.
+    /// </summary>
+    internal static bool RuntimeDirectoryIsLong()
+        => Path.Combine(SocketDirectory(), $"host-{SanitizeUser(Environment.UserName)}-s-.sock").Length
+            + MaxPidDigits + 18
+            + SlotSuffixRoom > UnixSocketPathBudget();
+
+    /// <summary>The longest pid in use: macOS stops at 99998, Linux at 4194304; Windows reuses low ones.</summary>
+    private static readonly int MaxPidDigits = OperatingSystem.IsMacOS() ? 5 : 7;
+
+    /// <summary>A start time hashed to at most 10 digits; keeps the <c>pid-digits</c> form of an automatic token.</summary>
+    private static string ShortStartTime(long utcTicks)
+        => (System.Buffers.Binary.BinaryPrimitives.ReadUInt64LittleEndian(System.Security.Cryptography.SHA256.HashData(BitConverter.GetBytes(utcTicks)))
+            % 10_000_000_000UL).ToString(System.Globalization.CultureInfo.InvariantCulture);
 
     /// <summary>Test seam for <see cref="ProcessAncestry.FindEnclosingHost"/>. Null = the real ancestry walk.</summary>
     internal static Func<ProcessIdentity?>? EnclosingHostOverride { get; set; }
@@ -397,7 +432,21 @@ public static class IpcTransportFactory
     /// <summary>Longest AF_UNIX path on this OS (<see cref="PsBash.Core.Platform.UnixSocketPath"/>).</summary>
     internal static int UnixSocketPathBudget() => PsBash.Core.Platform.UnixSocketPath.MaxChars;
 
-    private static string SocketDirectory() => PsBashRuntimeDirectory.GetPath();
+    /// <summary>
+    /// Where the sockets live (<see cref="PsBashRuntimeDirectory.GetSocketPath"/>): the runtime directory while the
+    /// shortest automatic session name plus a slot suffix fits under it. One answer per user and temp setting, so the
+    /// launcher, the host, <c>kill</c> and <c>host list</c> agree.
+    /// </summary>
+    internal static string SocketDirectory()
+    {
+        // separator, "host-", hashed user, "-s", longest pid, '-', short start time, ".sock"
+        int name = 1 + 5 + 8 + 2 + MaxPidDigits + 1 + 10 + 5;
+        return PsBashRuntimeDirectory.GetSocketPath(UnixSocketPathBudget() - name - SlotSuffixRoom);
+    }
+
+    /// <summary>True when the sockets are not in the runtime directory, because its path is too long for them.</summary>
+    internal static bool SocketsAreMoved()
+        => !string.Equals(SocketDirectory(), PsBashRuntimeDirectory.GetPath(), StringComparison.Ordinal);
 
     /// <summary>
     /// Build a fresh transport instance bound to the resolved endpoint. Each

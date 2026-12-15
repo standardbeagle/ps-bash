@@ -184,7 +184,7 @@ internal static partial class SessionCommands
 
     private static async Task<int> ListAsync(CancellationToken ct)
     {
-        var dir = PsBashRuntimeDirectory.GetPath();
+        var dir = IpcTransportFactory.SocketDirectory();
         if (!Directory.Exists(dir)) return 0;
 
         var user = new string(Environment.UserName

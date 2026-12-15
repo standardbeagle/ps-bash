@@ -32,13 +32,20 @@ internal static class FileLinks
     /// <summary>Creates a symbolic link at <paramref name="link"/> holding the text <paramref name="targetText"/>.
     /// <paramref name="targetIsDirectory"/> picks the Windows link flavour. Null on success, else the reason.</summary>
     public static string? TryCreateSymlink(string link, string targetText, bool targetIsDirectory)
+        => TryCreateSymlink(link, targetText, targetIsDirectory, out _);
+
+    /// <summary>As above; <paramref name="privilegeMissing"/> says Windows refused it for want of the symlink privilege,
+    /// which the caller reports with <see cref="PsBash.Core.SystemWarnings.SymlinkPrivilegeLine"/>.</summary>
+    public static string? TryCreateSymlink(string link, string targetText, bool targetIsDirectory, out bool privilegeMissing)
     {
+        privilegeMissing = false;
         try
         {
             if (targetIsDirectory) Directory.CreateSymbolicLink(link, targetText);
             else File.CreateSymbolicLink(link, targetText);
             return null;
         }
+        catch (Exception ex) when (IsSymlinkPrivilegeMissing(ex)) { privilegeMissing = true; return "Operation not permitted"; }
         catch (UnauthorizedAccessException) { return "Operation not permitted"; }
         catch (IOException ex) when (File.Exists(link) || Directory.Exists(link)) { _ = ex; return "File exists"; }
         catch (Exception ex) when (ex is IOException or Win32Exception or PlatformNotSupportedException)
@@ -46,6 +53,11 @@ internal static class FileLinks
             return ex.Message;
         }
     }
+
+    /// <summary>HRESULT of ERROR_PRIVILEGE_NOT_HELD (1314): no Developer Mode and no elevated session.</summary>
+    internal const int PrivilegeNotHeld = unchecked((int)0x80070522);
+
+    internal static bool IsSymlinkPrivilegeMissing(Exception ex) => ex is IOException && ex.HResult == PrivilegeNotHeld;
 
     private static string Win32Reason(int error) => error switch
     {

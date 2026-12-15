@@ -336,6 +336,7 @@ public sealed class InvokeBashTarCommand : BashCmdlet
     public PSObject? InputObject { get; set; }
 
     private readonly List<PSObject> _stdin = new();
+    private bool _warnedSymlinkPrivilege;
 
     protected override void ProcessRecord()
     {
@@ -1059,6 +1060,7 @@ public sealed class InvokeBashTarCommand : BashCmdlet
         {
             if (FileSystemHelpers.IsPipelineStop(ex)) throw;
             FileSystemHelpers.WriteBashError(this, $"tar: {name}: cannot create link: {ex.Message}");
+            FileSystemHelpers.WarnSymlinkPrivilege(this, ex, ref _warnedSymlinkPrivilege);
             FileSystemHelpers.SetLastExitCode(this, 1);
         }
     }

@@ -36,6 +36,9 @@ internal static class PsBashTestProcess
         if (env is null || !(env.ContainsKey("PSBASH_INSIDE_HOST") || env.ContainsKey("PSBASH_NEST_DEPTH")))
             ClearInheritedNesting(psi);
 
+        // Warnings about the runner's own settings (a long TMPDIR) are not under test, and would mark the real home.
+        SetUnlessCallerDid(psi, env, PsBash.Core.SystemWarnings.DisableVariable, "1");
+
         // Host lifetime. The launcher default is a shared daemon that idles for 600 s,
         // so every test endpoint left a dev-build host alive after the run, holding
         // memory and locking the bin DLLs for the next build.

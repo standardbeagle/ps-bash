@@ -21,7 +21,7 @@ interactive sessions) wait for the lease instead.
 
 **Launcher spill.** `IpcWorker` treats exit 76 with no Started and no stdin frames delivered as "try another slot".
 Slot 0 is the normal endpoint; slot k is `ResolveSlotEndpoint(base, k)` (suffix `-x<k>`, hashed to a short name if the unix
-path would overflow). Slots are separate daemons started on demand and kept warm. Policy:
+path would overflow: only under an explicit endpoint or a chosen session name, since an automatic session's name leaves room). Slots are separate daemons started on demand and kept warm. Policy:
 
 - **Nested** (the launcher is a descendant of the busy host, found by walking the parent chain, bounded): the busy host is
   waiting on us, so spill immediately to the next slot; if every slot (`MaxExecSlots` = 6) is busy, run on a private

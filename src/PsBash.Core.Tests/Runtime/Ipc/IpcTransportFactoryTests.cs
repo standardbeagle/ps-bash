@@ -201,7 +201,12 @@ public class IpcTransportFactoryTests : IDisposable
         // R07: the automatic token is "<pid>-<startTicks>", so a recycled PID is a
         // distinct key and a stable ancestor reuses one warm daemon.
         IpcTransportFactory.SessionAnchorOverride = () => Anchor(12345, 987654321);
-        var (_, endpoint) = IpcTransportFactory.ResolveEndpoint();
+        // The machine's own temp root may be long (macOS, a tman job), where the start time is shortened.
+        var shortRoot = OperatingSystem.IsWindows() ? Path.GetTempPath() : "/tmp";
+        PsBashRuntimeDirectory.TempPathOverride = () => shortRoot;
+        string endpoint;
+        try { endpoint = IpcTransportFactory.ResolveEndpoint().Endpoint; }
+        finally { PsBashRuntimeDirectory.TempPathOverride = null; }
         Assert.Contains("-s12345-987654321", endpoint);
     }
 
@@ -337,7 +342,7 @@ public class IpcTransportFactoryTests : IDisposable
     private static int SunPathBudget => IpcTransportFactory.UnixSocketPathBudget();
 
     /// <summary>
-    /// A temp root sized so the per-invocation socket path leaves exactly 20 hex chars of room under the
+    /// A temp root sized so the per-invocation socket path leaves exactly 23 hex chars of room under the
     /// budget: enough (>= 12) to stay valid, too little for the 32-char guid, so the shortening is
     /// exercised. Independent of the machine's real temp dir, which is long on macOS and Windows runners.
     /// </summary>
@@ -350,8 +355,8 @@ public class IpcTransportFactoryTests : IDisposable
         try { overhead = PsBashRuntimeDirectory.GetPath().Length - seed.Length; }
         finally { PsBashRuntimeDirectory.TempPathOverride = saved; }
 
-        // prefix = <dir>\host-pi-<pid>-   then   <20 hex> + ".sock"
-        const int fixedTail = 8 + 6 + 1 /* "host-pi-", pid, '-' */ + 1 /* separator */ + 20 + 5 /* ".sock" */;
+        // prefix = <dir>\host-pi-<pid>-   then   <23 hex> + ".sock" (longer roots move the sockets, SocketDirectory)
+        const int fixedTail = 8 + 6 + 1 /* "host-pi-", pid, '-' */ + 1 /* separator */ + 23 + 5 /* ".sock" */;
         int rootLength = SunPathBudget - overhead - fixedTail;
 
         // The root is a real directory the factory will create, so it must be writable: the machine's temp
@@ -361,6 +366,71 @@ public class IpcTransportFactoryTests : IDisposable
         if (baseDir.Length + 2 > rootLength && sep == '/') baseDir = "/tmp";
         return baseDir + sep + new string('x', Math.Max(1, rootLength - baseDir.Length - 1));
     }
+
+    // REGRESSION: under a long runtime directory (macOS's default $TMPDIR) a slot's name was hashed and did not map back
+    // to its base, so a launcher nested in a slot's command chained new hosts from the slot instead of joining the session.
+    [Fact]
+    public void ResolveEndpoint_LongTempRoot_EverySlotMapsBackToTheSession()
+    {
+        PsBashRuntimeDirectory.TempPathOverride = LongTempRoot;
+        IpcTransportFactory.SessionAnchorOverride = () => Anchor(291088, 639012345678901234);
+        try
+        {
+            var endpoint = IpcTransportFactory.ResolveEndpoint().Endpoint;
+            Assert.True(IpcTransportFactory.RuntimeDirectoryIsLong());
+            Assert.Matches(@"-s291088-\d{1,10}\.sock$", endpoint);
+            for (int slot = 1; slot <= IpcTransportFactory.OverflowSlot(ExecOverflowTicket.Ceiling - 1); slot++)
+                Assert.Equal(endpoint, IpcTransportFactory.BaseOfSlotEndpoint(
+                    IpcTransportFactory.ResolveSlotEndpoint("unix", endpoint, slot).Endpoint));
+
+            IpcTransportFactory.SessionAnchorOverride = () => Anchor(291088, 639012345678901234 + 1);
+            Assert.NotEqual(endpoint, IpcTransportFactory.ResolveEndpoint().Endpoint);   // a recycled pid is another session
+
+            SetSession("mine");
+            Assert.EndsWith("-smine.sock", IpcTransportFactory.ResolveEndpoint().Endpoint);   // a chosen name stays readable
+        }
+        finally { ResetSeams(); }
+    }
+
+    [Fact]
+    public void StartupWarnings_LongTempRoot_WarnsOncePerHome_AndCanBeHidden()
+    {
+        var home = Directory.CreateTempSubdirectory("psb-warn-").FullName;
+        using var env = ProcessEnv.Set(("PSBASH_HOME", home), (PsBash.Core.SystemWarnings.DisableVariable, null));
+        PsBashRuntimeDirectory.TempPathOverride = LongTempRoot;
+        try
+        {
+            var first = new StringWriter();
+            StartupWarnings.ShowOnce(first);
+            Assert.StartsWith("ps-bash: warning: the runtime directory '", first.ToString());
+            Assert.Contains("PSBASH_NO_WARN=long-temp-path", first.ToString());
+
+            var second = new StringWriter();
+            StartupWarnings.ShowOnce(second);
+            Assert.Equal("", second.ToString());
+            Assert.Single(StartupWarnings.Active());   // `host status` still lists it
+
+            env.Change(PsBash.Core.SystemWarnings.DisableVariable, "long-temp-path");
+            Assert.Empty(StartupWarnings.Active());
+        }
+        finally
+        {
+            ResetSeams();
+            Directory.Delete(home, recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData(null, true)]
+    [InlineData("", true)]
+    [InlineData("0", true)]
+    [InlineData("symlink-privilege", true)]
+    [InlineData("1", false)]
+    [InlineData("ALL", false)]
+    [InlineData("long-temp-path", false)]
+    [InlineData("symlink-privilege, long-temp-path", false)]
+    public void SystemWarnings_NoWarnSetting_HidesAllOrTheListedIds(string? setting, bool shown)
+        => Assert.Equal(shown, PsBash.Core.SystemWarnings.IsEnabled(PsBash.Core.SystemWarnings.LongTempPath, setting));
 
     [Fact]
     public void ResolvePerInvocationEndpoint_SixDigitPidAndLongTempRoot_FitsSunPathBudget()
@@ -413,19 +483,25 @@ public class IpcTransportFactoryTests : IDisposable
         }
     }
 
+    // REGRESSION: a temp directory this long made every ps-bash command fail ("cannot place its control socket").
     [Fact]
-    public void ResolveEndpoint_OverlongRuntimeDirectory_FailsClearlyInsteadOfFallingBack()
+    public void ResolveEndpoint_OverlongRuntimeDirectory_UsesTheShortPerUserDirectory()
     {
-        // There is no second transport: a runtime directory that leaves no room under sun_path is a
-        // configuration fault, reported with the way out.
-        PsBashRuntimeDirectory.TempPathOverride =
-            () => System.IO.Path.Combine(System.IO.Path.GetTempPath(), new string('x', 120));
+        string root = System.IO.Path.Combine(System.IO.Path.GetTempPath(), new string('x', 120));
+        PsBashRuntimeDirectory.TempPathOverride = () => root;
         IpcTransportFactory.SessionAnchorOverride = () => Anchor(12345, 1);
         try
         {
-            var ex = Assert.Throws<IOException>(() => IpcTransportFactory.ResolveEndpoint());
-            Assert.Contains("AF_UNIX", ex.Message);
-            Assert.Contains("TMPDIR", ex.Message);
+            var endpoint = IpcTransportFactory.ResolveEndpoint().Endpoint;
+            Assert.True(IpcTransportFactory.SocketsAreMoved());
+            Assert.Equal(IpcTransportFactory.SocketDirectory(), System.IO.Path.GetDirectoryName(endpoint));
+            Assert.True(endpoint.Length + 4 <= SunPathBudget, endpoint);
+            Assert.True(IpcTransportFactory.ResolvePerInvocationEndpoint().Endpoint.Length <= SunPathBudget);
+            Assert.StartsWith(root, PsBashRuntimeDirectory.GetPath());   // modules and scratch files stay
+            Assert.Equal(endpoint, IpcTransportFactory.ResolveEndpoint().Endpoint);
+
+            root += "y";   // another temp setting: its launchers must not join this one's host
+            Assert.NotEqual(endpoint, IpcTransportFactory.ResolveEndpoint().Endpoint);
         }
         finally
         {

@@ -28,6 +28,7 @@ it forces it off. `PSBASH_GREP_TTY` accepts only those words in lowercase: `TRUE
 | `PSBASH_FILTER_EXCLUDE` | unset | Command names, separated by `,` or `;`, whose compact-output filters are not used. | [Compact output](/ps-bash/guides/shell-configuration/#compact-output-for-agents-and-ci) |
 | `PSBASH_NO_PS_FALLBACK` | off | Flag. A `-c` string that does not parse as bash is always a parse error, never run as PowerShell. | [PowerShell fallback](/ps-bash/reference/cli/#powershell-fallback) |
 | `PSBASH_NO_STDIN_FORWARD` | off | Flag. The launcher does not pass its redirected standard input to the command or script. | [Command line](/ps-bash/reference/cli/) |
+| `PSBASH_NO_WARN` | unset | Hides warnings about system settings. `1` or `all` hides every one; otherwise a list of ids separated by `,`: `long-temp-path` (the temp directory is so long that the control sockets get shorter names or another folder; shown once per user), `symlink-privilege` (Windows refused a symbolic link because Developer Mode is off). `ps-bash host status` lists the startup warnings that apply now. | [Symbolic links on Windows](/ps-bash/reference/cross-platform/) |
 | `PSBASH_HOST` | `ps-bash-host` beside the launcher | Path of the `ps-bash-host` program to start. | [The host daemon](/ps-bash/internals/host-daemon/) |
 | `PSBASH_NESTED_EXE` | the `ps-bash` beside the host | Path of the `ps-bash` launcher that a nested `bash` or `sh` command starts. Ignored if the file does not exist. | |
 

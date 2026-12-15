@@ -8,6 +8,17 @@ https://github.com/standardbeagle/ps-bash/releases
 
 ## Unreleased
 
+**Warnings about system settings.** ps-bash now says when a system setting makes it work around something or fail:
+`long-temp-path` (shown once per user, and listed by `ps-bash host status`) and `symlink-privilege` (`ln -s`, `cp`, `mv`
+and `tar` on Windows without Developer Mode). `PSBASH_NO_WARN=1` hides all of them, `PSBASH_NO_WARN=<id>` one.
+
+**Long temp directories.** With a long `TMPDIR` (macOS's default can be), a ps-bash started from a command on an executor
+slot did not find its session and started extra hosts. Automatic session names now always leave room for the slot suffix.
+With a still longer one, every command failed with "cannot place its control socket"; the sockets now go to a short per-user
+directory (`/tmp/ps-bash-<uid>`, `%LOCALAPPDATA%\ps-bash` on Windows).
+
+**A killed host is reported as such.** When a host was killed mid-command, the error could say it was "still running".
+
 **Faster cold start.** The first command when no ps-bash host is running took about 2.1 s on Windows on one core or four;
 it now takes 1.3 s on one core and 0.9 s on four. The host ships precompiled (ReadyToRun), builds the two halves of its
 session state in parallel, and starts PowerShell's engine on a side thread while it does. `PSBASH_TRACE_STARTUP=1` logs

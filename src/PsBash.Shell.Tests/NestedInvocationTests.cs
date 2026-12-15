@@ -171,6 +171,8 @@ public class NestedInvocationTests
             psi.Environment[IpcTransportFactory.EndpointEnvVar] = null;
             psi.Environment["PSBASH_SESSION"] = null;
             psi.Environment["PSBASH_PER_INVOCATION"] = "0";
+            // The launcher path under test: a plain nested `bash -c` now runs in the caller's host (NestedShell).
+            psi.Environment["PSBASH_NESTED"] = "process";
             psi.Environment["PSBASH_HOST_IDLE_SECS"] = "30";
             var r = await RunAsync(psi, TimeSpan.FromSeconds(120));
             Assert.Equal(0, r.Exit);

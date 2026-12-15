@@ -36,7 +36,11 @@ public static class StaleArtifactReaper
     internal static Action<string>? AfterSidecarReadForTest { get; set; }
 
     /// <summary>Reap stale artifacts under the per-user runtime dir.</summary>
-    public static void Reap() => Reap(PsBashRuntimeDirectory.GetPath());
+    public static void Reap()
+    {
+        Reap(PsBashRuntimeDirectory.GetPath());
+        if (IpcTransportFactory.SocketsAreMoved()) Reap(IpcTransportFactory.SocketDirectory());
+    }
 
     /// <summary>Reap stale artifacts under <paramref name="dir"/> (test seam).</summary>
     public static int Reap(string dir) => Reap(dir, OrphanSocketMinAge);

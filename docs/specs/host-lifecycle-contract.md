@@ -556,7 +556,12 @@ because that would defeat warm-pool reuse (every command would cold-start its ow
 daemon). `Lifetime.PerInvocation` is the dedicated path for process-local
 endpoints (`ResolvePerInvocationEndpoint`).
 
-Transport: always `unix`. A canonical path over the `sun_path` budget gets the user part hashed,
+Transport: always `unix`. When the runtime directory is too long for an automatic session's full name plus a slot
+suffix (`RuntimeDirectoryIsLong`; macOS's default `$TMPDIR` can be), the session's start time is hashed to 10 digits, then
+the user part hashed, so every slot name still maps back to its base. The user is told once (`system-warnings.md`,
+`long-temp-path`). When even the shortest such name does not fit, the sockets and sidecars alone go to
+`/tmp/ps-bash-<uid>` (same 0700 and owner checks; Windows `%LOCALAPPDATA%\ps-bash`), the name carrying a hash of the runtime
+directory (`IpcTransportFactory.SocketDirectory`). Any other canonical path over the `sun_path` budget gets the user part hashed,
 then fails with an `IOException` that names `TMPDIR` and `PSBASH_IPC_ENDPOINT`; there is no
 fallback transport. A process that cannot create the runtime directory (for example a read-only
 restricted-token sandbox) fails the same way, with the cause named. The named-pipe transport and

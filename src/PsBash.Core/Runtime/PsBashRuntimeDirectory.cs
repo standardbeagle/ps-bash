@@ -64,14 +64,32 @@ public static class PsBashRuntimeDirectory
     }
 
     /// <summary>
+    /// The directory of the control sockets and their sidecars: the runtime directory, unless that is too long for a
+    /// socket name (<paramref name="maxLength"/>). Then the per-user directory a short temp setting would have given
+    /// (<c>/tmp/ps-bash-{uid}</c>, validated like any other; Windows <c>%LOCALAPPDATA%\ps-bash</c>). Only the sockets
+    /// move: module copies and scratch files stay where the temp setting points and go when it is cleaned.
+    /// </summary>
+    internal static string GetSocketPath(int maxLength)
+    {
+        var path = GetPath();
+        if (path.Length <= maxLength) return path;
+        var local = OperatingSystem.IsWindows()
+            ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ps-bash")
+            : ResolvePath(null, "/tmp", PosixIdentity.CurrentUid(), isPosix: true);
+        return Path.IsPathRooted(local) && local.Length <= maxLength ? local : path;
+    }
+
+    /// <summary>
     /// Resolve, create (0700 on POSIX) and validate the runtime directory.
     /// Throws <see cref="InsecureRuntimeDirectoryException"/> when a POSIX
     /// directory is not a directory, is owned by another uid, or is group- or
     /// world-writable.
     /// </summary>
-    public static string EnsureDirectory()
+    public static string EnsureDirectory() => EnsureDirectory(GetPath());
+
+    /// <summary><see cref="EnsureDirectory()"/> for <paramref name="path"/>, one of this class's directories.</summary>
+    internal static string EnsureDirectory(string path)
     {
-        var path = GetPath();
         if (OperatingSystem.IsWindows())
         {
             Directory.CreateDirectory(path);
@@ -95,7 +113,7 @@ public static class PsBashRuntimeDirectory
 
     /// <summary>
     /// Pure ownership/permission decision for a runtime directory. Separated
-    /// from <see cref="EnsureDirectory"/> so the owner-mismatch branch is
+    /// from <see cref="EnsureDirectory()"/> so the owner-mismatch branch is
     /// testable without root (chown) and without racing a create.
     /// </summary>
     internal static void ValidateOwnership(
