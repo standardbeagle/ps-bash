@@ -113,7 +113,7 @@ public static class PsBashRuntimeDirectory
 
     /// <summary>
     /// Pure ownership/permission decision for a runtime directory. Separated
-    /// from <see cref="EnsureDirectory"/> so the owner-mismatch branch is
+    /// from <see cref="EnsureDirectory()"/> so the owner-mismatch branch is
     /// testable without root (chown) and without racing a create.
     /// </summary>
     internal static void ValidateOwnership(

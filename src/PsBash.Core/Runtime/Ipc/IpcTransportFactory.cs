@@ -212,16 +212,21 @@ public static class IpcTransportFactory
 
     /// <summary>
     /// True when the runtime directory is too long for an automatic session's full socket name plus a slot suffix.
-    /// Measured with the longest pid and start time, so the answer depends on the machine's settings alone and every
+    /// Measured with the longest pid in use and a current start time (18 digits), so the answer depends on the machine's settings alone and every
     /// launcher of a user agrees. Reported to the user as <see cref="SystemWarnings.LongTempPath"/>.
     /// </summary>
     internal static bool RuntimeDirectoryIsLong()
-        => Path.Combine(SocketDirectory(), $"host-{SanitizeUser(Environment.UserName)}-s{int.MaxValue}-{long.MaxValue}.sock").Length
+        => Path.Combine(SocketDirectory(), $"host-{SanitizeUser(Environment.UserName)}-s-.sock").Length
+            + MaxPidDigits + 18
             + SlotSuffixRoom > UnixSocketPathBudget();
 
-    /// <summary>A start time in at most 10 digits (10 ms units, unique for 3 years per pid); keeps the <c>pid-digits</c> token form.</summary>
+    /// <summary>The longest pid in use: macOS stops at 99998, Linux at 4194304; Windows reuses low ones.</summary>
+    private static readonly int MaxPidDigits = OperatingSystem.IsMacOS() ? 5 : 7;
+
+    /// <summary>A start time hashed to at most 10 digits; keeps the <c>pid-digits</c> form of an automatic token.</summary>
     private static string ShortStartTime(long utcTicks)
-        => (utcTicks / (TimeSpan.TicksPerMillisecond * 10) % 10_000_000_000L).ToString(System.Globalization.CultureInfo.InvariantCulture);
+        => (System.Buffers.Binary.BinaryPrimitives.ReadUInt64LittleEndian(System.Security.Cryptography.SHA256.HashData(BitConverter.GetBytes(utcTicks)))
+            % 10_000_000_000UL).ToString(System.Globalization.CultureInfo.InvariantCulture);
 
     /// <summary>Test seam for <see cref="ProcessAncestry.FindEnclosingHost"/>. Null = the real ancestry walk.</summary>
     internal static Func<ProcessIdentity?>? EnclosingHostOverride { get; set; }
@@ -435,8 +440,7 @@ public static class IpcTransportFactory
     internal static string SocketDirectory()
     {
         // separator, "host-", hashed user, "-s", longest pid, '-', short start time, ".sock"
-        int pidDigits = OperatingSystem.IsMacOS() ? 5 : 7;
-        int name = 1 + 5 + 8 + 2 + pidDigits + 1 + 10 + 5;
+        int name = 1 + 5 + 8 + 2 + MaxPidDigits + 1 + 10 + 5;
         return PsBashRuntimeDirectory.GetSocketPath(UnixSocketPathBudget() - name - SlotSuffixRoom);
     }
 

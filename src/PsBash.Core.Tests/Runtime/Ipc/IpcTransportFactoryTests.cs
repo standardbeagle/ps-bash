@@ -202,7 +202,7 @@ public class IpcTransportFactoryTests : IDisposable
         // distinct key and a stable ancestor reuses one warm daemon.
         IpcTransportFactory.SessionAnchorOverride = () => Anchor(12345, 987654321);
         // The machine's own temp root may be long (macOS, a tman job), where the start time is shortened.
-        var shortRoot = Path.Combine(OperatingSystem.IsWindows() ? Path.GetTempPath() : "/tmp", "psbt");
+        var shortRoot = OperatingSystem.IsWindows() ? Path.GetTempPath() : "/tmp";
         PsBashRuntimeDirectory.TempPathOverride = () => shortRoot;
         string endpoint;
         try { endpoint = IpcTransportFactory.ResolveEndpoint().Endpoint; }
@@ -383,7 +383,7 @@ public class IpcTransportFactoryTests : IDisposable
                 Assert.Equal(endpoint, IpcTransportFactory.BaseOfSlotEndpoint(
                     IpcTransportFactory.ResolveSlotEndpoint("unix", endpoint, slot).Endpoint));
 
-            IpcTransportFactory.SessionAnchorOverride = () => Anchor(291088, 639012345678901234 + TimeSpan.TicksPerSecond);
+            IpcTransportFactory.SessionAnchorOverride = () => Anchor(291088, 639012345678901234 + 1);
             Assert.NotEqual(endpoint, IpcTransportFactory.ResolveEndpoint().Endpoint);   // a recycled pid is another session
 
             SetSession("mine");

@@ -557,7 +557,7 @@ daemon). `Lifetime.PerInvocation` is the dedicated path for process-local
 endpoints (`ResolvePerInvocationEndpoint`).
 
 Transport: always `unix`. When the runtime directory is too long for an automatic session's full name plus a slot
-suffix (`RuntimeDirectoryIsLong`; macOS's default `$TMPDIR` can be), the session's start time is shortened to 10 digits, then
+suffix (`RuntimeDirectoryIsLong`; macOS's default `$TMPDIR` can be), the session's start time is hashed to 10 digits, then
 the user part hashed, so every slot name still maps back to its base. The user is told once (`system-warnings.md`,
 `long-temp-path`). When even the shortest such name does not fit, the sockets and sidecars alone go to
 `/tmp/ps-bash-<uid>` (same 0700 and owner checks; Windows `%LOCALAPPDATA%\ps-bash`), the name carrying a hash of the runtime
