@@ -1,3 +1,5 @@
+using System.Collections.ObjectModel;
+using System.Management.Automation;
 using PsBash.Core.Transpiler;
 using Xunit;
 
@@ -28,7 +30,11 @@ public class NestedShellTests : IClassFixture<SharedPwshFixture>
         using var env = PsBash.Testing.ProcessEnv.PreserveAll();
         var pwsh = _fixture.AcquireFresh();
         int before = NestedShell.Runs;
-        var output = BoundedPipeline.Invoke(pwsh, BashTranspiler.Transpile(bash)!, what);
+        // A `cd` in the script moves the process directory: put it back, or Windows cannot delete a temp dir left current.
+        var cwd = Environment.CurrentDirectory;
+        Collection<PSObject> output;
+        try { output = BoundedPipeline.Invoke(pwsh, BashTranspiler.Transpile(bash)!, what); }
+        finally { Environment.CurrentDirectory = cwd; }
         // A record's text is its BashText (a record made in the nested shell's runspace formats with that runspace's types).
         return (output.Select(o => o?.Properties["BashText"]?.Value?.ToString() ?? o?.ToString() ?? "").ToArray(), NestedShell.Runs - before);
     }
@@ -173,10 +179,9 @@ public class NestedShellTests : IClassFixture<SharedPwshFixture>
     [Fact]
     public void Shlvl_IsOneHigher_AtEachLevel()
     {
-        var (lines, inHost) = Run("echo $SHLVL; bash -c 'echo $SHLVL; bash -c \"echo \\$SHLVL\"'", "SHLVL at three levels");
-        Assert.Equal(3, lines.Length);
-        int top = int.Parse(lines[0]);
-        Assert.Equal([top.ToString(), (top + 1).ToString(), (top + 2).ToString()], lines);
+        // Set here: a Windows runner starts with no SHLVL.
+        var (lines, inHost) = Run("export SHLVL=4; echo $SHLVL; bash -c 'echo $SHLVL; bash -c \"echo \\$SHLVL\"'", "SHLVL at three levels");
+        Assert.Equal(["4", "5", "6"], lines);
         Assert.Equal(2, inHost);
     }
 
