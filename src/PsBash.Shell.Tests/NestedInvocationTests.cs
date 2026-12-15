@@ -159,7 +159,10 @@ public class NestedInvocationTests
     public async Task NestedBashC_DefaultSessionEndpoint_JoinsTheSessionSlots_NoSecondDaemon()
     {
         Skip.If(PsBashExe is null, "built ps-bash required");
-        var tempRoot = Path.Combine(Path.GetTempPath(), "psb-nest-" + Guid.NewGuid().ToString("N")[..8]);
+        // A short root: under a long $TMPDIR (macOS, a tman job) the slot's name overflows the socket path limit and is
+        // hashed, and a hashed slot name does not map back to its base (IpcTransportFactory.BaseOfSlotEndpoint).
+        var shortTemp = OperatingSystem.IsWindows() ? Path.GetTempPath() : "/tmp";
+        var tempRoot = Path.Combine(shortTemp, "psb-nest-" + Guid.NewGuid().ToString("N")[..8]);
         Directory.CreateDirectory(tempRoot);
         try
         {
@@ -171,6 +174,8 @@ public class NestedInvocationTests
             psi.Environment[IpcTransportFactory.EndpointEnvVar] = null;
             psi.Environment["PSBASH_SESSION"] = null;
             psi.Environment["PSBASH_PER_INVOCATION"] = "0";
+            // The launcher path under test: a plain nested `bash -c` now runs in the caller's host (NestedShell).
+            psi.Environment["PSBASH_NESTED"] = "process";
             psi.Environment["PSBASH_HOST_IDLE_SECS"] = "30";
             var r = await RunAsync(psi, TimeSpan.FromSeconds(120));
             Assert.Equal(0, r.Exit);
