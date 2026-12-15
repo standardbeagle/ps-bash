@@ -19,17 +19,24 @@ public class CrlfLineReaderDifferentialTests
     private const string Lf = "cd \"$(mktemp -d)\" || exit; printf 'ab x\\ncd y\\nab x\\n' > f\n";
     private const string Crlf = "cd \"$(mktemp -d)\" || exit; printf 'ab x\\r\\ncd y\\r\\nab x\\r\\n' > f\n";
 
-    private static async Task SameAsLfCopyAsync(string command)
+    private static Task SameAsLfCopyAsync(string command) => SameAsLfAsync(Lf + command, Crlf + command);
+
+    /// <summary><paramref name="crlfScript"/> prints in ps-bash what <paramref name="lfScript"/>, its LF twin, prints in bash.</summary>
+    private static async Task SameAsLfAsync(string lfScript, string crlfScript)
     {
-        await AssertOracle.EqualAsync(Lf + command);
-        var lf = await AssertOracle.RunPsBashOnlyAsync(Lf + command);
-        var crlf = await AssertOracle.RunPsBashOnlyAsync(Crlf + command);
+        await AssertOracle.EqualAsync(lfScript);
+        var lf = await AssertOracle.RunPsBashOnlyAsync(lfScript);
+        var crlf = await AssertOracle.RunPsBashOnlyAsync(crlfScript);
         Assert.Equal(lf.Stdout, crlf.Stdout);
         Assert.Equal(lf.ExitCode, crlf.ExitCode);
     }
 
     [SkippableFact] public Task Grep_DollarAnchor_FromRedirect() => SameAsLfCopyAsync("grep -c 'x$' < f; echo rc=$?");
-    [SkippableFact] public Task Grep_DollarAnchor_FromPipe() => SameAsLfCopyAsync("cat f | grep -c 'x$'; printf 'ab x\\r\\n' | grep -c 'x$'");
+    [SkippableFact] public Task Grep_DollarAnchor_FromPipe() => SameAsLfCopyAsync("cat f | grep -c 'x$'; cat f | grep 'x$' | od -c");
+    [SkippableFact] public Task Grep_DollarAnchor_FromPrintf() =>
+        SameAsLfAsync("printf 'ab x\\ncd y\\n' | grep -c 'x$'", "printf 'ab x\\r\\ncd y\\r\\n' | grep -c 'x$'");
+    [SkippableFact] public Task ReadLoop_FromHereString() =>
+        SameAsLfAsync("while read -r l; do echo \"[$l]\"; done <<< $'ab x\\ncd y'", "while read -r l; do echo \"[$l]\"; done <<< $'ab x\\r\\ncd y\\r'");
     [SkippableFact] public Task ReadLoop_FromRedirect() => SameAsLfCopyAsync("while read -r l; do [[ $l == *x ]] && echo \"hit [$l]\"; done < f");
     [SkippableFact] public Task ReadLoop_FromPipe() => SameAsLfCopyAsync("cat f | while IFS= read -r l; do echo \"[$l]\"; done");
     [SkippableFact] public Task Read_Fields_FromRedirect() => SameAsLfCopyAsync("read -r a b < f; echo \"[$a][$b]\"; { read -r l; read -r m; echo \"[$l][$m]\"; } < f");

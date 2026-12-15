@@ -981,6 +981,22 @@ public static class BashRuntime
         => PsBash.Core.CrLf.TrimLineEnds(SplitRecordExact(item, out unterminated), unterminated);
 
     /// <summary>
+    /// The lines a <c>while read</c> loop fed a record list (<c>done &lt; f</c>, a here-string) binds, one per pass: the
+    /// record's text (its <c>BashText</c>, else the value as a string), ONE trailing newline dropped (<c>a\n\n</c> keeps its
+    /// empty last line), split on LF, and the CR of every CRLF ending dropped (<see cref="PsBash.Core.CrLf"/>). The CR that
+    /// ends an unterminated tail (<c>printf 'x\r'</c>) is data.
+    /// </summary>
+    public static string[] ReadLoopLines(PSObject? record)
+    {
+        string text = record?.Properties["BashText"] is { } bt
+            ? bt.Value?.ToString() ?? ""
+            : record is null ? "" : LanguagePrimitives.ConvertTo<string>(record.BaseObject);
+        bool endsNl = text.EndsWith('\n');
+        var lines = (endsNl ? text[..^1] : text).Split('\n');
+        return PsBash.Core.CrLf.TrimLineEnds(lines, lastUnterminated: !endsNl && IsExactBytes(record));
+    }
+
+    /// <summary>
     /// <see cref="SplitRecord"/> keeping every CR: the lines of the record's exact bytes. For a command that copies bytes
     /// (<c>cat</c>, <c>cat -v</c> showing <c>^M</c>), never for one that reads lines.
     /// </summary>
