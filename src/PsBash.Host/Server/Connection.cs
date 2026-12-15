@@ -137,6 +137,7 @@ internal sealed class Connection
 
         if (mode is Mode.Health)
         {
+            StartupTrace.MarkFirstCommand(_pool.IsReady ? "health ready" : "health starting");
             // Health must not consume a pool slot — it only inspects warm state.
             if (_pool.IsReady)
             {
@@ -280,12 +281,14 @@ internal sealed class Connection
         bool workerFaulted = false;
         int exitCode;
 
+        StartupTrace.MarkFirstCommand("first-command-request");
         try
         {
             worker = _server is null
                 ? await _pool.AcquireAsync(execCts.Token).ConfigureAwait(false)
                 : await _server.AcquireWorkerAsync(execCts.Token).ConfigureAwait(false);
             WorkerPool<SdkWorker>.DiagLog("Connection: acquired; executing command");
+            StartupTrace.MarkFirstCommand("first-command-worker");
 
             // R05: acknowledge execution-start on the framed channel BEFORE the
             // command runs and before any output frame. The launcher retries a
@@ -322,6 +325,7 @@ internal sealed class Connection
             exitCode = await worker.ExecuteWithOutputAsync(
                 command, outputSink, errorSink, execCts.Token, environment, stdinFeed?.CreateCursor());
             WorkerPool<SdkWorker>.DiagLog($"Connection: executed, exit={exitCode}");
+            StartupTrace.FirstCommandDone();
         }
         catch (OperationCanceledException) when (clientGone.IsCancellationRequested && !ct.IsCancellationRequested)
         {

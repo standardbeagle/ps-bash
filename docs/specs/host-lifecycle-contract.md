@@ -675,3 +675,38 @@ was nested), then met its own enclosing slot BUSY once more: first connect to ho
 about 120 ms, 8 refusals to 0. The launcher now also resolves and reaches the host while it transpiles. A whole warm nested
 call still costs about 0.8 to 1.2 s on this machine (A and B alike): what is left is launcher process start, JIT and
 transpile, plus per-command host setup. `timeout 0.5 $SH -c` cannot fit that without running `bash -c` in-process.
+
+## Cold start
+
+A cold start is a launcher with no host to reach: it spawns `ps-bash-host`, waits until the host answers health
+"ready" (its first pooled runspace is built, `WorkerPool.IsReady`), then sends the command. `PSBASH_TRACE_STARTUP=1`
+writes each host phase to the host log as `startup PHASE t=Nms` (N from the host process's start; `StartupTrace`);
+`PSBASH_TIMING=1` gives the launcher's side.
+
+Measured on build4-win (Windows 11, `tman --limit-cpus`), `ps-bash -c 'echo hi'` on a fresh endpoint, median of 5 cold
+starts after the first (the first after an install also extracts the module and pays a cold disk: 3-6 s):
+
+| | 1 CPU | 4 CPUs |
+|---|---|---|
+| v0.15.7 / main e5e1ccec | 2115-2310 ms | 2020-2090 ms |
+| + host published ReadyToRun | 1220 ms | 1150 ms |
+| + template: psm1 parsed beside the session state, SDK cmdlets from metadata | 1290-1340 ms | 1045-1075 ms |
+| + engine primer | 1285-1310 ms | 900-910 ms |
+
+Host phases at 4 CPUs, everything in (ms from host process start): `main` 118, module extraction check 30, base
+session state 150, rest of the template 60, runspace open 30, setup script 75, psm1 residual 175, health-ready to
+first request 85, first command 55. The launcher adds about 110 (process start, transpile, spawn). Before, at 4 CPUs,
+the same first runspace took 1.8 s: System.Management.Automation and the PsBash assemblies were JIT-compiled on every
+host start.
+
+- **ReadyToRun** (`PsBash.Host.csproj`, any publish with a RID): the first runspace went from 1.9 s to 1.1 s on one core.
+  Off-path assemblies (Roslyn for `Add-Type`, WCF, legacy data, speech) stay IL: precompiling them added ~25 MB.
+- **The template's two halves in parallel** (`RunspaceTemplate.Build`): the psm1 is read and parsed (~0.1 s) while the
+  session state is built. No gain on one core.
+- **Engine primer** (`EnginePrimer`): PowerShell's per-process start (runspace open, first compile) runs in an
+  empty runspace beside the template. The first runspace's setup script and psm1 residual then cost ~250 ms instead
+  of ~400. No gain on one core, no loss.
+- **Tried, no gain:** warming one spare at a time until the first is up (the pool warms two at once): on one core
+  the two shared work and the first was ready no later.
+- **Left:** `CreateDefault2` (~70-100 ms), the psm1 residual (~175 ms, mostly first-time JIT of the IL cmdlets
+  assembly, which is extracted at run time and so not precompiled), and the 50 ms health poll interval.

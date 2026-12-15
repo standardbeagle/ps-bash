@@ -16,7 +16,17 @@
          ~770 MB (measured, 400 commands). Background GC off: no extra GC thread/heap for a one-command-at-a-time host. -->
     <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
     <TieredPGO>false</TieredPGO>
+    <!-- Cold start: a published host (every release archive) ships its assemblies precompiled. The PowerShell SDK's
+         System.Management.Automation and ours come as IL, so the first runspace JIT-compiled them on every daemon start:
+         1.9 s to the first command on one Windows core, 1.1 s precompiled (docs/specs/host-lifecycle-contract.md
+         "Cold start"). A plain build (tests, tman dev) is unchanged. -->
+    <PublishReadyToRun Condition="'$(RuntimeIdentifier)' != ''">true</PublishReadyToRun>
   </PropertyGroup>
+  <ItemGroup>
+    <!-- Large and off the start path (Add-Type's compiler, WCF, legacy data and speech): precompiling them added ~25 MB
+         to the archive for nothing a command waits on. -->
+    <PublishReadyToRunExclude Include="Microsoft.CodeAnalysis.dll;Microsoft.CodeAnalysis.CSharp.dll;System.Private.ServiceModel.dll;System.Data.SqlClient.dll;System.Data.OleDb.dll;System.Speech.dll" />
+  </ItemGroup>
   <ItemGroup>
     <!-- Must be set before DeflateStream's cached static initialization. The
          shell owns this process; complete gzip files must not silently accept EOF
