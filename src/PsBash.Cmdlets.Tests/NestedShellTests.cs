@@ -1,5 +1,3 @@
-using System.Collections.ObjectModel;
-using System.Management.Automation;
 using PsBash.Core.Transpiler;
 using Xunit;
 
@@ -30,11 +28,10 @@ public class NestedShellTests : IClassFixture<SharedPwshFixture>
         using var env = PsBash.Testing.ProcessEnv.PreserveAll();
         var pwsh = _fixture.AcquireFresh();
         int before = NestedShell.Runs;
-        // A `cd` in the script moves the process directory: put it back, or Windows cannot delete a temp dir left current.
-        var cwd = Environment.CurrentDirectory;
-        Collection<PSObject> output;
-        try { output = BoundedPipeline.Invoke(pwsh, BashTranspiler.Transpile(bash)!, what); }
-        finally { Environment.CurrentDirectory = cwd; }
+        // A `cd` in the script moves the process directory: the script goes back at its end (in the script, not from here:
+        // a C# write of the cwd belongs to ProcessWorkingDirectoryCollection), or Windows cannot delete a temp dir left current.
+        var back = "\ncd '" + PsBash.Core.BashPath.ToShell(Environment.CurrentDirectory) + "'";
+        var output = BoundedPipeline.Invoke(pwsh, BashTranspiler.Transpile(bash + back)!, what);
         // A record's text is its BashText (a record made in the nested shell's runspace formats with that runspace's types).
         return (output.Select(o => o?.Properties["BashText"]?.Value?.ToString() ?? o?.ToString() ?? "").ToArray(), NestedShell.Runs - before);
     }
