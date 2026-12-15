@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Diagnostics;
 using System.Management.Automation;
 using System.Text;
@@ -116,12 +117,49 @@ public static class BashRuntime
     /// <summary>Whether <paramref name="pid"/> is a synthetic subshell id, not a process.</summary>
     public static bool IsSubshellPid(long pid) => pid > FirstSubshellPid - 1 && pid % 2 == 1 && pid <= FirstSubshellPid + 2L * 0x3FFFFFF;
 
-    /// <summary><c>$BASHPID</c>: the innermost subshell's synthetic id, else the shell process's id.</summary>
+    /// <summary><c>$BASHPID</c>: the innermost subshell's synthetic id, else the shell's <c>$$</c> (<see cref="ShellPid"/>).</summary>
     public static int BashPid(SessionState session)
     {
         object? v = null;
         try { v = session.PSVariable.GetValue(SubshellPidVariable); } catch (InvalidOperationException) { }
-        return (v is PSObject pso ? pso.BaseObject : v) is int id ? id : Environment.ProcessId;
+        return (v is PSObject pso ? pso.BaseObject : v) is int id ? id : ShellPid();
+    }
+
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<System.Management.Automation.Runspaces.Runspace, StrongBox<int>> NestedShellPids = new();
+    private static int s_nestedShells;
+
+    /// <summary>
+    /// <c>$$</c>: the shell's process id. A nested shell run inside the host (<see cref="NestedShell"/>) is a process of
+    /// its own in bash, with a <c>$$</c> of its own, so its runspace has a synthetic id (<see cref="NextSubshellPid"/>):
+    /// two nested scripts naming a temp file <c>/tmp/x.$$</c> must not get one file. The host's pid everywhere else
+    /// (PowerShell's <c>$PID</c> is a constant, so it cannot carry this).
+    /// </summary>
+    public static int ShellPid()
+    {
+        if (Volatile.Read(ref s_nestedShells) != 0
+            && System.Management.Automation.Runspaces.Runspace.DefaultRunspace is { } rs && NestedShellPids.TryGetValue(rs, out var own))
+            return own.Value;
+        return Environment.ProcessId;
+    }
+
+    /// <summary>Code in <paramref name="rs"/> has <c>$$</c> = <paramref name="pid"/> until the result is disposed.</summary>
+    internal static IDisposable OwnShellPid(System.Management.Automation.Runspaces.Runspace rs, int pid)
+    {
+        NestedShellPids.AddOrUpdate(rs, new StrongBox<int>(pid));
+        Interlocked.Increment(ref s_nestedShells);
+        return new ShellPidRelease(rs);
+    }
+
+    private sealed class ShellPidRelease(System.Management.Automation.Runspaces.Runspace rs) : IDisposable
+    {
+        private int _done;
+
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref _done, 1) != 0) return;
+            NestedShellPids.Remove(rs);
+            Interlocked.Decrement(ref s_nestedShells);
+        }
     }
 
     /// <summary>

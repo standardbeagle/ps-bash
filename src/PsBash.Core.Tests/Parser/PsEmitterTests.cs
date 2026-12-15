@@ -2110,11 +2110,12 @@ public class PsEmitterTests
     }
 
     [Fact]
-    public void Transpile_SpecialVarDollarDollar_EmitsPid()
+    public void Transpile_SpecialVarDollarDollar_EmitsTheShellsPid()
     {
+        // Not PowerShell's $PID (a constant): a nested shell run inside the host has a $$ of its own (BashRuntime.ShellPid).
         var result = PsEmitter.Transpile("echo $$");
 
-        Assert.Equal("Invoke-BashEcho $PID", result);
+        Assert.Equal("Invoke-BashEcho $([PsBash.Cmdlets.BashRuntime]::ShellPid())", result);
     }
 
     [Fact]
@@ -7580,7 +7581,9 @@ public class PsEmitterTests
         var result = PsEmitter.Transpile("exit $code");
 
         Assert.DoesNotContain("@__bashsplat", result);
-        Assert.StartsWith("exit $(", result);
+        // The status goes into $LASTEXITCODE first (a host-less runspace drops exit's argument: NestedShell), then exit.
+        Assert.StartsWith("$global:LASTEXITCODE = $(", result);
+        Assert.EndsWith("; exit $global:LASTEXITCODE", result);
         // Empty unquoted operand is elided in bash, so `exit` keeps $? —
         // modeled as the $global:LASTEXITCODE fallback.
         Assert.Contains("$global:LASTEXITCODE", result);

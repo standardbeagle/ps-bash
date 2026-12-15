@@ -495,8 +495,24 @@ public static class PsBuild
     /// <c>exit</c>. <paramref name="status"/> is evaluated once.
     /// </summary>
     public static string DynamicExit(string status) =>
-        "$__psbash_xc = " + status + "; if ($ExecutionContext.SessionState.PSVariable.Get('__psbash_ss')) { $global:LASTEXITCODE = $__psbash_xc; "
+        "$__psbash_xc = " + status + "; $global:LASTEXITCODE = $__psbash_xc; if ($ExecutionContext.SessionState.PSVariable.Get('__psbash_ss')) { "
         + "throw [PsBash.Cmdlets.BashSubshellExitException]::new([int]$__psbash_xc) }; exit $__psbash_xc";
+
+    /// <summary>
+    /// The statements that start a shell's script with its <c>$0</c>, positional parameters and <c>BASH_SOURCE</c>: a
+    /// script file (<paramref name="isFile"/>: <c>$0</c> is its path in the shell spelling, <c>BASH_SOURCE[0]</c> the file)
+    /// or a <c>-c</c> string (<c>$0</c> the NAME operand untouched, <c>BASH_SOURCE</c> empty, as in bash). The launcher and
+    /// a nested shell run inside the host both start with it.
+    /// </summary>
+    public static string PositionalPreamble(string script0, IReadOnlyList<string> scriptArgs, bool isFile)
+    {
+        // $0 is the script path / `-c` NAME as given (bash: `bash sub/s.sh` -> $0 = sub/s.sh); a script path in the
+        // shell spelling (`sub\s.sh` -> sub/s.sh, docs/specs/paths.md), a `-c` NAME untouched.
+        var scriptName = SingleQuote(isFile ? PsBash.Core.BashPath.ToShell(script0) : script0);
+        var arrayLiteral = scriptArgs.Count == 0 ? "@()" : "@(" + string.Join(", ", scriptArgs.Select(SingleQuote)) + ")";
+        var source = isFile ? "@(" + scriptName + ")" : "@()";
+        return "$global:BashPositional0 = " + scriptName + "; $global:BashPositional = " + arrayLiteral + "; $global:BASH_SOURCE = " + source + "; ";
+    }
 
     /// <summary>The pipeline element in front of a <see cref="StreamingReadLoopStage"/>: it stops the upstream once the loop has ended.</summary>
     public const string PipeGate = "Invoke-BashPipeGate";
@@ -2522,6 +2538,9 @@ public static class PsBuild
     public const string PwdRead = "$(if ($null -ne $env:PWD) { $env:PWD } else { [PsBash.Cmdlets.BashRuntime]::ToShellPath([string]($ExecutionContext.SessionState.Path.CurrentFileSystemLocation.ProviderPath)) })";
 
     /// <summary><c>$BASHPID</c>. A <c>$( )</c> whose text reads it must take the subshell scope that sets it.</summary>
+    /// <summary><c>$$</c>: the shell's pid, a nested shell's own (BashRuntime.ShellPid; PowerShell's <c>$PID</c> is a constant).</summary>
+    public const string ShellPidRead = "$([PsBash.Cmdlets.BashRuntime]::ShellPid())";
+
     public const string BashPidRead = "$([PsBash.Cmdlets.BashRuntime]::BashPid($ExecutionContext.SessionState))";
 
     /// <summary>The read of <c>$BASH_SUBSHELL</c>: the depth <c>BashShellState.Save</c> counts. A substitution that reads it
@@ -2606,7 +2625,7 @@ public static class PsBuild
                 // function the file it was defined in. It read the (unset) environment variable of that name.
                 return "$(@(" + BashSourceArray + ")[0])";
             case "$":
-                return braced ? "${PID}" : "$PID";
+                return ShellPidRead;
             case "!":
                 return braced ? "${global:BashBgLastPid}" : "$global:BashBgLastPid";
             case "-":

@@ -106,6 +106,29 @@ public sealed class ScalarOverlay
         return new ScalarOverlay(values, exports) { Secrets = secrets };
     }
 
+    /// <summary>
+    /// The store of a nested shell (<c>bash -c</c>, a <c>#!</c> script) run inside the host: a new program in bash, so it
+    /// starts with the calling code's EXPORTED variables only (every one exported), then <paramref name="set"/> (exported
+    /// or not, as each says; a null value unsets). Like <see cref="ForCommand"/>, it never writes the process environment;
+    /// the secrets it gets are the ones a child would.
+    /// </summary>
+    public static ScalarOverlay ForShell(IEnumerable<(string Name, string? Value, bool Exported)> set)
+    {
+        ArgumentNullException.ThrowIfNull(set);
+        var values = new Dictionary<string, string>(ShellExports.NameComparer);
+        foreach (var (name, value) in ShellExports.EnumerateStore()) values[name] = value;
+        var exported = new HashSet<string>(values.Keys, ShellExports.NameComparer);
+        var secrets = ShellSecrets.Current?.Copy(passedOnOnly: true);
+        foreach (var (bashName, value, export) in set)
+        {
+            string name = BashNameCase.ToStore(bashName);
+            if (value is null) { values.Remove(name); exported.Remove(name); continue; }
+            values[name] = value;
+            if (export) exported.Add(name); else exported.Remove(name);
+        }
+        return new ScalarOverlay(values, new ShellExports.Table { Exported = exported }) { Secrets = secrets };
+    }
+
     /// <summary>The job running in <paramref name="owner"/> (its runspace) uses this store from now on.</summary>
     public void Attach(object owner)
     {

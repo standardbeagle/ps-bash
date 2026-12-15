@@ -8,6 +8,14 @@ https://github.com/standardbeagle/ps-bash/releases
 
 ## Unreleased
 
+**Nested shells run in the host.** `bash -c`, `bash script.sh` and a `#!` script now run inside the host that runs
+their caller, instead of in a new launcher process that needed a host of its own. Eight scripts started at once from one
+script took 15-22 s on Windows since v0.14.2, queued for slot hosts; they no longer start any. A nested shell is still a
+separate program: it sees only exported variables, none of its caller's functions, arrays, options or readonly names, has
+its own `$$` (its `$PPID` is the caller's `$$`), and nothing it sets comes back. Scripts that use `trap`, `kill`, `exec`,
+`umask` or `ulimit`, interactive and login shells, and options other than `-e -u -x -v -f -o` still run in a launcher;
+`PSBASH_NESTED=process` restores the old behavior for all of them.
+
 **du.** Every option of GNU du 9.4. `-B`/`--block-size`, `--si`, `-D -H -L -P`, `-S`, `-t`, `-X`, `-0`, `--inodes`, `--time`, `--time-style`
 and `--files0-from` were refused with status 2, so `du -sBM d 2>/dev/null` printed nothing. `-l` and `-x` now take effect. A symbolic link
 named as an operand is no longer followed without `-D` or `-L`, `du d d/sub` counts each file once, `--exclude` matches paths as well as

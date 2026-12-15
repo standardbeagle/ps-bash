@@ -10752,7 +10752,7 @@ public static partial class PsEmitter
                 "@" => "if (" + PsBuild.PositionalIsShells + ") { $global:BashPositional -join ' ' } else { $args -join ' ' }",
                 "*" => "if (" + PsBuild.PositionalIsShells + ") { $global:BashPositional -join " + PsBuild.IfsJoinSeparator + " } else { $args -join " + PsBuild.IfsJoinSeparator + " }",
                 "?" => "$global:LASTEXITCODE",
-                "$" => "$PID",
+                "$" => PsBuild.ShellPidRead,
                 "!" => "$global:BashBgLastPid",
                 _ => "0",
             };
@@ -11678,7 +11678,10 @@ public static partial class PsEmitter
                "else { $global:LASTEXITCODE } })");
     }
 
-    private static string EmitExitWithUnquotedVar(CompoundWord word) => ShellExit(EmitExitCodeValue(word));
+    // The status is also left in $LASTEXITCODE: a runspace without a host (a nested shell run inside the host,
+    // NestedShell) drops `exit`'s argument, and an EXIT trap reads $? from it.
+    private static string EmitExitWithUnquotedVar(CompoundWord word) =>
+        "$global:LASTEXITCODE = " + EmitExitCodeValue(word) + "; " + ShellExit("$global:LASTEXITCODE");
 
     /// <summary>A literal status operand that is not a number (<c>exit q</c>, <c>return x</c>): bash's "numeric argument required".</summary>
     private static bool IsNonNumericLiteral(CompoundWord word) =>

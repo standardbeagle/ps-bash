@@ -293,6 +293,9 @@ public sealed class EnterBashNativeStdinCommand : BashCmdlet
     {
         var stdin = SharedStdin.Get(SessionState);
         if (stdin is null) return;
+        // A job runspace (a nested shell's) feeds its program itself (InvokeBashNativeCommand.JobStdin): the process
+        // stdin is the host's, and swapping it would hand this shell's input to whatever else the host runs.
+        if (PsBash.Core.ScalarOverlay.Current is not null) return;
 
         // Only a real program: a function or alias of the same name (which PowerShell would run instead) reads
         // its stdin through the pipeline, and must not have it pumped away underneath it.

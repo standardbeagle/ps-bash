@@ -152,7 +152,17 @@ public static class BashJobRunspaces
     /// </summary>
     public static void Bind(PowerShell ps, string? modulePath) => Bind(ps, modulePath, null);
 
-    private static void Bind(PowerShell ps, string? modulePath, JobTurn? turn)
+    /// <summary>
+    /// <see cref="Bind(PowerShell, string?)"/> for a nested shell (<see cref="NestedShell"/>): <paramref name="beforeRelease"/>
+    /// runs once the invocation has ended and before the runspace goes back to the idle set (or is closed), so what the
+    /// shell attached to the runspace is gone before another job can take it. It runs on a pool thread, not the runspace's,
+    /// so it may run an invocation of its own on the runspace (it waits for the first to finish). It returns whether the
+    /// runspace may be reused.
+    /// </summary>
+    internal static void BindShell(PowerShell ps, string? modulePath, Func<Runspace, bool> beforeRelease) =>
+        Bind(ps, modulePath, null, beforeRelease);
+
+    private static void Bind(PowerShell ps, string? modulePath, JobTurn? turn, Func<Runspace, bool>? beforeRelease = null)
     {
         ArgumentNullException.ThrowIfNull(ps);
         if (!string.IsNullOrEmpty(modulePath)) Interlocked.CompareExchange(ref _modulePath, modulePath, null);
@@ -171,7 +181,20 @@ public static class BashJobRunspaces
             if (Interlocked.Exchange(ref released, 1) != 0) return;
             // A job that ended before its body began (stopped, failed to compile) must not hold up the next one.
             turn?.Pass();
-            Release(rs, reusable: state == PSInvocationState.Completed);
+            bool reusable = state == PSInvocationState.Completed;
+            if (beforeRelease is null)
+            {
+                Release(rs, reusable);
+                return;
+            }
+            // Off this thread: it is the runspace's own (ReuseThread), so an invocation beforeRelease runs on the runspace
+            // (NestedShell's End) could not start until this handler returned.
+            ThreadPool.QueueUserWorkItem(_ =>
+            {
+                try { reusable &= beforeRelease(rs); }
+                catch (Exception) { reusable = false; }
+                Release(rs, reusable);
+            });
         };
         // Where the host did not warm ahead (a plain module import, a one-shot host), the first job starts it.
         WarmAhead(null);
@@ -339,6 +362,7 @@ public static class BashJobRunspaces
             // Compiled once per process, here on the warm-up thread, not by the first job on its way to its body.
             JobScript.CompileFunction();
             JobProgramLookup.Install(rs.SessionStateProxy.InvokeCommand);
+            JobCommandNotFound.Install(rs.SessionStateProxy.InvokeCommand);
             Baselines.AddOrUpdate(rs, Baseline.Capture(rs.SessionStateProxy.InvokeProvider, rs.SessionStateProxy.Path));
             lock (Gate) _owned++;
             return rs;
@@ -355,13 +379,35 @@ public static class BashJobRunspaces
     /// it changed, so the next job does not see them. A job that changed a function or alias, or started jobs of its
     /// own (<c>$global:BashBgLastPid</c> set), leaves a runspace that is closed instead of reused.
     /// </summary>
-    public static void EndJob(SessionState session)
+    public static void EndJob(SessionState session) => End(session, dropNewCommands: false);
+
+    /// <summary>
+    /// <see cref="EndJob"/> for a nested shell's runspace: the functions and aliases the script DEFINED are removed rather
+    /// than closing the runspace (a script defines functions far more often than a job does, and a cold open is what an
+    /// in-host nested shell exists to avoid). One that replaced or removed a runtime function still closes it.
+    /// </summary>
+    internal static void EndShell(SessionState session) => End(session, dropNewCommands: true);
+
+    private static void End(SessionState session, bool dropNewCommands)
     {
         ArgumentNullException.ThrowIfNull(session);
         var rs = Runspace.DefaultRunspace;
         if (rs is null || !Baselines.TryGetValue(rs, out var baseline)) return;
-        try { baseline.Clean = baseline.Restore(session); }
+        try { baseline.Clean = baseline.Restore(session, dropNewCommands); }
         catch (Exception) { baseline.Clean = false; }
+    }
+
+    /// <summary>Whether a runspace opened now would import the module (<paramref name="modulePath"/>, or one named before).</summary>
+    internal static bool HasModule(string? modulePath)
+    {
+        var path = string.IsNullOrEmpty(modulePath) ? Volatile.Read(ref _modulePath) : modulePath;
+        return !string.IsNullOrEmpty(path) && File.Exists(path);
+    }
+
+    /// <summary>The runspace is not to be reused (a nested shell whose cleanup never ran).</summary>
+    internal static void MarkDirty(Runspace rs)
+    {
+        if (Baselines.TryGetValue(rs, out var baseline)) baseline.Clean = false;
     }
 
     /// <summary>
@@ -647,7 +693,7 @@ public static class BashJobRunspaces
 
         public static Baseline Capture(SessionState session) => Capture(session.InvokeProvider, session.Path);
 
-        public bool Restore(SessionState session)
+        public bool Restore(SessionState session, bool dropNewCommands = false)
         {
             // pushd/popd in the job: the runspace's location stack is not put back (the next job's `dirs` showed it).
             if (!_locationStack.Matches(LocationStack(session.Path))) return false;
@@ -672,11 +718,25 @@ public static class BashJobRunspaces
                 }
             }
             int seen = 0;
+            List<string>? added = null;
             foreach (var (key, info) in Commands(provider))
             {
-                if (!_commands.TryGetValue(key, out var was) || !ReferenceEquals(was, info)) return false;
+                if (!_commands.TryGetValue(key, out var was))
+                {
+                    if (!dropNewCommands) return false;
+                    (added ??= []).Add(key);
+                    continue;
+                }
+                if (!ReferenceEquals(was, info)) return false;
                 seen++;
             }
+            // After the walk: removing while the provider enumerates would change what it walks.
+            if (added is not null)
+                foreach (var key in added)
+                {
+                    try { provider.Item.Remove((key[0] == 'f' ? "function:" : "alias:") + WildcardPattern.Escape(key[2..]), false); }
+                    catch (Exception) { return false; }
+                }
             return seen == _commands.Count;
         }
 

@@ -123,6 +123,9 @@ public class ChildEnvironmentGuardTests
         "InvokeBashDeclareCommand.cs", "InvokeBashHashCommand.cs", "InvokeBashSourceCommand.cs", "JobEnvironmentProvider.cs",
         // ShellArrays computes $DIRSTACK, whose first element is the shell's $PWD (environment-model.md section 9).
         "ShellArrays.cs",
+        // The shell's own settings: ShellReader the -c mark, NestedShell PSBASH_NESTED (a nested shell's store is a
+        // job's, so neither is the process environment there).
+        "ShellReader.cs", "NestedShell.cs",
     };
 
     [Fact]

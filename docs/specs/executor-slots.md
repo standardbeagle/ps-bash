@@ -89,12 +89,24 @@ stateful host does not spill unrelated launchers. Behavioural: `NestedBashC_Repe
 Process-mode background jobs still miss the cold-miss speed bars in `background-jobs.md` section 7.3 (`{ :; } & wait`
 3505 ms vs 935 ms in-process); the user approved proceeding anyway, and the default stays in-process.
 
-A nested shell (`bash -c`, `bash file`, a `#!` script) is a launcher process on a slot host, never the enclosing host:
-the enclosing host is running its parent, and bash variables are the process environment, so two commands cannot
-share a host. That costs about 1 s per nested shell on a warm slot. The first nested shell after 60 s idle also
-cold-starts the slot host: 7 s measured on a loaded machine (2026-11-17), and users pay it too. Running a nested
-shell in the enclosing host (a fresh runspace with its own scalar overlay, `background-jobs.md` §3) is the fix. The
-spec suite gives a case `SpecRunner.NestedShellAllowance` per nested shell rather than timing these starts.
+A nested shell (`bash -c`, `bash file`, a `#!` script) used to be a launcher process on a slot host, never the
+enclosing host: the enclosing host is running its parent, and bash variables are the process environment, so two
+commands cannot share a host. That cost about 1 s per nested shell on a warm slot, the first nested shell after 60 s idle
+cold-started the slot host (7 s on a loaded machine, 2026-11-17), and eight started at once from one script queued for
+slots: 8 parallel `./stub.sh &` took 1.8 s in v0.14.0 and 15-22 s from v0.14.2 (this lease) to v0.15.7, Windows.
+
+Now a nested shell runs in the enclosing host (`Cmdlets/NestedShell.cs`), in a pooled job runspace with a scalar store
+of its own (`ScalarOverlay.ForShell`: the caller's exported variables plus what a shell binds at start), its own
+readonly/declare/nameref tables (`BashShellState.ShellNameTables`) and its own `$$` (`BashRuntime.ShellPid`). Its output,
+stderr and status are the `Invoke-BashBash` cmdlet's; its stdin is the cmdlet's pipeline input. The launcher still runs
+what it does not model: `-i`, `-l`, `-s`, the program on stdin, options other than `-e -u -x -v -f`/`-o NAME`, an exported
+`SHELLOPTS`, a parse error, a `.ps1`, and a script whose text uses `trap`, `kill`, `exec`, `umask`, `ulimit`, `suspend`,
+`disown` or `logout` (still process state here). `PSBASH_NESTED=process` sends every nested shell to the launcher.
+The script runs as one invocation with no `try` around it (inside one, PowerShell makes a statement-terminating error
+such as failglob's end the whole block, where bash ends only the line); `NestedShell.End` (status, then cleanup) runs
+as a second invocation once it is over, from a pool thread: a multi-statement batch on a ReuseThread runspace never
+starts its second statement. A program it runs reads the shell's stdin through `Invoke-BashNative` (`JobStdin`).
+The spec suite still gives a case `SpecRunner.NestedShellAllowance` per nested shell rather than timing these starts.
 
 ## 6. Concurrent-launcher test
 

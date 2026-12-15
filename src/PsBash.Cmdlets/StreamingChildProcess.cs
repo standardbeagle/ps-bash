@@ -187,6 +187,16 @@ public sealed class StreamingChildProcess : IDisposable
     /// <summary>The child has exited (what it started may still run). Tests.</summary>
     internal bool ChildHasExited => HasExited();
 
+    /// <summary>Cancels <paramref name="cts"/> once the program exits (or is stopped): ends a feed waiting on a silent stdin.</summary>
+    internal void CancelOnExit(CancellationTokenSource cts)
+    {
+        _ = Task.Run(() =>
+        {
+            try { _child.WaitForExit(Timeout.Infinite, _stop.Token); } catch (OperationCanceledException) { } catch (ObjectDisposedException) { }
+            try { cts.Cancel(); } catch (ObjectDisposedException) { }
+        });
+    }
+
     /// <summary>Every output pipe reached EOF. Tests.</summary>
     internal bool OutputClosed => Volatile.Read(ref _openStreams) == 0;
 
