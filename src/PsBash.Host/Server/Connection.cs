@@ -315,6 +315,10 @@ internal sealed class Connection
                 }
             }
 
+            // A nested shell (`bash -c`, a `#!` script) runs in a job runspace of this host (NestedShell): open them now too.
+            else if (command.Contains("Invoke-BashBash", StringComparison.Ordinal))
+                SdkRunspace.WarmJobRunspaces();
+
             exitCode = await worker.ExecuteWithOutputAsync(
                 command, outputSink, errorSink, execCts.Token, environment, stdinFeed?.CreateCursor());
             WorkerPool<SdkWorker>.DiagLog($"Connection: executed, exit={exitCode}");

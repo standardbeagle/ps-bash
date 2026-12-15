@@ -653,21 +653,8 @@ return exitCode;
 // Builds a PowerShell preamble that sets $global:BashPositional and
 // $global:BashPositional0 so that $1..$9, $@, $#, and $0 resolve
 // correctly inside a transpiled .sh script.
-static string BuildPositionalPreamble(string script0, string[] scriptArgs, bool isFile = true)
-{
-    static string QuotePs(string s) =>
-        PsBash.Core.Parser.PsBuild.SingleQuote(s);
-
-    // $0 is the script path / `-c` NAME as given (bash: `bash sub/s.sh` -> $0 = sub/s.sh); a script path in the
-    // shell spelling (`sub\s.sh` -> sub/s.sh, docs/specs/paths.md), a `-c` NAME untouched.
-    var scriptName = QuotePs(isFile ? PsBash.Core.BashPath.ToShell(script0) : script0);
-    var argList = string.Join(", ", scriptArgs.Select(QuotePs));
-    var arrayLiteral = scriptArgs.Length == 0 ? "@()" : $"@({argList})";
-
-    // BASH_SOURCE[0] is the script file itself (`-c` has none: the array stays empty, as in bash).
-    var source = isFile ? $"@({scriptName})" : "@()";
-    return $"$global:BashPositional0 = {scriptName}; $global:BashPositional = {arrayLiteral}; $global:BASH_SOURCE = {source}; ";
-}
+static string BuildPositionalPreamble(string script0, string[] scriptArgs, bool isFile = true) =>
+    PsBash.Core.Parser.PsBuild.PositionalPreamble(script0, scriptArgs, isFile);
 
 static async Task<string> ReadFileTextBoundedAsync(string path, long maxChars, string tooLargeMessage)
 {

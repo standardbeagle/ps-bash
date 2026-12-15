@@ -76,6 +76,7 @@ public sealed class InvokeBashBashCommand : BashCmdlet
     private bool _programOnStdin;
     private System.Text.StringBuilder? _stdinScript;
     private StreamingChildProcess? _child;
+    private NestedShell? _nested;
     private bool _finished;
 
     protected override void BeginProcessing()
@@ -101,6 +102,18 @@ public sealed class InvokeBashBashCommand : BashCmdlet
             _stdinScript ??= new System.Text.StringBuilder();
             // The program is the bytes the producer wrote: `{ printf 'echo a'; printf 'b\n'; } | bash` runs `echo ab`.
             _stdinScript.Append(BashRuntime.RecordBytes(InputObject));
+            return;
+        }
+        if (_nested is not null)
+        {
+            if (!_nested.Feed(InputObject))
+            {
+                // The shell has ended (`yes | bash -c 'head -1'`): the producer stops, as bash's dies of SIGPIPE.
+                Finish();
+                UpstreamStop.Throw(this);
+                return;
+            }
+            _nested.PumpAvailable();
             return;
         }
         if (_child is not { StdinOpen: true }) return;
@@ -129,9 +142,17 @@ public sealed class InvokeBashBashCommand : BashCmdlet
     }
 
     /// <summary>Ctrl-C, or the pipeline stopping: the child's whole tree goes with it.</summary>
-    protected override void StopProcessing() => _child?.Kill();
+    protected override void StopProcessing()
+    {
+        _nested?.Stop();
+        _child?.Kill();
+    }
 
-    protected override void DisposeResources() => _child?.Dispose();
+    protected override void DisposeResources()
+    {
+        _nested?.Dispose();
+        _child?.Dispose();
+    }
 
     /// <summary>
     /// True when the argv names no program — no <c>-c</c> and no script operand, only options (<c>-s</c> included) —
@@ -181,6 +202,9 @@ public sealed class InvokeBashBashCommand : BashCmdlet
         // host) has none of them: there the host's own bash runs the script, as
         // awk's pipes and sed's `e` already fall back to /bin/sh. Without it every
         // `bash -c` / `bash script.sh` in such a session failed outright.
+        // In the host when it can be (NestedShell): no launcher process, no slot host; the launcher runs the rest.
+        if (!_programOnStdin && TryStartInHost(forwarded, keepStdinOpen)) return;
+
         string? psBashExe = ResolvePsBashExecutable(this) ?? ResolveHostShell();
         if (string.IsNullOrEmpty(psBashExe))
         {
@@ -241,10 +265,43 @@ public sealed class InvokeBashBashCommand : BashCmdlet
         }
     }
 
+    /// <summary>
+    /// Start the nested shell inside the host (<see cref="NestedShell"/>) when its argv and script allow it. False: the
+    /// launcher runs it, as before.
+    /// </summary>
+    private bool TryStartInHost(IReadOnlyList<string> argv, bool feedsStdin)
+    {
+        string location;
+        try { location = SessionState.Path.CurrentFileSystemLocation.ProviderPath; }
+        catch (Exception) { return false; }
+        if (string.IsNullOrEmpty(location) || !System.IO.Directory.Exists(location)) return false;
+        if (NestedShell.TryPlan(argv, location, feedsStdin) is not { } plan) return false;
+        try
+        {
+            _nested = NestedShell.Start(this, plan, location, feedsStdin);
+            return true;
+        }
+        catch (Exception ex) when (!FileSystemHelpers.IsPipelineStop(ex))
+        {
+            // No runspace for it (the module could not load, the pool refused): the launcher runs it.
+            _nested = null;
+            return false;
+        }
+    }
+
     /// <summary>Run the child to its exit, emitting its output; forward its status. Once.</summary>
     private void Finish()
     {
-        if (_child is null || _finished) return;
+        if (_finished) return;
+        if (_nested is not null)
+        {
+            _finished = true;
+            int status = _nested.Complete();
+            if (Stopping) return;
+            FileSystemHelpers.SetLastExitCode(this, status);
+            return;
+        }
+        if (_child is null) return;
         _finished = true;
         int exitCode = _child.Complete(this);
         if (Stopping) return;

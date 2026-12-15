@@ -33,7 +33,7 @@ public static class BashShellState
     // (`readonly path` is not PATH on Windows; PsBash.Core.BashNameCase, environment-model.md section 12).
     private static string Key(string name) => PsBash.Core.BashNameCase.ToStore(name);
 
-    private static readonly HashSet<string> ReadonlyNames = new(StringComparer.Ordinal);
+    private static HashSet<string> ReadonlyNames => ShellNameTables.Current.Readonly;
 
     /// <summary>Records <c>readonly NAME</c>; only <c>unset</c> consults it (assignment is not blocked: see intentional-differences.md).</summary>
     public static void MarkReadonly(string name) { lock (ReadonlyNames) ReadonlyNames.Add(Key(name)); }
@@ -56,7 +56,7 @@ public static class BashShellState
     /// scripts it runs): every per-shell table is emptied.</summary>
     public static void ClearReadonly() { foreach (var table in ShellTables) PutTable(table, null); }
 
-    private static readonly Dictionary<string, string> Namerefs = new(StringComparer.Ordinal);
+    private static Dictionary<string, string> Namerefs => ShellNameTables.Current.Namerefs;
 
     /// <summary>Records <c>declare -n NAME=TARGET</c> so <c>declare -p</c> can list it (the emitter resolves the reference itself).
     /// The target is kept as its bash name: it is printed (<c>declare -p</c>) and handed back as a value (<c>typeset +n</c>).
@@ -149,7 +149,7 @@ public static class BashShellState
 
     internal static string[] NamerefNames() { lock (Namerefs) return [.. Namerefs.Keys]; }
 
-    private static readonly Dictionary<string, string> Attributes = new(StringComparer.Ordinal);
+    private static Dictionary<string, string> Attributes => ShellNameTables.Current.Attributes;
 
     /// <summary>
     /// Records a <c>declare</c> attribute letter (<c>i</c> integer) for <c>declare -p</c>. <c>x</c> is not kept here: the
@@ -246,7 +246,58 @@ public static class BashShellState
     /// <c>BashShellStateTests.EveryPerShellTable_IsSavedByTheSubshellSnapshot</c>). Declared after the tables: static fields
     /// initialize in text order.
     /// </summary>
-    private static readonly object[] ShellTables = [ReadonlyNames, Attributes, Namerefs];
+    private static object[] ShellTables => ShellNameTables.Current.All;
+
+    /// <summary>
+    /// The name tables of one shell. The process has one set, which the foreground shell and its in-process background
+    /// jobs share (a job is a fork: it inherits them, and what it changes is the known leak). A nested shell
+    /// (<c>bash -c</c>, a <c>#!</c> script) run inside the host (<see cref="NestedShell"/>) is another program in bash:
+    /// it starts with none of its parent's, so its runspace gets a set of its own (<see cref="Own"/>).
+    /// </summary>
+    internal sealed class ShellNameTables
+    {
+        public readonly HashSet<string> Readonly = new(StringComparer.Ordinal);
+        public readonly Dictionary<string, string> Attributes = new(StringComparer.Ordinal);
+        public readonly Dictionary<string, string> Namerefs = new(StringComparer.Ordinal);
+
+        /// <summary>Every table, in the order <see cref="SaveTables"/> copies them. A new table is added here.</summary>
+        public object[] All => [Readonly, Attributes, Namerefs];
+
+        private static readonly ShellNameTables ProcessTables = new();
+        private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<System.Management.Automation.Runspaces.Runspace, ShellNameTables> ByRunspace = new();
+        private static int s_own;
+
+        /// <summary>The calling shell's tables: its runspace's own, else the process's. One read while no nested shell runs.</summary>
+        public static ShellNameTables Current
+        {
+            get
+            {
+                if (Volatile.Read(ref s_own) == 0) return ProcessTables;
+                return System.Management.Automation.Runspaces.Runspace.DefaultRunspace is { } rs && ByRunspace.TryGetValue(rs, out var own)
+                    ? own : ProcessTables;
+            }
+        }
+
+        /// <summary>Code in <paramref name="rs"/> uses a new, empty set until the result is disposed.</summary>
+        public static IDisposable Own(System.Management.Automation.Runspaces.Runspace rs)
+        {
+            ByRunspace.AddOrUpdate(rs, new ShellNameTables());
+            Interlocked.Increment(ref s_own);
+            return new Release(rs);
+        }
+
+        private sealed class Release(System.Management.Automation.Runspaces.Runspace rs) : IDisposable
+        {
+            private int _done;
+
+            public void Dispose()
+            {
+                if (Interlocked.Exchange(ref _done, 1) != 0) return;
+                ByRunspace.Remove(rs);
+                Interlocked.Decrement(ref s_own);
+            }
+        }
+    }
 
     /// <summary>A copy of each table in <see cref="ShellTables"/>, taken under its lock.</summary>
     private static object[] SaveTables()

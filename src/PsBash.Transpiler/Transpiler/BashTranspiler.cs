@@ -324,8 +324,10 @@ public static class BashTranspiler
 
     private static void LogParseFailure(string input, ParseException ex)
     {
-        Console.Error.WriteLine($"[ps-bash] parser input:    {input}");
-        Console.Error.WriteLine($"[ps-bash] parser error:    {ex.Message}");
+        // Every line tagged, as the launcher tags its own (Program.cs): a debug reader strips lines by the tag, and a
+        // multi-line script's continuation lines leaked into the captured stderr (a nested shell transpiles in the host).
+        Console.Error.WriteLine("[ps-bash] parser input:    " + input.Replace("\n", "\n[ps-bash] ", StringComparison.Ordinal));
+        Console.Error.WriteLine("[ps-bash] parser error:    " + ex.Message.Replace("\n", "\n[ps-bash] ", StringComparison.Ordinal));
         Console.Error.WriteLine($"[ps-bash] parser location: line {ex.Line}, col {ex.Column}");
         Console.Error.WriteLine($"[ps-bash] parser rule:     {ex.Rule}");
     }

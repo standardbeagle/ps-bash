@@ -117,6 +117,29 @@ public static class ShellVariables
 
     [ThreadStatic] private static string? t_launcherParent;
 
+    /// <summary>
+    /// The values <see cref="SeedShellStart"/> binds, for a shell whose variables are not the process environment: a
+    /// nested shell run inside the host (<c>NestedShell</c>), whose store is its own. <paramref name="inherited"/> reads the
+    /// environment the shell starts with; <paramref name="parentPid"/> is its <c>$PPID</c> (the calling shell's <c>$$</c>).
+    /// </summary>
+    public static List<(string Name, string Value, bool Exported)> SeedValues(Func<string, string?> inherited, string parentPid)
+    {
+        ArgumentNullException.ThrowIfNull(inherited);
+        var seeded = new List<(string, string, bool)>(Seeded.Count);
+        t_launcherParent = parentPid;
+        try
+        {
+            foreach (var v in Seeded)
+            {
+                string? from = inherited(v.Name);
+                if (v.When == Bind.IfUnset && from is not null) continue;
+                seeded.Add((v.Name, v.Value(from), v.Exported));
+            }
+        }
+        finally { t_launcherParent = null; }
+        return seeded;
+    }
+
     /// <summary>bash: the inherited <c>SHLVL</c> plus one; 1 when it is absent or not a number (and 0 below zero).</summary>
     public static string NextShellLevel(string? inherited)
     {

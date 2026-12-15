@@ -62,17 +62,25 @@ public class BashShellStateTests : IClassFixture<SharedPwshFixture>
         // GUARD: a process-wide name table in BashShellState is no runspace state, so a subshell leaks it unless it is in
         // ShellTables (Save copies, Restore puts back, ClearReadonly empties). REGRESSION: the nameref and attribute
         // tables were missing, so `( declare -n r=y ); declare -p r` printed the subshell's reference.
-        const System.Reflection.BindingFlags statics = System.Reflection.BindingFlags.Static
-            | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public;
-        var listed = (object[])typeof(BashShellState).GetField("ShellTables", statics)!.GetValue(null)!;
-        var tables = typeof(BashShellState).GetFields(statics)
+        // The tables are per shell now (BashShellState.ShellNameTables: the process's set, or a nested shell's own), so the
+        // scan is over that class: every table field must be in All, which ShellTables is.
+        var tablesOfOneShell = new BashShellState.ShellNameTables();
+        var listed = tablesOfOneShell.All;
+        var tables = typeof(BashShellState.ShellNameTables)
+            .GetFields(System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public)
             .Where(f => !f.FieldType.IsArray && f.FieldType != typeof(string)
                 && typeof(System.Collections.IEnumerable).IsAssignableFrom(f.FieldType))
             .ToList();
+        // No name table may stay a process-wide static of BashShellState: a nested shell would share it with its parent.
+        var statics = typeof(BashShellState)
+            .GetFields(System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public)
+            .Where(f => typeof(System.Collections.ICollection).IsAssignableFrom(f.FieldType) && !f.FieldType.IsArray)
+            .Select(f => f.Name).ToList();
+        Assert.True(statics.Count == 0, "BashShellState has process-wide tables outside ShellNameTables: " + string.Join(", ", statics));
 
         Assert.True(tables.Count >= 3, "found " + tables.Count + " tables: the scan no longer sees them");
         foreach (var field in tables)
-            Assert.True(listed.Any(t => ReferenceEquals(t, field.GetValue(null))),
+            Assert.True(listed.Any(t => ReferenceEquals(t, field.GetValue(tablesOfOneShell))),
                 $"BashShellState.{field.Name} is not in ShellTables: a subshell would leak it to its parent");
     }
 

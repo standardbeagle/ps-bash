@@ -51,6 +51,8 @@ public sealed class InvokeBashNativeCommand : BashCmdlet
     public SwitchParameter HostTerminal { get; set; }
 
     private StreamingChildProcess? _child;
+    // The shell's stdin, fed to the program in place of the process stdin (JobStdin).
+    private PsBash.Core.StdinCursor? _shellStdin;
     private SteppablePipeline? _fallback;
     private bool _finished;
 
@@ -159,8 +161,10 @@ public sealed class InvokeBashNativeCommand : BashCmdlet
             // Piped input is fed to it; otherwise it reads the process stdin, as a program PowerShell starts does.
             // Not merged, its stderr goes through this cmdlet's error stream (StreamingChildProcess).
             bool piped = MyInvocation.ExpectingInput;
-            _child = BashRuntime.StartChildProcessStreaming(psi, keepStdinOpen: piped,
-                new ChildStdioMode(MergeStderr: merge, InheritStdin: !piped));
+            _shellStdin = piped ? null : JobStdin(SessionState);
+            bool feeds = piped || _shellStdin is not null;
+            _child = BashRuntime.StartChildProcessStreaming(psi, keepStdinOpen: feeds,
+                new ChildStdioMode(MergeStderr: merge, InheritStdin: !feeds));
         }
         catch (Exception ex) when (!FileSystemHelpers.IsPipelineStop(ex))
         {
@@ -170,9 +174,46 @@ public sealed class InvokeBashNativeCommand : BashCmdlet
         }
     }
 
+    /// <summary>
+    /// The stdin a program started in a job runspace reads when nothing is piped to it: the shell's shared stdin (a nested
+    /// shell's pipe, <c>bash -c 'prog' &lt;&lt;&lt; hi</c>; a compound's). The process stdin is the host's, never this shell's,
+    /// and NativeStdinBridge, which hands it over in the foreground, is process-wide. Null: the process stdin, as before.
+    /// Only a cursor whose wait can be cancelled: the feed must end when the program does, read or not.
+    /// </summary>
+    internal static PsBash.Core.StdinCursor? JobStdin(SessionState state)
+        => PsBash.Core.ScalarOverlay.Current is not null && SharedStdin.Get(state) is PsBash.Core.StdinCursor { CanCancelWait: true } cursor
+            ? cursor : null;
+
+    /// <summary>
+    /// Moves the shell's stdin into the program, record by record, until it ends or the program exits; what the program
+    /// did not take stays in the cursor, except a record it was handed and never read.
+    /// </summary>
+    private void FeedShellStdin(PsBash.Core.StdinCursor stdin)
+    {
+        var child = _child!;
+        using var exited = new CancellationTokenSource();
+        child.CancelOnExit(exited);
+        try
+        {
+            while (!Stopping && stdin.TryDequeue(exited.Token, out var record))
+            {
+                var bytes = record is PSObject { BaseObject: byte[] raw } ? raw : record as byte[] ?? NativeStdinBridge.RecordBytes(record);
+                if (!child.WriteStdin(this, bytes)) return;
+                child.PumpAvailable(this);
+            }
+        }
+        catch (OperationCanceledException) { }
+        finally { child.CloseStdin(); }
+    }
+
     private void Finish()
     {
         if (_child is null || _finished) return;
+        if (_shellStdin is { } shellStdin)
+        {
+            _shellStdin = null;
+            FeedShellStdin(shellStdin);
+        }
         _finished = true;
         int exitCode = _child.Complete(this);
         if (Stopping) return;
