@@ -6853,12 +6853,14 @@ public class PsEmitterTests
     }
 
     [Fact]
-    public void Transpile_WhileRead_StripsTrailingNewlineBeforeSplit()
+    public void Transpile_WhileRead_SplitsEachRecordThroughReadLoopLines()
     {
-        // A loop over its own input's records (a body that reads nothing) splits each record into lines.
+        // A loop over its own input's records (a body that reads nothing) splits each record into lines in the runtime
+        // (BashRuntime.ReadLoopLines: one final newline dropped, a CRLF's CR dropped), never in emitted text: the
+        // emitted `-split "`n"` kept a CR at the end of every line of a Windows file.
         var result = PsEmitter.Transpile("while read x; do echo $x; done < f");
-        // `\z`: .NET's `$` also matches before a final newline, so a record ending in a blank line lost it.
-        Assert.Contains(@"-replace ""`n\z"","""") -split ""`n""", result);
+        Assert.Contains("foreach ($_ in [PsBash.Cmdlets.BashRuntime]::ReadLoopLines($__psbash_rec", result);
+        Assert.DoesNotContain(@"-split ""`n""", result);
     }
 
     // Bug fix: $1-$9 inside double quotes need $() subexpression wrapping
