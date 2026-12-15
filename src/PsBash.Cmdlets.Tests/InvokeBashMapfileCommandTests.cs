@@ -135,11 +135,12 @@ public class InvokeBashMapfileCommandTests
     [Fact]
     public void Mapfile_StripTrailingNewline_TrimsCRLF()
     {
-        // -t strips only the trailing delimiter (newline), as in bash: a CR is data and stays.
+        // The CR of a CRLF line ending is not data (intentional-differences.md §CRLF line endings): a plain record "line1`r"
+        // is the bytes line1\r\n. A CR that ends an unterminated tail is data and stays.
         var arr = RunAndReadArray(
             "\"line1`r\",\"line2`r\" | Invoke-BashMapfile -t",
             "MAPFILE");
-        Assert.Equal(new[] { "line1\r", "line2\r" }, arr);
+        Assert.Equal(new[] { "line1", "line2" }, arr);
     }
 
     [Fact]

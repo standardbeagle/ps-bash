@@ -28,10 +28,8 @@ namespace PsBash.Cmdlets;
 ///
 /// <para>
 /// <b>Byte-fidelity:</b> the host's <c>SdkWorker.GetOutputText</c> renders each
-/// pipeline object as <c>BashText + Environment.NewLine</c> (unless the object
-/// carries <c>NoTrailingNewline</c>), a bare string as <c>string +
-/// Environment.NewLine</c>, and anything else as <c>ToString() +
-/// Environment.NewLine</c>. <see cref="RenderItem"/> reproduces that exactly, so
+/// pipeline object as <c>BashText</c> plus the LF record boundary of the framed stream
+/// (unless the object carries <c>NoTrailingNewline</c>). <see cref="RenderItem"/> reproduces that exactly, so
 /// the concatenated batch is byte-for-byte what the launcher would have received
 /// as N separate frames. Each emitted batch carries <c>NoTrailingNewline</c> so
 /// the host appends nothing further.
@@ -252,7 +250,7 @@ public sealed class InvokeBashFusedPipelineCommand : BashCmdlet
     /// <summary>
     /// Run the composed streaming chain and batch its output exactly like the
     /// phase-2a fallback (one <c>NoTrailingNewline</c> frame per ~32 KiB). Each
-    /// yielded line renders as <c>line + Environment.NewLine</c> — byte-identical to
+    /// yielded line renders as <c>line + "\n"</c> — byte-identical to
     /// the unfused per-object serialization. The LAST stage's exit code becomes
     /// <c>$global:LASTEXITCODE</c>, matching an unfused pipe's exit semantics.
     /// </summary>
@@ -261,7 +259,9 @@ public sealed class InvokeBashFusedPipelineCommand : BashCmdlet
         IEnumerable<string> cur = System.Array.Empty<string>();
         for (int i = 0; i < stages.Count; i++) cur = TagRegexTimeout(stages[i].Run(cur), _stageNames[i]);
 
-        var nl = System.Environment.NewLine;
+        // The record boundary on the framed stream is LF on every platform (SdkWorker); Environment.NewLine made
+        // `cat f | grep -c x` print 2\r\n on Windows.
+        const string nl = "\n";
         var sb = new StringBuilder(FlushThresholdChars + 4096);
         try
         {
@@ -338,6 +338,6 @@ public sealed class InvokeBashFusedPipelineCommand : BashCmdlet
     private static void RenderItem(PSObject? item, StringBuilder sb)
     {
         if (item is null) return;
-        sb.Append(BashRuntime.RecordBytes(item, System.Environment.NewLine));
+        sb.Append(BashRuntime.RecordBytes(item));
     }
 }

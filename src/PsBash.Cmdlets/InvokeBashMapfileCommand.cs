@@ -112,9 +112,9 @@ public sealed class InvokeBashMapfileCommand : BashCmdlet
         if (InputObject == null) return;
         // The stream is the records' exact bytes (BashRuntime.RecordBytes): a plain record is a line, an unterminated
         // tail stays unterminated, and a non-newline delimiter sees the line boundaries as data, as in bash.
-        // The CRLF fold applies to the text only: the boundary newline after a data CR (`"line1`r"`) is not a CRLF.
-        _stream.Append(PsBash.Core.StdoutRecord.Bytes(
-            BashRuntime.GetBashText(InputObject).Replace("\r\n", "\n"), BashRuntime.IsExactBytes(InputObject)));
+        // The CR of a CRLF line ending is not data (PsBash.Core.CrLf), the boundary newline after a plain record's CR
+        // included (`"line1`r"` is the line line1).
+        _stream.Append(PsBash.Core.CrLf.ToLf(BashRuntime.RecordBytes(InputObject)));
     }
 
     protected override void EndProcessing()

@@ -10,7 +10,7 @@ namespace PsBash.Cmdlets;
 /// pipeline (one <c>PSCustomObject</c> per line + per-stage pipeline dispatch),
 /// a streaming stage consumes an <see cref="IEnumerable{String}"/> of line texts
 /// and yields line texts directly — no per-line object allocation, no pipeline
-/// engine. The executor renders each yielded string as <c>line + Environment.NewLine</c>,
+/// engine. The executor renders each yielded string as <c>line + "\n"</c>,
 /// which is byte-identical to the unfused path's serialization (a
 /// <c>PsBash.TextOutput</c> object / bare string renders exactly that way — see
 /// <c>InvokeBashFusedPipelineCommand.RenderItem</c>).

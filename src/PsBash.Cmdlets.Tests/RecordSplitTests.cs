@@ -72,6 +72,32 @@ public class RecordSplitTests
         Assert.Equal(new[] { ("a", false), ("", false) }, BashRuntime.RecordLines(terminated).ToArray());
     }
 
+    // CRLF (intentional-differences.md §CRLF line endings): a line reader drops the CR of a CRLF ending, so a Windows
+    // file read through `< f` or a pipe is its LF copy (`grep -c 'x$' < f` counted 0). A lone CR and the CR of an
+    // unterminated last line are data; SplitRecordExact (cat) keeps every CR. Oracle: bash on the file's LF copy
+    // (CrlfLineReaderDifferentialTests).
+    [Theory]
+    [InlineData("ab x\r", false, new[] { "ab x" })]                 // a plain record: its boundary is the LF
+    [InlineData("a\r\nb\r\n", true, new[] { "a", "b" })]            // exact bytes, two CRLF lines
+    [InlineData("a\r\nb\r", true, new[] { "a", "b\r" })]            // unterminated tail: its CR is data
+    [InlineData("a\rb\r\n", true, new[] { "a\rb" })]                // a lone CR inside the line is data
+    [InlineData("a\r\r\n", true, new[] { "a\r" })]                  // only the CR right before the LF
+    public void SplitRecord_DropsTheCrOfACrlfEnding(string text, bool exact, string[] expected)
+    {
+        var rec = exact ? BashRuntime.NewBashObject(text, "PsBash.TextOutput", noTrailingNewline: true) : BashRuntime.NewBashObject(text);
+        Assert.Equal(expected, BashRuntime.SplitRecord(rec, out _));
+        Assert.Equal(PsBash.Core.CrLf.ToLf(BashRuntime.RecordBytes(rec)), string.Concat(
+            BashRuntime.RecordLines(rec).Select(l => l.Text + (l.Unterminated ? "" : "\n"))));
+    }
+
+    [Fact]
+    public void SplitRecordExact_KeepsEveryCr()
+    {
+        var rec = BashRuntime.NewBashObject("a\r\nb\r\n", "PsBash.TextOutput", noTrailingNewline: true);
+        Assert.Equal(new[] { "a\r", "b\r" }, BashRuntime.SplitRecordExact(rec, out bool open));
+        Assert.False(open);
+    }
+
     [Theory]
     [InlineData("x\n", "x", false)]          // one newline: a plain line record
     [InlineData("\n", "", false)]

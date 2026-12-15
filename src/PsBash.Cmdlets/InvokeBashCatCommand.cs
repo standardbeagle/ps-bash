@@ -291,7 +291,7 @@ public sealed class InvokeBashCatCommand : BashCmdlet
         if (!_hasFlags)
         {
             // Fast path: pass items through, splitting a multi-line item.
-            var pieces = BashRuntime.SplitRecord(input, out bool unterminated);
+            var pieces = BashRuntime.SplitRecordExact(input, out bool unterminated);
             if (pieces.Length == 1)
             {
                 WriteObject(input);
@@ -308,7 +308,7 @@ public sealed class InvokeBashCatCommand : BashCmdlet
         // Flagged path (-n/-b/-E/-T/-s) TRANSFORMS the line, so it emits fresh CatLine
         // text records, never the upstream object. A multi-line record (printf 'b\na') is
         // numbered line by line; the last line keeps the source's missing newline.
-        var lines = BashRuntime.SplitRecord(input, out bool lastOpen);
+        var lines = BashRuntime.SplitRecordExact(input, out bool lastOpen);
         for (int p = 0; p < lines.Length; p++)
             EmitLine(lines[p], string.Empty, lastOpen && p == lines.Length - 1);
     }
