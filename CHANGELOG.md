@@ -6,7 +6,7 @@ the most recent releases to stay under the PSGallery ReleaseNotes size cap; this
 file is the complete history. See also the GitHub releases:
 https://github.com/standardbeagle/ps-bash/releases
 
-## Unreleased
+## v0.15.8
 
 **A refused `cd` no longer half-moves.** When the system refused a directory that exists (no permission, or on Windows a path
 over 258 characters), `cd` reported success and `pwd` showed the new directory, but relative names still meant the old one:
