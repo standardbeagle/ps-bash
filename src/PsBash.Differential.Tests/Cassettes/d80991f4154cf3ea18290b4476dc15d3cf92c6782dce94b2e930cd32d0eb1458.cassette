@@ -1,0 +1,20 @@
+PSBASH-ORACLE-CASSETTE v1
+bash-version: 5.2.21(1)-release
+exit-code: 0
+script-length: 209
+stdout-length: 36
+stderr-length: 60
+==== SCRIPT ====
+d="$(mktemp -d)"; cd "$d"; mkdir locked open; echo outer > f; chmod 000 locked; env -C locked pwd; echo rc=$?; [ "$PWD" = "$d" ] && [ "$(pwd)" = "$d" ] && echo stayed; echo new > g; ls; cat f; chmod 755 locked
+==== STDOUT ====
+rc=125
+stayed
+f
+g
+locked
+open
+outer
+
+==== STDERR ====
+env: cannot change directory to 'locked': Permission denied
+

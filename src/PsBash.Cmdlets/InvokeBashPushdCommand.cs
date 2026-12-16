@@ -87,6 +87,7 @@ public sealed class InvokeBashPushdCommand : BashCmdlet
             // pop (N+1) entries, push the target. The delegation script reads
             // its arg via $args[0] so user input cannot reach the script body.
             var before = LogicalLocation(this);
+            if (!TryEnterStackEntry(this, "pushd", n)) return;
             InvokeCommand.InvokeScript(
                 @"param($n)
                 $stack = @(Get-Location -Stack)
@@ -113,6 +114,12 @@ public sealed class InvokeBashPushdCommand : BashCmdlet
             FileSystemHelpers.SetLastExitCode(this, 1);
             return;
         }
+        if (WorkingDirectory.TryEnter(System.IO.Path.GetFullPath(target, Environment.CurrentDirectory)) is { } refused)
+        {
+            FileSystemHelpers.WriteBashError(this, $"pushd: {path}: {refused}");
+            FileSystemHelpers.SetLastExitCode(this, 1);
+            return;
+        }
         try
         {
             var before = LogicalLocation(this);
@@ -128,6 +135,20 @@ public sealed class InvokeBashPushdCommand : BashCmdlet
             FileSystemHelpers.WriteBashError(this, $"pushd: {path}: {ex.Message}");
             FileSystemHelpers.SetLastExitCode(this, 1);
         }
+    }
+
+    /// <summary>
+    /// Moves the process to entry <paramref name="n"/> of the directory stack before the stack itself changes. False
+    /// when the OS refused it: reported, status 1, and the stack and every notion of the directory stay as they were.
+    /// </summary>
+    internal static bool TryEnterStackEntry(PSCmdlet cmdlet, string builtin, int n)
+    {
+        var entry = cmdlet.InvokeCommand.InvokeScript(
+            "param($n) @(Get-Location -Stack | ForEach-Object { $_.ProviderPath } | Where-Object { $_ })[$n]", n);
+        if (entry.Count == 0 || entry[0]?.BaseObject is not string path || WorkingDirectory.TryEnter(path) is not { } refused) return true;
+        FileSystemHelpers.WriteBashError(cmdlet, $"{builtin}: {PsBash.Core.BashPath.ToShell(path)}: {refused}");
+        FileSystemHelpers.SetLastExitCode(cmdlet, 1);
+        return false;
     }
 
     /// <summary>

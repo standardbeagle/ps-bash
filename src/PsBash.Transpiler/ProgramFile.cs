@@ -21,6 +21,10 @@ public static class ProgramFile
     /// <summary>Shell interpreters a <c>#!</c> line may name that ps-bash itself runs.</summary>
     private static readonly HashSet<string> ShellInterpreters = new(StringComparer.Ordinal) { "sh", "bash", "dash", "ash", "ksh" };
 
+    /// <summary>CreateProcess takes MAX_PATH (260) characters, the NUL included. PowerShell reported the refusal as a
+    /// "StandardOutputEncoding" error with status 0.</summary>
+    internal const int MaxWindowsProgramPath = 259;
+
     /// <summary>
     /// How to start <paramref name="path"/>; null when the OS starts it as it is (a PATHEXT program on Windows, a file
     /// with an execute bit on Unix, or a file that cannot be read, which then fails the way it always did).
@@ -34,6 +38,7 @@ public static class ProgramFile
             // reports as "Program failed to run" with status 0 or 1; bash says "required file not found", 127.
             return ShebangInterpreterMissing(path) ? ProgramLaunch.MissingInterpreter(path) : null;
         }
+        if (path.Length > MaxWindowsProgramPath) return ProgramLaunch.TooLong(path);
         if (HasRunnableExtension(path) || !TryReadShebang(path, out string? shebang)) return null;
         return shebang is null ? ProgramLaunch.NotExecutable(path) : FromShebang(path, shebang);
     }
@@ -146,6 +151,12 @@ public sealed class ProgramLaunch
 
     internal static ProgramLaunch NotExecutable(string path) => new(path, false, null, []);
 
+    /// <summary>A Windows program file past <see cref="ProgramFile.MaxWindowsProgramPath"/>.</summary>
+    internal static ProgramLaunch TooLong(string path) => new(path, false, null, []) { PathTooLong = true };
+
+    /// <summary>Not <see cref="Runnable"/> because of its path's length: bash's "File name too long", 126.</summary>
+    public bool PathTooLong { get; private init; }
+
     /// <summary>A Unix <c>#!</c> file whose interpreter does not exist (<see cref="ProgramFile.ShebangInterpreterMissing"/>).</summary>
     internal static ProgramLaunch MissingInterpreter(string path) => new(path, false, "", []) { InterpreterMissing = true };
 
@@ -179,6 +190,9 @@ public sealed class ProgramLaunch
     /// </summary>
     public string StandInScript(string shown)
     {
+        if (PathTooLong)
+            return PsBuild.ShellDiagnosticLine(PsBuild.SingleQuote(BashPath.ToShell(shown) + ": File name too long"
+                + (SystemWarnings.WindowsPathLimitLine() is { } line ? "\n" + line : ""))) + "; $global:LASTEXITCODE = 126";
         if (!Runnable) return PermissionDeniedScript(shown);
         if (InterpreterMissing) return MissingInterpreterScript(shown);
         var sb = new System.Text.StringBuilder(Shell ? "Invoke-BashBash" : "& " + PsBuild.SingleQuote(Interpreter!));

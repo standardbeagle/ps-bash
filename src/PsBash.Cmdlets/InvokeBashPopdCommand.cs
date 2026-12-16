@@ -83,6 +83,7 @@ public sealed class InvokeBashPopdCommand : BashCmdlet
             var n = BashRuntime.ParseCountClamped(m.Groups[1].Value);
 
             var before = InvokeBashPushdCommand.LogicalLocation(this);
+            if (!InvokeBashPushdCommand.TryEnterStackEntry(this, "popd", n)) return;
             InvokeCommand.InvokeScript(
                 @"param($n)
                 for ($i = 0; $i -le $n; $i++) { Pop-Location -Stack -ErrorAction SilentlyContinue }",
@@ -96,6 +97,7 @@ public sealed class InvokeBashPopdCommand : BashCmdlet
         try
         {
             var before = InvokeBashPushdCommand.LogicalLocation(this);
+            if (!InvokeBashPushdCommand.TryEnterStackEntry(this, "popd", 0)) return;
             InvokeCommand.InvokeScript("Pop-Location");
             SyncProcessWorkingDirectory(before);
             InvokeBashDirsCommand.PrintStack(this);

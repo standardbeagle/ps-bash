@@ -896,6 +896,8 @@ successful `cd` first records the directory it is leaving into `$env:OLDPWD` (ca
 - `cd` (no args) / `cd ~` -> `$HOME`
 - `cd -` -> `$env:OLDPWD`, and like bash echoes the directory it lands in (`Write-Output`).
   When `$OLDPWD` is unset it fails with `cd: OLDPWD not set` instead of resolving an empty path.
+- The process moves first (`BashRuntime.EnterDirectory` -> `WorkingDirectory.TryEnter`). When the OS refuses a directory that
+  exists (`Permission denied`, on Windows `File name too long`), `cd` reports it, sets status 1, and changes nothing else.
 - A missing directory emits `cd: <target>: No such file or directory` and sets `$LASTEXITCODE = 1`.
 - **Bare Windows drive paths** (`cd C:\Users\andyb\work`) are reconstructed by
   `TryReconstructWindowsPath`. Bash's lexer treats each `\X` as an escape and drops the

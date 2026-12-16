@@ -1,0 +1,20 @@
+PSBASH-ORACLE-CASSETTE v1
+bash-version: 5.2.21(1)-release
+exit-code: 0
+script-length: 255
+stdout-length: 66
+stderr-length: 0
+==== SCRIPT ====
+d="$(mktemp -d)"; cd "$d"; mkdir locked open; echo outer > f; chmod 000 locked; cd locked 2>&1 | sed 's/.*: cd:/cd:/'; cd locked 2>/dev/null || echo failed; [ "$PWD" = "$d" ] && [ "$(pwd)" = "$d" ] && echo stayed; echo new > g; ls; cat f; chmod 755 locked
+==== STDOUT ====
+cd: locked: Permission denied
+failed
+stayed
+f
+g
+locked
+open
+outer
+
+==== STDERR ====
+

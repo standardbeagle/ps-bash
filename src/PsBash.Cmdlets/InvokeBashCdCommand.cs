@@ -46,7 +46,15 @@ public sealed class InvokeBashCdCommand : BashCmdlet
         var before = InvokeBashPushdCommand.LogicalLocation(this);
         InvokeCommand.InvokeScript("param($a) Set-Location @a", new object[] { args });
 
-        // Only reached when the move succeeded — a throwing Set-Location propagates above.
+        // Only reached when the move succeeded — a throwing Set-Location propagates above. Set-Location also enters a
+        // directory the OS refuses as a working directory: go back, or relative names would mean two places.
+        if (before is not null && InvokeBashPushdCommand.LogicalLocation(this) is { } now && WorkingDirectory.TryEnter(now) is { } refused)
+        {
+            SessionState.Path.SetLocation(WildcardPattern.Escape(before));
+            FileSystemHelpers.WriteBashError(this, $"cd: {PsBash.Core.BashPath.ToShell(now)}: {refused}");
+            FileSystemHelpers.SetLastExitCode(this, 1);
+            return;
+        }
         InvokeBashPushdCommand.SyncProcessWorkingDirectory(this, before);
     }
 }

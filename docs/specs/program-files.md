@@ -13,6 +13,7 @@ primitive decides: `PsBash.Core.ProgramFile` (`src/PsBash.Transpiler/ProgramFile
 | Windows | `#!` line naming `sh`/`bash`/`dash`/`ash`/`ksh` (directly or through `env`) | ps-bash runs it, as `bash FILE` does (one nested launcher) |
 | Windows | `#!` line naming another interpreter (`python3`, `node --flag`) | that interpreter by name, its options, the file, the arguments |
 | Windows | no `#!` line, or `#!/usr/bin/env` alone | not executable: `bash: NAME: Permission denied`, 126 |
+| Windows | path over 259 characters | not startable: `File name too long`, 126, and the `windows-path-limit` warning |
 | Unix | any execute bit | null: the kernel handles `#!` |
 | Unix | no execute bit | not executable: 126 |
 

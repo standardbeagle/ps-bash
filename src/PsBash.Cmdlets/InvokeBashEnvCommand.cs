@@ -200,7 +200,13 @@ public sealed class InvokeBashEnvCommand : BashCmdlet
                     FileSystemHelpers.SetLastExitCode(this, 125);
                     return;
                 }
-                childDir = ChildDirectory.Enter(this, target);
+                try { childDir = ChildDirectory.Enter(this, target); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    FileSystemHelpers.WriteBashError(this, $"env: cannot change directory to {GnuQuote.Always(chdir)}: {WorkingDirectory.Reason(ex)}");
+                    FileSystemHelpers.SetLastExitCode(this, 125);
+                    return;
+                }
             }
             attached = environment.AttachScoped(BashJobRunspaces.ScalarOwner());
 

@@ -14569,15 +14569,18 @@ public static partial class PsEmitter
         var resolveAndAct =
             "$__psbash_cd_resolved = [System.IO.Path]::GetFullPath(" + PsBuild.RuntimeMapPath("[string]$__psbash_cd_target") + ", $__psbash_cd_base); " +
             "if ([System.IO.Directory]::Exists($__psbash_cd_resolved) -and [PsBash.Cmdlets.BashRuntime]::CdPathWalkExists(" + PsBuild.RuntimeMapPath("[string]$__psbash_cd_target") + ", $__psbash_cd_base)) { " +
+            // The process moves first: the OS can refuse a directory that exists, and then nothing else may move.
+            "$__psbash_cd_why = [PsBash.Cmdlets.BashRuntime]::EnterDirectory($__psbash_cd_resolved); " +
+            "if ($null -eq $__psbash_cd_why) { " +
             // $PWD / $OLDPWD and the echoed directory are the script-visible shell form (C:/x, docs/specs/paths.md);
             // the process cwd and the PowerShell location stay native.
             "$env:OLDPWD = " + PsBuild.RuntimeToShellPath("$__psbash_cd_base") + "; " +
             "$global:__PsBashCwd = $__psbash_cd_resolved; " +
-            "[System.Environment]::CurrentDirectory = $__psbash_cd_resolved; " +
             "$env:PWD = " + PsBuild.RuntimeToShellPath("$__psbash_cd_resolved") + "; " +
             "Set-Location -LiteralPath $__psbash_cd_resolved -ErrorAction SilentlyContinue; " +
             (isDash ? "Write-Output $env:PWD; " : useCdPath ? "if ($__psbash_cd_via) { Write-Output $env:PWD }; " : "") +
             "$global:LASTEXITCODE = 0 " +
+            "} else { " + PsBuild.ShellDiagnosticLine("'cd: ' + $__psbash_cd_target + ': ' + $__psbash_cd_why") + "; $global:LASTEXITCODE = 1 } " +
             "} else { " + PsBuild.ShellDiagnosticLine("'cd: ' + $__psbash_cd_target + ': No such file or directory'") + "; $global:LASTEXITCODE = 1 }";
 
         // Relative targets resolve against bash's logical $PWD (BashRuntime.CdBase), not getcwd: on macOS that is physical.

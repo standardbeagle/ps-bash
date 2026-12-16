@@ -1980,7 +1980,7 @@ public class PsEmitterTests
 
         Assert.StartsWith("Invoke-BashMkdir dir; $(if (-not $? -or $global:LASTEXITCODE -ne 0) { Write-Error '' -ErrorAction SilentlyContinue }) && $($__psbash_cd_target = 'dir'", result);
         Assert.Contains("$global:__PsBashCwd = $__psbash_cd_resolved", result);
-        Assert.Contains("[System.Environment]::CurrentDirectory = $__psbash_cd_resolved", result);
+        Assert.Contains("[PsBash.Cmdlets.BashRuntime]::EnterDirectory($__psbash_cd_resolved)", result);
         Assert.Contains("$env:PWD = [PsBash.Cmdlets.BashRuntime]::ToShellPath([string]($__psbash_cd_resolved))", result);
     }
 

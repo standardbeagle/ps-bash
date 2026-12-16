@@ -698,6 +698,9 @@ public static class BashRuntime
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException) { return physical; }
     }
 
+    /// <summary>For the emitted <c>cd</c>: <see cref="WorkingDirectory.TryEnter"/>.</summary>
+    public static string? EnterDirectory(string path) => WorkingDirectory.TryEnter(path);
+
     /// <summary>
     /// bash's logical <c>cd</c> checks each directory it walks through before applying a <c>..</c>:
     /// <c>cd nonexistent/..</c> fails, whereas <c>GetFullPath</c> collapses it to the current directory. True when the
