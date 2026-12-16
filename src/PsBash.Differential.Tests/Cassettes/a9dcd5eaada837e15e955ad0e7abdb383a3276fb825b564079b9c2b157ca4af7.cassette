@@ -1,0 +1,20 @@
+PSBASH-ORACLE-CASSETTE v1
+bash-version: 5.2.21(1)-release
+exit-code: 0
+script-length: 294
+stdout-length: 36
+stderr-length: 0
+==== SCRIPT ====
+d="$(mktemp -d)"; cd "$d"; mkdir locked open; echo outer > f; chmod 000 locked; chmod 755 locked; cd locked; pushd .. >/dev/null; chmod 000 locked; popd >/dev/null 2>&1; echo rc=$?; dirs | wc -w; [ "$PWD" = "$d" ] && [ "$(pwd)" = "$d" ] && echo stayed; echo new > g; ls; cat f; chmod 755 locked
+==== STDOUT ====
+rc=1
+2
+stayed
+f
+g
+locked
+open
+outer
+
+==== STDERR ====
+

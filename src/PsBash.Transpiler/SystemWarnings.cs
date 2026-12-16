@@ -16,6 +16,9 @@ public static class SystemWarnings
     /// <summary>Windows refused a symbolic link: no Developer Mode and no elevated session.</summary>
     public const string SymlinkPrivilege = "symlink-privilege";
 
+    /// <summary>Windows refuses a path past MAX_PATH as a working directory or a program file.</summary>
+    public const string WindowsPathLimit = "windows-path-limit";
+
     public static bool IsEnabled(string id) => IsEnabled(id, Environment.GetEnvironmentVariable(DisableVariable));
 
     internal static bool IsEnabled(string id, string? setting)
@@ -34,6 +37,12 @@ public static class SystemWarnings
     public static string? SymlinkPrivilegeLine() => IsEnabled(SymlinkPrivilege)
         ? Format(SymlinkPrivilege, "Windows allows symbolic links only with Developer Mode on "
             + "(Settings > System > For developers) or in an elevated session")
+        : null;
+
+    /// <summary>The line to print after Windows refused a directory or program for its length; null when hidden.</summary>
+    public static string? WindowsPathLimitLine() => IsEnabled(WindowsPathLimit)
+        ? Format(WindowsPathLimit, "Windows cannot use a directory path over 258 characters as the current directory, or start "
+            + "a program whose path is over 259; commands given the long path (cat, cp, grep) still work")
         : null;
 
     /// <summary>

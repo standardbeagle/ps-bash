@@ -8,6 +8,12 @@ https://github.com/standardbeagle/ps-bash/releases
 
 ## Unreleased
 
+**A refused `cd` no longer half-moves.** When the system refused a directory that exists (no permission, or on Windows a path
+over 258 characters), `cd` reported success and `pwd` showed the new directory, but relative names still meant the old one:
+`cd locked 2>/dev/null; rm f` removed the old directory's `f`. `cd`, `pushd`, `popd` and `env -C` now fail, as in bash, and
+stay where they were. On Windows the `windows-path-limit` warning explains the limit; a program whose own path is too long
+now fails with 126 instead of an unrelated message and status 0.
+
 **Warnings about system settings.** ps-bash now says when a system setting makes it work around something or fail:
 `long-temp-path` (shown once per user, and listed by `ps-bash host status`) and `symlink-privilege` (`ln -s`, `cp`, `mv`
 and `tar` on Windows without Developer Mode). `PSBASH_NO_WARN=1` hides all of them, `PSBASH_NO_WARN=<id>` one.
