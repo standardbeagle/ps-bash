@@ -925,6 +925,9 @@ internal static class FileSystemHelpers
     public static void DeleteDirectoryForce(string dir)
     {
         StepOutOfDirectory(dir);
+        // Invalidate before deleting: even a partial/failed recursive delete leaves the tree changed, and a cached
+        // listing/content under it must never be served after the command returns.
+        WorkspaceCache.NotifyTree(dir);
         try
         {
             Directory.Delete(dir, recursive: true);
@@ -983,6 +986,7 @@ internal static class FileSystemHelpers
     /// </summary>
     public static void DeleteFileForce(string path)
     {
+        WorkspaceCache.NotifyEntryChange(path);
         try
         {
             File.Delete(path);

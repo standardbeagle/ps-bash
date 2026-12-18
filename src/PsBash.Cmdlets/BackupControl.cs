@@ -122,6 +122,8 @@ internal static class BackupControl
             Directory.Delete(backup, false);
         }
         else if (File.Exists(backup)) FileSystemHelpers.DeleteFileForce(backup);
+        WorkspaceCache.NotifyEntryChange(path);
+        WorkspaceCache.NotifyEntryChange(backup);
         if (Directory.Exists(path)) Directory.Move(path, backup);
         else File.Move(path, backup);
         return suffix;

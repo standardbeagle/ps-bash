@@ -168,11 +168,14 @@ public sealed class InvokeBashMkdirCommand : BashCmdlet
                         var ancestor = FileSystemHelpers.ProviderPath(this, chain[k]);
                         if (Directory.Exists(ancestor)) continue;
                         Directory.CreateDirectory(ancestor);
+                        WorkspaceCache.NotifyEntryChange(ancestor);
                         if (verbose)
                             WriteObject(BashRuntime.NewBashObject($"mkdir: created directory '{BashPath.ToShell(chain[k])}'\n"));
                     }
                 }
+                bool existed = Directory.Exists(absolute);
                 Directory.CreateDirectory(absolute);
+                if (!existed) WorkspaceCache.NotifyEntryChange(absolute);
                 // Only the FINAL directory gets the mode, even with -p (intermediates keep the umask
                 // default, as in GNU).
                 if (requestedMode is { } m) FileSystemHelpers.ApplyDirectoryMode(absolute, m);

@@ -873,6 +873,7 @@ public sealed class InvokeBashFindCommand : BashCmdlet
                 // deleted first, depth-first). Clear the read-only bit so an empty read-only dir still deletes on Windows.
                 FileSystemHelpers.ClearReadOnly(c.Item.FullName);
                 Directory.Delete(c.Item.FullName, recursive: false);
+                WorkspaceCache.NotifyEntryChange(c.Item.FullName);
             }
             else FileSystemHelpers.DeleteFileForce(c.Item.FullName);
             return true;

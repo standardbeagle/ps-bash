@@ -46,7 +46,10 @@ public static class FileTransfer
     /// <c>mv</c> of one non-directory: the POSIX rename, replacing an existing destination even when it is
     /// read-only or in use. Crosses volumes (File.Move copies and deletes).
     /// </summary>
-    public static void MoveFile(string src, string dest) =>
+    public static void MoveFile(string src, string dest)
+    {
+        WorkspaceCache.NotifyEntryChange(src);
+        WorkspaceCache.NotifyWrite(dest, createdOrDeleted: true);
         WithLockRetry(() =>
         {
             try { File.Move(src, dest, overwrite: true); }
@@ -56,6 +59,7 @@ public static class FileTransfer
                     clearReadOnly: true, ex);
             }
         }, () => ExistingOf(src, dest));
+    }
 
     /// <summary>
     /// <c>cp</c> of one file's bytes onto <paramref name="dest"/>. GNU writes into an existing destination;
@@ -66,6 +70,7 @@ public static class FileTransfer
     /// </summary>
     public static void CopyFile(string src, string dest)
     {
+        WorkspaceCache.NotifyWrite(dest, createdOrDeleted: !File.Exists(dest));
         if (File.Exists(dest) && IsReadOnly(dest))
         {
             File.Copy(src, dest, overwrite: true);   // a certain refusal: report it without waiting
@@ -89,6 +94,8 @@ public static class FileTransfer
     /// </summary>
     public static void MoveDirectory(string src, string dest)
     {
+        WorkspaceCache.NotifyEntryChange(src);
+        WorkspaceCache.NotifyEntryChange(dest);
         if (!SameVolume(src, dest))
         {
             MoveDirectoryAcrossVolumes(src, dest);
@@ -113,6 +120,8 @@ public static class FileTransfer
     {
         var parent = Path.GetDirectoryName(Path.GetFullPath(path)) ?? ".";
         var aside = Path.Combine(parent, AsideName(path));
+        WorkspaceCache.NotifyEntryChange(path);
+        WorkspaceCache.NotifyEntryChange(aside);
         try
         {
             if (Directory.Exists(path)) Directory.Move(path, aside);
@@ -128,6 +137,8 @@ public static class FileTransfer
     /// <summary>Puts a <see cref="MoveAside"/> entry back under its name (best-effort: the undo path).</summary>
     public static void Restore(string aside, string path)
     {
+        WorkspaceCache.NotifyEntryChange(aside);
+        WorkspaceCache.NotifyEntryChange(path);
         try
         {
             if (Directory.Exists(aside)) Directory.Move(aside, path);
@@ -143,6 +154,7 @@ public static class FileTransfer
     /// </summary>
     public static void Discard(string aside)
     {
+        WorkspaceCache.NotifyEntryChange(aside);
         try
         {
             if (Directory.Exists(aside)) FileSystemHelpers.DeleteDirectoryForce(aside);

@@ -250,6 +250,8 @@ public sealed class InvokeBashHistoryCommand : BashCmdlet
                 FileSystemHelpers.ThrowIfNotWritableName(path);   // `history -w hx/` creates no file `hx`
                 using var sw = new StreamWriter(path, append, PsBash.Core.RawBytes.Encoding);
                 foreach (var l in lines) sw.Write(l + "\n");
+                sw.Flush();
+                WorkspaceCache.NotifyWrite(path, createdOrDeleted: true);
             }, mark, defaultFile, InvokeBashShoptCommand.IsEnabled("set:history"));
 
         foreach (var line in r.Out) WriteObject(line);

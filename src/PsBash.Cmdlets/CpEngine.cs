@@ -189,7 +189,11 @@ internal sealed class CpEngine
 
         if (_plan.AttributesOnly)
         {
-            if (!destExisted || backupNote is not null || !File.Exists(dest)) File.WriteAllBytes(dest, Array.Empty<byte>());
+            if (!destExisted || backupNote is not null || !File.Exists(dest))
+            {
+                File.WriteAllBytes(dest, Array.Empty<byte>());
+                WorkspaceCache.NotifyWrite(dest, createdOrDeleted: true);
+            }
             ApplyAttributes(src, dest, isDir: false, _preserve, destExisted, previousMode: null);
         }
         else
@@ -294,7 +298,11 @@ internal sealed class CpEngine
             {
                 try
                 {
-                    if (Directory.Exists(dest) && FileSystemHelpers.IsReparsePoint(dest)) Directory.Delete(dest, false);
+                    if (Directory.Exists(dest) && FileSystemHelpers.IsReparsePoint(dest))
+                    {
+                        Directory.Delete(dest, false);
+                        WorkspaceCache.NotifyEntryChange(dest);
+                    }
                     else FileSystemHelpers.DeleteFileForce(dest);
                 }
                 catch (Exception ex) when (!FileSystemHelpers.IsPipelineStop(ex))
@@ -332,6 +340,7 @@ internal sealed class CpEngine
         if (!destExisted)
         {
             Directory.CreateDirectory(dest);
+            WorkspaceCache.NotifyEntryChange(dest);
             if (_plan.Verbose || _plan.Debug)
                 _say($"'{BashPath.ToShell(srcDisplay)}' -> '{BashPath.ToShell(destDisplay)}'\n");
         }

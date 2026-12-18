@@ -78,8 +78,13 @@ internal sealed class RedirectFileWriter : IDisposable
         if (kind != PsBash.Core.DeviceKind.None) return new(DeviceStreams.OpenWrite(kind, fd, path, owner));
         // `tee ten/`: "Is a directory", never a file `ten` (FileSystemHelpers.SlashedNameErrno).
         FileSystemHelpers.ThrowIfNotWritableName(path);
-        return new(new FileStream(path, append ? FileMode.Append : FileMode.Create, FileAccess.Write,
+        bool existed = File.Exists(path);
+        var writer = new RedirectFileWriter(new FileStream(path, append ? FileMode.Append : FileMode.Create, FileAccess.Write,
             FileShare.ReadWrite | FileShare.Delete, 64 * 1024));
+        // The output file changed before any reader can see the next command: drop cached content/listing now
+        // (the watcher is asynchronous; a same-command `> f; cat f` must never see the old bytes).
+        WorkspaceCache.NotifyWrite(path, createdOrDeleted: !existed);
+        return writer;
     }
 
     /// <summary>

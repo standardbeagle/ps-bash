@@ -934,6 +934,7 @@ public sealed class InvokeBashSedCommand : BashCmdlet
 
             CopyFileMode(target, tmp);
             File.Move(tmp, target, overwrite: true);
+            WorkspaceCache.NotifyWrite(target);
             return true;
         }
         catch (Exception ex)
@@ -977,6 +978,7 @@ public sealed class InvokeBashSedCommand : BashCmdlet
             string dir = Path.GetDirectoryName(path) ?? "";
             string target = Path.IsPathRooted(name) ? name : Path.Combine(dir, name);
             File.Copy(path, target, overwrite: true);
+            WorkspaceCache.NotifyWrite(target, createdOrDeleted: true);
             return true;
         }
         catch (Exception ex)

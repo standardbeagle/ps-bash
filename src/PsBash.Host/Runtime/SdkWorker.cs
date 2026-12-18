@@ -974,25 +974,35 @@ public sealed class SdkWorker : IWorker, ICompletionWorker
         // entry whose casing differs from the daemon's existing instance look
         // stale, and the sweep below then deletes the value just set.
         var comparer = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
-        var keep = new HashSet<string>(comparer);
+        // Snapshot the current environment once (already required to find stale vars), then only call the
+        // Win32 SetEnvironmentVariable for entries whose value actually differs. A warm host serves back-to-back
+        // commands from the same launcher environment, so nearly all values match and the per-var P/Invoke
+        // round-trips disappear from the `-c` critical path.
+        var current = new Dictionary<string, string?>(comparer);
+        foreach (System.Collections.DictionaryEntry e in Environment.GetEnvironmentVariables())
+        {
+            if (e.Key is string name)
+                current[name] = e.Value as string;
+        }
+        var keep = new HashSet<string>(environment.Count, comparer);
         foreach (var entry in environment)
         {
             keep.Add(entry.Key);
-            Environment.SetEnvironmentVariable(entry.Key, entry.Value);
+            if (!current.TryGetValue(entry.Key, out var existing)
+                || !string.Equals(existing, entry.Value, StringComparison.Ordinal))
+            {
+                Environment.SetEnvironmentVariable(entry.Key, entry.Value);
+            }
         }
-
 
         // Remove anything not in the launcher block (vars written by an earlier
         // invocation such as `export Y=leak`, and host-only vars the launcher
-        // never saw). Snapshot first: mutating while enumerating throws.
-        var stale = new List<string>();
-        foreach (System.Collections.DictionaryEntry e in Environment.GetEnvironmentVariables())
+        // never saw).
+        foreach (var name in current.Keys)
         {
-            if (e.Key is string name && !keep.Contains(name))
-                stale.Add(name);
+            if (!keep.Contains(name))
+                Environment.SetEnvironmentVariable(name, null);
         }
-        foreach (var name in stale)
-            Environment.SetEnvironmentVariable(name, null);
     }
 
     /// <summary>
