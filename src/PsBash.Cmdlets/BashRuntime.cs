@@ -791,6 +791,7 @@ public static class BashRuntime
         {
             File.WriteAllBytes(path, bytes);
         }
+        WorkspaceCache.NotifyWrite(path);
     }
 
     /// <summary>Read a whole file as text: BOM-tolerant, invalid UTF-8 bytes as escaped-byte markers.</summary>

@@ -149,6 +149,7 @@ public sealed class InvokeBashRmdirCommand : BashCmdlet
             // Directory.Delete throw on Windows. Clear it first (os-interface rule).
             FileSystemHelpers.ClearReadOnly(absolute);
             Directory.Delete(absolute);
+            WorkspaceCache.NotifyEntryChange(absolute);
             return null;
         }
         catch (Exception ex)

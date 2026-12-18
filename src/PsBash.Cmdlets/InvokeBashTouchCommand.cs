@@ -255,6 +255,7 @@ public sealed class InvokeBashTouchCommand : BashCmdlet
                     // Empty-file create. Closing the FileStream immediately
                     // mirrors the psm1 oracle's New-Item -ItemType File.
                     using (File.Create(absolute)) { }
+                    WorkspaceCache.NotifyWrite(absolute, createdOrDeleted: true);
                 }
                 catch (Exception ex)
                 {
@@ -273,6 +274,7 @@ public sealed class InvokeBashTouchCommand : BashCmdlet
                     access: modOnly ? null : atime,
                     modify: accessOnly ? null : mtime,
                     noFollow: noDereference);
+                WorkspaceCache.NotifyWrite(absolute);
             }
             catch (Exception ex)
             {

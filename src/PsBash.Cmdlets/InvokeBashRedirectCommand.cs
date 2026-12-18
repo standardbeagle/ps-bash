@@ -267,8 +267,10 @@ public sealed class InvokeBashRedirectCommand : BashCmdlet, IStatusTransparentSt
                 && SessionState.PSVariable.GetValue("__BashNoclobber") is true)
                 throw new IOException("cannot overwrite existing file");
             FileSystemHelpers.ThrowIfNotWritableName(target);   // `> twenty/`: "Is a directory"
+            bool existed = File.Exists(target);
             stream = new RedirectFileWriter(new FileStream(target, append ? FileMode.Append : FileMode.Create,
                 FileAccess.Write, FileShare.ReadWrite, bufferSize: 64 * 1024));
+            WorkspaceCache.NotifyWrite(target, createdOrDeleted: !existed);
             return true;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException

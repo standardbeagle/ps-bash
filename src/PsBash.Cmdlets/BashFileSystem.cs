@@ -53,8 +53,31 @@ public static class BashFileSystem
         // A `> f` redirect still running may hold f's latest output in its buffer: bash would already have written it
         // (`{ echo a; echo b; cat f; } > f`). One volatile read when nothing is buffered.
         RedirectFileWriter.FlushPending();
+        // Workspace content cache: small regular files are served from a bounded in-memory LRU (validated
+        // against the current length + mtime; reparse points/large files bypass it). A miss falls through to the
+        // ordinary FileStream so error types, streaming and memory bounds stay unchanged.
+        if (WorkspaceCache.TryOpenRead(path) is { } cached) return cached;
         return new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, BinaryProbeBytes,
             FileOptions.SequentialScan);
+    }
+
+    /// <summary>
+    /// Directory entries for the tree walkers (<c>grep -r</c>, <c>rg</c>), through the workspace
+    /// directory cache when a watcher covers <paramref name="dir"/>. Catalog order is the caller's job.
+    /// </summary>
+    internal static IReadOnlyList<CachedDirEntry> GetDirectoryEntries(string dir)
+    {
+        return WorkspaceCache.GetDirectoryListing(dir, () =>
+        {
+            var entries = new List<CachedDirEntry>();
+            foreach (var info in new DirectoryInfo(dir).EnumerateFileSystemInfos("*", SearchOption.TopDirectoryOnly))
+            {
+                bool isLink = false;
+                try { isLink = info.LinkTarget is not null; } catch { /* best effort */ }
+                entries.Add(new CachedDirEntry(info.Name, info.FullName, info is DirectoryInfo, isLink));
+            }
+            return entries;
+        }, out _);
     }
 
     // -- Binary detection ---------------------------------------------------
@@ -371,17 +394,34 @@ public static class BashFileSystem
             string dir = stack.Pop();
 
             string[] files;
-            try { files = Directory.EnumerateFiles(dir).Order(StringComparer.Ordinal).ToArray(); }
-            catch { files = Array.Empty<string>(); }
+            string[] subdirs;
+            try
+            {
+                var entries = GetDirectoryEntries(dir);
+                var fileList = new List<string>();
+                var dirList = new List<string>();
+                foreach (var e in entries)
+                {
+                    if (e.IsDirectory) dirList.Add(e.FullName);
+                    else fileList.Add(e.FullName);
+                }
+                files = fileList.ToArray();
+                Array.Sort(files, StringComparer.Ordinal);
+                dirList.Sort(StringComparer.Ordinal);
+                dirList.Reverse();
+                subdirs = dirList.ToArray();
+            }
+            catch
+            {
+                files = Array.Empty<string>();
+                subdirs = Array.Empty<string>();
+            }
             foreach (var f in files)
             {
                 if (!includeHidden && IsHiddenName(Path.GetFileName(f))) continue;
                 yield return f;
             }
 
-            string[] subdirs;
-            try { subdirs = Directory.EnumerateDirectories(dir).OrderDescending(StringComparer.Ordinal).ToArray(); }
-            catch { subdirs = Array.Empty<string>(); }
             foreach (var sd in subdirs)
             {
                 string name = Path.GetFileName(sd);

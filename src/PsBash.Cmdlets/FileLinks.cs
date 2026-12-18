@@ -17,10 +17,18 @@ internal static class FileLinks
         {
             if (OperatingSystem.IsWindows())
             {
-                if (CreateHardLinkW(link, target, IntPtr.Zero)) return null;
+                if (CreateHardLinkW(link, target, IntPtr.Zero))
+                {
+                    WorkspaceCache.NotifyEntryChange(link);
+                    return null;
+                }
                 return Win32Reason(Marshal.GetLastWin32Error());
             }
-            if (LinkUnix(target, link) == 0) return null;
+            if (LinkUnix(target, link) == 0)
+            {
+                WorkspaceCache.NotifyEntryChange(link);
+                return null;
+            }
             return ErrnoReason(Marshal.GetLastPInvokeError());
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
@@ -43,6 +51,7 @@ internal static class FileLinks
         {
             if (targetIsDirectory) Directory.CreateSymbolicLink(link, targetText);
             else File.CreateSymbolicLink(link, targetText);
+            WorkspaceCache.NotifyEntryChange(link);
             return null;
         }
         catch (Exception ex) when (IsSymlinkPrivilegeMissing(ex)) { privilegeMissing = true; return "Operation not permitted"; }

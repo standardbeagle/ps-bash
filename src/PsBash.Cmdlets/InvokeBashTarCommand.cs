@@ -617,6 +617,7 @@ public sealed class InvokeBashTarCommand : BashCmdlet
                 {
                     FileSystemHelpers.ThrowIfNotWritableName(archiveFull);   // `tar cf out/ d`: "Is a directory"
                     outStream = File.Open(archiveFile!, FileMode.Create, FileAccess.Write, FileShare.None);
+                    WorkspaceCache.NotifyWrite(archiveFull, createdOrDeleted: true);
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                 {
@@ -838,6 +839,7 @@ public sealed class InvokeBashTarCommand : BashCmdlet
                 {
                     case TarEntryType.Directory:
                         Directory.CreateDirectory(targetPath);
+                        WorkspaceCache.NotifyEntryChange(targetPath);
                         continue;
                     case TarEntryType.SymbolicLink:
                         ExtractLink(destDir, targetPath, name, entry.LinkName, symbolic: true);
@@ -853,6 +855,7 @@ public sealed class InvokeBashTarCommand : BashCmdlet
                 if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir))
                 {
                     Directory.CreateDirectory(dir);
+                    WorkspaceCache.NotifyEntryChange(dir);
                     // Re-check after creating: narrows the swap-in window for a racing link.
                     if (RefuseLinkTraversal(destDir, targetPath, name, includeSelf: true)) { continue; }
                 }
@@ -863,6 +866,7 @@ public sealed class InvokeBashTarCommand : BashCmdlet
                 {
                     entry.DataStream.CopyTo(fs);
                 }
+                WorkspaceCache.NotifyWrite(targetPath);
                 RestoreMetadata(targetPath, entry, touch, samePerms);
             }
             if (!DrainCompressed(tarStream)) { return; }
@@ -1033,6 +1037,7 @@ public sealed class InvokeBashTarCommand : BashCmdlet
         if (!string.IsNullOrEmpty(linkDir) && !Directory.Exists(linkDir))
         {
             Directory.CreateDirectory(linkDir);
+            WorkspaceCache.NotifyEntryChange(linkDir);
             if (RefuseLinkTraversal(destDir, linkPath, name, includeSelf: false)) { return; }
         }
         if (File.Exists(linkPath) || Directory.Exists(linkPath))
@@ -1055,6 +1060,7 @@ public sealed class InvokeBashTarCommand : BashCmdlet
                     File.Copy(resolvedTarget, linkPath, overwrite: true);
                 }
             }
+            WorkspaceCache.NotifyEntryChange(linkPath);
         }
         catch (Exception ex)
         {

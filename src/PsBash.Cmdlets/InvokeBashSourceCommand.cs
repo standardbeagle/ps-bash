@@ -181,6 +181,7 @@ public sealed class InvokeBashSourceCommand : BashCmdlet
             if (!string.IsNullOrEmpty(dir))
                 Directory.CreateDirectory(dir);
             File.WriteAllText(resolvedPath, string.Empty);
+            WorkspaceCache.NotifyEntryChange(resolvedPath);
             return true;
         }
         catch
