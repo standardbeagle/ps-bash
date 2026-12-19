@@ -88,6 +88,11 @@ public sealed class InvokeBashWhichCommand : BashCmdlet
             return;
         }
 
+        // The shell's $PATH, when it is not the process's: a session's own environment (an embedding host's Env: drive,
+        // `env PATH=dir which x`, a background job's copy). Get-Command searches the PROCESS PATH, so after a venv's
+        // activate `which python` named the python the host started with.
+        var shellPath = ShellPathDirectories();
+
         foreach (var name in operands)
         {
             // Resolve via Get-Command. The script body is fixed; $name and
@@ -99,12 +104,9 @@ public sealed class InvokeBashWhichCommand : BashCmdlet
                     "param($n, $all) @(Get-Command -Name $n -All:$all -ErrorAction SilentlyContinue)",
                     name, showAll);
 
-            if (cmds.Count == 0 || cmds[0] == null)
-            {
-                if (!silent) FileSystemHelpers.WriteBashError(this, $"which: no {name} in PATH");
-                FileSystemHelpers.SetLastExitCode(this, 1); // bash/GNU which: any miss = status 1
-                continue;
-            }
+            // A program is looked up in the shell's PATH (a name with a slash is a file, wherever PATH points).
+            bool ownLookup = shellPath is not null && name.IndexOfAny(['/', '\\']) < 0;
+            var matches = new List<(string Path, string Type)>();
 
             foreach (var raw in cmds)
             {
@@ -114,6 +116,7 @@ public sealed class InvokeBashWhichCommand : BashCmdlet
                 var source = pso.Properties["Source"]?.Value as string;
                 var definition = pso.Properties["Definition"]?.Value as string;
                 var typeValue = pso.Properties["CommandType"]?.Value;
+                if (ownLookup && typeValue is CommandTypes.Application) continue;
 
                 // A ps-bash command (alias to an Invoke-Bash* cmdlet) has no file: report its bash name, which
                 // still runs it — the cmdlet name is an internal detail (same rule as `command -v` / `type`).
@@ -122,8 +125,24 @@ public sealed class InvokeBashWhichCommand : BashCmdlet
                     : !string.IsNullOrEmpty(source)
                         ? PsBash.Core.BashPath.ToShell(source)
                         : (!string.IsNullOrEmpty(definition) ? definition : name);
-                var type = typeValue?.ToString()?.ToLowerInvariant() ?? "unknown";
+                matches.Add((path, typeValue?.ToString()?.ToLowerInvariant() ?? "unknown"));
+            }
 
+            if (ownLookup)
+            {
+                foreach (var file in PsBash.Core.ExecutableLookup.FindAll(name, shellPath!.Select(BashRuntime.MapPath)))
+                    matches.Add((PsBash.Core.BashPath.ToShell(file), "application"));
+            }
+
+            if (matches.Count == 0)
+            {
+                if (!silent) FileSystemHelpers.WriteBashError(this, $"which: no {name} in PATH");
+                FileSystemHelpers.SetLastExitCode(this, 1); // bash/GNU which: any miss = status 1
+                continue;
+            }
+
+            foreach (var (path, type) in showAll ? matches : matches.Take(1))
+            {
                 var output = new PSObject();
                 output.TypeNames.Insert(0, "PsBash.WhichOutput");
                 output.Properties.Add(new PSNoteProperty("Command", name));
@@ -133,5 +152,32 @@ public sealed class InvokeBashWhichCommand : BashCmdlet
                 if (!silent) WriteObject(output);
             }
         }
+    }
+
+    /// <summary>
+    /// The directories of $PATH as the running code reads <c>$PATH</c>, or null when they are the process's own (what
+    /// Get-Command already searches). The value is the exported PATH (which is a program in bash) of a job's or a command's store when one is attached
+    /// (<see cref="BashVariableStore"/>), else the runspace's <c>Env:</c> drive: an embedding host can give a session its
+    /// own environment there (its provider in place of PowerShell's), and only that drive sees it.
+    /// </summary>
+    private string[]? ShellPathDirectories()
+    {
+        string? value;
+        try
+        {
+            value = PsBash.Core.ScalarOverlay.Current is not null
+                ? BashVariableStore.GetExported("PATH")
+                : SessionState.PSVariable.GetValue("env:PATH") as string;
+        }
+        catch (Exception ex) when (ex is ProviderNotFoundException or System.Management.Automation.DriveNotFoundException or PSInvalidOperationException
+                                   or ItemNotFoundException)
+        {
+            return null;
+        }
+        if (value is null) return null;
+        if (OperatingSystem.IsWindows()) value = PsBash.Core.ExecutableLookup.ToWindowsPathList(value);
+        var dirs = value.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        var processDirs = PsBash.Core.ExecutableLookup.PathDirectories();
+        return dirs.SequenceEqual(processDirs) ? null : dirs;
     }
 }

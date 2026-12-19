@@ -6,6 +6,21 @@ the most recent releases to stay under the PSGallery ReleaseNotes size cap; this
 file is the complete history. See also the GitHub releases:
 https://github.com/standardbeagle/ps-bash/releases
 
+## v0.15.10
+
+**Path completion for embedding hosts.** `PsBash.Core.BashPathCompletion` completes the word under the caret as a path,
+the way readline's filename completion does, so a terminal that embeds ps-bash completes a bash line the same way bash
+would: every argument, a redirect target (`> out`, `2>/tmp/x`, `<in`), an assignment or `--opt=` value, and a command word
+that names a file (`./run`). `~` and `~/x` mean home and a relative path the session's directory; a name with a space is
+written `my\ file` (or inside the quote the word was started with); a directory gets a trailing `/` and a file a following
+space; dot-files are offered when the name typed starts with `.`; `cd`, `pushd`, `rmdir` and `z` are offered directories
+only.
+
+**`which` searches the shell's PATH.** It resolved programs through PowerShell's command lookup, which searches the
+process's PATH. Where the shell's PATH is not the process's (a host whose sessions keep their own environment,
+`env PATH=dir which x`, a background job), it named the program the host started with: after a venv's `activate`,
+`which python` still named the old python. It now searches the shell's own PATH.
+
 ## v0.15.9
 
 **Up and Down search the history for what you typed.** With text on the line, Up finds the newest history entry that
