@@ -488,6 +488,7 @@ public sealed class InvokeBashSplitCommand : BashCmdlet
             try
             {
                 File.WriteAllBytes(outPath, chunk);
+                WorkspaceCache.NotifyWrite(outPath);
             }
             catch (Exception ex)
             {
@@ -528,6 +529,7 @@ public sealed class InvokeBashSplitCommand : BashCmdlet
             {
                 using var fs = File.Create(outPath);
                 fs.Write(bytes, (int)offset, len);
+                WorkspaceCache.NotifyWrite(outPath);
             }
             catch (Exception ex)
             {
@@ -602,6 +604,7 @@ public sealed class InvokeBashSplitCommand : BashCmdlet
         try
         {
             File.WriteAllBytes(outPath, RawBytes.GetBytes(content));
+            WorkspaceCache.NotifyWrite(outPath);
             _lastPiecePath = outPath;
             return true;
         }

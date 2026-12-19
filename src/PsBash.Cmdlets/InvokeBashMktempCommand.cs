@@ -187,7 +187,11 @@ public sealed class InvokeBashMktempCommand : BashCmdlet
             Fail(plan.Error, quiet);
             return;
         }
-        if (plan.Dir == defaultDir) Directory.CreateDirectory(defaultDir);
+        if (plan.Dir == defaultDir)
+        {
+            Directory.CreateDirectory(defaultDir);
+            WorkspaceCache.NotifyEntryChange(defaultDir);
+        }
 
         // mktemp's contract is a PRIVATE scratch target (it routinely holds secrets), so create it exclusively
         // (O_EXCL — never adopt a pre-existing path) and, on Unix, owner-only (0700 dir / 0600 file). A name
@@ -226,6 +230,7 @@ public sealed class InvokeBashMktempCommand : BashCmdlet
                         fileOpts.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
                     using var fs = new FileStream(full, fileOpts);
                 }
+                if (!dryRun) WorkspaceCache.NotifyEntryChange(full);
                 break;
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)

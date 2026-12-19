@@ -34,37 +34,39 @@ internal static class RgWalker
         {
             var (dir, display, depth) = stack.Pop();
 
-            string[] files;
-            try { files = Directory.EnumerateFiles(dir).Order(StringComparer.Ordinal).ToArray(); }
-            catch { files = Array.Empty<string>(); }
+            List<BashFileSystem.DirEntry> listing;
+            try { listing = BashFileSystem.GetDirectoryEntries(dir); }
+            catch { listing = new(); }
             if (o.MaxDepth < 0 || depth + 1 <= o.MaxDepth)
             {
+                var files = new List<BashFileSystem.DirEntry>();
+                foreach (var e in listing) if (!e.IsDirectory) files.Add(e);
+                files.Sort((a, b) => string.CompareOrdinal(a.FullName, b.FullName));
                 foreach (var f in files)
                 {
-                    string name = Path.GetFileName(f);
-                    if (!o.IncludeHidden && name.StartsWith('.')) continue;
-                    if (!o.Follow && IsLink(new FileInfo(f))) continue;
-                    if (o.Accept is { } accept && !accept(f)) continue;
-                    yield return (f, Join(display, name));
+                    if (!o.IncludeHidden && f.Name.StartsWith('.')) continue;
+                    if (!o.Follow && f.IsSymlink) continue;
+                    if (o.Accept is { } accept && !accept(f.FullName)) continue;
+                    yield return (f.FullName, Join(display, f.Name));
                 }
             }
 
             if (o.MaxDepth >= 0 && depth + 1 >= o.MaxDepth) continue;
 
-            string[] subdirs;
-            try { subdirs = Directory.EnumerateDirectories(dir).OrderDescending(StringComparer.Ordinal).ToArray(); }
-            catch { subdirs = Array.Empty<string>(); }
-            foreach (var sd in subdirs)
+            var subdirs = new List<BashFileSystem.DirEntry>();
+            foreach (var e in listing) if (e.IsDirectory) subdirs.Add(e);
+            subdirs.Sort((a, b) => string.CompareOrdinal(b.FullName, a.FullName));
+            foreach (var sdEntry in subdirs)
             {
-                string name = Path.GetFileName(sd);
+                string name = sdEntry.Name;
                 if (!o.IncludeHidden && name.StartsWith('.')) continue;
                 if (!o.IncludeIgnored && BashFileSystem.DefaultPrunedDirectories.Contains(name, StringComparer.OrdinalIgnoreCase)) continue;
-                if (IsLink(new DirectoryInfo(sd)))
+                if (sdEntry.IsSymlink)
                 {
                     if (!o.Follow) continue;
-                    if (!visited.Add(Canonical(sd))) continue;   // loop
+                    if (!visited.Add(Canonical(sdEntry.FullName))) continue;   // loop
                 }
-                stack.Push((sd, Join(display, name), depth + 1));
+                stack.Push((sdEntry.FullName, Join(display, name), depth + 1));
             }
         }
     }

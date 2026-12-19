@@ -123,6 +123,7 @@ internal sealed class RmRemover
             {
                 FileSystemHelpers.ClearReadOnly(path);
                 Directory.Delete(path, recursive: false);
+                WorkspaceCache.NotifyEntryChange(path);
             }
             else
             {

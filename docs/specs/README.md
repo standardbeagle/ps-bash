@@ -50,6 +50,7 @@ Nav starts at /CODE_MAP.md. Keep this index complete — a guard test fails on a
 - [sqlite-history-schema.md](sqlite-history-schema.md) — SQLite History Store Schema
 - [styled-output.md](styled-output.md) — Styled Output (interactive Format-Styled, buttons + detail expansion, opt-in default)
 - [transpile-fuzz-grammar.md](transpile-fuzz-grammar.md) — Transpile Fuzz Grammar & Parseability Contract (never emit broken PowerShell)
+- [workspace-cache.md](workspace-cache.md) — In-process cache of small files' bytes: what may be cached and when a hit counts
 
 ## Platform dependencies
 

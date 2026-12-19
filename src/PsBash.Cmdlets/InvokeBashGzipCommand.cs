@@ -794,6 +794,7 @@ public class InvokeBashGzipCommand : BashCmdlet
             }
             // overwrite:false also protects outputs created after the existence check.
             File.Move(staging, path, overwrite: force);
+            WorkspaceCache.NotifyWrite(path, createdOrDeleted: true);
             return length;
         }
         finally

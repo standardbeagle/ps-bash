@@ -587,6 +587,7 @@ public sealed class InvokeBashSortCommand : BashCmdlet
                 {
                     FileSystemHelpers.ThrowIfNotWritableName(outPath);   // `-o eleven/`: "Is a directory"
                     File.WriteAllBytes(outPath, RawBytes.GetBytes(sb.ToString()));
+                    WorkspaceCache.NotifyWrite(outPath);
                 }
             }
             catch (Exception ex)

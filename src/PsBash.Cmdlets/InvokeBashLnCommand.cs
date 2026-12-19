@@ -431,6 +431,7 @@ public sealed class InvokeBashLnCommand : BashCmdlet
                 {
                     File.CreateSymbolicLink(linkAbsolute, linkText);
                 }
+                WorkspaceCache.NotifyEntryChange(linkAbsolute);
             }
             else
             {
@@ -446,6 +447,7 @@ public sealed class InvokeBashLnCommand : BashCmdlet
                         $"ln: failed to create hard link '{linkName}': New-Item returned failure");
                     return false;
                 }
+                WorkspaceCache.NotifyEntryChange(linkAbsolute);
             }
         }
         catch (Exception ex)
@@ -480,6 +482,7 @@ public sealed class InvokeBashLnCommand : BashCmdlet
         if (Directory.Exists(path) && IsReparsePoint(path))
         {
             Directory.Delete(path, recursive: false);
+            WorkspaceCache.NotifyEntryChange(path);
             return;
         }
         FileSystemHelpers.DeleteFileForce(path);

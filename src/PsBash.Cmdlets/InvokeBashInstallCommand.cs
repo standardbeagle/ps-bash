@@ -298,7 +298,7 @@ public sealed class InvokeBashInstallCommand : BashCmdlet
         // and dirent assumption).
         if (targetDir != null && !destIsExistingDir)
         {
-            try { Directory.CreateDirectory(destAbs); } catch { /* fall through to per-source error */ }
+            try { Directory.CreateDirectory(destAbs); WorkspaceCache.NotifyEntryChange(destAbs); } catch { /* fall through to per-source error */ }
             destIsExistingDir = Directory.Exists(destAbs);
         }
 
@@ -338,7 +338,7 @@ public sealed class InvokeBashInstallCommand : BashCmdlet
             var targetParent = FileSystemHelpers.ParentDirectory(targetPath);
             if (!string.IsNullOrEmpty(targetParent) && !Directory.Exists(targetParent))
             {
-                try { Directory.CreateDirectory(targetParent); } catch { /* swallow — handled by copy error path */ }
+                try { Directory.CreateDirectory(targetParent); WorkspaceCache.NotifyEntryChange(targetParent); } catch { /* swallow — handled by copy error path */ }
             }
 
             bool swapped = false;
@@ -353,6 +353,8 @@ public sealed class InvokeBashInstallCommand : BashCmdlet
                 {
                     if (File.Exists(oldPath)) FileSystemHelpers.DeleteFileForce(oldPath);
                     File.Move(targetPath, oldPath);
+                    WorkspaceCache.NotifyEntryChange(targetPath);
+                    WorkspaceCache.NotifyEntryChange(oldPath);
                     swapped = true;
                     if (verbose)
                     {
@@ -384,6 +386,7 @@ public sealed class InvokeBashInstallCommand : BashCmdlet
                 if (!swapped && File.Exists(targetPath))
                     FileSystemHelpers.ClearReadOnly(targetPath);
                 File.Copy(src, targetPath, overwrite: true);
+                WorkspaceCache.NotifyWrite(targetPath, createdOrDeleted: true);
             }
             catch (Exception ex)
             {
@@ -448,6 +451,7 @@ public sealed class InvokeBashInstallCommand : BashCmdlet
             var abs = FileSystemHelpers.ProviderPath(this, step);
             if (Directory.Exists(abs)) continue;
             Directory.CreateDirectory(abs);
+            WorkspaceCache.NotifyEntryChange(abs);
             if (verbose)
                 WriteObject(BashRuntime.NewBashObject($"install: creating directory '{BashPath.ToShell(step)}'\n"));
         }
