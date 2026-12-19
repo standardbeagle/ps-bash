@@ -6,6 +6,18 @@ the most recent releases to stay under the PSGallery ReleaseNotes size cap; this
 file is the complete history. See also the GitHub releases:
 https://github.com/standardbeagle/ps-bash/releases
 
+## v0.15.9
+
+**Up and Down search the history for what you typed.** With text on the line, Up finds the newest history entry that
+starts with it and each further Up an older one (readline's `history-search-backward`); Down walks back and, past the
+newest match, puts the typed text back. With an empty line they recall the history one entry at a time, as before. An
+entry equal to the one already shown is skipped, and matching is smart-case.
+
+**History search for embedding hosts.** `PsBash.Core.HistorySearch` (the prefix search above and a reverse incremental
+search for Ctrl+R) and `PsBash.Core.BashHistoryList` (the variable the `history` builtin, `fc` and `history -p` read) are
+public, so a terminal that embeds ps-bash can give `history` its own command history and search it exactly as the
+ps-bash line editor does.
+
 ## v0.15.8
 
 **A refused `cd` no longer half-moves.** When the system refused a directory that exists (no permission, or on Windows a path

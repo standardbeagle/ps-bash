@@ -29,7 +29,7 @@ public sealed class InvokeBashHistoryCommand : BashCmdlet
     [Parameter(ValueFromRemainingArguments = true)]
     public string[]? Arguments { get; set; }
 
-    internal const string StateVariable = "__BashHistoryList";
+    internal const string StateVariable = PsBash.Core.BashHistoryList.VariableName;
     /// <summary>Global holding the <see cref="HistoryMark"/>: which entries <c>history -a</c> has not written yet.</summary>
     internal const string MarkVariable = "__BashHistoryMark";
     internal const string Usage =

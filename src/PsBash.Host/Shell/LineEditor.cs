@@ -1,4 +1,5 @@
 using System.Text;
+using PsBash.Core;
 
 namespace PsBash.Host.Shell;
 
@@ -18,6 +19,9 @@ internal sealed class LineEditor
     private volatile List<string> _history;  // In-memory cache for fast navigation
     private int _historyIndex;         // points into _history; _history.Count = current input
     private string _savedInput = "";   // stashed current input while navigating history
+    // Up with text typed searches for entries starting with it (HistorySearch.Prefix); null when ↑/↓ is plain recall.
+    private string? _prefixQuery;
+    private string? _prefixShown;      // the entry the prefix search last put on the line
     private readonly SemaphoreSlim _historyLock = new(1, 1);
 
     // ── autosuggestion ────────────────────────────────────────────────────────
@@ -237,6 +241,7 @@ internal sealed class LineEditor
         _cursor = 0;
         _historyIndex = _history.Count;
         _savedInput = "";
+        _prefixQuery = null;
         ClearCompletion();
         ClearSuggestion();
         ExitPanelFocus();
@@ -547,23 +552,72 @@ internal sealed class LineEditor
 
     private void HistoryPrev()
     {
-        if (_history.Count == 0) return;
-        if (_historyIndex == _history.Count)
-            _savedInput = _buf.ToString();   // stash current edit
+        var history = _history;
+        if (history.Count == 0) return;
+        var line = _buf.ToString();
+        // An edit since the last prefix match starts a new search for what is on the line now.
+        if (_prefixQuery is not null && line != _prefixShown)
+        {
+            _prefixQuery = null;
+            _historyIndex = history.Count;
+        }
+        // Text typed and not already recalling: search for entries that start with it (readline's
+        // history-search-backward), through the shared HistorySearch so every bash line editor agrees.
+        if (_prefixQuery is null && _historyIndex >= history.Count && line.Length > 0)
+        {
+            _prefixQuery = line;
+            _savedInput = line;
+        }
+        if (_prefixQuery is not null)
+        {
+            if (HistorySearch.Prefix(history, _prefixQuery, _historyIndex, HistoryDirection.Backward, line) is { } m)
+                ShowHistoryEntry(m.Index, m.Command);
+            return;
+        }
+        if (_historyIndex >= history.Count)
+            _savedInput = line;   // stash current edit
         if (_historyIndex <= 0) return;
-        _historyIndex--;
-        _buf.Clear();
-        _buf.Append(_history[_historyIndex]);
-        _cursor = _buf.Length;
-        ClearSuggestion();  // No suggestions while navigating history
-        Redraw(showSuggestion: false);
+        ShowHistoryEntry(Math.Min(_historyIndex, history.Count) - 1, null);
     }
 
     private void HistoryNext()
     {
-        if (_historyIndex >= _history.Count) return;
+        var history = _history;
+        if (_historyIndex >= history.Count) return;
+        if (_prefixQuery is not null)
+        {
+            var line = _buf.ToString();
+            if (line != _prefixShown)
+            {
+                // Edited since the match: the line is the user's now; Down leaves it alone.
+                _prefixQuery = null;
+                _historyIndex = history.Count;
+                return;
+            }
+            if (HistorySearch.Prefix(history, _prefixQuery, _historyIndex, HistoryDirection.Forward, line) is { } m)
+            {
+                ShowHistoryEntry(m.Index, m.Command);
+                return;
+            }
+            // Past the newest match: back to what was typed.
+            _prefixQuery = null;
+            SetLine(history.Count, _savedInput);
+            return;
+        }
         _historyIndex++;
-        var text = _historyIndex == _history.Count ? _savedInput : _history[_historyIndex];
+        SetLine(_historyIndex, _historyIndex == history.Count ? _savedInput : history[_historyIndex]);
+    }
+
+    private void ShowHistoryEntry(int index, string? command)
+    {
+        var text = command ?? _history[index];
+        if (_prefixQuery is not null) _prefixShown = text;
+        SetLine(index, text);
+    }
+
+    private void SetLine(int index, string text)
+    {
+        _historyIndex = index;
         _buf.Clear();
         _buf.Append(text);
         _cursor = _buf.Length;
