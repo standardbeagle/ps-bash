@@ -37,4 +37,23 @@ Another process that rewrites a file at the same length and then restores its ol
 `BashFileSystem.GetDirectoryEntries` lists a directory once for the tree walkers (`grep -r`, `rg`) and is not cached, so a
 new or deleted file is always seen by the next search.
 
+## Measurements (2026-12-19)
+
+Median ms for a repeated command in a warm session. One 6-core machine, Windows with Defender on and WSL2; versions
+interleaved, 15 rounds on Linux, 8 on Windows. Files are about 2 KB. "Watcher" is the first version of the cache, which
+also cached listings and trusted `FileSystemWatcher` instead of a stat.
+
+| | `rg`, 2,000 files | `rg`, 12,000 files | `grep -r`, 12,000 files | `rg`, 8,000 files in one folder |
+|---|---|---|---|---|
+| Windows, v0.15.8 | 877 | 4557 | 3525 | 2897 |
+| Windows, this cache | 507 | 2343 | 1922 | 1381 |
+| Windows, watcher | 400 | 1269 | 883 | 1042 |
+| Linux, v0.15.8 | 211 | 589 | 647 | 465 |
+| Linux, this cache | 183 | 499 | 535 | 350 |
+| Linux, watcher | 193 | 675 | 607 | 455 |
+
+- The watcher version was faster on Windows and could return stale results. It was no faster than v0.15.8 on Linux
+  beyond the noise.
+- Larger listing buffers (`EnumerationOptions.BufferSize` 16 KB and 64 KB, against the default 4 KB) made no clear difference.
+
 Tests: `WorkspaceCacheTests`, `WorkspaceCacheCommandTests`.
