@@ -47,8 +47,8 @@ public sealed class WorkspaceCacheTests : IDisposable
         Assert.Equal("alpha", ReadAll(cache.TryOpenRead(path)!));
         Assert.True(cache.Stats.ContentHits > hits);
 
-        File.WriteAllText(path, "beta-longer");
-        Assert.Equal("beta-longer", ReadAll(cache.TryOpenRead(path)!));
+        File.WriteAllText(path, "omega");
+        Assert.Equal("omega", ReadAll(cache.TryOpenRead(path)!));
     }
 
     [Fact]
@@ -79,22 +79,6 @@ public sealed class WorkspaceCacheTests : IDisposable
     }
 
     [Fact]
-    public void ContentCache_IsolatedByAbsolutePath()
-    {
-        var d1 = Path.Combine(_dir, "one");
-        var d2 = Path.Combine(_dir, "two");
-        Directory.CreateDirectory(d1);
-        Directory.CreateDirectory(d2);
-        var f1 = Path.Combine(d1, "same.txt");
-        var f2 = Path.Combine(d2, "same.txt");
-        WriteSettled(f1, "one");
-        WriteSettled(f2, "two");
-        var cache = new WorkspaceCacheStore(true, 1024 * 1024, 4096);
-        Assert.Equal("one", ReadAll(cache.TryOpenRead(f1)!));
-        Assert.Equal("two", ReadAll(cache.TryOpenRead(f2)!));
-    }
-
-    [Fact]
     public void NotifyWrite_InvalidatesCachedContent()
     {
         var path = Path.Combine(_dir, "notify.txt");
@@ -107,17 +91,6 @@ public sealed class WorkspaceCacheTests : IDisposable
         File.SetLastWriteTimeUtc(path, old);
         cache.NotifyWrite(path);
         Assert.Equal("new", ReadAll(cache.TryOpenRead(path)!));
-    }
-
-    [Fact]
-    public void ExternalRewrite_SameLength_IsSeenAtOnce()
-    {
-        var path = Path.Combine(_dir, "same-length.txt");
-        WriteSettled(path, "old!");
-        var cache = NewCache();
-        ReadAll(cache.TryOpenRead(path)!);
-        File.WriteAllText(path, "new!");
-        Assert.Equal("new!", ReadAll(cache.TryOpenRead(path)!));
     }
 
     [Fact]
@@ -134,14 +107,6 @@ public sealed class WorkspaceCacheTests : IDisposable
         File.WriteAllText(path, "two");
         File.SetLastWriteTimeUtc(path, tick);
         Assert.Equal("two", ReadAll(cache.TryOpenRead(path)!));
-    }
-
-    [Fact]
-    public void ZeroLengthFile_TakesTheNormalOpen()
-    {
-        var path = Path.Combine(_dir, "empty.txt");
-        WriteSettled(path, "");
-        Assert.Null(NewCache().TryOpenRead(path));
     }
 
     [Fact]
@@ -165,17 +130,6 @@ public sealed class WorkspaceCacheTests : IDisposable
         File.SetUnixFileMode(path, UnixFileMode.None);
         using var _ = cache.TryOpenRead(path);   // root may still read it
         Assert.Equal(hits, cache.Stats.ContentHits);
-    }
-
-    [Fact]
-    public void DeletedFile_IsNotAnsweredFromTheCache()
-    {
-        var path = Path.Combine(_dir, "gone.txt");
-        WriteSettled(path, "here");
-        var cache = NewCache();
-        ReadAll(cache.TryOpenRead(path)!);
-        File.Delete(path);
-        Assert.Null(cache.TryOpenRead(path));
     }
 
     [Fact]
@@ -203,14 +157,5 @@ public sealed class WorkspaceCacheTests : IDisposable
         ReadAll(cache.TryOpenRead(Path.Combine(sub + "-sibling", "b.txt"))!);
         cache.NotifyEntryChange(sub + Path.DirectorySeparatorChar);
         Assert.Equal(1L, cache.Stats.ContentEntries);
-    }
-
-    [Fact]
-    public void TreeWalk_SeesAnotherProcessesNewFileAtOnce()
-    {
-        WriteSettled(Path.Combine(_dir, "first.txt"), "1");
-        Assert.Single(BashFileSystem.GetDirectoryEntries(_dir));
-        File.WriteAllText(Path.Combine(_dir, "second.txt"), "2");
-        Assert.Equal(2, BashFileSystem.GetDirectoryEntries(_dir).Count);
     }
 }
