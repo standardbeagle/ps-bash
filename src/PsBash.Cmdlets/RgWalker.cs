@@ -34,12 +34,12 @@ internal static class RgWalker
         {
             var (dir, display, depth) = stack.Pop();
 
-            IReadOnlyList<CachedDirEntry> listing;
+            List<BashFileSystem.DirEntry> listing;
             try { listing = BashFileSystem.GetDirectoryEntries(dir); }
-            catch { listing = Array.Empty<CachedDirEntry>(); }
+            catch { listing = new(); }
             if (o.MaxDepth < 0 || depth + 1 <= o.MaxDepth)
             {
-                var files = new List<CachedDirEntry>();
+                var files = new List<BashFileSystem.DirEntry>();
                 foreach (var e in listing) if (!e.IsDirectory) files.Add(e);
                 files.Sort((a, b) => string.CompareOrdinal(a.FullName, b.FullName));
                 foreach (var f in files)
@@ -53,7 +53,7 @@ internal static class RgWalker
 
             if (o.MaxDepth >= 0 && depth + 1 >= o.MaxDepth) continue;
 
-            var subdirs = new List<CachedDirEntry>();
+            var subdirs = new List<BashFileSystem.DirEntry>();
             foreach (var e in listing) if (e.IsDirectory) subdirs.Add(e);
             subdirs.Sort((a, b) => string.CompareOrdinal(b.FullName, a.FullName));
             foreach (var sdEntry in subdirs)

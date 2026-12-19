@@ -53,31 +53,32 @@ public static class BashFileSystem
         // A `> f` redirect still running may hold f's latest output in its buffer: bash would already have written it
         // (`{ echo a; echo b; cat f; } > f`). One volatile read when nothing is buffered.
         RedirectFileWriter.FlushPending();
-        // Workspace content cache: small regular files are served from a bounded in-memory LRU (validated
-        // against the current length + mtime; reparse points/large files bypass it). A miss falls through to the
+        // Workspace content cache: small regular files are served from a bounded in-memory LRU (each
+        // hit is checked against a fresh stat; links, large and zero-length files bypass it). A miss falls through to the
         // ordinary FileStream so error types, streaming and memory bounds stay unchanged.
         if (WorkspaceCache.TryOpenRead(path) is { } cached) return cached;
         return new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, BinaryProbeBytes,
             FileOptions.SequentialScan);
     }
 
+    /// <summary>One entry of a directory, as the tree walkers need it.</summary>
+    internal readonly record struct DirEntry(string Name, string FullName, bool IsDirectory, bool IsSymlink);
+
     /// <summary>
-    /// Directory entries for the tree walkers (<c>grep -r</c>, <c>rg</c>), through the workspace
-    /// directory cache when a watcher covers <paramref name="dir"/>. Catalog order is the caller's job.
+    /// A directory's entries for the tree walkers (<c>grep -r</c>, <c>rg</c>), from one enumeration. Never cached: no
+    /// check is cheaper than listing again and certain to notice another process's new file. Sorting is the caller's job.
     /// </summary>
-    internal static IReadOnlyList<CachedDirEntry> GetDirectoryEntries(string dir)
+    internal static List<DirEntry> GetDirectoryEntries(string dir)
     {
-        return WorkspaceCache.GetDirectoryListing(dir, () =>
+        var entries = new List<DirEntry>();
+        foreach (var info in new DirectoryInfo(dir).EnumerateFileSystemInfos("*", SearchOption.TopDirectoryOnly))
         {
-            var entries = new List<CachedDirEntry>();
-            foreach (var info in new DirectoryInfo(dir).EnumerateFileSystemInfos("*", SearchOption.TopDirectoryOnly))
-            {
-                bool isLink = false;
-                try { isLink = info.LinkTarget is not null; } catch { /* best effort */ }
-                entries.Add(new CachedDirEntry(info.Name, info.FullName, info is DirectoryInfo, isLink));
-            }
-            return entries;
-        }, out _);
+            bool isLink = false;
+            try { isLink = (info.Attributes & FileAttributes.ReparsePoint) != 0 && info.LinkTarget is not null; }
+            catch { /* unreadable link: treat as a plain entry */ }
+            entries.Add(new DirEntry(info.Name, info.FullName, info is DirectoryInfo, isLink));
+        }
+        return entries;
     }
 
     // -- Binary detection ---------------------------------------------------
