@@ -46,7 +46,11 @@ public static class BashFileSystem
     /// cmdlet reads itself (<see cref="FileSystemHelpers.IsStdinOperand"/>).
     /// </para>
     /// </summary>
-    public static Stream OpenRead(string path)
+    public static Stream OpenRead(string path) => OpenRead(path, listed: null);
+
+    /// <summary><see cref="OpenRead(string)"/> for a file a tree walk found: <paramref name="listed"/> is what the
+    /// directory listing said about it, which lets a cached copy be used without asking the file.</summary>
+    internal static Stream OpenRead(string path, ListedStamp? listed)
     {
         var device = DevicePath.Classify(path, out int deviceFd);
         if (device != DeviceKind.None) return DeviceStreams.OpenRead(device, deviceFd, path);
@@ -54,15 +58,15 @@ public static class BashFileSystem
         // (`{ echo a; echo b; cat f; } > f`). One volatile read when nothing is buffered.
         RedirectFileWriter.FlushPending();
         // Workspace content cache: small regular files are served from a bounded in-memory LRU (each
-        // hit is checked against a fresh stat; links, large and zero-length files bypass it). A miss falls through to the
+        // hit is checked against a fresh stat or the directory listing; links, large and zero-length files bypass it). A miss falls through to the
         // ordinary FileStream so error types, streaming and memory bounds stay unchanged.
-        if (WorkspaceCache.TryOpenRead(path) is { } cached) return cached;
+        if (WorkspaceCache.TryOpenRead(path, listed) is { } cached) return cached;
         return new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, BinaryProbeBytes,
             FileOptions.SequentialScan);
     }
 
     /// <summary>One entry of a directory, as the tree walkers need it.</summary>
-    internal readonly record struct DirEntry(string Name, string FullName, bool IsDirectory, bool IsSymlink);
+    internal readonly record struct DirEntry(string Name, string FullName, bool IsDirectory, bool IsSymlink, ListedStamp? Listed = null);
 
     /// <summary>
     /// A directory's entries for the tree walkers (<c>grep -r</c>, <c>rg</c>), from one enumeration. Never cached: no
@@ -76,7 +80,11 @@ public static class BashFileSystem
             bool isLink = false;
             try { isLink = (info.Attributes & FileAttributes.ReparsePoint) != 0 && info.LinkTarget is not null; }
             catch { /* unreadable link: treat as a plain entry */ }
-            entries.Add(new DirEntry(info.Name, info.FullName, info is DirectoryInfo, isLink));
+            // Free on Windows, where the listing carries them; elsewhere each would be a stat.
+            ListedStamp? listed = OperatingSystem.IsWindows() && info is FileInfo file && (info.Attributes & FileAttributes.ReparsePoint) == 0
+                ? new ListedStamp(file.Length, file.LastWriteTimeUtc.Ticks, file.Attributes)
+                : null;
+            entries.Add(new DirEntry(info.Name, info.FullName, info is DirectoryInfo, isLink, listed));
         }
         return entries;
     }
@@ -95,7 +103,7 @@ public static class BashFileSystem
     /// Reads at most 8 KB regardless of file size — the whole point is to avoid
     /// touching a multi-gigabyte binary.
     /// </summary>
-    private static bool ProbeBinary(Stream fs)
+    internal static bool ProbeBinary(Stream fs)
     {
         var probe = new byte[BinaryProbeBytes];
         int total = 0;
@@ -155,6 +163,39 @@ public static class BashFileSystem
         }
         var fs = OpenRead(path);
         return ReadTextLinesIterator(fs, skipBinary, exact, exactIfBinary);
+    }
+
+    /// <summary><see cref="ReadTextLines(string, bool, bool, bool)"/> over an open stream, which it disposes.</summary>
+    internal static IEnumerable<TextLine> ReadTextLines(Stream fs, bool exact)
+        => ReadTextLinesIterator(fs, skipBinary: false, exact, exactIfBinary: false);
+
+    /// <summary>The largest file a tree search reads ahead of its turn; a bigger one waits, so memory stays bounded.</summary>
+    internal const int ReadAheadMaxBytes = 256 * 1024;
+
+    /// <summary>
+    /// The whole of a small regular file in memory, or null when its turn should come first (large, not seekable, a device).
+    /// </summary>
+    internal static Stream? TryReadAhead(string path, ListedStamp? listed)
+    {
+        if (listed is { Length: > ReadAheadMaxBytes } || DevicePath.IsDevice(path)) return null;
+        // A link can lead to a fifo, whose open would block; the search itself decides what to do with it.
+        if (listed is null && !IsPlainFile(path)) return null;
+        var fs = OpenRead(path, listed);
+        if (fs is MemoryStream) return fs;
+        using (fs)
+        {
+            if (!fs.CanSeek || fs.Length > ReadAheadMaxBytes) return null;
+            var copy = new MemoryStream();
+            fs.CopyTo(copy);
+            copy.Position = 0;
+            return copy;
+        }
+    }
+
+    private static bool IsPlainFile(string path)
+    {
+        if (OperatingSystem.IsWindows()) return true;
+        return !PsBash.Core.Platform.PosixStat.TryStat(path, out var st) || st.IsRegularFile;
     }
 
     /// <summary>
@@ -386,7 +427,13 @@ public static class BashFileSystem
     /// </summary>
     public static IEnumerable<string> EnumerateSearchFiles(
         string root, bool includeIgnored, bool includeHidden)
+        => EnumerateSearchEntries(root, includeIgnored, includeHidden).Select(e => e.FullName);
+
+    /// <summary><see cref="EnumerateSearchFiles"/> with what the listing said about each file.</summary>
+    internal static IEnumerable<DirEntry> EnumerateSearchEntries(
+        string root, bool includeIgnored, bool includeHidden)
     {
+        var listings = new DirLookahead<List<DirEntry>>(GetDirectoryEntries);
         var stack = new Stack<string>();
         stack.Push(root);
 
@@ -394,41 +441,25 @@ public static class BashFileSystem
         {
             string dir = stack.Pop();
 
-            string[] files;
-            string[] subdirs;
-            try
-            {
-                var entries = GetDirectoryEntries(dir);
-                var fileList = new List<string>();
-                var dirList = new List<string>();
-                foreach (var e in entries)
-                {
-                    if (e.IsDirectory) dirList.Add(e.FullName);
-                    else fileList.Add(e.FullName);
-                }
-                files = fileList.ToArray();
-                Array.Sort(files, StringComparer.Ordinal);
-                dirList.Sort(StringComparer.Ordinal);
-                dirList.Reverse();
-                subdirs = dirList.ToArray();
-            }
-            catch
-            {
-                files = Array.Empty<string>();
-                subdirs = Array.Empty<string>();
-            }
-            foreach (var f in files)
-            {
-                if (!includeHidden && IsHiddenName(Path.GetFileName(f))) continue;
-                yield return f;
-            }
+            List<DirEntry> entries;
+            try { entries = listings.Take(dir); }
+            catch { entries = []; }
+            entries.Sort((a, b) => string.CompareOrdinal(a.FullName, b.FullName));
 
-            foreach (var sd in subdirs)
+            for (int i = entries.Count - 1; i >= 0; i--)
             {
-                string name = Path.GetFileName(sd);
-                if (!includeHidden && IsHiddenName(name)) continue;
-                if (!includeIgnored && PrunedDirLookup.Contains(name)) continue;
-                stack.Push(sd);
+                var e = entries[i];
+                if (!e.IsDirectory) continue;
+                if (!includeHidden && IsHiddenName(e.Name)) continue;
+                if (!includeIgnored && PrunedDirLookup.Contains(e.Name)) continue;
+                stack.Push(e.FullName);
+            }
+            listings.Start(stack);
+
+            foreach (var e in entries)
+            {
+                if (e.IsDirectory || (!includeHidden && IsHiddenName(e.Name))) continue;
+                yield return e;
             }
         }
     }

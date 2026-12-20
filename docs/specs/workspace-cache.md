@@ -13,8 +13,33 @@ the same files (`rg`, `grep -r`, `cat`) skip opening them again. It is an LRU ke
 
 ## When a hit counts
 
-Every read stats the file. A hit needs the same length, last-write time, attributes and (off Windows) permission bits as
-when the bytes were read. Anything else is read again.
+A hit needs the same length, last-write time, attributes and (off Windows) permission bits as when the bytes were read.
+Anything else is read again. Where those details come from depends on who asks:
+
+| Reader | Windows | Linux, macOS |
+|---|---|---|
+| `rg`, `grep -r` (files found by the walk) | The directory listing | The file (listings hold names only) |
+| The same with `--no-index` | The file | The file |
+| A file named on the command line, `cat`, everything else | The file | The file |
+
+### The listing can lag (Windows)
+
+NTFS keeps a copy of each file's size and time in its directory, and can update it late. Measured on Windows 11 (NTFS,
+Defender on, 40 files per case):
+
+| Case | Listings out of date |
+|---|---|
+| A program keeps a log open and appends to it again | 40 of 40, still so 5 s later |
+| The same, after anything asked for the file's size, read it, or closed it | 0 of 40 |
+| A file changed through another of its hard links | 40 of 40 at once, 0 of 40 after 5 s |
+
+Taking the listing's word saves a request per file, so a tree search accepts that a cached file may be missing its latest
+change in those cases. Use `--no-index` when the search must see a file another program is still writing; asking the file
+also brings its listing up to date. The direct check does notice a same-size overwrite in a file that is still open.
+
+What the cache stores is the opened file's own details, never the listing's. A listing that already lags therefore differs
+from them, and the file is read again each time. The gap is a file that was cached while the listing was right and is
+written afterwards by a program that keeps it open.
 
 - **No watcher.** `FileSystemWatcher` events arrive some time after the write. A hit that trusted the watcher instead of
   a stat could return bytes another process had already replaced.
@@ -36,6 +61,22 @@ Another process that rewrites a file at the same length and then restores its ol
 
 `BashFileSystem.GetDirectoryEntries` lists a directory once for the tree walkers (`grep -r`, `rg`) and is not cached, so a
 new or deleted file is always seen by the next search.
+
+## Scanning in parallel
+
+`Cmdlets/ScanAhead.cs`. Output order never depends on the threads.
+
+- **Directories:** `rg`, `grep -r`, `find`, `du` and `tree` list the next directories (at most 32) ahead of the walk.
+  `find` does not under `-delete`, `-exec`, `-ok`, `-prune` or `-xdev`, nor `du` under `-x` or `--exclude`: there the walk
+  may change the tree, or must not touch part of it.
+- **Files:** `rg` and `grep -r` read files up to 256 KB ahead, at most 64 at a time after the first eight. Larger files,
+  pipes and devices are read when their turn comes. Each file is opened once, for the binary probe, the size and the text.
+
+## `--no-index`
+
+A ps-bash extension of `rg`, `grep`, `find`, `ls`, `du` and `tree`: size and time come from each file instead of the
+directory listing. It costs one request per file on Windows and changes nothing elsewhere. `tree` accepts it and prints
+the same, as it shows names only. It has no abbreviation, so `grep --no-i` is still `--no-ignore-case`.
 
 ## Measurements (2026-12-19)
 

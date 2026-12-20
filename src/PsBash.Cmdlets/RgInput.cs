@@ -49,12 +49,20 @@ internal static class RgInput
     /// An explicitly named binary file is searched and flagged (<see cref="RgSource.BinaryOffset"/>) so a match is
     /// reported as ripgrep's "binary file matches" line.
     /// </summary>
-    internal static RgSource? Read(string abs, string display, bool explicitFile, RgReadOptions o)
+    internal static RgSource? Read(string abs, string display, bool explicitFile, RgReadOptions o, ListedStamp? listed = null)
+        => Read(abs, display, explicitFile, o, () => BashFileSystem.OpenRead(abs, listed));
+
+    /// <summary>True when the bytes are read whole, by their own path (<c>-z</c>, <c>-E</c>).</summary>
+    internal static bool ReadsWhole(string abs, RgReadOptions o) =>
+        o.Encoding is not null || o.NoDecode || (o.SearchZip && abs.EndsWith(".gz", StringComparison.OrdinalIgnoreCase));
+
+    /// <summary><see cref="Read(string, string, bool, RgReadOptions, ListedStamp?)"/> with the file opened by <paramref name="open"/>.</summary>
+    internal static RgSource? Read(string abs, string display, bool explicitFile, RgReadOptions o, Func<Stream> open)
     {
         var src = new RgSource { Display = display };
         bool gz = o.SearchZip && abs.EndsWith(".gz", StringComparison.OrdinalIgnoreCase);
 
-        if (gz || o.Encoding is not null || o.NoDecode)
+        if (ReadsWhole(abs, o))
         {
             byte[] bytes = gz ? Gunzip(abs) : BashFileSystem.ReadAllBytes(abs);
             src.ByteSize = bytes.Length;
@@ -72,13 +80,36 @@ internal static class RgInput
             return src;
         }
 
-        bool binary = !o.Text && IsBinary(abs);
-        if (binary && !explicitFile) return null;
-        if (binary) src.BinaryOffset = FirstNul(abs);
+        if (DevicePath.IsDevice(abs)) return ReadLines(BashFileSystem.ReadTextLines(abs, exact: o.Exact), src);
 
-        try { src.ByteSize = new FileInfo(abs).Length; } catch { src.ByteSize = 0; }
+        // One open serves the binary probe, the size and the text.
+        using var fs = Seekable(open());
+        if (!o.Text)
+        {
+            src.BinaryOffset = FirstNul(fs);
+            if (src.BinaryOffset >= 0 && !explicitFile) return null;
+        }
+        src.ByteSize = fs.Length;
+        return ReadLines(BashFileSystem.ReadTextLines(fs, o.Exact), src);
+    }
+
+    /// <summary>A pipe is read once, so its content is kept for the probe and the search.</summary>
+    private static Stream Seekable(Stream stream)
+    {
+        if (stream.CanSeek) return stream;
+        using (stream)
+        {
+            var copy = new MemoryStream();
+            stream.CopyTo(copy);
+            copy.Position = 0;
+            return copy;
+        }
+    }
+
+    private static RgSource ReadLines(IEnumerable<BashFileSystem.TextLine> lines, RgSource src)
+    {
         bool final = true;
-        foreach (var tl in BashFileSystem.ReadTextLines(abs, exact: o.Exact))
+        foreach (var tl in lines)
         {
             src.Lines.Add(tl.Text);
             final = tl.HasTrailingNewline;
@@ -105,25 +136,13 @@ internal static class RgInput
         return RawBytes.GetString(bytes);
     }
 
-    /// <summary>NUL in the first 8 KB, except a UTF-16 file (BOM) whose NULs are just wide characters.</summary>
-    private static bool IsBinary(string path)
+    /// <summary>Offset of a NUL in the first 8 KB, or -1; a UTF-16 file (BOM) is text, its NULs are just wide characters.</summary>
+    private static long FirstNul(Stream fs)
     {
-        if (FileSystemHelpers.IsNullDevice(path)) return false;
-        using var fs = BashFileSystem.OpenRead(path);
         var probe = new byte[8192];
-        int total = 0, n;
-        while (total < probe.Length && (n = fs.Read(probe, total, probe.Length - total)) > 0) total += n;
-        if (total >= 2 && ((probe[0] == 0xFF && probe[1] == 0xFE) || (probe[0] == 0xFE && probe[1] == 0xFF))) return false;
-        return Array.IndexOf(probe, (byte)0, 0, total) >= 0;
-    }
-
-    private static long FirstNul(string path)
-    {
-        using var fs = BashFileSystem.OpenRead(path);
-        var probe = new byte[8192];
-        int total = 0, n;
-        while (total < probe.Length && (n = fs.Read(probe, total, probe.Length - total)) > 0) total += n;
-        return Array.IndexOf(probe, (byte)0, 0, total);
+        int total = fs.ReadAtLeast(probe, probe.Length, throwOnEndOfStream: false);
+        fs.Seek(0, SeekOrigin.Begin);
+        return HasUtf16Bom(probe) ? -1 : Array.IndexOf(probe, (byte)0, 0, total);
     }
 
     /// <summary>Split decoded text on <c>\n</c> (a CR before it dropped when <paramref name="normalizeCr"/>); no phantom last line.</summary>

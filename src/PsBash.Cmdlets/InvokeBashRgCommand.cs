@@ -189,6 +189,7 @@ public sealed class InvokeBashRgCommand : BashCmdlet
             new OptSpec(OptMaxDepth, 'd', "max-depth", OptKind.Value),
             new OptSpec(OptMaxDepth, '\0', "maxdepth", OptKind.Value),
             new OptSpec(OptFollow, 'L', "follow"),
+            OptSpecSet.NoIndex,
             new OptSpec(OptNull, '0', "null"),
             new OptSpec(OptEncoding, 'E', "encoding", OptKind.Value),
             new OptSpec(OptText, 'a', "text"),
@@ -250,6 +251,9 @@ public sealed class InvokeBashRgCommand : BashCmdlet
         public int Unrestricted;
 
         public bool Hidden, NoIgnore;
+
+        /// <summary><c>--no-index</c>: check each file itself, not the directory listing.</summary>
+        public bool NoIndex;
         public int After, Before;
         public List<string> Globs = new(), Patterns = new(), Operands = new(), IGlobs = new();
 
@@ -342,6 +346,7 @@ public sealed class InvokeBashRgCommand : BashCmdlet
                 case OptNoPcre2: r.Pcre = false; break;
                 case OptReplace: r.Replace = v; break;
                 case OptFollow: r.Follow = true; break;
+                case OptSpecSet.NoIndexName: r.NoIndex = true; break;
                 case OptNull: r.Null = true; break;
                 case OptText: r.Text = true; break;
                 case OptByteOffset: r.ByteOffset = true; break;
@@ -547,7 +552,7 @@ public sealed class InvokeBashRgCommand : BashCmdlet
         var colors = ColorEnabled(plan) ? new RgColors() : null;
         colors?.Apply(plan.ColorSpecs);
 
-        var inputs = new List<(string Abs, string Display, bool Explicit)>();
+        var inputs = new List<RgFile>();
         bool pathError = false;
         bool multipleFiles = false;
         RgSource? stdinSource = null;
@@ -572,7 +577,7 @@ public sealed class InvokeBashRgCommand : BashCmdlet
             var targets = operands.Count > 0 ? operands : new List<string> { "" };
             int fileTargets = 0;
             bool anyDir = false;
-            var found = new List<(string Abs, string Display, bool Explicit)>();
+            var found = new List<RgFile>();
             foreach (var target in targets)
             {
                 bool implicitRoot = target.Length == 0;
@@ -591,12 +596,13 @@ public sealed class InvokeBashRgCommand : BashCmdlet
                 if (Directory.Exists(abs))
                 {
                     anyDir = true;
-                    foreach (var f in RgWalker.Walk(abs, implicitRoot ? "" : target, walkOpts)) found.Add((f.Abs, f.Display, false));
+                    foreach (var f in RgWalker.Walk(abs, implicitRoot ? "" : target, walkOpts))
+                        found.Add(new RgFile(f.Abs, f.Display, false, plan.NoIndex ? null : f.Listed));
                 }
                 else if (File.Exists(abs) || FileSystemHelpers.IsNullDevice(abs))
                 {
                     fileTargets++;
-                    found.Add((abs, target, true));
+                    found.Add(new RgFile(abs, target, true, null));
                 }
                 else
                 {
@@ -695,10 +701,15 @@ public sealed class InvokeBashRgCommand : BashCmdlet
             }
             else
             {
-                foreach (var inp in inputs)
+                // Files are read and split into lines ahead of their turn; matching and output stay here, in order.
+                foreach (var (inp, ready, readError) in OrderedParallel.Select(inputs, f => ReadAhead(f, read)))
                 {
                     RgSource? src;
-                    try { src = RgInput.Read(inp.Abs, inp.Display, inp.Explicit, read); }
+                    try
+                    {
+                        if (readError is not null) throw readError;
+                        src = ready.Done ? ready.Source : RgInput.Read(inp.Abs, inp.Display, inp.Explicit, read, inp.Listed);
+                    }
                     catch (Exception ex) when (!FileSystemHelpers.IsPipelineStop(ex))
                     {
                         FileSystemHelpers.WriteBashError(this, $"rg: {inp.Display}: {ex.Message}");
@@ -719,6 +730,18 @@ public sealed class InvokeBashRgCommand : BashCmdlet
 
         int exit = plan.Quiet && anyMatch ? 0 : pathError ? 2 : anyMatch ? 0 : 1;
         FileSystemHelpers.SetLastExitCode(this, exit);
+    }
+
+    /// <summary>A file to search; <paramref name="Listed"/> is the directory listing's word on it, null to ask the file.</summary>
+    private readonly record struct RgFile(string Abs, string Display, bool Explicit, ListedStamp? Listed);
+
+    /// <summary>Not <c>Done</c>: the file is large, a device or read by its own path, and is read when its turn comes.</summary>
+    private static (bool Done, RgSource? Source) ReadAhead(RgFile f, RgReadOptions read)
+    {
+        if (f.Explicit || RgInput.ReadsWhole(f.Abs, read)) return default;
+        return BashFileSystem.TryReadAhead(f.Abs, f.Listed) is { } bytes
+            ? (true, RgInput.Read(f.Abs, f.Display, f.Explicit, read, () => bytes))
+            : default;
     }
 
     private void WriteStats(RgStats s, TimeSpan searching, TimeSpan total)
@@ -761,13 +784,13 @@ public sealed class InvokeBashRgCommand : BashCmdlet
         };
     }
 
-    private static List<(string Abs, string Display, bool Explicit)> SortInputs(
-        List<(string Abs, string Display, bool Explicit)> inputs, string key, bool reverse)
+    private static List<RgFile> SortInputs(List<RgFile> inputs, string key, bool reverse)
     {
-        IEnumerable<(string Abs, string Display, bool Explicit)> sorted = key switch
+        IEnumerable<RgFile> sorted = key switch
         {
             "path" => inputs.OrderBy(i => BashPath.ToShell(i.Display), StringComparer.Ordinal),
-            "modified" => inputs.OrderBy(i => SafeTime(() => File.GetLastWriteTimeUtc(i.Abs))),
+            "modified" => inputs.OrderBy(i => SafeTime(() =>
+                i.Listed is { } l ? new DateTime(l.WriteTicks, DateTimeKind.Utc) : File.GetLastWriteTimeUtc(i.Abs))),
             "accessed" => inputs.OrderBy(i => SafeTime(() => File.GetLastAccessTimeUtc(i.Abs))),
             "created" => inputs.OrderBy(i => SafeTime(() => File.GetCreationTimeUtc(i.Abs))),
             _ => inputs,

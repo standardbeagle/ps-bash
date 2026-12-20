@@ -6,6 +6,14 @@ the most recent releases to stay under the PSGallery ReleaseNotes size cap; this
 file is the complete history. See also the GitHub releases:
 https://github.com/standardbeagle/ps-bash/releases
 
+## Unreleased
+
+**Faster tree searches, and `--no-index`.** `rg` and `grep -r` list directories and read files on several threads, open each
+file once instead of two or three times, and on Windows take sizes and times from the directory listing. NTFS can update
+that listing late: while another program keeps a file open, or changed it through another hard link, a repeated search can
+miss the latest change. `--no-index` asks each file instead; `rg`, `grep`, `find`, `ls`, `du` and `tree` accept it. Output
+order is unchanged.
+
 ## v0.15.10
 
 **Path completion for embedding hosts.** `PsBash.Core.BashPathCompletion` completes the word under the caret as a path,

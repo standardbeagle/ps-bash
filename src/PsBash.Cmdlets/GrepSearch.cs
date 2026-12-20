@@ -444,9 +444,15 @@ internal static class GrepIo
     /// <summary>GNU reads the first 96 KiB buffer and calls the file binary when it holds a NUL.</summary>
     internal const int ProbeBytes = 96 * 1024;
 
-    internal static bool ProbeNul(string path)
+    /// <summary>Probes an open file and rewinds it.</summary>
+    internal static bool ProbeNul(Stream fs)
     {
-        using var fs = BashFileSystem.OpenRead(path);
+        try { return HasNul(fs); }
+        finally { fs.Seek(0, SeekOrigin.Begin); }
+    }
+
+    private static bool HasNul(Stream fs)
+    {
         var buf = new byte[Math.Min(ProbeBytes, 16 * 1024)];
         int total = 0, n;
         while (total < ProbeBytes && (n = fs.Read(buf, 0, buf.Length)) > 0)
@@ -463,15 +469,18 @@ internal static class GrepIo
     /// unterminated final record).
     /// </summary>
     internal static IEnumerable<(string Text, int Term)> ReadRecords(string path, bool nullData, bool exact)
-    {
-        if (!nullData)
-        {
-            foreach (var l in BashFileSystem.ReadTextLines(path, skipBinary: false, exact: exact))
-                yield return (l.Text, l.HasTrailingNewline ? 1 : 0);
-            yield break;
-        }
+        => nullData ? NulRecords(BashFileSystem.OpenRead(path)) : Lines(BashFileSystem.ReadTextLines(path, exact: exact));
 
-        using var fs = BashFileSystem.OpenRead(path);
+    /// <summary><see cref="ReadRecords(string, bool, bool)"/> over an open stream, which it disposes.</summary>
+    internal static IEnumerable<(string Text, int Term)> ReadRecords(Stream fs, bool nullData, bool exact)
+        => nullData ? NulRecords(fs) : Lines(BashFileSystem.ReadTextLines(fs, exact));
+
+    private static IEnumerable<(string Text, int Term)> Lines(IEnumerable<BashFileSystem.TextLine> lines)
+        => lines.Select(l => (l.Text, l.HasTrailingNewline ? 1 : 0));
+
+    private static IEnumerable<(string Text, int Term)> NulRecords(Stream stream)
+    {
+        using var fs = stream;
         using var reader = BashFileSystem.OpenRawReader(fs, leaveOpen: true);
         var sb = new StringBuilder(256);
         var buf = new char[16384];

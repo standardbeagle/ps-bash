@@ -17,17 +17,12 @@ internal static class RgWalker
         internal Func<string, bool>? Accept;
     }
 
-    private static bool IsLink(FileSystemInfo info)
-    {
-        try { return info.LinkTarget is not null; }
-        catch { return false; }
-    }
-
-    internal static IEnumerable<(string Abs, string Display)> Walk(string rootAbs, string rootDisplay, Options o)
+    internal static IEnumerable<(string Abs, string Display, ListedStamp? Listed)> Walk(string rootAbs, string rootDisplay, Options o)
     {
         var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var stack = new Stack<(string Dir, string Display, int Depth)>();
         stack.Push((rootAbs, rootDisplay, 0));
+        var listings = new DirLookahead<List<BashFileSystem.DirEntry>>(BashFileSystem.GetDirectoryEntries);
         if (o.Follow) visited.Add(Canonical(rootAbs));
 
         while (stack.Count > 0)
@@ -35,7 +30,7 @@ internal static class RgWalker
             var (dir, display, depth) = stack.Pop();
 
             List<BashFileSystem.DirEntry> listing;
-            try { listing = BashFileSystem.GetDirectoryEntries(dir); }
+            try { listing = listings.Take(dir); }
             catch { listing = new(); }
             if (o.MaxDepth < 0 || depth + 1 <= o.MaxDepth)
             {
@@ -47,7 +42,7 @@ internal static class RgWalker
                     if (!o.IncludeHidden && f.Name.StartsWith('.')) continue;
                     if (!o.Follow && f.IsSymlink) continue;
                     if (o.Accept is { } accept && !accept(f.FullName)) continue;
-                    yield return (f.FullName, Join(display, f.Name));
+                    yield return (f.FullName, Join(display, f.Name), f.Listed);
                 }
             }
 
@@ -68,6 +63,7 @@ internal static class RgWalker
                 }
                 stack.Push((sdEntry.FullName, Join(display, name), depth + 1));
             }
+            listings.Start(stack.Select(d => d.Dir));
         }
     }
 
