@@ -455,6 +455,7 @@ public sealed class InvokeBashGrepCommand : BashCmdlet
     // ---- processing state ----------------------------------------------------------------------
 
     private GrepScanner? _scanner;
+    private SearchScreen? _screen;
     private GrepStdinFeeder? _feeder;
     private GrepArgs _plan = null!;
     private Action? _fileModeRun;
@@ -640,6 +641,7 @@ public sealed class InvokeBashGrepCommand : BashCmdlet
             Max = plan.MaxMatches, After = plan.After, Before = plan.Before, Binary = plan.Binary,
             GroupSeparator = plan.GroupSeparator, Style = style,
         };
+        _screen = new SearchScreen(regexes, SearchScreen.Literals(patterns, plan.Fixed, plan.IgnoreCase));
         _scanner = new GrepScanner(opts, regexes, EmitScanned, msg => FileSystemHelpers.WriteStderr(this, msg));
 
         // The pattern (or -e/-f patterns) is already removed, so operands now holds the file list.
@@ -797,9 +799,11 @@ public sealed class InvokeBashGrepCommand : BashCmdlet
                         // --include / --exclude / --exclude-dir apply to the recursive directory walk
                         // (an explicitly-named file is always searched, per grep semantics).
                         if (walkFilter != null) files = files.Where(e => walkFilter(e.FullName));
+                        // -v selects the lines that do not match, and -z does not cut on newlines.
+                        var screen = plan.Invert || plan.NullData ? null : _screen;
                         // Files are read ahead of their turn; matching and output stay here, in order.
                         foreach (var (entry, ready, readError) in OrderedParallel.Select(files,
-                                     e => BashFileSystem.TryReadAhead(e.FullName, plan.NoIndex ? null : e.Listed)))
+                                     e => ReadAhead(e, plan, screen)))
                         {
                             if (scanner.QuitAll) break;
                             SearchFile(entry.FullName, WalkDisplayName(shown, implicitRoot: operands.Count == 0, fp, entry.FullName),
@@ -846,6 +850,14 @@ public sealed class InvokeBashGrepCommand : BashCmdlet
         if (implicitRoot) return rel;
         if (shownRoot.EndsWith('/') || shownRoot.EndsWith('\\')) return shownRoot + rel;
         return shownRoot + "/" + rel;
+    }
+
+    private static Stream? ReadAhead(BashFileSystem.DirEntry file, GrepArgs plan, SearchScreen? screen)
+    {
+        var bytes = BashFileSystem.TryReadAhead(file.FullName, plan.NoIndex ? null : file.Listed);
+        // A file without a matching line is searched as an empty one; a binary one keeps its own rules.
+        return screen is not null && !plan.InitialTab && bytes is MemoryStream ms && ms.TryGetBuffer(out var buffer)
+            && !buffer.AsSpan().Contains((byte)0) && screen.RulesOut(buffer, plan.ByteOffset) ? new MemoryStream([], 0, 0, false, true) : bytes;
     }
 
     private static bool IsDeviceFile(string path)
@@ -914,12 +926,12 @@ public sealed class InvokeBashGrepCommand : BashCmdlet
     /// </summary>
     private static PSObject BuildGrepMatch(string fileName, int lineNumber, string line, string bashText)
     {
-        var obj = new PSObject();
+        var obj = new PSObject(4);
         obj.TypeNames.Insert(0, "PsBash.GrepMatch");
-        obj.Properties.Add(new PSNoteProperty("FileName", fileName));
-        obj.Properties.Add(new PSNoteProperty("LineNumber", lineNumber));
-        obj.Properties.Add(new PSNoteProperty("Line", line));
-        obj.Properties.Add(new PSNoteProperty("BashText", bashText));
+        obj.Properties.Add(new PSNoteProperty("FileName", fileName), preValidated: true);
+        obj.Properties.Add(new PSNoteProperty("LineNumber", lineNumber), preValidated: true);
+        obj.Properties.Add(new PSNoteProperty("Line", line), preValidated: true);
+        obj.Properties.Add(new PSNoteProperty("BashText", bashText), preValidated: true);
         return obj;
     }
 

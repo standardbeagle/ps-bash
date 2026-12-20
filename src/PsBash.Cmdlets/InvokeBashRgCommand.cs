@@ -691,6 +691,9 @@ public sealed class InvokeBashRgCommand : BashCmdlet
             read.NoDecode = none;
         }
 
+        // Each of these selects or prints something for lines that do not match, or matches across lines.
+        var screen = plan.Invert || plan.Multiline ? null : new SearchScreen([regex!],
+            SearchScreen.Literals(patterns, plan.Fixed, ignoreCase: plan.CaseMode is 'i' or 'S'));
         if (!neverMatch)
         {
             if (stdinSource is not null)
@@ -702,7 +705,7 @@ public sealed class InvokeBashRgCommand : BashCmdlet
             else
             {
                 // Files are read and split into lines ahead of their turn; matching and output stay here, in order.
-                foreach (var (inp, ready, readError) in OrderedParallel.Select(inputs, f => ReadAhead(f, read)))
+                foreach (var (inp, ready, readError) in OrderedParallel.Select(inputs, f => ReadAhead(f, read, screen)))
                 {
                     RgSource? src;
                     try
@@ -736,10 +739,14 @@ public sealed class InvokeBashRgCommand : BashCmdlet
     private readonly record struct RgFile(string Abs, string Display, bool Explicit, ListedStamp? Listed);
 
     /// <summary>Not <c>Done</c>: the file is large, a device or read by its own path, and is read when its turn comes.</summary>
-    private static (bool Done, RgSource? Source) ReadAhead(RgFile f, RgReadOptions read)
+    private static (bool Done, RgSource? Source) ReadAhead(RgFile f, RgReadOptions read, SearchScreen? screen)
     {
         if (f.Explicit || RgInput.ReadsWhole(f.Abs, read)) return default;
-        return BashFileSystem.TryReadAhead(f.Abs, f.Listed) is { } bytes
+        var bytes = BashFileSystem.TryReadAhead(f.Abs, f.Listed);
+        if (screen is not null && bytes is MemoryStream ms && ms.TryGetBuffer(out var buffer)
+            && (read.Text || RgInput.FirstNul(buffer) < 0) && screen.RulesOut(buffer, read.Exact))
+            return (true, new RgSource { Display = f.Display, ByteSize = buffer.Count });
+        return bytes is not null
             ? (true, RgInput.Read(f.Abs, f.Display, f.Explicit, read, () => bytes))
             : default;
     }
@@ -1017,12 +1024,12 @@ public sealed class InvokeBashRgCommand : BashCmdlet
     /// </summary>
     private static PSObject BuildRgMatch(string fileName, int lineNumber, string line, string bashText)
     {
-        var obj = new PSObject();
+        var obj = new PSObject(4);
         obj.TypeNames.Insert(0, "PsBash.RgMatch");
-        obj.Properties.Add(new PSNoteProperty("FileName", fileName));
-        obj.Properties.Add(new PSNoteProperty("LineNumber", lineNumber));
-        obj.Properties.Add(new PSNoteProperty("Line", line));
-        obj.Properties.Add(new PSNoteProperty("BashText", bashText));
+        obj.Properties.Add(new PSNoteProperty("FileName", fileName), preValidated: true);
+        obj.Properties.Add(new PSNoteProperty("LineNumber", lineNumber), preValidated: true);
+        obj.Properties.Add(new PSNoteProperty("Line", line), preValidated: true);
+        obj.Properties.Add(new PSNoteProperty("BashText", bashText), preValidated: true);
         return obj;
     }
 }
