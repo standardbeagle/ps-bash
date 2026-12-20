@@ -8,6 +8,10 @@ https://github.com/standardbeagle/ps-bash/releases
 
 ## Unreleased
 
+**`rg` and `grep -r` allocate far less.** Files that cannot match are ruled out from their bytes, before a string is made per
+line; a search of 12,000 small files went from 1,134 MB of garbage to 24 MB, and from 631 to 144 ms on Linux. Small files
+in memory are decoded into pooled buffers, for every command that reads lines.
+
 **Faster tree searches, and `--no-index`.** `rg` and `grep -r` list directories and read files on several threads, open each
 file once instead of two or three times, and on Windows take sizes and times from the directory listing. NTFS can update
 that listing late: while another program keeps a file open, or changed it through another hard link, a repeated search can
