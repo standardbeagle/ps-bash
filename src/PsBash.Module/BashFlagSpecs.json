@@ -473,6 +473,10 @@
     {
       "flag": "-0",
       "desc": "end lines with NUL"
+    },
+    {
+      "flag": "--no-index",
+      "desc": "check each file, not the folder listing"
     }
   ],
   "echo": [
@@ -974,6 +978,10 @@
       "examples": [
         "find . -follow"
       ]
+    },
+    {
+      "flag": "--no-index",
+      "desc": "check each file, not the folder listing"
     }
   ],
   "fold": [
@@ -1153,6 +1161,10 @@
       "flag": "--color",
       "desc": "colour matches",
       "arg": "never|always|auto"
+    },
+    {
+      "flag": "--no-index",
+      "desc": "check each file, not the folder listing"
     }
   ],
   "gzip": [
@@ -1610,6 +1622,10 @@
     {
       "flag": "--no-group",
       "desc": "in a long listing, do not print group names"
+    },
+    {
+      "flag": "--no-index",
+      "desc": "check each file, not the folder listing"
     }
   ],
   "mapfile": [
@@ -2101,6 +2117,10 @@
     {
       "flag": "-j",
       "desc": "threads (accepted)"
+    },
+    {
+      "flag": "--no-index",
+      "desc": "check each file, not the folder listing"
     }
   ],
   "rm": [
@@ -2506,6 +2526,10 @@
     {
       "flag": "--dirsfirst",
       "desc": "directories first"
+    },
+    {
+      "flag": "--no-index",
+      "desc": "accepted, names never lag"
     }
   ],
   "uname": [

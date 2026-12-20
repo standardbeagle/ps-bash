@@ -100,11 +100,13 @@ public sealed class InvokeBashTreeCommand : BashCmdlet
             new OptSpec(OptNoOp, 'n', null),
             new OptSpec(OptDirsFirst, '\0', "dirsfirst"),
             new OptSpec(OptNoReport, '\0', "noreport"),
+            OptSpecSet.NoIndex,   // accepted like the other scanners'; tree prints names, which never lag
         },
         TreeValidButUnsupported,
         allowAbbrev: false,
         gnuInfoOptions: true);
 
+    private readonly DirLookahead<FileSystemInfo[]> _listings = new(dir => new DirectoryInfo(dir).GetFileSystemInfos());
     private int _dirCount;
     private int _fileCount;
     private int _rootsWritten;
@@ -315,8 +317,7 @@ public sealed class InvokeBashTreeCommand : BashCmdlet
         FileSystemInfo[] items;
         try
         {
-            var dirInfo = new DirectoryInfo(dirPath);
-            items = dirInfo.GetFileSystemInfos();
+            items = _listings.Take(dirPath);
         }
         catch
         {
@@ -364,6 +365,7 @@ public sealed class InvokeBashTreeCommand : BashCmdlet
             string childPrefix = isLast ? (prefix + "    ") : (prefix + "│   ");
 
             bool isDir = item is DirectoryInfo;
+            if (isDir && currentDepth < _maxDepth) _listings.Start(FileSystemHelpers.DirectoriesFrom(filtered, idx));
             if (isDir) _dirCount++;
             else _fileCount++;
 

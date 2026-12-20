@@ -43,6 +43,14 @@ public readonly record struct OptSpec(string Id, char Short, string? Long, OptKi
 /// </summary>
 public sealed class OptSpecSet
 {
+    /// <summary>
+    /// <c>--no-index</c>, a ps-bash extension of the commands that scan directories: ask each file for its size and time
+    /// instead of believing the directory listing (docs/specs/workspace-cache.md).
+    /// </summary>
+    internal const string NoIndexName = "no-index";
+
+    internal static readonly OptSpec NoIndex = new(NoIndexName, '\0', NoIndexName);
+
     private readonly Dictionary<char, OptSpec> _byShort = new();
     private readonly Dictionary<string, OptSpec> _byLong = new(StringComparer.Ordinal);
     private readonly HashSet<string> _unsupported;
@@ -164,6 +172,8 @@ public sealed class OptSpecSet
         {
             if (seen.Add(n)) ordered.Add(n);
         }
+        // A ps-bash extension answers to its full name only: GNU scripts' abbreviations keep their meaning.
+        ordered.Remove(NoIndexName);
         _allLongNames = ordered.ToArray();
     }
 

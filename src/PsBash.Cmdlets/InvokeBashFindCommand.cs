@@ -57,6 +57,10 @@ public sealed class InvokeBashFindCommand : BashCmdlet
     private int _followMode;                 // 0 = -P, 1 = -H, 2 = -L
     private int _maxDepth = int.MaxValue, _minDepth;
     private bool _depthFirst, _quit;
+    private bool _noIndex;                   // --no-index: ask each file, not its directory's listing
+    private bool _listAhead = true;          // off when the walk itself may change the tree or skip parts of it
+    private readonly DirLookahead<List<FileSystemInfo>> _listings =
+        new(dir => FileSystemHelpers.ListChildrenNoFollow(new DirectoryInfo(dir)));
     private bool _xdev;                      // -xdev / -mount: stay on the starting point's filesystem
     private string? _rootDevice;             // the current starting point's device (FileIdentity.TryGetDeviceId)
     private DateTime _now, _origin;
@@ -246,6 +250,11 @@ public sealed class InvokeBashFindCommand : BashCmdlet
                     Add(static _ => true);
                     i++;
                     continue;
+                case "--no-index":   // ps-bash: sizes and times from each file, not the directory listing
+                    _noIndex = true;
+                    Add(static _ => true);
+                    i++;
+                    continue;
                 case "-daystart":
                     _origin = DateTime.Today.AddDays(1);          // GNU: the midnight that ENDS today
                     Add(static _ => true);
@@ -331,12 +340,12 @@ public sealed class InvokeBashFindCommand : BashCmdlet
                     continue;
                 }
                 case "-delete":
-                    _depthFirst = true; sawDelete = true;
+                    _depthFirst = true; sawDelete = true; _listAhead = false;
                     AddAction(DeleteAction);
                     i++;
                     continue;
                 case "-prune":
-                    sawPrune = true;
+                    sawPrune = true; _listAhead = false;
                     Add(c => { c.Prune = true; return true; });
                     i++;
                     continue;
@@ -349,6 +358,7 @@ public sealed class InvokeBashFindCommand : BashCmdlet
                 case "-ok":
                 case "-okdir":
                 {
+                    _listAhead = false;
                     bool plusAllowed = arg is "-exec" or "-execdir";
                     var cmd = new List<string>();
                     string? terminator = null;
@@ -752,7 +762,7 @@ public sealed class InvokeBashFindCommand : BashCmdlet
         {
             Item = item, Eff = eff, Resolved = resolved, IsDir = isDir, LinkLeaf = linkLeaf, Display = display, Start = start, Depth = depth,
         };
-        ctx.StatFn = () => FindStat.Read(item, eff, resolved, _dirListings);
+        ctx.StatFn = () => FindStat.Read(item, eff, resolved, _noIndex ? null : _dirListings);
 
         bool evaluate = depth >= _minDepth;
         if (evaluate && !_depthFirst)
@@ -777,8 +787,13 @@ public sealed class InvokeBashFindCommand : BashCmdlet
             if (follow) _ancestors.Add((real!, display));
             try
             {
-                foreach (var child in FileSystemHelpers.ListChildrenNoFollow((DirectoryInfo)eff))
+                var children = _listings.Take(eff.FullName);
+                for (int c = 0; c < children.Count; c++)
                 {
+                    var child = children[c];
+                    if (_listAhead && !_xdev && child is DirectoryInfo && depth + 1 < _maxDepth)
+                        _listings.Start(FileSystemHelpers.DirectoriesFrom(children, c));
+                    if (_noIndex) FileSystemHelpers.AskFile(child);
                     string childDisplay = display.EndsWith('/') ? display + child.Name : display + "/" + child.Name;
                     if (!WalkItem(child, childDisplay, start, depth + 1)) return false;
                 }

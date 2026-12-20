@@ -90,6 +90,7 @@ public sealed class InvokeBashDuCommand : BashCmdlet
             new OptSpec(OptTimeStyle, '\0', "time-style", OptKind.Value),
             new OptSpec(OptKilo, 'k', null),
             new OptSpec(OptMega, 'm', null),
+            OptSpecSet.NoIndex,
         },
         DuValidButUnsupported,
         allowAbbrev: true,
@@ -124,6 +125,8 @@ public sealed class InvokeBashDuCommand : BashCmdlet
     {
         public ParsedArgs Parsed = null!;
         public bool All, Total, Summarize, Apparent, CountLinks, OneFileSystem, SeparateDirs, NulTerminate, Inodes;
+        /// <summary><c>--no-index</c> (ps-bash): sizes and times from each file, not the directory listing.</summary>
+        public bool NoIndex;
         public Follow Follow;
         public int MaxDepth = int.MaxValue;
         public long Threshold;
@@ -158,6 +161,7 @@ public sealed class InvokeBashDuCommand : BashCmdlet
             switch (tok.OptId)
             {
                 case OptAll: p.All = true; break;
+                case OptSpecSet.NoIndexName: p.NoIndex = true; break;
                 case OptTotal: p.Total = true; break;
                 case OptSummarize: p.Summarize = true; break;
                 case OptApparent: p.Apparent = true; break;
@@ -431,7 +435,7 @@ public sealed class InvokeBashDuCommand : BashCmdlet
         FileSystemInfo[] children;
         try
         {
-            children = new DirectoryInfo(node.Path).GetFileSystemInfos();
+            children = _listings.Take(node.Path);
         }
         catch (Exception ex) when (!FileSystemHelpers.IsPipelineStop(ex))
         {
@@ -440,10 +444,15 @@ public sealed class InvokeBashDuCommand : BashCmdlet
         }
         Array.Sort(children, (x, y) => string.CompareOrdinal(x.Name, y.Name));
         string prefix = shown.EndsWith('/') ? shown : shown + "/";
-        foreach (var child in children)
+        for (int i = 0; i < children.Length; i++)
         {
+            var child = children[i];
             string childShown = prefix + BashPath.ToShell(child.Name);
             if (IsExcluded(childShown)) continue;
+            // Not under -x, which must not touch a mount it will not enter, nor with exclusions still to apply.
+            if (child is DirectoryInfo && !_plan.OneFileSystem && _plan.Excludes.Count == 0)
+                _listings.Start(FileSystemHelpers.DirectoriesFrom(children, i));
+            if (_plan.NoIndex) FileSystemHelpers.AskFile(child);
             if (!TryStat(child.FullName, child, _plan.Follow == Follow.All, out var childNode, out var why))
             {
                 CannotAccess(childShown, why);
@@ -458,6 +467,8 @@ public sealed class InvokeBashDuCommand : BashCmdlet
         if (depth == 0 || depth <= _plan.MaxDepth) Write(_plan.SeparateDirs ? direct : all, shown, depth);
         return all;
     }
+
+    private readonly DirLookahead<FileSystemInfo[]> _listings = new(dir => new DirectoryInfo(dir).GetFileSystemInfos());
 
     /// <summary>
     /// Is the path, or any tail of it that starts at a component, matched by an <c>--exclude</c> pattern? <c>*</c> and

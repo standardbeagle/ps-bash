@@ -166,6 +166,7 @@ public sealed class InvokeBashGrepCommand : BashCmdlet
             new OptSpec(OptWord, 'w', "word-regexp"),
             new OptSpec(OptLineRegexp, 'x', "line-regexp"),
             new OptSpec(OptNoMessages, 's', "no-messages"),
+            OptSpecSet.NoIndex,
             new OptSpec(OptInvert, 'v', "invert-match"),
             new OptSpec(OptMax, 'm', "max-count", OptKind.Value),
             new OptSpec(OptLineNumber, 'n', "line-number"),
@@ -247,6 +248,9 @@ public sealed class InvokeBashGrepCommand : BashCmdlet
 
         public bool IgnoreCase, Invert, LineNumbers, Count, Quiet, Recursive, FilesWith, FilesWithout;
         public bool Word, OnlyMatching, ForceFileName, SuppressFileName, LineRegexp, NoMessages;
+
+        /// <summary><c>--no-index</c> (ps-bash): check each file itself, not the directory listing.</summary>
+        public bool NoIndex;
         public bool Extended, Fixed, Perl;
 
         /// <summary>Matcher letter (<c>G E F P</c>) or <c>'\0'</c>. GNU refuses two different matchers.</summary>
@@ -326,6 +330,7 @@ public sealed class InvokeBashGrepCommand : BashCmdlet
                 case OptWord: g.Word = true; break;
                 case OptLineRegexp: g.LineRegexp = true; break;
                 case OptNoMessages: g.NoMessages = true; break;
+                case OptSpecSet.NoIndexName: g.NoIndex = true; break;
                 case OptInvert: g.Invert = true; break;
                 case OptLineNumber: g.LineNumbers = true; break;
                 case OptWithName: g.ForceFileName = true; g.SuppressFileName = false; break;
@@ -787,16 +792,19 @@ public sealed class InvokeBashGrepCommand : BashCmdlet
                     {
                         // grep -r searches dot-files too — only the prune set (.git, bin, obj, node_modules, …)
                         // is skipped; PSBASH_SEARCH_NO_IGNORE turns the prune set off (GNU parity).
-                        IEnumerable<string> files = BashFileSystem.EnumerateSearchFiles(
+                        var files = BashFileSystem.EnumerateSearchEntries(
                             fp, includeIgnored: noIgnore, includeHidden: true);
                         // --include / --exclude / --exclude-dir apply to the recursive directory walk
                         // (an explicitly-named file is always searched, per grep semantics).
-                        if (walkFilter != null) files = files.Where(walkFilter);
-                        foreach (var f in files)
+                        if (walkFilter != null) files = files.Where(e => walkFilter(e.FullName));
+                        // Files are read ahead of their turn; matching and output stay here, in order.
+                        foreach (var (entry, ready, readError) in OrderedParallel.Select(files,
+                                     e => BashFileSystem.TryReadAhead(e.FullName, plan.NoIndex ? null : e.Listed)))
                         {
                             if (scanner.QuitAll) break;
-                            SearchFile(f, WalkDisplayName(shown, implicitRoot: operands.Count == 0, fp, f),
-                                nameInWalk, walked: true, noIgnore);
+                            SearchFile(entry.FullName, WalkDisplayName(shown, implicitRoot: operands.Count == 0, fp, entry.FullName),
+                                nameInWalk, walked: true, noIgnore, () => readError is not null ? throw readError
+                                    : ready ?? BashFileSystem.OpenRead(entry.FullName, plan.NoIndex ? null : entry.Listed));
                         }
                     }
                     else if (plan.Directories == GrepDirectories.Read)
@@ -811,7 +819,7 @@ public sealed class InvokeBashGrepCommand : BashCmdlet
                 {
                     existed = true;
                     if (plan.Devices == GrepDevices.Skip && IsDeviceFile(fp)) continue;
-                    SearchFile(fp, shown, nameForOperands, walked: false, noIgnore);
+                    SearchFile(fp, shown, nameForOperands, walked: false, noIgnore, () => BashFileSystem.OpenRead(fp));
                 }
             }
             if (!existed)
@@ -864,28 +872,28 @@ public sealed class InvokeBashGrepCommand : BashCmdlet
     /// found by the recursive WALK that are binary stay skipped silently (ps-bash's default recursive prune —
     /// <c>PSBASH_SEARCH_NO_IGNORE</c> or <c>-a</c> searches them).
     /// </summary>
-    private void SearchFile(string path, string shown, bool showName, bool walked, bool noIgnore)
+    private void SearchFile(string path, string shown, bool showName, bool walked, bool noIgnore, Func<Stream> open)
     {
         var scanner = _scanner!;
         var plan = _plan;
         bool failed = false;
         try
         {
+            bool device = DevicePath.IsDevice(path);
+            // One open serves the binary probe, the size and the text (a device or a pipe is only read, never probed).
+            using var fs = device ? null : open();
             bool binary = false;
-            if (plan.Binary != GrepBinaryMode.Text && !plan.NullData)
+            if (fs is { CanSeek: true } && plan.Binary != GrepBinaryMode.Text && !plan.NullData)
             {
-                binary = walked ? BashFileSystem.IsBinary(path) : GrepIo.ProbeNul(path);
+                binary = walked ? BashFileSystem.ProbeBinary(fs) : GrepIo.ProbeNul(fs);
                 if (walked && binary && !noIgnore) return;
             }
-
-            long size = -1;
-            if (plan.InitialTab)
-            {
-                try { size = FileSystemHelpers.IsNullDevice(path) ? 0 : new FileInfo(path).Length; } catch { size = -1; }
-            }
+            long size = !plan.InitialTab ? -1 : FileSystemHelpers.IsNullDevice(path) ? 0 : fs is { CanSeek: true } ? fs.Length : -1;
 
             scanner.Begin(shown, showName, binary, size, typed: true);
-            foreach (var (text, term) in GrepIo.ReadRecords(path, plan.NullData, exact: plan.ByteOffset))
+            foreach (var (text, term) in fs is null
+                         ? GrepIo.ReadRecords(path, plan.NullData, exact: plan.ByteOffset)
+                         : GrepIo.ReadRecords(fs, plan.NullData, exact: plan.ByteOffset))
                 if (!scanner.Feed(text, term, null)) break;
         }
         catch (Exception ex)

@@ -194,6 +194,7 @@ public sealed class InvokeBashLsCommand : BashCmdlet
             new OptSpec(OptTime, '\0', "time", OptKind.Value),
             new OptSpec(OptFullTime, '\0', "full-time"),
             new OptSpec(OptTimeStyle, '\0', "time-style", OptKind.Value),
+            OptSpecSet.NoIndex,
         },
         LsUnsupported,
         allowAbbrev: true,
@@ -482,6 +483,7 @@ public sealed class InvokeBashLsCommand : BashCmdlet
         bool showHidden = showAll || parsed.Has(OptAlmostAll);
         bool humanSizes = parsed.Has(OptHuman);
         bool recursive = parsed.Has(OptRecursive);
+        bool noIndex = parsed.Has(OptSpecSet.NoIndexName);
         bool sortBySize = sortKey == 2;
         bool sortByTime = sortKey == 1;
         bool reverseSort = parsed.Has(OptReverse);
@@ -880,6 +882,7 @@ public sealed class InvokeBashLsCommand : BashCmdlet
                             continue;
                         }
                     }
+                    if (noIndex) FileSystemHelpers.AskFile(fsi);
                     entries.Add(BuildEntryFromFsi(fsi));
                 }
             }

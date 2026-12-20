@@ -1178,6 +1178,23 @@ internal static class FileSystemHelpers
         catch { return new List<FileSystemInfo>(); }
     }
 
+    /// <summary>The real directories (no links) from <paramref name="index"/> on: what a depth-first walk enters next.</summary>
+    internal static IEnumerable<string> DirectoriesFrom(IReadOnlyList<FileSystemInfo> entries, int index)
+    {
+        for (int i = index; i < entries.Count; i++)
+            if (entries[i] is DirectoryInfo d && (d.Attributes & FileAttributes.ReparsePoint) == 0) yield return d.FullName;
+    }
+
+    /// <summary>
+    /// <c>--no-index</c>: make a listed entry answer from the file itself. A Windows listing's size and times can lag
+    /// (an open writer, another hard link); elsewhere every answer already comes from the file.
+    /// </summary>
+    internal static void AskFile(FileSystemInfo entry)
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        try { entry.Refresh(); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+    }
+
     private static IEnumerable<FileSystemInfo> EnumerateNoFollowCore(DirectoryInfo dir, int depth, int maxDepth)
     {
         var children = ListChildrenNoFollow(dir);

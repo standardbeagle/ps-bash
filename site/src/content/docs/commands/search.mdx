@@ -120,6 +120,7 @@ Every GNU grep 3.11 option is accepted. `-r` and `-R` behave the same way: both 
 | `-e PAT`, `--regexp=PAT` | Pattern (repeatable) |
 | `-f FILE`, `--file=FILE` | Read patterns from FILE (repeatable) |
 | `-i`, `-y`, `--ignore-case` / `--no-ignore-case` | Case-insensitive matching / turn it off again |
+| `--no-index` | Check each file itself. By default a tree search on Windows trusts the folder listing, which can lag for a file another program is still writing |
 | `-v`, `--invert-match` | Select non-matching lines |
 | `-w` / `-x` | Match whole words / whole lines |
 | `-c`, `--count` | Print a count of selected lines per file |
@@ -312,6 +313,7 @@ rg [OPTIONS] --files [PATH...]
 | `--type-list`, `--type-add SPEC`, `--type-clear TYPE` | Inspect or change the type table |
 | `--hidden` | Include hidden files and directories |
 | `--no-ignore`, `--no-ignore-vcs`, `-u`, `-uu` | Turn off the default pruning (`-uu` also searches hidden files) |
+| `--no-index` | Check each file itself. By default a tree search on Windows trusts the folder listing, which can lag for a file another program is still writing |
 | `-L`, `--follow` | Follow symbolic links and junctions |
 | `-d N`, `--max-depth N` | Limit recursion depth |
 | `--files` | List the files that would be searched |
