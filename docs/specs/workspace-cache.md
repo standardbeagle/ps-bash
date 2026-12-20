@@ -78,7 +78,24 @@ A ps-bash extension of `rg`, `grep`, `find`, `ls`, `du` and `tree`: size and tim
 directory listing. It costs one request per file on Windows and changes nothing elsewhere. `tree` accepts it and prints
 the same, as it shows names only. It has no abbreviation, so `grep --no-i` is still `--no-ignore-case`.
 
-## Measurements (2026-12-19)
+## Measurements: parallel scan (2026-12-20)
+
+Median ms in a warm session; same machine and method as below. Windows 8 rounds, Linux 5.
+
+| | `rg`, 2,000 files | `rg`, 12,000 | `grep -r`, 12,000 | `rg`, 8,000 in one folder | `find -size`, 12,000 | `du`, 12,000 |
+|---|---|---|---|---|---|---|
+| Windows, v0.15.10 | 309 | 1535 | 1244 | 1044 | 305 | 908 |
+| Windows, parallel | 174 | 497 | 580 | 364 | 301 | 961 |
+| Windows, parallel, `--no-index` | 165 | 620 | 695 | 458 | 861 | 1306 |
+| Linux, v0.15.10 | 386 | 1228 | 904 | 725 | 577 | 246 |
+| Linux, parallel | 337 | 806 | 935 | 794 | 595 | 209 |
+| Linux, ripgrep itself | 18 | 51 | | 47 | | |
+
+The first search of 1,000 files nothing had opened yet took 6 to 7 s on Windows, against 12 to 13 s with v0.15.10.
+Reading in parallel and opening each file once gives most of the gain; trusting the listing adds about 0.12 s per 12,000
+files for `rg` and `grep -r`. Against ripgrep, file access cannot explain the gap; matching and output run on one thread (not profiled).
+
+## Measurements: first version (2026-12-19)
 
 Median ms for a repeated command in a warm session. One 6-core machine, Windows with Defender on and WSL2; versions
 interleaved, 15 rounds on Linux, 8 on Windows. Files are about 2 KB. "Watcher" is the first version of the cache, which
