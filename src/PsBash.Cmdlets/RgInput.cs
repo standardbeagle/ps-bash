@@ -139,11 +139,16 @@ internal static class RgInput
     /// <summary>Offset of a NUL in the first 8 KB, or -1; a UTF-16 file (BOM) is text, its NULs are just wide characters.</summary>
     private static long FirstNul(Stream fs)
     {
+        if (fs is MemoryStream { Position: 0 } ms && ms.TryGetBuffer(out var buffer))
+            return FirstNul(buffer);
         var probe = new byte[8192];
         int total = fs.ReadAtLeast(probe, probe.Length, throwOnEndOfStream: false);
         fs.Seek(0, SeekOrigin.Begin);
         return HasUtf16Bom(probe) ? -1 : Array.IndexOf(probe, (byte)0, 0, total);
     }
+
+    internal static int FirstNul(ReadOnlySpan<byte> bytes) =>
+        BashFileSystem.HasUtf16Bom(bytes) ? -1 : bytes[..Math.Min(bytes.Length, 8192)].IndexOf((byte)0);
 
     /// <summary>Split decoded text on <c>\n</c> (a CR before it dropped when <paramref name="normalizeCr"/>); no phantom last line.</summary>
     internal static void SplitLines(string text, bool normalizeCr, RgSource into)

@@ -94,7 +94,7 @@ internal sealed class WorkspaceCacheStore
                     _order.Remove(hit.Node);
                     _order.AddFirst(hit.Node);
                     _hits++;
-                    return new MemoryStream(hit.Bytes, writable: false);
+                    return Over(hit.Bytes);
                 }
                 RemoveLocked(key);
             }
@@ -116,13 +116,16 @@ internal sealed class WorkspaceCacheStore
             }
             if (IsSettled(stamp))
                 lock (_lock) StoreLocked(key, bytes, stamp);
-            return new MemoryStream(bytes, writable: false);
+            return Over(bytes);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             return null;   // the caller's open produces the exact error
         }
     }
+
+    /// <summary>Readers in this assembly may look at the array itself (<see cref="MemoryStream.TryGetBuffer"/>), never write it.</summary>
+    private static MemoryStream Over(byte[] bytes) => new(bytes, 0, bytes.Length, writable: false, publiclyVisible: true);
 
     private static bool IsSettled(FileStamp stamp) =>
         stamp.WriteTicks < (DateTime.UtcNow - SettleTime).Ticks;

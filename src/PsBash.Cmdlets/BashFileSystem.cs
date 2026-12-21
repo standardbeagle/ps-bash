@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Text;
 using PsBash.Core;
 
@@ -105,6 +106,8 @@ public static class BashFileSystem
     /// </summary>
     internal static bool ProbeBinary(Stream fs)
     {
+        if (fs is MemoryStream { Position: 0 } ms && ms.TryGetBuffer(out var buffer))
+            return buffer.AsSpan(0, Math.Min(buffer.Count, BinaryProbeBytes)).Contains((byte)0);
         var probe = new byte[BinaryProbeBytes];
         int total = 0;
         int n;
@@ -224,6 +227,25 @@ public static class BashFileSystem
         }
     }
 
+    /// <summary>A small in-memory file decoded into a pooled array (the caller returns it); false for anything else.</summary>
+    private static bool TryDecodeWhole(Stream fs, bool exact, out char[] chars, out int length)
+    {
+        chars = [];
+        length = 0;
+        if (fs is not MemoryStream ms || ms.Length > ReadAheadMaxBytes || !ms.TryGetBuffer(out var buffer)) return false;
+        ReadOnlySpan<byte> bytes = buffer.AsSpan((int)ms.Position);
+        if (!exact)
+        {
+            if (HasUtf16Bom(bytes)) return false;
+            if (bytes.StartsWith("\uFEFF"u8)) bytes = bytes[3..];
+        }
+        chars = ArrayPool<char>.Shared.Rent(bytes.Length + 1);
+        length = RawBytes.Encoding.GetChars(bytes, chars);
+        return true;
+    }
+
+    internal static bool HasUtf16Bom(ReadOnlySpan<byte> b) => b is [0xFF, 0xFE, ..] or [0xFE, 0xFF, ..];
+
     private static IEnumerable<TextLine> ReadTextLinesIterator(Stream fs, bool skipBinary, bool exact, bool exactIfBinary)
     {
         using (fs)
@@ -234,6 +256,24 @@ public static class BashFileSystem
                 bool binary = ProbeBinary(fs);
                 if (binary && skipBinary) yield break;
                 if (binary && exactIfBinary) exact = true;
+            }
+
+            if (TryDecodeWhole(fs, exact, out var chars, out int length))
+            {
+                // Already in memory: one pooled buffer, and no reader, StringBuilder or 16K buffers per file.
+                try
+                {
+                    for (int at = 0; at < length;)
+                    {
+                        int nl = Array.IndexOf(chars, '\n', at, length - at);
+                        int end = nl < 0 ? length : nl;
+                        if (!exact && nl > at && chars[end - 1] == '\r') end--;
+                        yield return new TextLine(new string(chars, at, end - at), HasTrailingNewline: nl >= 0);
+                        at = nl < 0 ? length : nl + 1;
+                    }
+                }
+                finally { ArrayPool<char>.Shared.Return(chars); }
+                yield break;
             }
 
             using var reader = exact ? OpenRawReader(fs, leaveOpen: true) : OpenDocumentReader(fs);
