@@ -20,7 +20,9 @@ namespace PsBash.Cmdlets;
 /// input: the launcher's forwarded stdin through <see cref="NativeStdinBridge"/>, or nothing) instead of a pipe the
 /// caller writes and closes.
 /// </param>
-public readonly record struct ChildStdioMode(bool MergeStderr = false, bool InheritStdin = false)
+/// <param name="InheritStderr">The child's stderr is the process stderr, as PowerShell leaves it when nothing redirects it in a
+/// console host: <c>fzf &gt; f</c> draws its list there. Not with <paramref name="MergeStderr"/>.</param>
+public readonly record struct ChildStdioMode(bool MergeStderr = false, bool InheritStdin = false, bool InheritStderr = false)
 {
     /// <summary>Separate stdout/stderr pipes, a stdin pipe: the default.</summary>
     public static ChildStdioMode Separate => default;
@@ -94,7 +96,7 @@ public sealed class SpawnedChild : IDisposable
     /// <summary>The child's stdout — and, when <see cref="StderrMerged"/>, its stderr in write order.</summary>
     public StreamReader StandardOutput { get; }
 
-    /// <summary>The child's stderr pipe; null when merged into <see cref="StandardOutput"/>.</summary>
+    /// <summary>The child's stderr pipe; null when merged into <see cref="StandardOutput"/> or inherited.</summary>
     public StreamReader? StandardError { get; }
 
     public bool StderrMerged => StandardError is null;
@@ -170,7 +172,7 @@ public static class ChildStdio
         try
         {
             output = new AnonymousPipeServerStream(PipeDirection.In, childEnd);
-            if (!mode.MergeStderr) error = new AnonymousPipeServerStream(PipeDirection.In, childEnd);
+            if (!mode.MergeStderr && !mode.InheritStderr) error = new AnonymousPipeServerStream(PipeDirection.In, childEnd);
             if (!mode.InheritStdin) input = new AnonymousPipeServerStream(PipeDirection.Out, childEnd);
 
             IntPtr childOut = output.ClientSafePipeHandle.DangerousGetHandle();
@@ -187,8 +189,8 @@ public static class ChildStdio
                     input?.ClientSafePipeHandle.DangerousGetHandle(),
                     childOut,
                     // THE merge: one handle for fd 1 and fd 2.
-                    error is null ? childOut : error.ClientSafePipeHandle.DangerousGetHandle(),
-                    InheritStdin: mode.InheritStdin),
+                    mode.InheritStderr && !mode.MergeStderr ? null : error is null ? childOut : error.ClientSafePipeHandle.DangerousGetHandle(),
+                    InheritStdin: mode.InheritStdin, InheritStderr: mode.InheritStderr && !mode.MergeStderr),
             };
 
             JobProcess job;

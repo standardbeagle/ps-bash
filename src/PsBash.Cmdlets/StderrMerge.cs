@@ -77,6 +77,26 @@ public static class StderrMerge
     }
 
     /// <summary>
+    /// True when nothing takes <paramref name="cmdlet"/>'s stderr but a console host's own output (<c>Out-Default</c>): PowerShell
+    /// lets a program inherit the process stderr then, so a program that draws there (<c>fzf &gt; f</c>) meets the terminal.
+    /// </summary>
+    internal static bool ErrorsGoToConsole(Cmdlet cmdlet)
+    {
+        if (s_accessors.Value is not { } a || Redirected(cmdlet)) return false;
+        try
+        {
+            var runtime = cmdlet.CommandRuntime;
+            return runtime is not null && a.RuntimeType.IsInstanceOfType(runtime)
+                   && a.ErrorOutputPipe.GetValue(runtime) is { } errors && a.Downstream.GetValue(errors) is { } processor
+                   && a.Command.GetValue(processor) is Microsoft.PowerShell.Commands.OutDefaultCommand;
+        }
+        catch (Exception)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
     /// The cmdlet in the stage <paramref name="cmdlet"/>'s output feeds (the next stage of its pipeline), or null when
     /// it feeds no cmdlet or the SMA internals cannot be read. Read through the same pipe as <see cref="JoinsStdout"/>.
     /// </summary>

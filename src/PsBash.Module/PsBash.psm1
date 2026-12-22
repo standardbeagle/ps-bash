@@ -374,7 +374,7 @@ function Write-BashXtrace {
 # function, then a builtin / ps-bash command (`false`, `true`, `echo`, `test` are not PowerShell commands of
 # those names), then whatever PowerShell can find (a program on PATH). Returns something `&` can call.
 function Resolve-BashCommand {
-    param([string]$Name, [object[]]$Words, [switch]$Fed, [switch]$Piped, [switch]$KeepStatus, [int]$LoopMode = -1)
+    param([string]$Name, [object[]]$Words, [switch]$Fed, [switch]$Piped, [switch]$KeepStatus, [int]$LoopMode = -1, [switch]$ExactOutput)
     # A stale eval-return flag (an `eval return` at the top level leaves it) must not make the command about to run
     # look like a `return` to the check after it (PsEmitter.EmitStatement).
     $global:__BashEvalReturn = $false
@@ -389,8 +389,18 @@ function Resolve-BashCommand {
         # expand (their substitutions set it after); -KeepStatus: the words came from a substitution that already did.
         if ($w.Count -eq 0 -and -not $KeepStatus) { $global:LASTEXITCODE = 0 }
         if (-not $Fed -and -not $Piped -and $w.Count -eq 1) { return Resolve-BashCommand -Name ([string]$w[0]) -LoopMode $LoopMode }
+        # -ExactOutput: the caller is Invoke-BashNative, which starts a program itself and takes its output byte for byte. It
+        # is given the program and the words that lead its operands, not a block.
+        if ($ExactOutput -and -not $Fed -and $w.Count -gt 0) {
+            $c = Resolve-BashCommand -Name ([string]$w[0]) -LoopMode $LoopMode
+            if ($c -is [string] -and (Get-Command -Name ([WildcardPattern]::Escape($c)) -ErrorAction Ignore | Select-Object -First 1) -is [System.Management.Automation.ApplicationInfo]) {
+                return , @(@($c) + @($w | Select-Object -Skip 1))
+            }
+        }
+        # -Fed: the block feeds the command, and starts a program the same way.
+        $body = if ($ExactOutput -and $Fed) { $script:BashDynamicCommandBody.Replace('& $__bc @__bargs', 'Invoke-BashNative -ExactOutput -- $__bc @__bargs') } else { $script:BashDynamicCommandBody }
         $pre = foreach ($x in $w) { "'" + ([string]$x).Replace("'", "''") + "'" }
-        return [scriptblock]::Create('$__bw = @(' + ($pre -join ', ') + ') + @($args); $__blm = ' + $LoopMode + '; $__bfed = ' + $(if ($Fed) { '$true' } else { '$false' }) + "`n" + $script:BashDynamicCommandBody)
+        return [scriptblock]::Create('$__bw = @(' + ($pre -join ', ') + ') + @($args); $__blm = ' + $LoopMode + '; $__bfed = ' + $(if ($Fed) { '$true' } else { '$false' }) + "`n" + $body)
     }
     if ($Name -eq '') {
         # `"$empty"` / `''` as a command: bash looks up the empty name and does not find it.
@@ -653,7 +663,9 @@ function Invoke-ProcessSub {
     [OutputType([string])]
     param(
         [Parameter(Mandatory)]
-        [scriptblock]$Command
+        [scriptblock]$Command,
+        # The reader reads text (`grep x < <(cat f)`): f's byte-order mark is left out, as on a pipe.
+        [switch]$AsText
     )
 
     $subDir = [System.IO.Path]::Combine(([PsBash.Cmdlets.BashRuntime]::ScratchDir() ?? (Stop-BashWithoutTmp 'process substitution')), 'ps-bash', 'proc-sub')
@@ -682,7 +694,7 @@ function Invoke-ProcessSub {
         # STREAM the producer into the file: each record is encoded (exact bytes, \n boundary unless the
         # record is unterminated — the worker serializer's rule) and written as it is produced, so the
         # whole output is never collected. The consumer still starts after the producer finishes.
-        $writer = [PsBash.Cmdlets.ProcessSubFileWriter]::new($tmp)
+        $writer = [PsBash.Cmdlets.ProcessSubFileWriter]::new($tmp, $AsText)
         & $Command | ForEach-Object { $writer.Add($_) }
         $writer.Dispose()
         $writer = $null

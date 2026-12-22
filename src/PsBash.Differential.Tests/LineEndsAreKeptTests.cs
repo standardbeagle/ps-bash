@@ -113,6 +113,9 @@ public class LineEndsAreKeptTests
     [InlineData("grep b f > g; od -An -tx1 g")]
     [InlineData("grep -c '^b' < f")]
     [InlineData("cat f | wc -c")]
+    [InlineData("cat <(cat f) > g; od -An -tx1 g")]
+    [InlineData("cat < <(cat f) > g; od -An -tx1 g")]
+    [InlineData("PY=$(command -v python3 || command -v python); $PY -c 'import sys; print(open(sys.argv[1], \"rb\").read())' <(cat f)")]
     [InlineData("cat f | od -An -tx1")]
     [InlineData("cat f | head -c 5 | od -An -tx1")]
     [InlineData("cat f | tail -c 5 | od -An -tx1")]
@@ -131,6 +134,11 @@ public class LineEndsAreKeptTests
     [InlineData("cat f | grep -c '^b'", "1\n", "0\n")]
     [InlineData("v=$(cat f); echo ${#v}", "5\n", "7\n")]
     [InlineData("cat f | while read -r l; do echo ${#l}; done", "3\n1\n", "5\n1\n")]
+    [InlineData("while read -r l; do echo ${#l}; done < <(cat f)", "3\n1\n", "5\n1\n")]
+    [InlineData("while read -r l; do echo ${#l}; done < <(cat f) > g; cat g", "3\n1\n", "5\n1\n")]
+    [InlineData("grep -c '^b' < <(cat f)", "1\n", "0\n")]
+    [InlineData("grep -n b f | od -An -tx1", " 31 3a 62 20 78 0d 0a\n", " 31 3a ef bb bf 62 20 78 0d 0a\n")]
+    [InlineData("grep -H b f | od -An -tx1", " 66 3a 62 20 78 0d 0a\n", " 66 3a ef bb bf 62 20 78 0d 0a\n")]
     [InlineData("sort f | od -An -tx1", " ef bb bf 61 0a 62 20 78 0d 0a\n", " 61 0a ef bb bf 62 20 78 0d 0a\n")]
     public async Task WhereAMarkDiffersFromBash(string script, string expected, string bash)
     {

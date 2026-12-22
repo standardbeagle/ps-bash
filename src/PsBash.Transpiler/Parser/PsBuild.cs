@@ -2202,6 +2202,14 @@ public static class PsBuild
     /// </summary>
     public const string ArgvLiterals = "$__psbash_argv = [string[]]$args";
 
+    /// <summary>In front of a command whose output is written as bytes: a program is started by ps-bash, which keeps every byte
+    /// (stdio-messaging.md section 5); anything else runs as it would without it.</summary>
+    public const string ExactOutputRunner = "Invoke-BashNative -ExactOutput -- ";
+
+    /// <summary><see cref="ExactOutputRunner"/> for a pipe stage whose command is known only at run time: it is given the records
+    /// as they are, and feeds a program their bytes, anything else their text.</summary>
+    public const string ExactOutputOfRecordsRunner = "Invoke-BashNative -ExactOutput -Records -- ";
+
     /// <summary>The splat of <see cref="ArgvLiterals"/>.</summary>
     public const string ArgvSplat = "@__psbash_argv";
 

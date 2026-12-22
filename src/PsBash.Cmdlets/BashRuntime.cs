@@ -1523,10 +1523,12 @@ public static class BashRuntime
     /// into its stdout, <see cref="StderrMerge.JoinsStdout"/>). <see cref="ChildStdioMode.InheritStdin"/>: the child reads
     /// the process stdin, as a native program run by PowerShell does.
     /// </param>
-    public static StreamingChildProcess StartChildProcessStreaming(ProcessStartInfo startInfo, bool keepStdinOpen, ChildStdioMode mode = default)
+    /// <param name="form">How the output becomes records (<see cref="ChildOutputForm"/>).</param>
+    public static StreamingChildProcess StartChildProcessStreaming(ProcessStartInfo startInfo, bool keepStdinOpen, ChildStdioMode mode = default,
+        ChildOutputForm form = default)
     {
         ArgumentNullException.ThrowIfNull(startInfo);
-        return new StreamingChildProcess(SpawnRedirected(startInfo, mode), keepStdinOpen);
+        return new StreamingChildProcess(SpawnRedirected(startInfo, mode), keepStdinOpen, form);
     }
 
     /// <summary>
