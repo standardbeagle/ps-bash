@@ -171,7 +171,7 @@ public class HostRobustnessTests
         var env = new Dictionary<string, string?>
         {
             ["HOME"] = file + "/home", ["XDG_CACHE_HOME"] = null, ["XDG_DATA_HOME"] = null,
-            ["TMPDIR"] = temp, ["XDG_RUNTIME_DIR"] = null, ["PSBASH_HOST_IDLE_SECS"] = "2",
+            ["TMPDIR"] = temp, ["XDG_RUNTIME_DIR"] = null, ["PSBASH_HOST_IDLE_SECS"] = "5",
         };
         string[] PrivateHomes() => Directory.GetDirectories(temp, "home-*", SearchOption.AllDirectories);
         try
@@ -184,8 +184,9 @@ public class HostRobustnessTests
             // While the host runs, its folder is the user's alone; when the host ends, the folder goes.
             int host = ReadHostPid(endpoint);
 #pragma warning disable CA1416 // skipped on Windows above
-            foreach (var home in PrivateHomes())
-                Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute, File.GetUnixFileMode(home));
+            var home = Assert.Single(PrivateHomes());
+            Assert.Equal("home-" + host, Path.GetFileName(home));
+            Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute, File.GetUnixFileMode(home));
 #pragma warning restore CA1416
             Assert.True(PsBash.Testing.HangGuard.SpinUntil(() => !IsAlive(host)), "the idle host did not end");
             Assert.True(PsBash.Testing.HangGuard.SpinUntil(() => PrivateHomes().Length == 0), "left behind: " + string.Join(", ", PrivateHomes()));
