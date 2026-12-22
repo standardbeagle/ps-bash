@@ -106,9 +106,11 @@ internal sealed class SdkRunspace : IAsyncDisposable
         // wedged daemon leaks one opened runspace per pool top-up attempt.
         try
         {
+        string? startedIn = null; // null: it could not be read
         try
         {
-            runspace.SessionStateProxy.Path.SetLocation(Environment.CurrentDirectory);
+            startedIn = Environment.CurrentDirectory;
+            runspace.SessionStateProxy.Path.SetLocation(startedIn);
         }
         catch
         {
@@ -193,7 +195,7 @@ internal sealed class SdkRunspace : IAsyncDisposable
 
         // A host started in a folder the location cannot enter (SetLocation above went elsewhere). Last: its lookup hooks
         // run after the guard's.
-        if (!OperatingSystem.IsWindows() && Environment.CurrentDirectory is var startedIn && startedIn.Contains('\\'))
+        if (!OperatingSystem.IsWindows() && startedIn is not null && startedIn.Contains('\\'))
         {
             ps.AddScript("param($d) [PsBash.Cmdlets.BashRuntime]::StandIn($ExecutionContext.SessionState, $d)").AddArgument(startedIn).Invoke();
             ps.Commands.Clear();
