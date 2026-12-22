@@ -37,6 +37,8 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false # the job uploads what it records; no suite needs the token
 
       - uses: actions/setup-dotnet@v4
         with:
