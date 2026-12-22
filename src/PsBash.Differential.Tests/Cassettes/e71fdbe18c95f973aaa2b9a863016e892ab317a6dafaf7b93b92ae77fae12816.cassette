@@ -1,0 +1,25 @@
+PSBASH-ORACLE-CASSETTE v1
+bash-version: 5.3.9(1)-release
+exit-code: 0
+script-length: 606
+stdout-length: 237
+stderr-length: 0
+==== SCRIPT ====
+cd "$(mktemp -d)" || exit 1; LC_ALL=C; mkdir sub "d[1]" d1; for n in "a[b]" ab "photo[1].jpg" photo1.jpg z.txt sub/m.txt "d[1]/f" d1/f; do echo "in $n" > "$n"; done; p() { printf '<%s>' "$@"; echo; }; x='a[b]'; e=; s='*'; f='photo[1]'; ext=.jpg; pat='*.txt'; d=sub; p {'a[b]',c} {"a[b]",c} {a\[b\],c} {'*',c} {"$x",c}* {'*',c}* '*'{a,b} '*'{z,a}* "$x"{,*} {*.txt,'*.txt'} {'photo[1]',"a*"}{.jpg,} "$d"/{*.txt,'*'} {"$s",z}*
+for i in '*'{a,b}*; do p "$i"; done; for i in {z,q}.*; do p "$i"; done; for i in {'a[b]',c} "$x"{,*}; do p "$i"; done; a=({'*',"$x"} {z,q}*); p "${a[@]}"; printf '%s\n' {'*',c} | cat
+==== STDOUT ====
+<a[b]><c><a[b]><c><a[b]><c><*><c><a[b]><c*><**><c*><*a><*b><*z*><*a*><a[b]><a[b]><z.txt><*.txt><photo[1].jpg><photo[1]><a*.jpg><a*><sub/m.txt><sub/*><**><z.txt>
+<*a*>
+<*b*>
+<z.txt>
+<q.*>
+<a[b]>
+<c>
+<a[b]>
+<a[b]>
+<*><a[b]><z.txt><q*>
+*
+c
+
+==== STDERR ====
+

@@ -1,0 +1,33 @@
+PSBASH-ORACLE-CASSETTE v1
+bash-version: 5.3.9(1)-release
+exit-code: 0
+script-length: 670
+stdout-length: 141
+stderr-length: 0
+==== SCRIPT ====
+cd "$(mktemp -d)" || exit 1; LC_ALL=C; mkdir sub "d[1]" d1; for n in "a[b]" ab "photo[1].jpg" photo1.jpg z.txt sub/m.txt "d[1]/f" d1/f; do echo "in $n" > "$n"; done; p() { printf '<%s>' "$@"; echo; }; x='a[b]'; e=; s='*'; f='photo[1]'; ext=.jpg; pat='*.txt'; d=sub; printf '%s\n' "$x"$e '*'$e | cat; command printf '%s\n' "$x"$e; env printf '%s\n' "$x"$e '*'$e; c=printf; $c '%s\n' "$f"$ext
+eval 'p "$x"$e "*"$e'; p $(printf '%s ' "$x"$e); echo q | xargs printf '%s-%s\n' "$x"$e '*'$e; find z.txt -exec printf '%s\n' "$x"$e {} \;
+cat "$x"$e "$f"$ext; cat < "$f"$ext; wc -c < "$x"$e; echo "$(< 'a[b]')" "$(<"$f"$ext)"; [ "$x"$e = 'a[b]' ] && echo same; V='*'$e printenv V
+==== STDOUT ====
+a[b]
+*
+a[b]
+a[b]
+*
+photo[1].jpg
+<a[b]><*>
+<ab>
+a[b]-*
+q-
+a[b]
+z.txt
+in a[b]
+in photo[1].jpg
+in photo[1].jpg
+8
+in a[b] in photo[1].jpg
+same
+*
+
+==== STDERR ====
+

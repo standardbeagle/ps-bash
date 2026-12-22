@@ -1,0 +1,23 @@
+PSBASH-ORACLE-CASSETTE v1
+bash-version: 5.3.9(1)-release
+exit-code: 0
+script-length: 543
+stdout-length: 122
+stderr-length: 0
+==== SCRIPT ====
+cd "$(mktemp -d)" || exit 1; LC_ALL=C; mkdir sub "d[1]" d1; for n in "a[b]" ab "photo[1].jpg" photo1.jpg z.txt sub/m.txt "d[1]/f" d1/f; do echo "in $n" > "$n"; done; p() { printf '<%s>' "$@"; echo; }; x='a[b]'; e=; s='*'; f='photo[1]'; ext=.jpg; pat='*.txt'; d=sub; for i in "$x"$e; do p "$i"; done; for i in "$f"$ext '*'$e "$d"/$pat; do p "$i"; done
+a=("$x"$e '*'$e); a+=("$f"$ext); a[5]="$x"$e; p "${a[@]}"; declare -a b=("$x"$e \*$e); p "${b[@]}"
+g() { local v="$x"$e; p "$v" "$x"$1 "$1"$2; }; g ''; g '*' ''; set -- "$x"$e '*'$e; p $# "$@"
+==== STDOUT ====
+<a[b]>
+<photo[1].jpg>
+<*>
+<sub/m.txt>
+<a[b]><*><photo[1].jpg><a[b]>
+<a[b]><*>
+<a[b]><a[b]><>
+<a[b]><a[b]><*>
+<2><a[b]><*>
+
+==== STDERR ====
+

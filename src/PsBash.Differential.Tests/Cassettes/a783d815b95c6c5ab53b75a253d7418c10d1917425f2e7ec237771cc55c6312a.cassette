@@ -1,0 +1,19 @@
+PSBASH-ORACLE-CASSETTE v1
+bash-version: 5.3.9(1)-release
+exit-code: 0
+script-length: 409
+stdout-length: 55
+stderr-length: 0
+==== SCRIPT ====
+cd "$(mktemp -d)" || exit 1; LC_ALL=C; mkdir sub "d[1]" d1; for n in "a[b]" ab "photo[1].jpg" photo1.jpg z.txt sub/m.txt "d[1]/f" d1/f; do echo "in $n" > "$n"; done; (cd 'd[1]'; cat f); (pushd 'd[1]' > /dev/null; cat f; echo "${PWD##*/}"; pushd ../sub > /dev/null; popd > /dev/null; cat f; pushd > /dev/null; pushd > /dev/null; cat f); (cd 'd?') 2>/dev/null || echo none; (pushd 'd?') 2>/dev/null || echo none
+==== STDOUT ====
+in d[1]/f
+in d[1]/f
+d[1]
+in d[1]/f
+in d[1]/f
+none
+none
+
+==== STDERR ====
+

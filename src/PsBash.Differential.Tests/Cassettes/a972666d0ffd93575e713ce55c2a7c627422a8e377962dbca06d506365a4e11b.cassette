@@ -1,0 +1,22 @@
+PSBASH-ORACLE-CASSETTE v1
+bash-version: 5.3.9(1)-release
+exit-code: 0
+script-length: 470
+stdout-length: 24
+stderr-length: 0
+==== SCRIPT ====
+cd "$(mktemp -d)" || exit 1; t='~'; read -r r <<< '~'; echo '~' > names; l=$(cat names); [ -e "$HOME" ] && echo home
+for o in "$t" "$r" "$l" '~' "~" \~ '~/'; do [ -e "$o" ] && echo "test $o"; [[ -d $o ]] && echo "cond $o"; ls -d "$o" 2>/dev/null; stat -c %F "$o" 2>/dev/null; find "$o" -maxdepth 0 2>/dev/null; du -s "$o" 2>/dev/null; readlink -f "$o" | grep -c '~'; (cd "$o") 2>/dev/null && echo "cd $o"; (pushd "$o") >/dev/null 2>&1 && echo "pushd $o"; done; echo done
+==== STDOUT ====
+home
+1
+1
+1
+1
+1
+1
+1
+done
+
+==== STDERR ====
+
