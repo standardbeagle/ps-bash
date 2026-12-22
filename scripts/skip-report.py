@@ -23,6 +23,7 @@ ENVIRONMENT = [
     "case-insensitive filesystems only", "allows long working directories",
     "native tput on path overrides",
     "no setsid(1) on this host",
+    "no /usr/bin/printf", "needs a native /bin/bash",  # Windows
     "launcher is on path, so the fallback",  # suites.yml runs that one test before the launcher is on the PATH
 ]
 NOT_BUILT = re.compile(r"(launcher|binary|ps-bash|host)\b.*\b(not found|not built|required|not next to|not on path)|build \S+ first", re.I)
