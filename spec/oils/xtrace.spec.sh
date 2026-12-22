@@ -24,8 +24,6 @@ echo my-dir/my_file.cc
 #### xtrace with whitespace, quotes, and backslash
 set -o xtrace
 echo '1 2' \' \" \\
-
-# YSH is different because backslashes require $'\\' and not '\', but that's OK
 ## stdout: 1 2 ' " \
 ## status: 0
 ## timeout: 10
@@ -35,7 +33,6 @@ echo '1 2' \' \" \\
 # want.
 set -x
 echo $'[\n]'
-# bash has ugly output that spans lines
 ## STDOUT:
 [
 ]
@@ -96,7 +93,6 @@ PS4='+${x'
 set -o xtrace
 echo one
 echo status=$?
-# mksh and dash both fail.  bash prints errors to stderr.
 ## STDOUT:
 one
 status=0
@@ -111,7 +107,6 @@ PS4='+$(x'
 set -o xtrace
 echo one
 echo status=$?
-# mksh and dash both fail.  bash prints errors to stderr.
 ## STDOUT:
 one
 status=0
@@ -126,7 +121,6 @@ PS4='+oops $(( 1 / 0 )) \$'
 set -o xtrace
 echo one
 echo status=$?
-# mksh and dash both fail.  bash prints errors to stderr.
 ## STDOUT:
 one
 status=0
@@ -206,7 +200,6 @@ case $SH in dash) exit ;; esac
 
 set -o xtrace
 echo $'[\t]'
-# this is a bug because it's hard to see
 ## stdout: [	]
 ## status: 0
 ## timeout: 10

@@ -135,6 +135,87 @@ public class PtyHarnessTests
     }
 
     /// <summary>
+    /// A shell started while another terminal is open gets none of that terminal's handles, and neither sees the other's
+    /// text. The handles used to be inherited: a program that opens several terminals (this test; ps-bash itself opens one
+    /// per process) gave the second shell the first terminal, and every shell its own controlling end.
+    /// </summary>
+    [SkippableFact]
+    [Trait("Platform", "Posix")]
+    public async Task ASecondTerminal_HoldsNoHandleOfTheFirst_AndNeitherSeesTheOthersText()
+    {
+        Skip.If(RuntimeInformation.IsOSPlatform(OSPlatform.Windows), "POSIX-only");
+        var psBash = PtyHarness.FindPsBashBinary();
+        Skip.If(psBash is null, "ps-bash launcher binary not found — build src/PsBash.Shell first");
+
+        await using var first = await PtyHarness.StartAsync(psBash!);
+        await using var second = await PtyHarness.StartAsync(psBash!);
+
+        // What each shell and everything it started has open. Two faults to tell apart: a shell that holds the OTHER
+        // terminal (seen by that terminal's name), and one that holds a controlling end (ptmx), its own included: who holds
+        // that end types into the terminal, reads what it shows, and keeps it alive.
+        var firstHolds = Holds(first);
+        var secondHolds = Holds(second);
+        var seen = $"first (pid {first.Pid}): {string.Join(", ", firstHolds)}; second (pid {second.Pid}): {string.Join(", ", secondHolds)}";
+        var firstsOwn = Assert.Single(firstHolds, t => !IsControllingEnd(t));  // started when no other was open
+        Assert.False(secondHolds.Contains(firstsOwn), "the second shell holds the first terminal. " + seen);
+        Assert.Single(secondHolds, t => !IsControllingEnd(t));
+        Assert.False(firstHolds.Concat(secondHolds).Any(IsControllingEnd), "a shell holds a controlling end. " + seen);
+
+        // Both talk at once, each with a word of its own.
+        await Task.WhenAll(
+            first.WriteKeysAsync("for i in 1 2 3 4 5; do echo aaa$((i*111)); done; echo first_done\n"),
+            second.WriteKeysAsync("for i in 1 2 3 4 5; do echo bbb$((i*111)); done; echo second_done\n"));
+        var a = await first.WaitForRegexAsync(@"\nfirst_done\n", PromptTimeout);
+        var b = await second.WaitForRegexAsync(@"\nsecond_done\n", PromptTimeout);
+        for (int i = 1; i <= 5; i++)
+        {
+            Assert.Contains($"\naaa{i * 111}\n", a);
+            Assert.Contains($"\nbbb{i * 111}\n", b);
+        }
+        Assert.DoesNotContain("bbb", first.ReadOutput());
+        Assert.DoesNotContain("aaa", second.ReadOutput());
+    }
+
+    private static List<string> Holds(PtyHarness shell)
+        => PsBash.Core.Platform.ProcessInfo.Descendants(shell.Pid).Prepend(shell.Pid).SelectMany(OpenTerminals).Distinct().ToList();
+
+    private static bool IsControllingEnd(string terminal) => terminal.Contains("ptmx", StringComparison.Ordinal);
+
+    /// <summary>The terminals <paramref name="pid"/> has open, by name: Linux from /proc, macOS from lsof.</summary>
+    private static IEnumerable<string> OpenTerminals(int pid)
+    {
+        if (OperatingSystem.IsMacOS())
+        {
+            var psi = new System.Diagnostics.ProcessStartInfo("/usr/sbin/lsof")
+            {
+                RedirectStandardOutput = true, StandardOutputEncoding = System.Text.Encoding.UTF8,
+                RedirectStandardError = true, StandardErrorEncoding = System.Text.Encoding.UTF8, UseShellExecute = false,
+            };
+            foreach (var a in new[] { "-n", "-P", "-F", "fn", "-p", pid.ToString(System.Globalization.CultureInfo.InvariantCulture) }) psi.ArgumentList.Add(a);
+            using var lsof = System.Diagnostics.Process.Start(psi)!;
+            lsof.ErrorDataReceived += (_, _) => { };
+            lsof.BeginErrorReadLine();
+            var lines = lsof.StandardOutput.ReadToEnd().Split('\n');
+            Assert.Contains(lines, l => l.StartsWith("p" + pid, StringComparison.Ordinal)); // it did look at this process
+            foreach (var line in lines)
+                if (line.StartsWith("n/dev/ttys", StringComparison.Ordinal) || line.StartsWith("n/dev/ptmx", StringComparison.Ordinal))
+                    yield return line[1..];
+            yield break;
+        }
+        string[] handles;
+        try { handles = Directory.GetFileSystemEntries($"/proc/{pid}/fd"); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { yield break; }
+        foreach (var handle in handles)
+        {
+            string? target;
+            try { target = new FileInfo(handle).LinkTarget; }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { continue; }
+            if (target is not null && (target.StartsWith("/dev/pts/", StringComparison.Ordinal) || target.Contains("ptmx", StringComparison.Ordinal)))
+                yield return target;
+        }
+    }
+
+    /// <summary>
     /// <see cref="PtyHarness.Resize"/> drives <c>TIOCSWINSZ</c> on the PTY master
     /// without error, and the shell stays responsive afterward — a command
     /// issued post-resize still runs and produces output. (Whether ps-bash

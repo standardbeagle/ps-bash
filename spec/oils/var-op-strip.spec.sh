@@ -89,17 +89,6 @@ v='-μ'
 echo ${v%?} | show_hex
 echo
 echo ${v%%?} | show_hex
-  \n
-  0a
-
-  \n
-  0a
-
-  \n
-  0a
-
-  \n
-  0a
 ## STDOUT:
    -  \n
   2d  0a
@@ -113,7 +102,7 @@ echo ${v%%?} | show_hex
    -  \n
   2d  0a
 ## END
-## status: 127
+## status: 0
 ## timeout: 10
 
 #### Bug fix: Test that you can remove everything with glob

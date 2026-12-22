@@ -94,9 +94,6 @@ echo status=$?
 case $SH in bash*) echo '^D' ;; esac
 
 EOF
-
-
-# bash-4.4 used to give more errors like OSH?  Weird
 ## STDOUT:
 42
 43

@@ -36,20 +36,11 @@ f2() {
 }
 v=global
 v=tempenv1 f2 global,tempenv1
-
-
-# Note that bash-4.3 to bash 5.0 behave differently
-# [global,tempenv1,local1,tempenv2,(eval),local2,(unset)] v: local1
-# [global,tempenv1,local1,tempenv2,(eval),local2,(unlocal)] v: local1
-
-# always-value-unset
-[global,tempenv1,local1,tempenv2,(eval),local2,(unset)] v: (unset)
-[global,tempenv1,local1,tempenv2,(eval),local2,(unlocal)] v: (unset)
 ## STDOUT:
 [global,tempenv1,local1,tempenv2,(eval),local2,(unset)] v: (unset)
 [global,tempenv1,local1,tempenv2,(eval),local2,(unlocal)] v: local1
 ## END
-## status: 2
+## status: 0
 ## timeout: 10
 
 #### [bash_unset] dynamic-unset for nested localvars
@@ -75,22 +66,6 @@ f3() {
 }
 v=global
 v=tempenv1 f3 global,tempenv1
-
-
-# value-unset
-[global,tempenv1/local1,tempenv2/local2,tempenv3/local3] v: local3
-[global,tempenv1/local1,tempenv2/local2,tempenv3/local3] v: (unset) (unlocal 1)
-[global,tempenv1/local1,tempenv2/local2,tempenv3/local3] v: (unset) (unlocal 2)
-[global,tempenv1/local1,tempenv2/local2,tempenv3/local3] v: (unset) (unlocal 3)
-[global,tempenv1/local1,tempenv2/local2,tempenv3/local3] v: (unset) (unlocal 4)
-
-
-# cell-unset (remove all localvar/tempenv) x tempenv-value-unset
-[global,tempenv1/local1,tempenv2/local2,tempenv3/local3] v: local3
-[global,tempenv1/local1,tempenv2/local2,tempenv3/local3] v: tempenv1 (unlocal 1)
-[global,tempenv1/local1,tempenv2/local2,tempenv3/local3] v: (unset) (unlocal 2)
-[global,tempenv1/local1,tempenv2/local2,tempenv3/local3] v: (unset) (unlocal 3)
-[global,tempenv1/local1,tempenv2/local2,tempenv3/local3] v: (unset) (unlocal 4)
 ## STDOUT:
 [global,tempenv1/local1,tempenv2/local2,tempenv3/local3] v: local3
 [global,tempenv1/local1,tempenv2/local2,tempenv3/local3] v: local2 (unlocal 1)
@@ -98,7 +73,7 @@ v=tempenv1 f3 global,tempenv1
 [global,tempenv1/local1,tempenv2/local2,tempenv3/local3] v: global (unlocal 3)
 [global,tempenv1/local1,tempenv2/local2,tempenv3/local3] v: (unset) (unlocal 4)
 ## END
-## status: 2
+## status: 0
 ## timeout: 10
 
 #### [bash_unset] dynamic-unset for nested tempenvs
@@ -121,22 +96,6 @@ f4_unlocal() {
 }
 v=global
 v=tempenv1 f4_unlocal global,tempenv1
-
-
-
-# cell-unset
-[global,tempenv1,tempenv2,tempenv3] v: tempenv3
-[global,tempenv1,tempenv2,tempenv3] v: tempenv1 (unlocal 1)
-[global,tempenv1,tempenv2,tempenv3] v: global (unlocal 2)
-[global,tempenv1,tempenv2,tempenv3] v: (unset) (unlocal 3)
-[global,tempenv1,tempenv2,tempenv3] v: (unset) (unlocal 4)
-
-# remove all tempenv3
-[global,tempenv1,tempenv2,tempenv3] v: tempenv3
-[global,tempenv1,tempenv2,tempenv3] v: (unset) (unlocal 1)
-[global,tempenv1,tempenv2,tempenv3] v: (unset) (unlocal 2)
-[global,tempenv1,tempenv2,tempenv3] v: (unset) (unlocal 3)
-[global,tempenv1,tempenv2,tempenv3] v: (unset) (unlocal 4)
 ## STDOUT:
 [global,tempenv1,tempenv2,tempenv3] v: tempenv3
 [global,tempenv1,tempenv2,tempenv3] v: tempenv2 (unlocal 1)
@@ -144,7 +103,7 @@ v=tempenv1 f4_unlocal global,tempenv1
 [global,tempenv1,tempenv2,tempenv3] v: global (unlocal 3)
 [global,tempenv1,tempenv2,tempenv3] v: (unset) (unlocal 4)
 ## END
-## status: 2
+## status: 0
 ## timeout: 10
 
 #### [bash_unset] local-unset for nested tempenvs
@@ -165,15 +124,6 @@ f4_unset() {
 }
 v=global
 v=tempenv1 f4_unset global,tempenv1
-
-
-
-# cell-unset
-[global,tempenv1,tempenv2,tempenv3] v: tempenv3
-[global,tempenv1,tempenv2,tempenv3] v: tempenv1 (unset 1)
-[global,tempenv1,tempenv2,tempenv3] v: global (unset 2)
-[global,tempenv1,tempenv2,tempenv3] v: (unset) (unset 3)
-[global,tempenv1,tempenv2,tempenv3] v: (unset) (unset 4)
 ## STDOUT:
 [global,tempenv1,tempenv2,tempenv3] v: tempenv3
 [global,tempenv1,tempenv2,tempenv3] v: tempenv2 (unset 1)
@@ -181,5 +131,5 @@ v=tempenv1 f4_unset global,tempenv1
 [global,tempenv1,tempenv2,tempenv3] v: global (unset 3)
 [global,tempenv1,tempenv2,tempenv3] v: (unset) (unset 4)
 ## END
-## status: 2
+## status: 0
 ## timeout: 10

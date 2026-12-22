@@ -27,7 +27,8 @@ touch _tmp/\"quoted.py\"
 echo _tmp/\"*.py\"
 ## stdout: _tmp/"quoted.py"
 ## status: 0
-## XFAIL ps-bash platform-windows-filenames Windows file names cannot hold " * ? | < > :, lose a trailing dot, and are case-insensitive (intentional-differences.md, Platform: file names)
+## XFAIL ps-bash@windows platform-windows-filenames owner=standardbeagle Windows file names cannot hold " * ? | < > :, lose a trailing dot, and are case-insensitive (intentional-differences.md, Platform: file names)
+## NOW ps-bash@windows {"status":0,"stdout":"_tmp/\"*.py\"\n"}
 ## timeout: 10
 
 #### glob escaped
@@ -100,7 +101,6 @@ echo ${x//[^\[z]/<}  # the right way to do it
 echo ${x//[^\]z]/>}
 echo ${x//[^[z]/<}  # also accepted
 #echo ${x//[^]z]/>}  # only busybox ash interprets as ^\]
-# mksh is doing something very odd, ignoring ^ altogether?
 ## STDOUT:
 [<<<<
 >>>>]
@@ -128,9 +128,6 @@ argv.py x/$v
 
 v='*\b.txt'
 argv.py x/$v
-
-
-# 3 shells treat \ in unquoted substitution $v as literal \
 ## stdout:
 ## status: 127
 ## timeout: 10

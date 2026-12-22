@@ -15,10 +15,6 @@ fi' | $SH -i
 if test -z "$OILS_VERSION"; then
   echo '^D'  # fudge
 fi
-
-
-
-# hm somehow bash prints it more nicely; code is echo'd to stderr
 ## STDOUT:
 hi
 ^D

@@ -9094,8 +9094,8 @@ public static partial class PsEmitter
                 return false;
             if (head.Length > 0) parts = parts.Insert(0, new WordPart.Literal(head));
             // bash 5.2 leaves a tilde on the right of an associative `[key]=value` literal (an indexed one expands it).
-            if (parts.Any(p => p is WordPart.TildeSub))
-                parts = parts.Select(p => p is WordPart.TildeSub ts ? (WordPart)new WordPart.Literal("~" + ts.User + (ts.SlashConsumed ? "/" : "")) : p).ToImmutableArray();
+            if (parts.Any(p => p is WordPart.TildeSub or WordPart.SingleQuoted { Tilde: not null }))
+                parts = parts.Select(p => p is WordPart.SingleQuoted { Tilde: { } written } ? new WordPart.Literal(written) : p is WordPart.TildeSub ts ? (WordPart)new WordPart.Literal("~" + ts.User + (ts.SlashConsumed ? "/" : "")) : p).ToImmutableArray();
             string valueExpr = "(" + EmitAssignmentValue(new CompoundWord(parts)) + ")";
             entries.Add(keyExpr + ", " + valueExpr);
             indexedEntries.Add("[string](Invoke-BashArith ([string]" + keyExpr + ")), " + valueExpr);
@@ -10092,7 +10092,7 @@ public static partial class PsEmitter
         int slash = s.IndexOf('/');
         string prefix = slash < 0 ? s : s[..(slash + 1)];
         var head = BashParser.DecomposeWord(prefix, braceExpansion: false);
-        if (head.IsDefaultOrEmpty || head[0] is not WordPart.TildeSub) return word;
+        if (head.IsDefaultOrEmpty || head[0] is not (WordPart.TildeSub or WordPart.SingleQuoted { Tilde: not null })) return word;
         if (slash >= 0 && slash + 1 < s.Length) head = head.Add(new WordPart.Literal(s[(slash + 1)..]));
         return head.AddRange(word.RemoveRange(0, n));
     }
@@ -12620,18 +12620,25 @@ public static partial class PsEmitter
         if (suffix.StartsWith("/") && !suffix.StartsWith("//"))
         {
             var (find, replace) = SplitPatsubOperands(suffix[1..]);
-            return SubstituteExpr(open, varRef, TildeFind(find), replace, first: true);
+            return SubstituteExpr(open, varRef, TildeFind(find), TildeUser(replace), first: true);
         }
         // Replace all: ${VAR//find/replace} — escape find literally; 2-arg overload = all.
         if (suffix.StartsWith("//"))
         {
             var (find, replace) = SplitPatsubOperands(suffix[2..]);
-            return SubstituteExpr(open, varRef, TildeFind(find), replace, first: false);
+            return SubstituteExpr(open, varRef, TildeFind(find), TildeUser(replace), first: false);
         }
 
         // A leading unquoted `~` / `~/` of the pattern is the home directory (matched literally).
         static string TildeFind(string find)
             => find == "~" || find.StartsWith("~/", StringComparison.Ordinal) ? "\"$HOME\"" + find[1..] : find;
+
+        // A leading unquoted `~user` of the replacement is that user's home folder.
+        static string TildeUser(string replace)
+        {
+            var m = System.Text.RegularExpressions.Regex.Match(replace, @"^~([A-Za-z0-9_][\w.-]*)(?=/|$)");
+            return m.Success && PsBash.Core.Platform.AccountNames.TryHomeFolder(m.Groups[1].Value, out var home) ? home + replace[m.Length..] : replace;
+        }
 
         // A quoted / variable operand (`$'\n'`, `$nl`, `'x'`) is the quote-removed VALUE, matched literally; `$` in the
         // replacement is doubled because .NET reads `$1` / `$&` there.
@@ -14587,6 +14594,7 @@ public static partial class PsEmitter
             return PsBuild.ShellDiagnosticLine("'cd: too many arguments'") + "; " + PsBuild.SetStatus(1);
 
         string targetExpr;
+        bool known = false;   // the target is text the script wrote, and not empty
         // `cd -` switches to the previous directory ($OLDPWD) and, like bash, echoes
         // the directory it lands in. Bash also records $OLDPWD on EVERY successful cd,
         // which is what makes `-` work — see the success branch below.
@@ -14610,6 +14618,7 @@ public static partial class PsEmitter
                 targetExpr = QuotePsString(winPath);
             else
                 targetExpr = QuotePsString(literal);
+            known = !isDash && literal is not "" and not "~";
         }
         else if (TryReconstructWindowsPath(args[0], out var winLiteral))
         {
@@ -14618,6 +14627,15 @@ public static partial class PsEmitter
             // which is correct POSIX but useless on Windows. Reconstruct the path with
             // the separators restored so the drive path resolves as the user intended.
             targetExpr = QuotePsString(winLiteral);
+            known = true;
+        }
+        else if (TryGetPureLiteralText(args[0].Parts, out var joined))
+        {
+            // `my\ dir`, `./'my dir'`, `a"b"`: known text, one string. Emitted as an argument it stood bare on the right
+            // of the assignment, where PowerShell RUNS it: the target kept its old value or none, and the cd reported
+            // success in the folder it was in (`cd my\ dir && rm -rf *`).
+            targetExpr = QuotePsString(TryTranslateMsysDrivePath(joined, out var joinedDrive, allowBareDriveRoot: true) ? joinedDrive : joined);
+            known = joined.Length > 0;
         }
         else
         {
@@ -14630,13 +14648,13 @@ public static partial class PsEmitter
                 // branch) — quote it through PsBuild so the assignment is a valid PS string
                 // literal, not an invalid bareword (`$__psbash_cd_target = ~user`).
                 targetExpr = QuotePsString(emitted);
-            else if (args[0].Parts.Length > 1 && !TryGetPureLiteralText(args[0].Parts, out _))
-                // A glued multi-part word is ARGUMENT-mode text (`$env:d/sub`): an assignment RHS is
-                // expression mode, where that `/` DIVIDES — `cd $d/sub` failed outright. Evaluate it
-                // as an argument. A single part (`$HOME`, `$env:x`, `"…"`) is already a value.
-                targetExpr = "$(& { [string]$args[0] } " + emitted + ")";
+            else if (args[0].Parts is [WordPart.SimpleVarSub or WordPart.BracedVarSub or WordPart.CommandSub or WordPart.ArithSub
+                     or WordPart.DoubleQuoted or WordPart.TildeSub])
+                targetExpr = emitted;   // one part of these kinds is a value (`$HOME`, `$env:x`, `"…"`)
             else
-                targetExpr = emitted;
+                // Anything else is ARGUMENT-mode text (`$env:d/sub`, `a*`): an assignment's right side is expression
+                // mode, where a `/` divides and a bare word is a command to run. Evaluate it as an argument.
+                targetExpr = PsBuild.ArgumentText(emitted);
         }
 
         // CDPATH (`CDPATH=/srv; cd app` lands in /srv/app and echoes it) only matters for a target that may be relative
@@ -14668,8 +14686,12 @@ public static partial class PsEmitter
             "} else { " + PsBuild.ShellDiagnosticLine("'cd: ' + $__psbash_cd_target + ': ' + $__psbash_cd_why") + "; $global:LASTEXITCODE = 1 } " +
             "} else { " + PsBuild.ShellDiagnosticLine("'cd: ' + $__psbash_cd_target + ': No such file or directory'") + "; $global:LASTEXITCODE = 1 }";
 
+        // cd never reports success without having moved: a target that came out empty (or was never assigned, because its
+        // expression failed: the variable would still hold the last cd's) is an error, whatever the word was.
+        if (!known && !isDash) resolveAndAct = PsBuild.CdUnlessEmpty(resolveAndAct, args.IsEmpty);
+
         // Relative targets resolve against the session's own folder, bash's logical $PWD (BashRuntime.CdBase), never the process's.
-        var prefix = "$__psbash_cd_target = " + targetExpr + "; $__psbash_cd_base = [PsBash.Cmdlets.BashRuntime]::CdBase($ExecutionContext.SessionState); " + (useCdPath
+        var prefix = (known || isDash ? "" : "$__psbash_cd_target = $null; ") + "$__psbash_cd_target = " + targetExpr + "; $__psbash_cd_base = [PsBash.Cmdlets.BashRuntime]::CdBase($ExecutionContext.SessionState); " + (useCdPath
             ? "$__psbash_cd_via = [PsBash.Cmdlets.BashRuntime]::CdPathLookup([string]$__psbash_cd_target, $__psbash_cd_base); "
               + "if ($__psbash_cd_via) { $__psbash_cd_target = $__psbash_cd_via }; "
             : "");
@@ -14704,6 +14726,9 @@ public static partial class PsEmitter
     private static bool TryReconstructWindowsPath(CompoundWord word, out string path)
     {
         path = "";
+        // Without a drive in front, a backslash before a character the shell gives a meaning is an escape, as tab
+        // completion writes it (`x\(1\)`, `\~`), not a separator.
+        bool drive = word.Parts is [WordPart.Literal { Value: [_, ':', ..] }, ..];
         var sb = new System.Text.StringBuilder();
         foreach (var part in word.Parts)
         {
@@ -14722,7 +14747,7 @@ public static partial class PsEmitter
                 case WordPart.EscapedLiteral el:
                     // Restore the backslash for an escaped ordinary character (a Windows
                     // separator); keep the bare char for a genuine bash escape.
-                    if (el.Value.Length == 1 && IsBashEscapeChar(el.Value[0]))
+                    if (el.Value.Length == 1 && (IsBashEscapeChar(el.Value[0]) || !drive && "()[]{}&;<>|*?#!~".Contains(el.Value[0])))
                         sb.Append(el.Value);
                     else
                         sb.Append('\\').Append(el.Value);

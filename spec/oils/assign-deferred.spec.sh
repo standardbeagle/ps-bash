@@ -33,8 +33,6 @@ f
 readonly b[7]=8
 echo status=$?
 argv.py "${!b[@]}" "${b[@]}"
-
-# bash doesn't like this variable name!
 ## stdout: status=1
 ## status: 127
 ## timeout: 10

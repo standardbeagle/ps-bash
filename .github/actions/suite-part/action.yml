@@ -1,0 +1,26 @@
+name: Part of a watched suite
+description: Wait a few minutes for the suite that runs in the background, then upload what it has written so far.
+inputs:
+  part:
+    description: Number of this part
+    required: true
+  suite:
+    description: Suite and system, for the name of the files
+    required: true
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: ./scripts/ci-suite-watched.sh wait 240
+    - if: env.SUITE_DONE != '1'
+      # Not blocking because the suite still runs: a failed upload (storage, network) would skip every later step, and with
+      # them `finish`, which alone decides the job by the suite's own status. What is lost is one part of the evidence.
+      continue-on-error: true
+      uses: actions/upload-artifact@v4
+      with:
+        name: running-${{ inputs.suite }}-${{ inputs.part }}
+        path: |
+          TestResults/console.log
+          TestResults/diag/**
+        retention-days: 7
+        if-no-files-found: error

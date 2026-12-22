@@ -1016,6 +1016,9 @@ public sealed class SdkWorker : IWorker, ICompletionWorker
     private void SyncHomeToEnvironment()
     {
         var home = Environment.GetEnvironmentVariable(OperatingSystem.IsWindows() ? "USERPROFILE" : "HOME");
+        // No HOME in the launcher's environment: bash's `~` is then the account's home folder. Never leave what the caller
+        // before this one had.
+        if (string.IsNullOrEmpty(home)) home = PsBash.Core.Platform.AccountNames.CurrentHomeFolder();
         if (string.IsNullOrEmpty(home)) return;
         // $HOME (bash `$HOME`, `~`) holds the script-visible shell form, C:/Users/x (docs/specs/paths.md);
         // the provider's Home (PowerShell's own `~`) stays native.

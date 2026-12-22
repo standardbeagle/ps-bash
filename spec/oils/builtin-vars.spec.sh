@@ -203,8 +203,6 @@ f() {
 x=global
 f
 echo $x
-
-# mksh aborts the function, weird
 ## STDOUT:
 local
 status=1
@@ -291,7 +289,6 @@ f() {
   echo "[$foo]"
 }
 f
-# zsh doesn't support nounset?
 ## stdout:
 ## status: 1
 ## timeout: 10

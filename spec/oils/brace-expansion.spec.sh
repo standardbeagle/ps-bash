@@ -95,8 +95,6 @@ echo -{a,b,1..3}-
 echo -{a,b}{1...3}-
 echo -{a,{1...3}}-
 echo {a,b}{}
-# osh doesn't expand ANYTHING on invalid syntax.  That's OK because of the test
-# case below.
 ## STDOUT:
 -a{1...3}- -b{1...3}-
 -a- -{1...3}-
@@ -350,7 +348,9 @@ foo~/bar /home/bob/bar
 ## timeout: 10
 
 #### Two kinds of tilde expansion
-
+# ps-bash guard: root's home folder is /var/root on macOS. The system is asked for it, not ~root, and the output says ROOT_HOME.
+root_home=$(grep '^root:' /etc/passwd 2>/dev/null | cut -d: -f6)
+{
 HOME=/home/bob
 
 # Command
@@ -369,15 +369,17 @@ a=(~{/src,root})
 for y in "${a[@]}"; do
   echo "== $y"
 done
+} | sed "s#${root_home:-no such text}#ROOT_HOME#g"
 ## STDOUT:
-/home/bob/src /root
+/home/bob/src ROOT_HOME
 -- /home/bob/src
--- /root
+-- ROOT_HOME
 == /home/bob/src
-== /root
+== ROOT_HOME
 ## END
 ## status: 0
-## XFAIL ps-bash platform-windows-tilde-user ~root stays literal on Windows: no passwd database to find another user's home (intentional-differences.md, Platform: ~user)
+## XFAIL ps-bash@windows platform-windows-tilde-user owner=standardbeagle ~root stays text on Windows: no user database to find another user's home (intentional-differences.md, ~user)
+## NOW ps-bash@windows {"status":0,"stdout":"/home/bob/src ~root\n-- /home/bob/src\n-- ~root\n== /home/bob/src\n== ~root\n"}
 ## timeout: 10
 
 #### Tilde expansion come before var expansion
@@ -431,7 +433,6 @@ echo -{8..1..3}-
 
 #### Descending number range expansion with negative step
 echo -{8..1..-3}-
-# zsh behavior seems clearly wrong!
 ## stdout: -8- -5- -2-
 ## status: 0
 ## timeout: 10
@@ -455,7 +456,6 @@ a-
 #### Singleton char ranges with steps
 echo {a..a..2}-
 echo {a..a..-2}-
-# zsh is considered buggy because it implements {a..a} but not {a..a..1} !
 ## STDOUT:
 a-
 a-
@@ -467,7 +467,6 @@ a-
 case $SH in *zsh) echo BUG; exit ;; esac
 echo -{z..A}-
 echo -{z..A..2}-
-# This is exposed a weird bash bug!!!
 ## stdout:
 ## status: 1
 ## timeout: 10

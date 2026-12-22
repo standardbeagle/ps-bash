@@ -212,6 +212,14 @@ public sealed class InvokeBashBashCommand : BashCmdlet
             return;
         }
 
+        // An exported SHELLOPTS (`export SHELLOPTS; set -x; bash -c ...`) is the options on NOW: bash keeps the exported
+        // value current as `set` changes them, and the child shell turns each one on at startup. It goes into the shell's
+        // own variable store, from which the child's environment is built. REGRESSION: it went into the process's
+        // environment, which is not the store of a shell nested in this host, so its child got the options of the moment
+        // of the `export`: after `set -f` it still expanded `*`.
+        if (BashVariableStore.IsExported("SHELLOPTS"))
+            BashVariableStore.Set("SHELLOPTS", CurrentShellOpts());
+
         // Shell out. UseShellExecute=false + redirected streams keeps every
         // user-controlled token bound through ArgumentList (Directive 12).
         var psi = new ProcessStartInfo
@@ -227,10 +235,6 @@ public sealed class InvokeBashBashCommand : BashCmdlet
         {
             psi.ArgumentList.Add(a);
         }
-        // An exported SHELLOPTS (`export SHELLOPTS; set -x; bash -c ...`) is the options on NOW: bash keeps the exported
-        // value current as `set` changes them, and the child shell turns each one on at startup.
-        if (psi.Environment.ContainsKey("SHELLOPTS"))
-            psi.Environment["SHELLOPTS"] = CurrentShellOpts();
         // bash puts no time limit on a child shell. PSBASH_TIMEOUT is the launcher's idle bound for the OUTER call,
         // which already covers this child's silence (the child's output is the outer call's output); inherited, it
         // killed a quiet nested `bash script.sh` (a `sleep`, a long compile step) with 124 and no message.

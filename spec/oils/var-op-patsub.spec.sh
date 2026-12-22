@@ -144,9 +144,6 @@ status=0
 x=-foo-
 
 echo ${x//$foo$bar/bar}
-
-
-# feels like memory unsafety in ZSH
 ## stdout: -foo-
 ## status: 0
 ## timeout: 10
@@ -335,9 +332,6 @@ echo ${HOST_PATH////\\/}
 
 # The way bash parses it
 echo ${HOST_PATH//'/'/\\/}
-
-
-# zsh has crazy bugs
 ## STDOUT:
 \/foo\/bar\/baz
 \/foo\/bar\/baz

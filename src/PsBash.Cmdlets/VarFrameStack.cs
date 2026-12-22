@@ -412,6 +412,9 @@ public sealed class VarFrameStack
     public static VarFrameStack Current
         => Runspace.DefaultRunspace is { } rs ? PerRunspace.GetValue(rs, _ => new VarFrameStack()) : NoRunspace;
 
+    /// <summary><see cref="SessionTables"/>: no frames of whoever used the session before.</summary>
+    internal static void StartFor(Runspace session) => PerRunspace.Remove(session);
+
     /// <summary>
     /// A new top-level command on <paramref name="runspace"/> starts with no frames (the host calls this per invocation),
     /// on line 1: the emitted script records a statement's line only once it is past line 1 (PsEmitter.EmitStatementCore),

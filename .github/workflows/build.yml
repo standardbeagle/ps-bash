@@ -27,6 +27,17 @@ permissions:
   contents: read
 
 jobs:
+  # A step that cannot fail the build hides what it finds: PR 36 was merged on green checks while a test that showed data
+  # loss was red inside one. Every exception needs its reason beside it.
+  workflow-rules:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 scripts/check-workflows.py --self-test && python3 scripts/check-workflows.py
+
+  suites:
+    uses: ./.github/workflows/suites.yml
+
   build:
     strategy:
       fail-fast: false
@@ -41,13 +52,8 @@ jobs:
           - os: macos-latest
             rid: osx-arm64
             binary: ps-bash
-            # macOS arm64: ps-bash launcher SIGABRTs at startup (exit 134)
-            # under the arm64 runners. 239 cascade failures drown the
-            # Windows/Linux signal. Soft-fail until #29 ships a fix.
-            allow-failure: true
 
     runs-on: ${{ matrix.os }}
-    continue-on-error: ${{ matrix.allow-failure == true }}
 
     steps:
       - uses: actions/checkout@v4
@@ -67,62 +73,6 @@ jobs:
       # failure obvious in the PR check log when host code regresses.
       - name: Build PsBash.Host
         run: dotnet build src/PsBash.Host --no-restore -c Release
-
-      # Windows-only: Differential tests use scripts that hardcode /tmp/...
-      # paths (idiomatic bash). The transpiler's path translation kicks in for
-      # command operands and redirect targets but not inside variable
-      # assignments (e.g. `tmpf="/tmp/foo_$$"`), so the literal path leaks
-      # through. On Windows runners that path resolves to D:\tmp\... or
-      # C:\tmp\... which don't exist, and write redirects fail with "Could
-      # not find a part of the path". Pre-create the dirs as a low-cost CI
-      # fixup until the emitter is taught to translate /tmp in assignments.
-      # See task #26.
-      - name: Ensure /tmp exists (Windows)
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          New-Item -ItemType Directory -Force -Path C:\tmp | Out-Null
-          New-Item -ItemType Directory -Force -Path D:\tmp -ErrorAction SilentlyContinue | Out-Null
-
-      # Gate the build on the deterministic suite (parser/emitter unit tests).
-      # --blame-hang-timeout surfaces a hang as a failure; timeout-minutes backstops.
-      - name: Unit tests — deterministic (gates the build)
-        timeout-minutes: 15
-        run: dotnet test src/PsBash.Core.Tests/PsBash.Core.Tests.csproj --no-build -c Release --blame-hang-timeout 180s --blame-hang-dump-type none
-
-      # Security probes are Directive-12 mandatory and MUST gate the build. They
-      # previously rode along only in the non-blocking full-suite step below, so a
-      # transpiler quoting-seam / injection regression shipped green (#16). Scoped
-      # to Category=Security so it runs the injection/quoting probes without pulling
-      # in the bash-oracle / TTY suites CI cannot run.
-      - name: Security probes (gates the build)
-        timeout-minutes: 15
-        run: dotnet test src/PsBash.Escalation.Tests/PsBash.Escalation.Tests.csproj --no-build -c Release --filter "Category=Security" --blame-hang-timeout 180s --blame-hang-dump-type none
-
-      # Cmdlets.Tests gate the build. The cmdlets are the runtime surface, and Pester
-      # (the publish gate) cannot cover the fused lane, arg parsers, or filesystem
-      # mutators. Strata-backed tests (Show-Styled etc.) run: Strata restores from
-      # nuget.org (src/Strata.props); they SKIP only in a -p:UseStrata=false build.
-      # --blame-hang-timeout turns a hang into a failure; timeout-minutes backstops.
-      - name: Cmdlets tests (gates the build)
-        timeout-minutes: 15
-        run: dotnet test src/PsBash.Cmdlets.Tests/PsBash.Cmdlets.Tests.csproj --no-build -c Release --blame-hang-timeout 180s --blame-hang-dump-type none
-
-      # Full xUnit suite for visibility — NON-BLOCKING. The Differential suite
-      # needs a bash oracle that GitHub runners lack (even `echo hello` fails),
-      # and the Shell/PTY suite needs TTY primitives (setsid) they lack. These
-      # fail/flake on CI but pass locally via ./scripts/test.sh, so they must not
-      # gate the build. (Cmdlets.Tests is gated by the step above; it re-runs here
-      # only as part of the solution-wide sweep.)
-      - name: Unit tests — full suite (non-blocking, visibility)
-        continue-on-error: true
-        timeout-minutes: 20
-        run: dotnet test --no-build -c Release --filter "Category!=Integration" --blame-hang-timeout 5m --blame-hang-dump-type none
-
-      - name: Integration tests
-        timeout-minutes: 20
-        continue-on-error: true
-        run: dotnet test --no-build -c Release --filter "Category=Integration" --blame-hang-timeout 5m --blame-hang-dump-type none
 
       # /warnaserror gates AOT regressions on PRs (matches publish.yml). Any
       # new trimming/reflection warning fails the build instead of leaking

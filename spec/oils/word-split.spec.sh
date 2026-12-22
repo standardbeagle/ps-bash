@@ -33,9 +33,6 @@ b="3 4"
 c="5 6"
 d="7 8"
 argv.py $a"$b"$c"$d"
-
-# Has tests on differences between  $*  "$*"  $@  "$@"
-# http://stackoverflow.com/questions/448407/bash-script-to-receive-and-repass-quoted-parameters
 ## stdout:
 ## status: 127
 ## timeout: 10
@@ -312,22 +309,6 @@ argv.py "$s"
 
 # bash and mksh agree, but this doesn't really make sense to me.
 # In OSH, "$@" is the only real array, so that's why it behaves differently.
-
-
-
-# TODO:
-# - unquoted args of whitespace are not elided (when IFS = null)
-# - empty quoted args are kept
-#
-# - $* $@ with empty IFS
-# - $* $@ with custom IFS
-#
-# - no splitting when IFS is empty
-# - word splitting removes leading and trailing whitespace
-
-# TODO: test framework needs common setup
-
-# Test IFS and $@ $* on all these
 ## stdout:
 ## status: 127
 ## timeout: 10
@@ -543,11 +524,6 @@ argv.py '  $*  '  $*
 argv.py ' "$*" ' "$*"
 argv.py '  $@  '  $@
 argv.py ' "$@" ' "$@"
-
-
-# zsh disagrees on
-# - $@ with default IFS an
-# - $@ with IFS=zx
 ## STDOUT:
 
 
@@ -644,11 +620,6 @@ echo
 IFS=x
 argv.py =$@=
 argv.py =$*=
-
-
-
-# yash-2.49 seems to behave in a strange way, but this behavior seems to have
-# been fixed at least in yash-2.57.
 ## STDOUT:
 
 
@@ -671,20 +642,6 @@ set -- $*
 argv.py $*
 set -- $*
 argv.py $*
-
-
-
-['', '', '']
-['']
-[]
-[]
-[]
-
-['', '', '', '', '']
-['', '', '', '', '']
-['', '', '', '', '']
-['', '', '', '', '']
-['', '', '', '', '']
 ## stdout:
 ## status: 127
 ## timeout: 10

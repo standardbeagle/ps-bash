@@ -1,14 +1,8 @@
 name: Publish Release
 
-# Trait policy (Directive 5):
-# Every [Fact] that is platform-locked MUST declare:
-#   [Trait("Platform", "Windows")] (or "Linux" / "macOS")
-#   [SkippableFact] with a reason on other platforms
-# Tests that skip without a recognized reason fail the skip-report step.
-# Recognized reasons: see scripts/skip-report.sh ALLOW_LIST.
-
 on:
-  # A pushed v* tag is the standard deploy; a manual dispatch re-runs an EXISTING tag.
+  # A pushed v* tag is the standard deploy; a manual dispatch re-runs an EXISTING tag, and is
+  # started from that tag: gh workflow run publish.yml --ref vX.Y.Z -f version=X.Y.Z -f dry_run=false
   # Nothing is public until the final `release` job: binaries are built and tested as
   # workflow artifacts first, then promoted together. (A hand-published release trigger
   # is deliberately absent: that release is public before any gate has run.)
@@ -70,6 +64,11 @@ jobs:
             sha="$DISPATCH_SHA"
           elif ! sha=$(git rev-parse --verify --quiet "refs/tags/${tag}^{commit}"); then
             echo "::error::tag $tag does not exist; create and push it before publishing"; exit 1
+          fi
+          # The suites test the commit that started this run (suites.yml), so it must be the one that is published.
+          started=$(git rev-parse --verify "${DISPATCH_SHA}^{commit}")
+          if [ "$started" != "$sha" ]; then
+            echo "::error::this run was started from $started, but $tag is $sha. Start it from the tag: gh workflow run publish.yml --ref $tag -f version=${tag#v} -f dry_run=false"; exit 1
           fi
           # The version stamped into binaries must equal the tag; source csproj/psd1 are
           # rewritten from the tag later, so the tag is the single authority.
@@ -200,19 +199,22 @@ jobs:
             ./artifacts/*.sha256
           if-no-files-found: error
 
+  # The xUnit suites, the same ones a pull request runs, on the commit that started this run: release-tag has made sure
+  # that it is the tag's.
+  suites:
+    needs: release-tag
+    uses: ./.github/workflows/suites.yml
+
+  # Pester: the module inside a stock pwsh.
   test:
     strategy:
       matrix:
         os: [windows-latest, ubuntu-latest, macos-latest]
       # Don't let one OS cancel the others — the publish gate needs every leg's
-      # blocking steps (Pester, Core/Cmdlets/Host/Differential, Shell safety) to report.
+      # Pester result.
       fail-fast: false
     runs-on: ${{ matrix.os }}
-    # Backstop only. Each non-blocking suite carries its own step-level
-    # timeout-minutes so a slow/hung one is killed without cancelling the whole
-    # leg (a job-level timeout cancels every step, even the already-passed gate).
-    # 80: the macOS leg's blocking Differential run reached the old 30-minute step limit with no failing test.
-    timeout-minutes: 80
+    timeout-minutes: 40
     needs: release-tag
     steps:
       - uses: actions/checkout@v4
@@ -223,16 +225,6 @@ jobs:
         uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '10.0.x'
-
-      - name: Build ps-bash binary
-        shell: bash
-        run: dotnet build src/PsBash.Shell -c Release
-
-      # Build the host so tests that exercise the IPC path (Host.Tests,
-      # Differential.Tests via AssertOracle) have ps-bash-host available.
-      - name: Build ps-bash-host binary
-        shell: bash
-        run: dotnet build src/PsBash.Host -c Release
 
       - name: Install Pester
         shell: pwsh
@@ -263,179 +255,12 @@ jobs:
           $config.Run.Exit = $true
           Invoke-Pester -Configuration $config
 
-      # ── PsBash.Core.Tests (parser + emitter unit tests) ──────────────────────
-      - name: Run PsBash.Core.Tests
-        shell: bash
-        run: |
-          dotnet test src/PsBash.Core.Tests/PsBash.Core.Tests.csproj \
-            --configuration Release \
-            --logger "trx;LogFileName=core.trx" \
-            --results-directory TestResults/core \
-            --collect "XPlat Code Coverage"
-
-      - name: Skip report — Core.Tests
-        if: always()
-        continue-on-error: true
-        shell: bash
-        run: bash scripts/skip-report.sh TestResults/core "Core.Tests (${{ matrix.os }})"
-
-      # ── Install optional tools for OnCd integration tests ───────────────────
-      # fnm: Node version manager used by fnm --use-on-cd tests.
-      # Only installed on ubuntu-latest; tests skip gracefully on other platforms.
-      - name: Install fnm (ubuntu-latest)
-        if: matrix.os == 'ubuntu-latest'
-        shell: bash
-        run: |
-          curl -fsSL https://fnm.vercel.app/install | bash -s -- --install-dir "$HOME/.fnm" --skip-shell
-          echo "$HOME/.fnm" >> "$GITHUB_PATH"
-
-      # ── PsBash.Cmdlets.Tests ─────────────────────────────────────────────────
-      # BLOCKING (filesystem-security regressions such as tar containment live here).
-      # --blame-hang-timeout and the step timeout bound a hang from process-spawning
-      # fixtures: a hang now fails the release instead of being ignored.
-      # Blocking on macOS too again: its exit 138 was the runtime's own SIGUSR1 (GC suspension), which the host
-      # had registered for traps; the full macOS suite ran clean after that fix (single-test.yml run 44481340356).
-      - name: Run PsBash.Cmdlets.Tests
-        id: cmdlets-tests
-        timeout-minutes: 10
-        shell: bash
-        run: |
-          dotnet test src/PsBash.Cmdlets.Tests/PsBash.Cmdlets.Tests.csproj \
-            --configuration Release \
-            --blame-hang-timeout 180s \
-            --logger "trx;LogFileName=cmdlets.trx" \
-            --results-directory TestResults/cmdlets \
-            --collect "XPlat Code Coverage"
-
-      # ── PsBash.Host.Tests (IPC, cancellation, environment isolation, lifecycle) ──
-      - name: Run PsBash.Host.Tests
-        timeout-minutes: 12
-        shell: bash
-        run: |
-          dotnet test src/PsBash.Host.Tests/PsBash.Host.Tests.csproj \
-            --configuration Release \
-            --blame-hang-timeout 180s \
-            --logger "trx;LogFileName=host.trx" \
-            --results-directory TestResults/host
-
-      - name: Skip report — Cmdlets.Tests
-        if: always()
-        continue-on-error: true
-        shell: bash
-        run: bash scripts/skip-report.sh TestResults/cmdlets "Cmdlets.Tests (${{ matrix.os }})"
-
-      # Short safety/recovery scenarios block every platform. The broader PTY/timing
-      # suite below stays advisory while its recorded failures are triaged.
-      - name: Run blocking shell safety and recovery tests
-        timeout-minutes: 5
-        shell: bash
-        run: |
-          dotnet test src/PsBash.Shell.Tests/PsBash.Shell.Tests.csproj \
-            --configuration Release \
-            --filter 'FullyQualifiedName~ShellArgsTests|FullyQualifiedName~UnsupportedLauncherOption|FullyQualifiedName~MissingCommandArgument|FullyQualifiedName~UnsupportedSafetyOption_DoesNotFallBack|FullyQualifiedName~HistoryDirectoryOccupiedByFile|FullyQualifiedName~TerminalBrokerBackpressureTests|FullyQualifiedName~QuotedErrexitOption|FullyQualifiedName~TruncatedGzipInput|FullyQualifiedName~CompleteConcatenatedGzipMembers' \
-            --blame-hang-timeout 180s \
-            --logger "trx;LogFileName=shell-safety.trx" \
-            --results-directory TestResults/shell-safety
-
-      # ── PsBash.Shell.Tests (requires binary built above) ────────────────────
-      - name: Run PsBash.Shell.Tests
-        # Advisory until the Linux interactive/PTY failures (prompt stalls after 1 char, host exit
-        # 125 on a 50k-term test chain) are root-caused; see docs/known-issues.md.
-        continue-on-error: true
-        timeout-minutes: 8
-        shell: bash
-        run: |
-          dotnet test src/PsBash.Shell.Tests/PsBash.Shell.Tests.csproj \
-            --configuration Release \
-            --blame-hang-timeout 180s \
-            --logger "trx;LogFileName=shell.trx" \
-            --results-directory TestResults/shell \
-            --collect "XPlat Code Coverage"
-
-      - name: Skip report — Shell.Tests
-        if: always()
-        continue-on-error: true
-        shell: bash
-        run: bash scripts/skip-report.sh TestResults/shell "Shell.Tests (${{ matrix.os }})"
-
-      # ── PsBash.Differential.Tests ────────────────────────────────────────────
-      # Blocking cassette replay on every OS: recorded Bash results vs this build.
-      # Live-only cases remain the separate cassette-audit workflow's job.
-      - name: Run PsBash.Differential.Tests
-        timeout-minutes: 45
-        shell: bash
-        run: |
-          export UPDATE_GOLDENS=0 PSBASH_ORACLE_LIVE=0 PSBASH_ORACLE_RECORD=0
-          echo "Platform: $RUNNER_OS — replaying recorded Bash oracle against this build"
-          dotnet test src/PsBash.Differential.Tests/PsBash.Differential.Tests.csproj \
-            --configuration Release \
-            --blame-hang-timeout 180s \
-            --logger "trx;LogFileName=differential.trx" \
-            --results-directory TestResults/differential \
-            --collect "XPlat Code Coverage"
-
-      - name: Skip report — Differential.Tests
-        if: always()
-        continue-on-error: true
-        shell: bash
-        run: bash scripts/skip-report.sh TestResults/differential "Differential.Tests (${{ matrix.os }})"
-
-      # ── Quarantine report ────────────────────────────────────────────────────
-      - name: Quarantine report
-        if: always()
-        continue-on-error: true
-        shell: bash
-        run: |
-          echo "=== Quarantined tests ===" >&2
-          count=$(dotnet test \
-            --filter "Quarantined=notEmpty" \
-            --configuration Release \
-            --no-build \
-            --list-tests 2>/dev/null \
-            | grep -c "^\s*" || echo "0")
-          echo "Quarantined test count: ${count}" >&2
-
-      # ── Diff-coverage gate (PRs touching PsBash.Core or PsBash.Module) ──────
-      - name: Diff-coverage gate
-        if: github.event_name == 'pull_request'
-        shell: bash
-        run: |
-          # Collect one representative coverage XML for the gate check.
-          # Coverlet places coverage.cobertura.xml under TestResults/<guid>/
-          xml=$(find TestResults -name "coverage.cobertura.xml" 2>/dev/null | head -1 || true)
-          if [[ -n "$xml" ]]; then
-            bash scripts/diff-coverage.sh "$xml" "origin/${{ github.base_ref }}" || {
-              echo "::warning::Diff-coverage gate failed — see diff-coverage.sh output above"
-            }
-          else
-            echo "::warning::No coverage XML found; skipping diff-coverage gate"
-          fi
-
-      - name: Upload test artifacts
-        # failure() misses the advisory macOS Cmdlets step (continue-on-error keeps the job green).
-        if: failure() || steps.cmdlets-tests.outcome == 'failure'
-        uses: actions/upload-artifact@v4
-        with:
-          name: test-results-${{ matrix.os }}
-          path: |
-            TestResults/**/*.trx
-            src/PsBash.Differential.Tests/Goldens/*.received.txt
-          if-no-files-found: ignore
-
-      - name: Upload coverage artifacts
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: coverage-${{ matrix.os }}
-          path: TestResults/**/coverage.cobertura.xml
-          if-no-files-found: ignore
-
   publish:
     # Gate on BOTH the test suite AND the AOT binary build. Gating on `test`
     # alone let releases ship to PSGallery/NuGet while the win-x64/linux/osx zips
     # were missing (v0.10.15/16). A release that can't produce its binaries must
     # not publish the module either.
-    needs: [release-tag, test, build-binaries]
+    needs: [release-tag, test, suites, build-binaries]
     if: ${{ github.event_name == 'push' || inputs.dry_run != true }}
     runs-on: ubuntu-latest
     permissions:
@@ -562,7 +387,7 @@ jobs:
   # it, so `/releases/latest` never sees a partial or unqualified release. If any gate
   # fails this job never runs and the previous release stays "latest".
   release:
-    needs: [release-tag, test, build-binaries]
+    needs: [release-tag, test, suites, build-binaries]
     if: ${{ github.event_name == 'push' || inputs.dry_run != true }}
     runs-on: ubuntu-latest
     permissions:

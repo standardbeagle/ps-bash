@@ -98,6 +98,7 @@ internal sealed class SdkRunspace : IAsyncDisposable
         Trace("template-ready");
 
         var host = new ExitTrackingHost();
+        host.HostUI.BeginOpening();
         var runspace = RunspaceFactory.CreateRunspace(host, template.NewSessionState());
         runspace.Open();
         Trace("runspace-opened");
@@ -204,6 +205,7 @@ internal sealed class SdkRunspace : IAsyncDisposable
         Interlocked.Increment(ref ModuleLoadCount);
         if (FlowModuleLoads.Value is { } flowLoads) Interlocked.Increment(ref flowLoads.Value);
         Trace("startup-complete");
+        host.HostUI.EndOpening();
         return new SdkRunspace(runspace, host);
         }
         catch

@@ -71,15 +71,11 @@ for x in a b c; do
   continue 1 2 3
 done
 echo --
-a
-b
-c
---
 ## STDOUT:
 a
 --
 ## END
-## status: 127
+## status: 0
 ## timeout: 10
 
 #### break in condition of loop
@@ -432,7 +428,6 @@ if true; then
   continue
   echo two
 fi
-# zsh behaves like strict_control_flow!
 ## STDOUT:
 one
 two
@@ -469,14 +464,6 @@ for i in $(seq 2); do
   echo 'should fail after subshell'
   echo ". $i"
 done
-
-
-> 1
-should fail after subshell
-. 1
-> 2
-should fail after subshell
-. 2
 ## STDOUT:
 > 1
 Should not print
@@ -487,7 +474,7 @@ Should not print
 should fail after subshell
 . 2
 ## END
-## status: 127
+## status: 0
 ## timeout: 10
 
 #### top-level break/continue/return (without strict_control_flow)

@@ -179,7 +179,8 @@ echo ${PIPESTATUS[@]}
 # hm bash gives '1 0' which seems wrong
 ## stdout: 141 0
 ## status: 0
-## XFAIL ps-bash wontfix-sigpipe no SIGPIPE: the writer is not killed with 141 when the reader exits (and /dev/urandom does not exist on Windows)
+## XFAIL ps-bash wontfix-sigpipe owner=standardbeagle no SIGPIPE: the writer is not killed with 141 when the reader exits (and /dev/urandom does not exist on Windows)
+## NOW ps-bash@linux,macos,windows {"status":124,"stdout":""}
 ## timeout: 10
 
 #### Nested pipelines

@@ -131,6 +131,8 @@ status=0
 status=0
 ## END
 ## status: 0
+## XFAIL ps-bash@macos platform-macos-hostname owner=standardbeagle the host name is taken from .NET (no domain), and `hostname` prints another form of it on macOS
+## NOW ps-bash@macos {"status":0,"stdout":"status=1\nstatus=1\n"}
 ## timeout: 10
 
 #### \j for number of jobs
@@ -208,6 +210,8 @@ test "${PS1@P}" = "${PWD} "
 echo status=$?
 ## stdout: status=0
 ## status: 0
+## XFAIL ps-bash@windows platform-windows-temp-in-home owner=standardbeagle \w writes ~ for the home folder, and on Windows the temp folder the case runs in is inside it; bash does the same there
+## NOW ps-bash@windows {"status":0,"stdout":"status=1\n"}
 ## timeout: 10
 
 #### \W is basename of working dir

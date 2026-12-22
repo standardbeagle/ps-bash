@@ -372,9 +372,6 @@ y=$(( x - 1 ))
 echo "max positive = $(( x + y ))"
 
 #echo "overflow $(( x + x ))"
-
-
-# mksh still uses int!
 ## STDOUT:
 2147483648
 4294967296
@@ -388,7 +385,6 @@ max positive = 9223372036854775807
 a=9
 (( (a + 2) = 3 ))
 echo $a
-#   dash doesn't implement assignment
 ## stdout: 9
 ## status: 0
 ## timeout: 10
@@ -404,7 +400,6 @@ echo "status=$?"
 (( a[1][2] = 3 ))
 echo "status=$?"
 #   shells treat this as a NON-fatal error
-#   dash doesn't implement assignment
 ## stdout: status=1
 ## status: 0
 ## timeout: 10
@@ -589,7 +584,6 @@ echo $(( a ))
 
 a2=' '
 echo $(( a2 ))
- 
 ## STDOUT:
 0
 0
@@ -674,11 +668,6 @@ echo $((-10 % -3))
 s='12 34'
 echo '12 34' $(( s[0] )) $(( s[1] ))
 echo status=$?
-
-
-
-
-# bash prints an error, but doesn't fail
 ## stdout: status=1
 ## status: 0
 ## timeout: 10
@@ -731,9 +720,6 @@ echo ge=$?
 echo le=$?
 [[ 12345678909 -le 12345678909 ]]
 echo le=$?
-
-
-# mksh still uses int!
 ## STDOUT:
 eq=1
 eq=0

@@ -9,10 +9,6 @@ echo status=$?
 >myfile
 test -f myfile
 echo status=$?
-
-
-
-# regression for OSH
 ## STDOUT:
 status=1
 status=0

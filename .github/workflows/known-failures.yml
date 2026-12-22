@@ -1,0 +1,24 @@
+name: Known failures
+
+# The list of known failures may only shrink (scripts/check-known-failures.py). A new entry is a decision: a reviewer
+# reads it and adds the label `known-failure-approved`. In a workflow of its own because adding the label re-runs it.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+
+permissions:
+  contents: read
+
+jobs:
+  list:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Compare with the base branch
+        env:
+          KNOWN_FAILURES_APPROVED: ${{ contains(github.event.pull_request.labels.*.name, 'known-failure-approved') && '1' || '0' }}
+        run: |
+          python3 scripts/check-known-failures.py --self-test
+          python3 scripts/check-known-failures.py "$(git merge-base "origin/${{ github.base_ref }}" HEAD)"

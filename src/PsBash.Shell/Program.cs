@@ -386,6 +386,8 @@ if (shellArgs.Interactive && shellArgs.Command is null && shellArgs.ScriptPath i
 // `bash -i -c 'cmd'` runs cmd and exits; -i alone (no -c string) opens the prompt.
 if (shellArgs.Command is null)
 {
+    // Started on a pseudo-terminal of its own: take it as controlling terminal, so Ctrl+C reaches the host we start.
+    PsBash.Core.Platform.TerminalIoctl.TakeControllingTerminal();
     // Interactive mode: spawn ps-bash-host --interactive so the host inherits
     // the real tty (Console.Clear / WindowWidth / VT all work against the
     // terminal). No fallback: if the host binary is missing, exit non-zero.

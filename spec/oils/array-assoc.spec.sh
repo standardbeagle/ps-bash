@@ -35,8 +35,6 @@ declare -A assoc=([foo]="spam eggs" )
 declare -A A=(1 2 3)
 echo status=$?
 declare -p A
-
-# bash-4.4 prints warnings to stderr but gives no indication of the problem
 ## STDOUT:
 status=0
 declare -A A=([3]="" [1]="2" )

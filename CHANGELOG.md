@@ -6,46 +6,106 @@ the most recent releases to stay under the PSGallery ReleaseNotes size cap; this
 file is the complete history. See also the GitHub releases:
 https://github.com/standardbeagle/ps-bash/releases
 
-## v0.15.12
+## v0.15.13
+
+0.15.12 was tagged but never published; its changes, listed below, are new in this release too.
+
+**Without `HOME`, `~` was another caller's home folder.** When ps-bash was started without `HOME` (`env -i`, a service, a container),
+its shared host used the `HOME` of whoever had called it before, or none at all: `env -u HOME ps-bash -c 'echo ~/x'` printed the
+earlier caller's `~/x`, or `/x`. So `rm -rf ~/x` could remove another folder than the one meant. 0.15.7 to 0.15.10 do this in every
+call checked on Linux. It is now your own home folder, as in bash. **Update from 0.15.10 or earlier**, and set `HOME` until you have.
+In 0.15.7, `~` in a background job (`echo ~/x &`) could be another caller's even with `HOME` set, when two callers of one user had
+different `HOME`s; there, write the path in full.
+
+**One caller's `HOME` and `TMPDIR` no longer reach the next caller.** The shared host opens its next sessions ahead of time and gave
+them the folders of the command that ran at that moment. After a few commands with a `HOME` that can't be created, everybody's commands
+failed with "worker failure"; after some with a `TMPDIR` that doesn't exist, a later command printed "The specified drive root … does
+not exist". A script that set `TMPDIR` to such a folder itself could see that message too. Earlier versions do this too; 0.15.7 was checked.
+
+**`cd my\ dir` enters the folder.** When a name began without quotes and had a quoted or escaped part (`cd my\ dir`, `cd ./'my dir'`,
+`cd a"b"`), `cd` stayed where it was and still reported success. So `cd my\ dir && rm -rf *` ran the `rm` in the folder you were in, and
+`set -e` didn't stop the script. PowerShell also ran the name as a command: a program of that name started, and `cd` took its output for the folder. Versions up to
+0.15.10 do this; 0.15.7 was checked. `cd 'my dir'`, `cd "$dir"` and `cd ./"$dir"` were right.
+
+For earlier versions: put the whole name in quotes, `cd 'my dir'` or `cd "my dir"`, also after `./`: `cd './my dir'`.
+
+**`cd` never reports success without having moved.** When its target comes out empty, for whatever reason, it now says
+`cd: null directory` with status 1, as bash 5.3 does for `cd ''` and `cd "$unset"`. bash 5.2 stays in the folder with status 0 there.
+Bash goes to the home folder for an unquoted `cd $unset`; ps-bash reports the error for that too.
+
+## v0.15.12 (never published)
 
 **On Windows, `\\*` no longer lists the root of the drive.** A word that begins with a literal backslash was read as a path from
-the root of the current drive. So `rm -rf $dir\\*` with an empty `dir` named everything on the drive, where bash passes the text
-`\*`. Every version from 0.14.3 to 0.15.10 has this fault. A backslash now separates only after a name or a drive letter
+the root of the current drive. So `rm -rf $dir\\*` with an empty `dir` got the name of everything there, where bash passes the text
+`\*`. The fault came with 0.14.3; 0.15.7 was checked. A backslash now separates only after a name or a drive letter
 (`dir\\*`, `C:\\dir\\*`); one that begins a name stays text, as in bash. This holds for every command, `for` lists, arrays,
 `set --`, redirect targets and `eval`. `\\\\server\\share\\*` stays text too.
 
-**A program gets the arguments bash made.** On Linux and macOS, ps-bash's words to external programs were expanded a second time, by
-PowerShell, which also reads a backslash as a slash. So `sudo rm -rf $dir\\*` with an empty `dir` named everything in the root,
-`git rm -- "$@"` with an argument `*` named every file, and `~` became the home directory. Earlier versions do this too; 0.15.7 was
-checked. This covers `prog "$@"`,
-`prog "${a[@]}"`, `prog $v`, `prog *` with a file whose own name is a pattern, a command named by a variable, and `xargs`,
-`find -exec`, `env`, `command` and `time` in front of a program. ps-bash's own commands (`rm`, `mv`, `cp`, …) were not affected.
+**Words a script passes on reach a program unchanged.** On Linux and macOS, ps-bash's words to external programs were expanded a
+second time, by PowerShell, which also reads a backslash as a slash. So `sudo rm -rf $dir\\*` with an empty `dir` gave `rm` the name of everything in
+the root, `git rm -- "$@"` with an argument `*` the name of every file, and `~` became the home directory. Earlier versions do this
+too; 0.15.7 was checked. This covers `prog "$@"`, `prog "${a[@]}"`, `prog $v`, `prog *` with a file whose own name is a pattern, a
+program named by a variable, and `xargs`, `find -exec`, `command` and `time` in front of a program. A program whose own name is
+written as a pattern (`/usr/bin/print?`) still gets such words expanded twice.
 
 **On Windows, `rm` and `mv` refuse a drive root in every spelling.** `C:`, `C:.` and `C:..` are the current folder of that drive and
 its parent: `rm -rf C:` could remove that folder, and is now refused like `rm -rf .`. The device names of a volume
 (`\\?\GLOBALROOT\Device\…`) and `\\` count as the root too. `mv` refuses a root as its source before it copies anything. `C:foo`
 stays an ordinary name.
 
-**Known issue, also in 0.15.7: text that isn't UTF-8.** On Linux and macOS, text that isn't valid UTF-8 is changed when it is kept in
-a variable: a Latin-1 file read with `$(cat file)` and written back is damaged. Copy such files with `cp`. The fix comes in
-0.15.13.
+**A program in a background job keeps its output on Linux and macOS** when it is done before it has read its input:
+`{ seq 20000 | prog; } &` could print nothing.
 
-**Known issue, also in 0.15.7: array names that differ only in case** are one array, on Windows plain variables too. After
-`files=(a b)` and later `FILES=(c)`, `rm "${files[@]}"` removes `c`. Until this is fixed, give such variables different names.
+**Nested shells and background jobs start as children of their own shell.** Since 0.15.8, `sh -c` and `bash -c` could see the `HOME` of
+an earlier call to the same host, and `shopt` options that another nested shell had set. `~` in a background job could be an earlier
+caller's in 0.15.7 too. Each now gets its own caller's `HOME`; a job gets its shell's options, a nested shell the defaults.
+
+**`HOME` and `~`.**
+
+- A `HOME` set in a subshell ends with it: `(HOME=/x); echo ~` printed `/x`.
+- `~user` is that user's home folder on Linux and macOS. It stayed text.
+- Commands run when `HOME` can't be created. The host used to end with an error.
+
+**`export SHELLOPTS` passes the options on as they are now**, also from a nested shell, and `bash -c - 'cmd'` runs `cmd`. Both were
+wrong since 0.15.8.
+
+**macOS: Ctrl+C reaches the shell** of a `ps-bash session` terminal, and with `PSBASH_PTY=1`.
+
+**Known issues.** Earlier versions do the same.
+
+- **Quoted text beside an unquoted variable** still counts as a pattern: with `f='photo[1]'` and `ext=.jpg`, `rm "$f"$ext` gets
+  `photo1.jpg` when that file exists. Quote the whole word: `"$f$ext"`. The same happens inside braces: `rm {'*',c}` gets every file in
+  the folder. Write the words out: `'*' c`.
+- **`[ ]` and `[[ ]]` count a quoted name as a pattern too**, `./q[b]` as well: `[ -e 'q[b]' ]` and `[ -f '*' ]` can say a file is there when
+  only another one is. `test -e 'q[b]'` and `test -f '*'` take the name as it stands.
+- **A name that begins with `~`**: ps-bash's own commands read a quoted `'~/build'` as `build` in the home folder. Write `"./~/build"` for
+  the folder called `~`, and `"$HOME/build"` for the one in the home folder.
+- **`~` and `$HOME` don't follow `HOME`** after `read HOME`, `local HOME=/x`, `unset HOME` or `HOME=/x somefunction`. Write `HOME=/x` or
+  `export HOME=/x` on a line of its own.
+- **`rm -r link`**: when the link itself can't be removed, for example in a read-only folder, ps-bash empties the folder it points to.
+  Check with `ls -ld` that you may write to the folder that holds the link, or use a real bash.
+- **A program that ends before it has read all of its piped input** can lose its output, and its status can read 0, on Linux and macOS.
+- **Line ends and binary data**: ps-bash removes the carriage return before line ends when it writes text to a file, `sed -i` included,
+  and changes binary output of programs. Use `cp`, a program's own output option (`curl -o`, `git archive -o`), or a real bash for files
+  with Windows line ends or binary data.
+- **Text that isn't valid UTF-8** is changed on Linux and macOS when it is kept in a variable: a Latin-1 file read with `$(cat file)` and
+  written back is damaged. Copy such files with `cp`.
+- **Array names that differ only in case** are one array, on Windows plain variables too: after `files=(a b)` and `FILES=(c)`,
+  `rm "${files[@]}"` gets `c`. Give such variables different names.
 
 This version also brings everything below, which was prepared as v0.15.11 and never published.
 
 **One bash word is always one argument.** Several words became two arguments, so a command could act on a name the script
 never wrote:
 
-- `{}` glued to text: `xargs -I{} rm -rf {}/build` ran `rm -rf x /build`, and `find -exec cp {} {}.bak \;` failed.
-- A no-break space (or another blank only PowerShell knows) in a name: `rm` of one such file removed the two files named by its
-  halves.
+- `{}` glued to text: `xargs -I{} rm -rf {}/build` ran `rm -rf x /build`, and `find -exec cp {} {}.bak \;` gave `cp` three names.
+- A no-break space (or another blank only PowerShell knows) in a name: a command got the two
+  halves as two names.
 - `"$dir"é/x` read a variable called `diré` and became `/x`; `~-/x` with no `OLDPWD` became `/x`; `~{}`, `!{`, `!#x`.
 - `--rcfile=<(cmd)`, `-x.y`, `-x[y` and `-j$((n))` to a program; `\*` and `\~` to a program were expanded.
-- A here-document delimiter that is no plain name (`<<!`, `<<{}.end`): its body lines ran as commands.
+- A here-document delimiter that is no plain name: with `<<!` the body lines ran as commands, and `<<{}.end` failed.
 
-About 3,400 joined words are now compared with bash's own answers in the test suite.
+About 3,700 joined words are now compared with bash's own answers in the test suite.
 
 **A deleting or overwriting command is never run on a word that was cut.** When ps-bash finds that a word of `rm`, `mv`, `cp`,
 `git`, `chmod`, `tar`, `tee`, `sed -i`, `find -delete`, `xargs rm` … or of a command named by a variable did not stay one
@@ -55,8 +115,7 @@ argument, it prints why and returns 2 instead of running it. No known command li
 negates.
 
 **`rg` and `grep -r` allocate far less.** Files that cannot match are ruled out from their bytes, before a string is made per
-line; a search of 12,000 small files went from 1,134 MB of garbage to 24 MB, and from 631 to 144 ms on Linux. Small files
-in memory are decoded into pooled buffers, for every command that reads lines.
+line. Small files in memory are decoded into pooled buffers, for every command that reads lines.
 
 **Faster tree searches, and `--no-index`.** `rg` and `grep -r` list directories and read files on several threads, open each
 file once instead of two or three times, and on Windows take sizes and times from the directory listing. NTFS can update

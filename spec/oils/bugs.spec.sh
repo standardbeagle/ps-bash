@@ -70,8 +70,6 @@ foo$x() {
 foo $x() {
   echo hi
 }
-
-# Note: zsh should return 1 or 2
 ## stdout:
 ## status: 2
 ## timeout: 10
@@ -197,10 +195,6 @@ if test -f PWNED; then
 else
   echo NOPE
 fi
-
-
-
-# bash keeps going
 ## stdout: NOPE
 ## status: 0
 ## timeout: 10
@@ -277,11 +271,6 @@ case $SH in bash) exit ;; esac
 
 x=$'\\D{%H:%M'  # leave off trailing }
 echo x=${x@P}
-
-
-# bash just ignores the missing }
-
-# These shells don't understand @P
 ## stdout:
 ## status: 0
 ## timeout: 10

@@ -18,9 +18,6 @@ echo status=$?
 
 f() { return -2; }; f
 echo status=$?
-
-
-# dash aborts on bad exit code
 ## STDOUT:
 status=255
 status=0
@@ -177,18 +174,6 @@ cat err.txt | filter_err
 $SH -c 'true; ( return -2147483649; )' 2>err.txt
 echo status=$?
 cat err.txt | filter_err
-
-
-# osh-cpp checks overflow, but osh-py doesn't
-
-
-# mksh behaves similarly, uses '1' as its "bad status" status!
-
-
-# dash is similar, but seems to reject negative numbers
-
-
-# bash disallows return at top level
 ## STDOUT:
 status=2
 return: can only
@@ -231,23 +216,6 @@ cat err.txt | filter_err
 $SH -c 'f() ( return 2147483649; ); f' 2> err.txt
 echo status=$?
 cat err.txt | filter_err
-
-
-
-# bash truncates it to 0 here, I guess it's using 64 bit integers
-
-
-
-# Weird case from bash-help mailing list.
-#
-# "Evaluations of backticks in if statements".  It doesn't relate to if
-# statements but to $?, since && and || behave the same way.
-
-# POSIX has a special rule for this.  In OSH strict_argv is preferred so it
-# becomes a moot point.  I think this is an artifact of the
-# "stateful"/imperative nature of $? -- it can be "left over" from a prior
-# command, and sometimes the prior argv is [].  OSH has a more "functional"
-# implementation so it doesn't have this weirdness.
 ## STDOUT:
 status=255
 status=0

@@ -61,6 +61,9 @@ chicken() { echo ${*/b c/ghi}; }; chicken a b c d
 ## timeout: 10
 
 #### Brace Expansion
+# ps-bash guard: root's home folder is /var/root on macOS. The system is asked for it, not ~root, and the output says ROOT_HOME.
+root_home=$(grep '^root:' /etc/passwd 2>/dev/null | cut -d: -f6)
+{
 # http://landley.net/notes.html#04-01-2020
 
 HOME=/home/foo
@@ -68,13 +71,15 @@ HOME=/home/foo
 echo {~,~root}/pwd
 echo \{~,~root}/pwd
 echo ""{~,~root}/pwd
+} | sed "s#${root_home:-no such text}#ROOT_HOME#g"
 ## STDOUT:
-/home/foo/pwd /root/pwd
+/home/foo/pwd ROOT_HOME/pwd
 {~,~root}/pwd
 ~/pwd ~root/pwd
 ## END
 ## status: 0
-## XFAIL ps-bash platform-windows-tilde-user ~root stays literal on Windows: no passwd database to find another user's home (intentional-differences.md, Platform: ~user)
+## XFAIL ps-bash@windows platform-windows-tilde-user owner=standardbeagle ~root stays text on Windows: no user database to find another user's home (intentional-differences.md, ~user)
+## NOW ps-bash@windows {"status":0,"stdout":"/home/foo/pwd ~root/pwd\n{~,~root}/pwd\n~/pwd ~root/pwd\n"}
 ## timeout: 10
 
 #### {abc}<<< - http://landley.net/notes-2019.html#09-12-2019

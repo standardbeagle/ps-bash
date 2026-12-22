@@ -149,52 +149,6 @@ clo c l o
 ## timeout: 10
 ## real-launcher
 
-#### NO ASSERTIONS: Are startup files sourced before or after job control?
-
-cat >myrc <<'EOF'
-
-# from test/process-table-portable.sh
-PS_COLS='pid,ppid,pgid,sid,tpgid,comm'
-
-show-shell-state() {
-  local prefix=$1
-
-  echo -n "$prefix: "
-
-  echo "pid = $$"
-
-  # Hm TPGID has changed in both OSH and bash
-  # I guess that's because because ps itself becomes the leader of the process
-  # group
-
-  ps -o $PS_COLS $$
-}
-
-show-shell-state myrc
-
-
-EOF
-
-$SH --rcfile myrc -i -c 'show-shell-state main'
-
-
-# No assertions
-# TODO: spec test framework should be expanded to properly support these
-# comparisons.
-# The --details flag is useful
-## STDOUT:
-myrc: pid = 2694333
-    PID    PPID    PGID     SID   TPGID COMMAND
-2694333 2694325 2694333 2694321 2694333 bash
-main: pid = 2694333
-    PID    PPID    PGID     SID   TPGID COMMAND
-2694333 2694325 2694333 2694321 2694341 bash
-## END
-## status: 0
-## XFAIL ps-bash wontfix-interactive-job-control records pids and ps -o pgid,sid,tpgid; no POSIX process groups or sessions (intentional-differences.md, Interactive shell)
-## timeout: 10
-## real-launcher
-
 #### HISTFILE is written in interactive shell
 
 rm -f myhist

@@ -24,7 +24,8 @@ readonly r=1; r=2; echo "r=$r"
 x=1; X=2; echo "$x $X"
 ## stdout: 1 2
 ## status: 0
-## XFAIL ps-bash platform-windows-env-case Windows environment is case-insensitive: $x reads X (intentional-differences.md, Platform: variable names differing only in case)
+## XFAIL ps-bash@windows arch-names-differ-only-in-case owner=standardbeagle EXCEPTION, 0.15.7 does the same: array names that differ only in case are one array on every system, on Windows plain variables too, so a later FILES=(c) changes files; a store of its own after 0.15.13 (intentional-differences.md)
+## NOW ps-bash@windows {"status":0,"stdout":"2 2\n"}
 
 #### LargeValue_SurvivesAssignment
 big=$(head -c 40000 /dev/zero | tr '\0' a); echo ${#big}
@@ -77,6 +78,8 @@ printf '%q\n' 'a b'
 ## status: 0
 
 #### Printf_TimeFormat
+# ps-bash guard: the zone is named; the answer was recorded west of Greenwich and is 1970 on a machine set to UTC.
+export TZ=America/New_York
 printf '%(%Y)T\n' 0
 ## stdout: 1969
 ## status: 0

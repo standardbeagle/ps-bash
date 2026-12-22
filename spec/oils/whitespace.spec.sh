@@ -84,9 +84,6 @@ $SH -c 'argv.py $1' dummy0 "$tab"
 $SH -c 'argv.py $1' dummy0 "$cr"
 $SH -c 'argv.py $1' dummy0 "$vert"
 $SH -c 'argv.py $1' dummy0 "$ff"
-
-
-# No word splitting in zsh
 ## stdout:
 ## status: 127
 ## timeout: 10

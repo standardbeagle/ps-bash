@@ -52,10 +52,6 @@ sed 's/\xce//g' unicode.sh > not-unicode.sh
 
 echo --
 $SH not-unicode.sh | od -A n -t x1
-
-
-
-# dash and ash don't support $''
 ## STDOUT:
 μ μ μ μ
 --
@@ -94,10 +90,6 @@ py-repr() {
 py-repr $'\U0010ffff'
 py-repr $(echo -e '\U0010ffff')
 py-repr $(printf '\U0010ffff')
-
-
-
-# Unicode replacement char 
 ## stdout:
 ## status: 127
 ## timeout: 10

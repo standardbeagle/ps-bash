@@ -228,7 +228,7 @@ public class TranspileParseabilityCorpusTests
     // `exit` / `return` / `break` / `continue` parse as STATEMENTS in
     // PowerShell, so a splatted argument after one ("exit @__bashsplat0") is a
     // hard parse error that poisons the ENTIRE emitted file. Found by the
-    // real-world .sh corpus sweep on scripts/test.sh + scripts/skip-report.sh.
+    // real-world .sh corpus sweep on scripts/test.sh and a former skip-report script.
     [InlineData("exit $code")]
     [InlineData("test_exit=0; exit $test_exit")]
     [InlineData("f() { return $rc; }")]

@@ -1326,6 +1326,23 @@ public static class PsBuild
         "$__psbash_optErr = [PsBash.Cmdlets.BashRuntime]::BuiltinOptionError(" + SingleQuote(builtin) + ", [string[]]" + argsExpr + ", "
         + SingleQuote(letters) + ", '', " + DiagnosticPrefix + "); "
         + "if ($null -ne $__psbash_optErr) { Write-Error -Message $__psbash_optErr -ErrorAction Continue; " + SetStatus(2) + " } else { " + body + " }";
+    /// <summary>
+    /// The text of a word emitted as an ARGUMENT, as a value. PowerShell reads some words as several arguments
+    /// (<c>"$PWD"/a*</c> is <c>"$PWD"</c> and <c>/a*</c>): they are joined again. The first alone was another path, and
+    /// <c>cd "$PWD"/a*</c> succeeded in place.
+    /// </summary>
+    public static string ArgumentText(string argWord) =>
+        "$(& { -join ($args | ForEach-Object { [string]$_ }) } " + argWord + ")";
+
+    /// <summary>
+    /// <paramref name="move"/>, which enters <c>$__psbash_cd_target</c>, unless that is empty: then <c>cd: null directory</c>
+    /// and status 1, as bash 5.3 says for <c>cd ''</c>. An empty path resolves to the current directory, so without this a
+    /// cd whose word was lost on the way succeeds where it is, and <c>cd X &amp;&amp; rm -rf *</c> empties the wrong folder.
+    /// </summary>
+    public static string CdUnlessEmpty(string move, bool toHome) =>
+        "if ([string]::IsNullOrEmpty([string]$__psbash_cd_target)) { "
+        + ShellDiagnosticLine(toHome ? "'cd: HOME not set'" : "'cd: null directory'") + "; $global:LASTEXITCODE = 1 } else { " + move + " }";
+
     /// <summary>A shell diagnostic <paramref name="message"/> (a PowerShell string expression) with bash's source prefix, on stderr.
     /// A message that is one single-quoted literal names a variable by its bash name (<c>path: readonly variable</c>, not the
     /// store name the AST carries: <see cref="BashNameCase.ToBashText"/>); an expression is code and is left alone.</summary>
@@ -2188,13 +2205,26 @@ public static class PsBuild
     public static string NativeProgramStandIn(string path)
     {
         var p = SingleQuote(path);
-        return "begin { " + ArgvLiterals
-               + "; if ($MyInvocation.ExpectingInput) { $__psbtS = { Invoke-BashNative -- " + p
-               + " " + ArgvSplat + " }.GetSteppablePipeline(); $__psbtS.Begin($true) } }\n"
-               + "process { if ($__psbtS) { $__psbtS.Process($_) } }\n"
-               + "end { if ($__psbtS) { $__psbtS.End() } else { Invoke-BashNative -HostTerminal -- " + p + " " + ArgvSplat + " }\n"
+        return SteppedProgram(path)
+               + "end { if ($__psbtS) { if (-not $__psbtR.StoppedReading) { $__psbtS.End() } } else { Invoke-BashNative -HostTerminal -- " + p + " " + ArgvSplat + " }\n"
                + "  if ($global:LASTEXITCODE -is [int] -and $global:LASTEXITCODE -ne 0) { [PsBash.Cmdlets.HostTerminalLookup]::FailCommand($ExecutionContext) } }";
     }
+
+    /// <summary>
+    /// The <c>begin</c> and <c>process</c> blocks of a stand-in that steps <c>Invoke-BashNative</c> for the program at
+    /// <paramref name="path"/> when input is piped to it (<c>$__psbtS</c>; the caller's <c>end</c> ends it).
+    /// <para>
+    /// <b>Invariant:</b> a request to stop the stages before the program comes from the stand-in, never out of the
+    /// steppable pipeline. Thrown in there it skipped the return of <c>Process</c>, and with it everything the program had
+    /// printed, and it named a command the outer pipeline does not have, so the stages after it never ended. The cmdlet
+    /// says through <c>-Stepped</c> that the program reads no more, and <c>SteppedProgram.StopUpstream</c> asks here.
+    /// </para>
+    /// </summary>
+    public static string SteppedProgram(string path) =>
+        "begin { " + ArgvLiterals
+        + "; if ($MyInvocation.ExpectingInput) { $__psbtR = [PsBash.Cmdlets.SteppedProgram]::new(); $__psbtS = { Invoke-BashNative -Stepped $__psbtR -- "
+        + SingleQuote(path) + " " + ArgvSplat + " }.GetSteppablePipeline(); $__psbtS.Begin($true) } }\n"
+        + "process { if ($__psbtS -and -not $__psbtR.StoppedReading) { $__psbtS.Process($_); if ($__psbtR.StoppedReading) { $__psbtR.StopUpstream($__psbtS, $ExecutionContext) } } }\n";
 
     public static string ForwardStageInputIfAny(string command) => ForwardStageInputIfAny(command, "");
 

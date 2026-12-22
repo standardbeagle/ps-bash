@@ -24,12 +24,6 @@ true() {
 }
 foo=bar true
 echo foo=$foo
-
-
-
-# POSIX rule about special builtins pointed at:
-#
-# https://www.reddit.com/r/oilshell/comments/5ykpi3/oildev_is_alive/
 ## STDOUT:
 foo=
 true func
@@ -102,10 +96,6 @@ eval() {
 eval 'echo hi'
 
 # we allow redefinition, but the definition is NOT used!
-
-# we PREVENT redefinition
-
-# should not allow redefinition
 ## stdout: eval func echo hi
 ## status: 0
 ## timeout: 10

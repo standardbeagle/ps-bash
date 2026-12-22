@@ -34,6 +34,7 @@ internal sealed class Program
         using var posixSignals = ShellSignalSender.CatchPosixSignals(PsBash.Core.ShellSignals.Deliver);
         var exitCode = await MainCoreAsync(args);
         HostLog.SetExitReason("main returned (server stopped)");
+        UsableHome.Remove();
         // End the process explicitly. Returning from Main is not enough: the
         // process lives until its last FOREGROUND thread ends, and PowerShell
         // creates foreground PipelineThreads for runspaces that user commands
@@ -43,6 +44,14 @@ internal sealed class Program
         // keeping; without this, an idled-out daemon lingered forever.
         Environment.Exit(exitCode);
         return exitCode;
+    }
+
+    /// <summary>True when Ctrl+C typed in the terminal has a process group to go to: this session has the terminal.</summary>
+    private static bool HasControllingTerminal()
+    {
+        if (OperatingSystem.IsWindows()) return true; // the console the process is attached to
+        try { using var tty = File.OpenHandle(PsBash.Core.DevicePath.Tty); return true; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; } // ENXIO: none
     }
 
     private static async Task<int> MainCoreAsync(string[] args)
@@ -70,6 +79,9 @@ internal sealed class Program
         // Byte-faithful console: escaped-byte markers (RawBytes) are written back as the single original
         // byte by Console.Write, and PowerShell decodes a native command's stdout with this encoding.
         RawConsole.Install();
+        // Started on a pseudo-terminal of its own (PtySpawner): Ctrl+C typed there must have somewhere to go.
+        if (args.Contains("--interactive") || args.Contains("--pty-probe"))
+            PsBash.Core.Platform.TerminalIoctl.TakeControllingTerminal();
         // PTY-2 probe mode: spawned by PtySpawnTests to verify the host's
         // System.Console is wired to a real terminal when invoked through
         // PtySpawner. Writes a single marker line to stdout and exits 0.
@@ -85,7 +97,7 @@ internal sealed class Program
             var inRedir = Console.IsInputRedirected;
             var outRedir = Console.IsOutputRedirected;
             Console.Out.WriteLine(
-                $"PSBASH-PTY-PROBE: IsInputRedirected={inRedir} IsOutputRedirected={outRedir} PSBASH_PTY_ATTACHED={ptyEnv}");
+                $"PSBASH-PTY-PROBE: IsInputRedirected={inRedir} IsOutputRedirected={outRedir} PSBASH_PTY_ATTACHED={ptyEnv} ControllingTerminal={HasControllingTerminal()}");
             Console.Out.Flush();
             return 0;
         }
@@ -166,6 +178,7 @@ internal sealed class Program
 
     private static async Task<int> RunNonInteractiveAsync(string[] args, CancellationTokenSource cts)
     {
+        UsableHome.Ensure(); // before the first runspace opens
         // Warm a pool of isolated runspaces in the background — runspace creation
         // is the slow part (~2-8 s) and the pool keeps spares hot so steady-state
         // command latency is near zero. The transport starts listening while the
@@ -183,6 +196,7 @@ internal sealed class Program
         var stateful = Environment.GetEnvironmentVariable(IpcTransportFactory.StatefulEnvVar) == "1";
         Environment.SetEnvironmentVariable(IpcTransportFactory.StatefulEnvVar, null);
         SdkWorker.StatefulSession = stateful;
+        if (!stateful) HostFolders.Keep(); // every runspace opens with these, not with a caller's
         // A spill slot (endpoint -x{k}) serves bursts of parallel or nested commands and runs one at a time: one warm
         // runspace, not two (its launcher passes --idle-secs=60, HostIdleWindow.NestedHostArgument).
         bool slotHost = IsSlotHost(args);

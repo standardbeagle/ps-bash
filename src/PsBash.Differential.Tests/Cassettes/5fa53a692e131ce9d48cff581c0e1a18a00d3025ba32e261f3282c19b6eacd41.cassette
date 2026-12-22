@@ -1,0 +1,75 @@
+PSBASH-ORACLE-CASSETTE v1
+bash-version: 5.3.9(1)-release
+exit-code: 0
+script-length: 1155
+stdout-length: 387
+stderr-length: 0
+==== SCRIPT ====
+cd "$(mktemp -d)" || exit 1; mkdir -p top/"my dir"/sub top/ab "top/x(1)" top/"~" cdp/"far dir"; cd top; top=$PWD; n="my dir"; b=b
+r() { s=$?; p=${PWD%/}; case "$p" in "$top") echo "$1 $s stayed";; *) echo "$1 $s in ${p##*/}";; esac; cd "$top"; }
+cd my\ dir 2>/dev/null; r 1
+cd my\ dir/ 2>/dev/null; r 2
+cd my\ dir/sub 2>/dev/null; r 3
+cd ./my\ dir 2>/dev/null; r 4
+cd ./'my dir' 2>/dev/null; r 5
+cd ./"my dir" 2>/dev/null; r 6
+cd my' 'dir 2>/dev/null; r 7
+cd my\ dir/'sub' 2>/dev/null; r 8
+cd a'b' 2>/dev/null; r 9
+cd a"b" 2>/dev/null; r 10
+cd a''b 2>/dev/null; r 11
+cd ab'' 2>/dev/null; r 12
+cd a$'b' 2>/dev/null; r 13
+cd ab/../'my dir' 2>/dev/null; r 14
+cd -- my\ dir 2>/dev/null; r 15
+cd -- ./'ab' 2>/dev/null; r 16
+cd -P my\ dir 2>/dev/null; r 17
+cd -L ./'my dir' 2>/dev/null; r 18
+cd ../top/'ab' 2>/dev/null; r 19
+cd "$top"/my\ dir 2>/dev/null; r 20
+cd 'my dir' 2>/dev/null; r 21
+cd "a"b 2>/dev/null; r 22
+cd ./"$n" 2>/dev/null; r 23
+cd a"$b" 2>/dev/null; r 24
+cd "$n"/'sub' 2>/dev/null; r 25
+cd ./'x(1)' 2>/dev/null; r 26
+cd x\(1\) 2>/dev/null; r 27
+cd \~ 2>/dev/null; r 28
+cd '~' 2>/dev/null; r 29
+cd ./~ 2>/dev/null; r 30
+cd ./\~ 2>/dev/null; r 31
+==== STDOUT ====
+1 0 in my dir
+2 0 in my dir
+3 0 in sub
+4 0 in my dir
+5 0 in my dir
+6 0 in my dir
+7 0 in my dir
+8 0 in sub
+9 0 in ab
+10 0 in ab
+11 0 in ab
+12 0 in ab
+13 0 in ab
+14 0 in my dir
+15 0 in my dir
+16 0 in ab
+17 0 in my dir
+18 0 in my dir
+19 0 in ab
+20 0 in my dir
+21 0 in my dir
+22 0 in ab
+23 0 in my dir
+24 0 in ab
+25 0 in sub
+26 0 in x(1)
+27 0 in x(1)
+28 0 in ~
+29 0 in ~
+30 0 in ~
+31 0 in ~
+
+==== STDERR ====
+

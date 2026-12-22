@@ -138,10 +138,6 @@ echo $e
 
 # The issue here is that we have a heuristic in EvalWordSequence2:
 # fs len(part_vals) == 1
-
-
-
-# note: later versions of dash are fixed
 ## STDOUT:
 a b
 a

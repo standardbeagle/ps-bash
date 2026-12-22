@@ -389,6 +389,9 @@ public static class BashShellState
         /// <c>declare -n</c> made in the body ends with it.</summary>
         internal object[] Tables { get; }
 
+        /// <summary><c>$HOME</c> / <c>~</c> (<see cref="ShellHome"/>): <c>(HOME=/x)</c> ends with the body.</summary>
+        internal string? Home { get; init; }
+
         /// <summary>The export table: an <c>export</c> made in the body ends with it.</summary>
         internal PsBash.Core.ShellExports.Saved Exports { get; }
 
@@ -524,7 +527,7 @@ public static class BashShellState
             IsTrue(session.PSVariable.GetValue("global:__BashXtrace")), SaveTables(), SaveAliasFunctions(session),
             VarFrameStack.Current.Save(), PsBash.Core.ShellExports.Save(), SaveWorkingDirectory(session))
         { Umask = InvokeBashUmaskCommand.ShellMask, ArrayWrites = BashVariableLookup.OpenJournal(session),
-          Secrets = PsBash.Core.ShellSecrets.Current?.Save() };
+          Secrets = PsBash.Core.ShellSecrets.Current?.Save(), Home = session.PSVariable.GetValue("HOME") as string };
     }
 
     /// <summary>
@@ -534,6 +537,7 @@ public static class BashShellState
     /// </summary>
     public static object? Restore(SessionState session, Snapshot saved)
     {
+        ShellHome.Restore(session, saved.Home);
         // In a background job's pooled runspace the readonly set and shopt table are the PARENT's (process-wide,
         // shared): putting the snapshot back would undo what the parent wrote while the job ran. The job's scalars
         // and their export attribute are its own (ScalarOverlay, taken at the `&`), so those are put back.

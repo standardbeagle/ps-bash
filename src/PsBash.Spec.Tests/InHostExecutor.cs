@@ -84,9 +84,9 @@ internal sealed class InHostExecutor : IScriptExecutor, IAsyncDisposable
             }
             catch (OperationCanceledException) when (!cancel.IsCancellationRequested)
             {
-                return new ExecResult(124, stdout.ToString(), stderr + "runner: case timed out\n", sw.ElapsedMilliseconds);
+                return new ExecResult(124, stdout.ToString(), stderr + "runner: case timed out\n", sw.ElapsedMilliseconds) { CaseDir = caseDir.Path };
             }
-            var result = new ExecResult(code, stdout.ToString(), stderr.ToString(), sw.ElapsedMilliseconds);
+            var result = new ExecResult(code, stdout.ToString(), stderr.ToString(), sw.ElapsedMilliseconds) { CaseDir = caseDir.Path };
             // Back to the baseline shell state; a host that cannot is replaced rather than reused dirty.
             worker.OutputCallback = _ => { };
             worker.ErrorCallback = _ => { };

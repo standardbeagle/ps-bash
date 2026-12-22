@@ -22,7 +22,8 @@ echo word word &
 ## timeout: 10
 
 #### a & b
-echo word_a & echo word_b
+# ps-bash guard: the job waits a second; without that either line can come first, in bash too.
+{ sleep 1; echo word_a; } & echo word_b; wait
 ## STDOUT:
 word_b
 word_a
