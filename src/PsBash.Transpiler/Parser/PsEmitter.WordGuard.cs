@@ -74,9 +74,28 @@ public static partial class PsEmitter
         if (cmd.Words.IsDefaultOrEmpty) return false;
         string? name = CommandBaseName(cmd.Words[0]);
         if (name is not null && OverwritingCommands.Contains(name)) return true;
-        if (name == "sed") return cmd.Words.Skip(1).Any(w => GetLiteralValue(w) is { } a && (a.StartsWith("-i", StringComparison.Ordinal) || a.StartsWith("--in-place", StringComparison.Ordinal)));
+        if (name == "sed") return cmd.Words.Skip(1).Any(IsSedInPlace);
         if (name is not null && !CommandCarriers.Contains(name)) return false;
-        return cmd.Words.Skip(1).Any(w => GetLiteralValue(w) == "-delete" || CommandBaseName(w) is { } n && OverwritingCommands.Contains(n));
+        for (int i = 1; i < cmd.Words.Length; i++)
+        {
+            if (GetLiteralValue(cmd.Words[i]) == "-delete") return true;
+            if (CommandBaseName(cmd.Words[i]) is not { } carried) continue;
+            if (OverwritingCommands.Contains(carried) || carried == "sed" && cmd.Words.Skip(i + 1).Any(IsSedInPlace)) return true;
+        }
+        return false;
+    }
+
+    /// <summary><c>-i</c>, <c>-i.bak</c>, <c>-Ei</c>, <c>-ni</c>, <c>--in-place</c>: an <c>i</c> after flags that take no value.</summary>
+    private static bool IsSedInPlace(CompoundWord word)
+    {
+        if (TryGetStaticArgValue(word) is not { Length: > 1 } a || a[0] != '-') return false;
+        if (a.StartsWith("--i", StringComparison.Ordinal)) return true;
+        for (int i = 1; i < a.Length; i++)
+        {
+            if (a[i] == 'i') return true;
+            if (a[i] is not ('n' or 'r' or 'E' or 's' or 'u' or 'z' or 'b')) return false;
+        }
+        return false;
     }
 
     private static string? CommandBaseName(CompoundWord word) =>

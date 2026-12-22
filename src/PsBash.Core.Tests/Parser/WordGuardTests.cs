@@ -28,6 +28,8 @@ public class WordGuardTests
     [InlineData("a b")]
     [InlineData("a;b")]
     [InlineData("a>b")]
+    [InlineData("a\u00a0b")]
+    [InlineData("a\u2003b")]
     public void IsSplit_SeveralArguments(string text) => Assert.True(PsArgumentText.IsSplit(text));
 
     [Theory]
@@ -47,6 +49,8 @@ public class WordGuardTests
     [InlineData("a` b`,c`{`}")]
     [InlineData("$a['k k']/y")]
     [InlineData("(-join @('a', (@(\n@'\nit's (\n'@\n) -join ' ')))")]   // a here-string with an odd quote and paren
+    [InlineData("(Invoke-ProcessSub { Invoke-BashEcho a]]]] | cat })")]
+    [InlineData("a`\u00a0b")]
     [InlineData("(never closed 'x")]                                     // not proven
     [InlineData("'never closed")]
     public void IsSplit_OneArgument_OrNotProven(string text) => Assert.False(PsArgumentText.IsSplit(text));
@@ -62,6 +66,9 @@ public class WordGuardTests
     [InlineData("find", "d", "-exec", "mv", "a", "/b", ";")]
     [InlineData("sudo", "cp", "a", "/b")]
     [InlineData("sed", "-i", "s/a/b/", "x", "/b")]
+    [InlineData("sed", "-Ei.bak", "s/a/b/", "x", "/b")]
+    [InlineData("sed", "--in-place", "s/a/b/", "x", "/b")]
+    [InlineData("xargs", "sed", "-ni", "p", "x", "/b")]
     [InlineData("tee", "x", "/b")]
     public void ACutWord_StopsACommandThatDeletesOrOverwrites(params string[] words)
     {
@@ -76,6 +83,7 @@ public class WordGuardTests
     [InlineData("echo", "x", "/build")]
     [InlineData("xargs", "echo", "x", "/build")]
     [InlineData("sed", "-n", "p", "x")]
+    [InlineData("sed", "-ei", "p", "x")]
     [InlineData("grep", "rm", "x")]
     public void ACutWord_LeavesOtherCommandsAlone(params string[] words) =>
         Assert.DoesNotContain(Refusal, PsEmitter.Emit(Cut("x/build", words)));
@@ -88,7 +96,7 @@ public class WordGuardTests
         [
             "a", "{}", "{a,b}", "{1..3}", "\"q r\"", "'s t'", "$x", "${x}", "\"$x\"", "\"${x}y\"", "$(echo c)", "\"$(echo c d)\"", "`echo c`",
             "$((1+2))", "''", "\"\"", "\\ ", "\\&", "\\{\\}", "$'\\t'", "/", ".bak", "-", "=", ":", ",", "@", "%", "*", "?", "[z]", "!", "}", "{",
-            "+", "$1", "\"$@\"", "${x:-d}", "${x:-{}}", "${#x}", "${x%v}", "é", "~", "~/", "<(:)", "^", "\\\\", "${a[0]}", "\"${a[@]}\"", "it\\'s",
+            "+", "$1", "\"$@\"", "${x:-d}", "${x:-{}}", "${#x}", "${x%v}", "é", "~", "~/", "<(:)", "^", "\\\\", "${a[0]}", "\"${a[@]}\"", "it\\'s", "\u00a0", "a]]",
         ];
         var stopped = new List<string>();
         foreach (var a in pieces)

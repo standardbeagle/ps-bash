@@ -67,6 +67,7 @@ internal static class PsArgumentText
                 case ' ' or '\t' or '\r' or '\n' or '(' or ')' or '{' or '}' or ',' or ';' or '|' or '&' or '<' or '>':
                     return true;
                 default:
+                    if (PsBuild.IsPowerShellBlank(text[i])) return true;
                     i++;
                     continue;
             }
@@ -100,7 +101,8 @@ internal static class PsArgumentText
     /// <summary>The index past the bracket matching the one at <paramref name="open"/>, or -1. Strings, here-strings and escapes are skipped.</summary>
     private static int SkipNested(string text, int open)
     {
-        int depth = 0;
+        // A bracket counts only against its own kind: a bare operand may hold a lone `]` (`echo a]`).
+        var openers = new System.Collections.Generic.Stack<char>();
         for (int i = open; i < text.Length;)
         {
             char c = text[i];
@@ -118,8 +120,12 @@ internal static class PsArgumentText
                 if (i < 0) return -1;
                 continue;
             }
-            if (c is '(' or '{' or '[') depth++;
-            else if (c is ')' or '}' or ']' && --depth == 0) return i + 1;
+            if (c is '(' or '{' || c == '[' && text[open] == '[') openers.Push(c);
+            else if (openers.Count > 0 && c == openers.Peek() switch { '(' => ')', '{' => '}', _ => ']' })
+            {
+                openers.Pop();
+                if (openers.Count == 0) return i + 1;
+            }
             i++;
         }
         return -1;

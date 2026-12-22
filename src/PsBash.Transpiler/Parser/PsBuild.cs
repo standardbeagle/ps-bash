@@ -95,13 +95,21 @@ public static class PsBuild
     private static readonly System.Buffers.SearchValues<char> s_singleQuoteMarks =
         System.Buffers.SearchValues.Create(SingleQuoteMarks);
 
+    /// <summary>
+    /// True for a character that ends an unquoted PowerShell word and is ordinary text in bash, whose words end at space, tab
+    /// and newline only: a no-break space (U+00A0) and the other Unicode separators, VT, FF, a lone CR, NEL. REGRESSION:
+    /// <c>rm a&lt;U+00A0&gt;b</c> removed <c>a</c> and <c>b</c>.
+    /// </summary>
+    public static bool IsPowerShellBlank(char c) => c is '\v' or '\f' or '\r' or '\u0085' || c > '\u007f' && char.IsSeparator(c);
+
     // A token PowerShell starts with one of these is a -parameter, exactly like ASCII '-' (CharExtensions.IsDash):
     // bash `echo –n x` must print "–n x", not run `echo -n`. ASCII '-' itself stays bare: flags pass through as text.
     private const string DashMarks = "\u2013\u2014\u2015";
 
     /// <summary>
     /// True when bash LITERAL text spliced into an unquoted PowerShell word holds a character PowerShell reads as
-    /// syntax there although bash does not: <c>{</c>/<c>}</c> (a scriptblock), a quote mark (<c>'</c>, <c>"</c>,
+    /// syntax there although bash does not: <c>{</c>/<c>}</c> (a scriptblock), a blank only PowerShell ends a word at
+    /// (<see cref="IsPowerShellBlank"/>), a quote mark (<c>'</c>, <c>"</c>,
     /// U+2018-U+201E open a string), or, at the start of the word, a dash mark (U+2013-U+2015 make a parameter).
     /// </summary>
     public static bool BarewordNeedsEscape(string text, bool atWordStart)
@@ -109,7 +117,7 @@ public static class PsBuild
         if (text.Length == 0) return false;
         if (atWordStart && DashMarks.Contains(text[0])) return true;
         foreach (char c in text)
-            if (c is '{' or '}' || IsSingleQuoteMark(c) || IsDoubleQuoteMark(c)) return true;
+            if (c is '{' or '}' || IsPowerShellBlank(c) || IsSingleQuoteMark(c) || IsDoubleQuoteMark(c)) return true;
         return false;
     }
 
@@ -124,7 +132,7 @@ public static class PsBuild
         for (int i = 0; i < text.Length; i++)
         {
             char c = text[i];
-            if (c is '{' or '}' || IsSingleQuoteMark(c) || IsDoubleQuoteMark(c) || (i == 0 && atWordStart && DashMarks.Contains(c)))
+            if (c is '{' or '}' || IsPowerShellBlank(c) || IsSingleQuoteMark(c) || IsDoubleQuoteMark(c) || (i == 0 && atWordStart && DashMarks.Contains(c)))
                 sb.Append('`');
             sb.Append(c);
         }

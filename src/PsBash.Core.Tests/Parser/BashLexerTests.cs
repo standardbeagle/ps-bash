@@ -812,6 +812,8 @@ public class BashLexerTests
     [InlineData("--rcfile=<(b c)")]
     [InlineData("<(b c)x")]
     [InlineData("a>(b c)/d")]
+    [InlineData("{<(b c)")]
+    [InlineData("a\u00a0b")]
     public void Tokenize_GluedText_StaysOneWord(string word)
     {
         AssertTokens(Tokenize($"cp {word} z"),
@@ -826,6 +828,7 @@ public class BashLexerTests
     [InlineData("{a,b}")]
     [InlineData("{x}y")]
     [InlineData("}x")]
+    [InlineData("<(a b)x")]
     public void Tokenize_BraceWordAsHeredocDelimiter_SkipsTheBody(string delimiter)
     {
         AssertTokens(Tokenize($"cat <<{delimiter}\necho marker\n{delimiter}\nz"),

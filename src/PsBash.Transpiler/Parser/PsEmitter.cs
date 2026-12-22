@@ -9370,6 +9370,11 @@ public static partial class PsEmitter
         if (word.Parts is [WordPart.EscapedLiteral { Value: " " or "\t" }, ..])
             return FlattenPartsToDoubleQuotedString(word.Parts);
 
+        // A blank only PowerShell ends a word at (a no-break space) beside other parts: one string.
+        if (word.Parts.Length > 1 && word.Parts.Any(p => p is WordPart.Literal { Value: var v } && v.Any(PsBuild.IsPowerShellBlank))
+            && !word.Parts.Any(p => p is WordPart.GlobPart or WordPart.ProcessSub))
+            return TransformWordPath(FlattenPartsToDoubleQuotedString(word.Parts));
+
         if (word.Parts.Length == 1)
             return EscapeLeadingSplatSigil(
                 word, TransformWordPath(EmitBarewordPart(word.Parts[0], wholeWord: true)));
@@ -9706,6 +9711,11 @@ public static partial class PsEmitter
                 case WordPart.ProcessSub ps:
                     FlushRun();
                     segs.Add(EmitProcessSub(ps));
+                    break;
+                // `*<(cmd)`: no file name matches a pattern that ends in a temp file's path, so bash passes the pattern as
+                // text. PowerShell would read the glued parenthesised expression as another argument.
+                case WordPart.GlobPart gp when !inDq && parts.Any(q => q is WordPart.ProcessSub):
+                    segs.Add(PsBuild.SingleQuote(gp.Pattern));
                     break;
                 case WordPart.BracedVarSub bvs when inDq && BracedVarLeavesString(bvs):
                     FlushRun();

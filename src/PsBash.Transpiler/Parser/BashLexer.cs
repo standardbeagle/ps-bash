@@ -118,24 +118,15 @@ public static class BashLexer
                 }
             }
 
-            // Process substitution: <(...) or >(...) — consume as a word.
-            // Quote-aware so a ')' inside a string in the producer does not
-            // close the region early.
-            if (c is '<' or '>' && pos + 1 < len && input[pos + 1] == '(')
-            {
-                int psStart = pos;
-                pos = ScanWord(input, pos); // with the text glued to it (`<(a)b`)
-                string psText = input[psStart..pos];
-                tokens.Add(new BashToken(BashTokenKind.Word, psText, psStart));
-                continue;
-            }
+            // Process substitution `<(…)` / `>(…)` is word text, scanned below with whatever is glued to it (`<(a)b`).
+            bool procSub = StartsProcessSub(input, pos);
 
             // Two- and three-character operators. Probe with direct char reads
             // (no per-position Substring allocation) and emit interned string
             // literals as token text (no per-token allocation). Behaviour mirrors
             // the previous Substring(pos,2) switch exactly, including which forms
             // reclassify a preceding IO-number.
-            if (pos + 1 < len)
+            if (!procSub && pos + 1 < len)
             {
                 char c2 = input[pos + 1];
                 char c3 = pos + 2 < len ? input[pos + 2] : '\0';
@@ -230,7 +221,8 @@ public static class BashLexer
             // A brace is reserved only as a token of its own. Glued to more text (`{a,b}`, `{x}_a`, `}_{a,b}`, `{fd}>f`,
             // `{}`, `{}.bak`) it is an ordinary character of a word, scanned below like any other: a word cut after `{}`
             // made `xargs -I{} rm -rf {}/build` run `rm -rf x /build`.
-            bool braceInWord = c is '{' or '}' && pos + 1 < len && !IsBlankOrOperatorChar(input[pos + 1]);
+            bool braceInWord = c is '{' or '}' && pos + 1 < len
+                && (!IsBlankOrOperatorChar(input[pos + 1]) || StartsProcessSub(input, pos + 1));
 
             // `!(` is the extglob NEGATION in argument / pattern position (`[[ x == !(*.log) ]]`,
             // `case $f in !(*.o))`), but at command position `!(false)` is `!` + a subshell
@@ -243,7 +235,7 @@ public static class BashLexer
 
             // Single-character operators. Interned literal token text avoids the
             // per-token c.ToString() allocation.
-            (BashTokenKind Kind, string Text)? one = extGlobBang || braceInWord ? null : c switch
+            (BashTokenKind Kind, string Text)? one = extGlobBang || braceInWord || procSub ? null : c switch
             {
                 '|' => (BashTokenKind.Pipe, "|"),
                 ';' => (BashTokenKind.Semi, ";"),
@@ -588,6 +580,9 @@ public static class BashLexer
     /// <summary>A CR that ends a line: CRLF (Windows scripts) or the last character of the input.</summary>
     private static bool IsLineEndCr(string input, int pos) => pos + 1 >= input.Length || input[pos + 1] == '\n';
 
+    private static bool StartsProcessSub(string input, int pos)
+        => input[pos] is '<' or '>' && pos + 1 < input.Length && input[pos + 1] == '(';
+
     private static bool IsBlankOrOperatorChar(char c)
         => c is ' ' or '\t' or '\n' or '\r' or '|' or '&' or ';' or '(' or ')' or '<' or '>';
 
@@ -675,7 +670,8 @@ public static class BashLexer
             }
 
             // Process substitution is part of the word it is glued to (`--rcfile=<(cmd)`), like `$(cmd)`.
-            if (c is '<' or '>' && pos + 1 < len && input[pos + 1] == '(')
+            // Quote-aware: a ')' inside a string in the producer does not close it.
+            if (StartsProcessSub(input, pos))
             {
                 pos = ScanBalancedParens(input, pos + 2, 1);
                 continue;
