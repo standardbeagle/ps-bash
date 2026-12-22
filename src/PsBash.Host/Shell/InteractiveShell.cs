@@ -21,7 +21,8 @@ public static class InteractiveShell
     private static readonly string[] OpenKeywords = ["if", "for", "while", "until", "case", "do", "{", "(", "function"];
     private static readonly string[] CloseKeywords = ["fi", "done", "esac", "}", ")"];
 
-    private static string _homeDir = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+    // The session's $HOME, which a script may change (SyncWorkerStateAsync); empty when there is none.
+    private static string _homeDir = PsBash.Core.Runtime.SettingsPaths.UserFolder() ?? "";
     private static string _lastDir = Environment.CurrentDirectory;
     private static LineEditor? _lineEditor;
     private static IHistoryStore? _historyStore;
@@ -32,6 +33,9 @@ public static class InteractiveShell
     private static readonly CommandNameCache _commandNameCache = new();
     private static string _sessionId = Guid.NewGuid().ToString();
     private static string? _lastCommand;
+
+    /// <summary>What <c>~</c> is in the lines this shell reads itself; empty when the session has no home.</summary>
+    internal static string HomeDir => _homeDir;
 
     // In-session command list backing bash-style history expansion (!!, !$, !n, ^old^new).
     // Holds the typed (pre-alias-expansion) lines, newest last — what the user sees in history.
@@ -92,7 +96,7 @@ public static class InteractiveShell
 
         // zoxide-style directory frecency DB, alongside history. Powers the `z`/`zi`
         // jump commands and cd-aware completion / ghost text. Seed the startup dir
-        // so it is immediately jumpable; subsequent visits are recorded by SyncWorkerCwdAsync.
+        // so it is immediately jumpable; subsequent visits are recorded by SyncWorkerStateAsync.
         _frecencyStore = null;
         try
         {
@@ -343,7 +347,7 @@ public static class InteractiveShell
                     try
                     {
                         await SourceFileAsync(worker, cts, sourceTarget);
-                        await SyncWorkerCwdAsync(worker);
+                        await SyncWorkerStateAsync(worker);
                         // A sourced file commonly defines functions/aliases — refresh the panel cache.
                         _ = _commandNameCache.RefreshAsync(worker);
                         try
@@ -391,13 +395,13 @@ public static class InteractiveShell
                     {
                         stopwatch.Stop();
                         exitCodeResult = directExitCode;
-                        await SyncWorkerCwdAsync(worker);
+                        await SyncWorkerStateAsync(worker);
                         await RunPromptCommandAsync(worker);
                         continue;
                     }
 
                     await worker.ExecuteAsync(pwshCommand, cts.Token);
-                    await SyncWorkerCwdAsync(worker);
+                    await SyncWorkerStateAsync(worker);
                     // The command may have defined a function / alias or imported a module — refresh
                     // the type-ahead command panel's snapshot in the background (off the prompt path).
                     _ = _commandNameCache.RefreshAsync(worker);
@@ -679,7 +683,7 @@ public static class InteractiveShell
                     foreach (var p in dq.Parts)
                         sb.Append(((WordPart.Literal)p).Value);
                     break;
-                case WordPart.TildeSub ts when i == 0 && ts.User is null:
+                case WordPart.TildeSub ts when i == 0 && ts.User is null && _homeDir.Length > 0:
                     sb.Append(_homeDir);
                     // BashParser consumes the '/' after '~' (so it never reaches the
                     // following Literal), and PsEmitter reinserts a separator. Mirror
@@ -702,7 +706,11 @@ public static class InteractiveShell
         // may surface `~/foo` as a TildeSub part (handled above) or as a plain
         // literal `~/foo`; handle the literal form here so `source ~/.psbashrc`
         // resolves identically in both representations.
-        if (raw == "~")
+        if (_homeDir.Length == 0)
+        {
+            if (raw[0] == '~') return false; // the command itself says there is no home folder
+        }
+        else if (raw == "~")
             raw = _homeDir;
         else if (raw.StartsWith("~/", StringComparison.Ordinal) || raw.StartsWith("~\\", StringComparison.Ordinal))
             raw = _homeDir + raw[1..];
@@ -779,11 +787,14 @@ public static class InteractiveShell
     private static string ResolvePowerShellHost()
         => ExecutableLookup.Find("pwsh.exe", ExecutableLookup.PathDirectories()) ?? "powershell.exe";
 
-    private static async Task SyncWorkerCwdAsync(IWorker worker)
+    /// <summary>The current folder and HOME of the session, after a command that may have changed them.</summary>
+    private static async Task SyncWorkerStateAsync(IWorker worker)
     {
         try
         {
-            var pwd = await worker.QueryAsync("(Get-Location).Path");
+            var state = (await worker.QueryAsync("\"$((Get-Location).Path)`0$HOME\"") ?? "").Split('\0');
+            var pwd = state[0];
+            if (state.Length > 1) _homeDir = PsBash.Core.Runtime.SettingsPaths.Whole(state[1].Trim()) ?? "";
             if (!string.IsNullOrWhiteSpace(pwd))
             {
                 // Only fold '/'→'\' on Windows. On Linux/macOS native paths use '/',
@@ -839,11 +850,11 @@ public static class InteractiveShell
         var arg = trimmedInput[2..].Trim();
         if (arg.Length == 0 || arg == "~")
         {
-            _lastDir = _homeDir;
+            if (_homeDir.Length > 0) _lastDir = _homeDir;
             return;
         }
 
-        if (arg == "-")
+        if (arg == "-" || (arg[0] == '~' && _homeDir.Length == 0))
             return;
 
         try
@@ -975,6 +986,7 @@ public static class InteractiveShell
         try
         {
             // "~" → home, "~/x" → home + "/x". "~user" is not expanded (not in scope).
+            if (token.StartsWith('~') && home.Length == 0) return null;
             var t = token.StartsWith('~') ? home + token[1..] : token;
             if (!Path.IsPathRooted(t))
                 t = Path.Combine(cwd, t);
@@ -1020,9 +1032,7 @@ public static class InteractiveShell
         const string Magenta = "\x1b[35m";
         const string Dim = "\x1b[2m";
 
-        var cwd = _lastDir;
-        if (cwd.StartsWith(_homeDir))
-            cwd = "~" + cwd[_homeDir.Length..];
+        var cwd = CtrlRSearch.ShortenCwd(_lastDir, _homeDir);
 
         var sb = new StringBuilder();
 
@@ -1077,12 +1087,9 @@ public static class InteractiveShell
 
     internal static string ExpandPS1(string ps1, string cwd, string home)
     {
-        if (cwd.StartsWith(home))
-        {
-            // Off Windows the cwd is already '/'-separated, and a '\' in it is part of a directory's name
-            // (docs/specs/paths.md): bash shows `~/a\b` for a directory named `a\b`, never `~/a/b`.
-            cwd = "~" + cwd[home.Length..];
-        }
+        // Off Windows the cwd is already '/'-separated, and a '\' in it is part of a directory's name
+        // (docs/specs/paths.md): bash shows `~/a\b` for a directory named `a\b`, never `~/a/b`.
+        cwd = CtrlRSearch.ShortenCwd(cwd, home);
 
         var user = Environment.UserName;
         var host = Environment.MachineName.ToLowerInvariant();

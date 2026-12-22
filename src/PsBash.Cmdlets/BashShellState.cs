@@ -688,6 +688,9 @@ public sealed class BashParamErrorException : Exception
     /// <summary><c>/tmp</c> names no folder (<see cref="PsBash.Core.ShellTmp"/>): reported already, and the shell ends with 1.</summary>
     public static BashParamErrorException NoTmpEnd() => End("no folder for /tmp");
 
+    /// <summary><c>~</c> names no folder: no HOME and no home folder of the account. As <see cref="NoTmpEnd"/>.</summary>
+    public static BashParamErrorException NoHomeEnd() => End("no home folder");
+
     // A reported error that ends a non-interactive shell (or the subshell it runs in) with status 1.
     private static BashParamErrorException End(string kind)
     {

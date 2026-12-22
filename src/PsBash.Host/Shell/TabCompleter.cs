@@ -595,11 +595,8 @@ internal static class TabCompleter
 
     private static string ResolveDir(string path, string cwd)
     {
-        if (path.StartsWith("~/") || path == "~")
-        {
-            var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        if ((path.StartsWith("~/") || path == "~") && InteractiveShell.HomeDir is { Length: > 0 } home)
             path = home + path[1..];
-        }
 
         return Path.IsPathRooted(path)
             ? path

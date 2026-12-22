@@ -169,6 +169,7 @@ FunctionsToExport = @(
     'Show-BashHelp',
     'Split-JqComma',
     'Split-JqPipe',
+    'Stop-BashWithoutHome',
     'Stop-BashWithoutTmp',
     'Test-BashHelpFlag',
     'Test-BrowseCommandRequiresConfirmation',

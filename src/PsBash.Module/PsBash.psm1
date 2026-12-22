@@ -298,6 +298,14 @@ function Stop-BashWithoutTmp([string]$What = '/tmp') {
     throw [PsBash.Cmdlets.BashParamErrorException]::NoTmpEnd()
 }
 
+# `~` where there is no home folder: no HOME, and an account the system does not know (PsBuild.Home). As for /tmp above.
+function Stop-BashWithoutHome {
+    $global:LASTEXITCODE = 1
+    Write-BashShellDiagnostic "~: no home folder: set HOME"
+    if ([PsBash.Cmdlets.BashLineDiscard]::Armed) { throw [PsBash.Cmdlets.BashParamErrorException]::Discard('~: ', 'no home folder') }
+    throw [PsBash.Cmdlets.BashParamErrorException]::NoHomeEnd()
+}
+
 # A shell diagnostic on stderr with bash's source prefix (`t.sh: line 3: `, `bash: line 1: ` under -c, `bash: `
 # interactive): ShellDiagnostic.Prefix, the one rule. REGRESSION: the expansion errors here spelled a bare "bash: ".
 function Write-BashShellDiagnostic([string]$Message) {

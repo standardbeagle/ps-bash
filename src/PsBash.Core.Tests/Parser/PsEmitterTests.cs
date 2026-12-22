@@ -1026,9 +1026,10 @@ public class PsEmitterTests
     public void Transpile_TildePlus_MapsToPwd()
     {
         // ~+ -> $PWD (was emitted as the literal ~+): the env value, the shell form C:/x (docs/specs/paths.md).
+        // The word itself is what bash keeps when PWD is unset, so it stands behind `??` and nowhere else.
         var result = PsEmitter.Transpile("echo ~+");
-        Assert.Contains("$env:PWD", result);
-        Assert.DoesNotContain("~+", result);
+        Assert.Contains("$($env:PWD ?? '~+')", result);
+        Assert.DoesNotContain("~+", result.Replace("?? '~+'", ""));
     }
 
     [Fact]

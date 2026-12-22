@@ -48,6 +48,16 @@ public static class PsBuild
     public static string TempPath(string rest) => "\"" + TempDirExpr + "/" + rest + "\"";
 
     /// <summary>
+    /// The home folder an unquoted <c>~</c> stands for. <c>$HOME</c> has an answer whenever the account has a home folder
+    /// (the session takes that one when the caller has no HOME). An account the system does not know has none, and
+    /// <c>~/x</c> must then not become <c>/x</c>: the shell ends with an error (<c>Stop-BashWithoutHome</c>), unless the
+    /// script set HOME itself. Safe as an expression and inside double quotes.
+    /// </summary>
+    public static string Home => PsBash.Core.Platform.AccountNames.CurrentHomeFolder() is null
+        ? "$($HOME ? $HOME : (Stop-BashWithoutHome))"
+        : "$HOME";
+
+    /// <summary>
     /// <paramref name="valueExpr"/> (a PowerShell VALUE expression) through the runtime path policy:
     /// <c>[PsBash.Cmdlets.BashRuntime]::MapPath([string](expr))</c> — <c>/tmp</c> → the caller's folder and
     /// unix drive paths on Windows, unchanged elsewhere (PsBash.Core.RuntimePath). For paths only
