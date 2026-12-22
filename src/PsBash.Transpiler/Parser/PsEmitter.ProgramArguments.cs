@@ -17,6 +17,7 @@ public static partial class PsEmitter
         // A glob, a brace list or an array is not one value.
         if (IsUnquotedSplitWord(word) || HasBraceExpansion(word.Parts)) return emitted;
         if (!MayHoldPattern(word.Parts, atStart: true)) return emitted;
+        if (TryGetStaticArgValue(word) is { } text) return TransformWordPath(PsBuild.SingleQuote(text));
         return "\"$(" + PsBuild.ArgValue(emitted) + ")\"";
     }
 
