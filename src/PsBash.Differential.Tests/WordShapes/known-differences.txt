@@ -123,9 +123,6 @@ both joined "{a,b}\u0022$@\u0022"
 both joined "{a,b}$1"
 both joined "{a,b}$p"
 
-# PowerShell's stop-parsing mark is lost on its way to a program.
-program joined "--%"
-
 # $[ ] is bash's old spelling of $(( )), which ps-bash does not know.
 both text "$[z]"
 
