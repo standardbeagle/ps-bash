@@ -49,7 +49,7 @@ internal static class FileSystemHelpers
         string typed = psPath;
         psPath = NormalizeOperandPath(psPath);
         string resolved;
-        try { resolved = ProviderPaths.Unresolved(cmdlet.SessionState.Path, psPath); }
+        try { resolved = ProviderPaths.Unresolved(cmdlet.SessionState, psPath); }
         catch (System.Management.Automation.DriveNotFoundException) { return psPath; }
         catch (ArgumentException) when (ClimbsPastRoot(cmdlet, psPath) is { } clamped)
         {
@@ -79,7 +79,7 @@ internal static class FileSystemHelpers
         {
             var loc = cmdlet.SessionState.Path.CurrentLocation;
             if (loc.Provider.Name != "FileSystem") return null;
-            cwd = loc.ProviderPath;
+            cwd = SessionDirectory.Ahead(cmdlet.SessionState) ?? loc.ProviderPath;
         }
         catch { return null; }
         // A PowerShell drive-qualified path other than a Windows drive letter (`HKLM:\..`) is not ours to clamp.
@@ -139,7 +139,7 @@ internal static class FileSystemHelpers
         var matched = new List<string>();
         try
         {
-            matched.AddRange(ProviderPaths.Resolved(cmdlet.SessionState.Path, raw));
+            matched.AddRange(ProviderPaths.Resolved(cmdlet.SessionState, raw));
         }
         catch
         {
@@ -217,7 +217,7 @@ internal static class FileSystemHelpers
         bool wildcard = expandWildcards && (raw.IndexOf('*') >= 0 || raw.IndexOf('?') >= 0 || raw.IndexOf('[') >= 0);
         var paths = new List<string>(ResolveOperandPaths(cmdlet, raw, expandWildcards));
         string? cwd = null;
-        try { cwd = cmdlet.SessionState.Path.CurrentFileSystemLocation.ProviderPath; } catch { /* non-filesystem location */ }
+        try { cwd = SessionDirectory.StartOf(cmdlet.SessionState); } catch { /* non-filesystem location */ }
 
         foreach (var p in paths)
         {

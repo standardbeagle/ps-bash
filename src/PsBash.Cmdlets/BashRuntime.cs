@@ -640,7 +640,15 @@ public static class BashRuntime
     /// (<see cref="ProviderPaths.Unresolved"/>): off Windows a file name's <c>\</c> reaches the filesystem unchanged.
     /// </summary>
     public static string UnresolvedProviderPath(SessionState session, string path) =>
-        ProviderPaths.Unresolved(session.Path, path);
+        ProviderPaths.Unresolved(session, path);
+
+    /// <summary><c>Resolve-Path</c> for the module, for a pattern <see cref="FoldsBackslash(SessionState, object?)"/> holds:
+    /// the files it matches, none when there are none (<see cref="ProviderPaths.Resolved"/>).</summary>
+    public static string[] ResolvedProviderPaths(SessionState session, string pattern)
+    {
+        try { return ProviderPaths.Resolved(session, pattern).ToArray(); }
+        catch (ItemNotFoundException) { return Array.Empty<string>(); }
+    }
 
     /// <summary>
     /// Off Windows, true for a name holding <c>\</c>: <c>Get-Item</c> / <c>Test-Path</c> would fold it to <c>/</c>, so
@@ -649,10 +657,14 @@ public static class BashRuntime
     /// </summary>
     public static bool FoldsBackslash(object? path) => ProviderPaths.FoldsBackslash(path);
 
+    /// <summary><see cref="FoldsBackslash(object?)"/>, and a relative name after a <c>cd</c> the location could not follow
+    /// (<see cref="ProviderPaths.Misreads"/>).</summary>
+    public static bool FoldsBackslash(SessionState session, object? path) => ProviderPaths.Misreads(session, path);
+
     /// <summary><c>Get-Item -LiteralPath -Force</c> for a name <see cref="FoldsBackslash"/> holds; throws
     /// <see cref="System.IO.FileNotFoundException"/> when nothing is there.</summary>
     public static System.IO.FileSystemInfo LiteralItem(SessionState session, string path) =>
-        ProviderPaths.LiteralItem(session.Path, path);
+        ProviderPaths.LiteralItem(session, path);
 
     /// <summary>
     /// The bash-visible spelling of a filesystem path (<c>C:\x</c> → <c>C:/x</c> on Windows):
@@ -699,6 +711,15 @@ public static class BashRuntime
 
     /// <summary>For the emitted <c>cd</c>: <see cref="SessionDirectory.Enter"/>.</summary>
     public static string? EnterDirectory(string path, SessionState session) => SessionDirectory.Enter(path, session);
+
+    /// <summary>For script text: the folder this session's work starts in (<see cref="SessionDirectory.StartOf"/>).</summary>
+    public static string StartFolder(SessionState session) => SessionDirectory.StartOf(session);
+
+    /// <summary>For script text that shows or compares it: <see cref="SessionDirectory.Shown"/>.</summary>
+    public static string ShownFolder(SessionState session) => SessionDirectory.Shown(session);
+
+    /// <summary>For the script text of a started shell: <see cref="SessionDirectory.StandIn"/>.</summary>
+    public static void StandIn(SessionState session, string folder) => SessionDirectory.StandIn(session, folder);
 
     /// <summary>
     /// bash's logical <c>cd</c> checks each directory it walks through before applying a <c>..</c>:

@@ -282,7 +282,7 @@ public sealed class InvokeBashCompgenCommand : BashCmdlet
 
     private IEnumerable<string> PathCandidates(string prefix, bool dirsOnly)
     {
-        string cwd = SessionState.Path.CurrentFileSystemLocation.ProviderPath;
+        string cwd = SessionDirectory.StartOf(SessionState);
         int slash = prefix.LastIndexOf('/');
         string dirPart = slash >= 0 ? prefix[..(slash + 1)] : "";
         string lookIn = dirPart.Length == 0 ? cwd : Path.Combine(cwd, dirPart);

@@ -86,7 +86,7 @@ public sealed class InvokeBashNohupCommand : BashCmdlet
             return;
         }
 
-        var cwd = SessionState.Path.CurrentFileSystemLocation.ProviderPath;
+        var cwd = SessionDirectory.StartOf(SessionState);
         bool defaultLog = outFile is null;
         var outPath = defaultLog ? Path.Combine(cwd, "nohup.out") : ResolveTarget(outFile!, cwd);
         string? errPath = errFile is null || errToOut ? null : ResolveTarget(errFile, cwd);

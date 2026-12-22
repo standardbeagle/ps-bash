@@ -40,7 +40,7 @@ public sealed class InvokeBashFfmpegTuiCommand : BashCmdlet
         }
 
         string? cwd = null;
-        try { cwd = SessionState.Path.CurrentFileSystemLocation.Path; }
+        try { cwd = SessionDirectory.StartOf(SessionState); }
         catch { /* provider path unavailable — ffprobe inherits the process cwd */ }
 
         var operand = args.FirstOrDefault(a => !a.StartsWith('-'));

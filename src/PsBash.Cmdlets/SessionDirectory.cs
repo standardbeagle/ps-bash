@@ -12,6 +12,12 @@ namespace PsBash.Cmdlets;
 /// process, and a background job is a runspace of the same process: all of them write that one folder, so it belongs to
 /// whichever moved last. Guard: <c>SessionDirectoryGuardTests</c>.
 /// </para>
+/// <para>
+/// <b>The location alone is not the answer either.</b> Off Windows PowerShell's location cannot enter a folder whose own
+/// name holds a <c>\</c>, so after <c>cd 'x\y'</c> it still names the folder before. Work that starts from the location asks
+/// <see cref="StartOf"/>, and what it starts in another runspace gets the folder through <see cref="Stand"/> or
+/// <see cref="StandIn"/>. REGRESSION: <c>cd 'x\y'; bash -c 'echo n > f'</c> wrote into the previous folder.
+/// </para>
 /// </summary>
 internal static class SessionDirectory
 {
@@ -35,6 +41,33 @@ internal static class SessionDirectory
         return IsUnfollowed(logical, location) ? logical! : BashRuntime.CdBase(logical, location);
     }
 
+    /// <summary>
+    /// The folder this session's work starts in: PowerShell's location, or the folder <c>cd</c> entered where the location
+    /// could not follow (<see cref="Ahead"/>). Throws what reading the location throws (no file system location).
+    /// </summary>
+    public static string StartOf(SessionState session) => Ahead(session) ?? session.Path.CurrentFileSystemLocation.ProviderPath;
+
+    /// <summary>The same as text to show: PowerShell's own spelling of the location, on any provider (<c>HKLM:\...</c>).</summary>
+    public static string Shown(SessionState session) => Ahead(session) ?? session.Path.CurrentLocation.Path;
+
+    /// <summary>
+    /// The folder <c>cd</c> entered while PowerShell's location stayed behind; null when the location is right. Not checked
+    /// to exist: a relative name there must not mean one in the old folder.
+    /// </summary>
+    public static string? Ahead(SessionState? session)
+        => session is not null && EntryOf(Runspace.DefaultRunspace) is { } left
+           && LocationOf(session) is { } location && IsUnfollowed(LogicalOf(session), location)
+            ? left.Entered : null;
+
+    /// <summary>
+    /// Whether this runspace may be in a folder its location could not follow, for code with no session at hand (a lookup
+    /// hook). True too often costs nothing: what runs because of it asks <see cref="StartOf"/>.
+    /// </summary>
+    public static bool MayBeAhead => EntryOf(Runspace.DefaultRunspace) is not null;
+
+    private static Unfollowed? EntryOf(Runspace? runspace)
+        => !OperatingSystem.IsWindows() && runspace is not null && Left.TryGetValue(runspace, out var left) ? left : null;
+
     /// <summary><c>$global:__PsBashCwd</c>, what <c>pwd</c> prints; null before the first move.</summary>
     internal static string? LogicalOf(SessionState session)
     {
@@ -57,18 +90,74 @@ internal static class SessionDirectory
     {
         var before = ProviderPaths.FoldsBackslash(path) ? LocationOf(session) : null;
         if (WorkingDirectory.TryEnter(path) is { } refused) return refused;
-        if (ProviderPaths.FoldsBackslash(path) && Runspace.DefaultRunspace is { } rs) Left.AddOrUpdate(rs, new Unfollowed(path, before));
+        if (OperatingSystem.IsWindows() || Runspace.DefaultRunspace is not { } rs) return null;
+        if (!ProviderPaths.FoldsBackslash(path)) { Left.Remove(rs); return null; }
+        Left.AddOrUpdate(rs, new Unfollowed(path, before));
+        TakeOverPrograms(session);
         return null;
+    }
+
+    /// <summary>
+    /// For the script text a started shell runs first: puts THIS session in <paramref name="folder"/>, which its
+    /// <c>Set-Location</c> could not enter. Throws when the OS refuses it: the text after it must not run elsewhere.
+    /// </summary>
+    public static void StandIn(SessionState session, string folder)
+    {
+        if (Enter(folder, session) is { } refused) throw new InvalidOperationException($"{folder}: {refused}");
+        session.PSVariable.Set("global:__PsBashCwd", folder);
+    }
+
+    /// <summary>
+    /// Puts a runspace this session is about to start work in (a job, a nested shell) in <paramref name="folder"/>, which
+    /// its location cannot enter. Done by the starter, not by the job's script: nothing there may call .NET before the
+    /// body (<see cref="JobScript"/>). The runspace is pooled: <see cref="Forget"/> when the work ends.
+    /// </summary>
+    public static void Stand(Runspace runspace, string folder)
+    {
+        string? before;
+        try { before = runspace.SessionStateProxy.Path.CurrentFileSystemLocation?.ProviderPath; }
+        catch (Exception ex) when (ex is InvalidOperationException or System.Management.Automation.RuntimeException) { before = null; }
+        Left.AddOrUpdate(runspace, new Unfollowed(folder, before));
+        runspace.SessionStateProxy.SetVariable("__PsBashCwd", folder);
+    }
+
+    /// <summary>Whether PowerShell's location cannot enter <paramref name="folder"/>, so a started runspace needs <see cref="Stand"/>.</summary>
+    public static bool NeedsStand(string folder) => ProviderPaths.FoldsBackslash(folder);
+
+    /// <summary>The next work of a pooled runspace starts where its own starter puts it.</summary>
+    public static void Forget(Runspace runspace) => Left.Remove(runspace);
+
+    /// <summary>The runspace's entry, to put back with <see cref="Restore"/> after one child ran elsewhere.</summary>
+    internal static object? Save() => EntryOf(Runspace.DefaultRunspace);
+
+    internal static void Restore(object? saved)
+    {
+        if (Runspace.DefaultRunspace is not { } rs) return;
+        if (saved is Unfollowed left) Left.AddOrUpdate(rs, left);
+        else Left.Remove(rs);
+    }
+
+    /// <summary>One child runs in <paramref name="folder"/> (<see cref="ChildDirectory"/>), whose name the location cannot follow.</summary>
+    internal static void StandForChild(SessionState session, string folder)
+    {
+        if (Runspace.DefaultRunspace is { } rs) Left.AddOrUpdate(rs, new Unfollowed(folder, LocationOf(session)));
+        TakeOverPrograms(session);
+    }
+
+    // PowerShell starts a program in its own location: from here on this session starts them (ProgramPaths). A job runspace
+    // has its hooks from its opening.
+    private static void TakeOverPrograms(SessionState session)
+    {
+        if (PsBash.Core.ScalarOverlay.Current is null) ProgramPaths.TakeOver(session.PSVariable.GetValue("ExecutionContext"));
     }
 
     private static bool IsUnfollowed(string? logical, string location)
         => ProviderPaths.FoldsBackslash(logical)
-           && Runspace.DefaultRunspace is { } rs && Left.TryGetValue(rs, out var left)
+           && EntryOf(Runspace.DefaultRunspace) is { } left
            && string.Equals(left.Entered, logical, StringComparison.Ordinal)
            // The location is where it was, or where PowerShell's reading of the name (`\` as `/`) took it.
            && (string.Equals(location, left.LocationBefore, StringComparison.Ordinal)
-               || string.Equals(location, logical!.Replace('\\', '/'), StringComparison.Ordinal))
-           && Directory.Exists(logical);
+               || string.Equals(location, logical!.Replace('\\', '/'), StringComparison.Ordinal));
 
     private static string? LocationOf(SessionState session)
     {

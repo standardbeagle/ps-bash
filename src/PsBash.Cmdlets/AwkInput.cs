@@ -445,7 +445,7 @@ internal sealed class AwkShell
 
         try
         {
-            var loc = _cmdlet.SessionState.Path.CurrentFileSystemLocation.ProviderPath;
+            var loc = SessionDirectory.StartOf(_cmdlet.SessionState);
             if (!string.IsNullOrEmpty(loc)) psi.WorkingDirectory = loc;
         }
         catch { /* not a filesystem location: inherit */ }

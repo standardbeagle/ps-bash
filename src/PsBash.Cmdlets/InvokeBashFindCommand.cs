@@ -76,7 +76,7 @@ public sealed class InvokeBashFindCommand : BashCmdlet
     private DateTime Now()
     {
         if (NowInDirectory.IsEmpty) return DateTime.Now;
-        string here = Path.TrimEndingDirectorySeparator(SessionState.Path.CurrentFileSystemLocation.ProviderPath);
+        string here = Path.TrimEndingDirectorySeparator(SessionDirectory.StartOf(SessionState));
         return NowInDirectory.TryGetValue(here, out var fixedNow) ? fixedNow : DateTime.Now;
     }
     private Func<FindCtx, bool> _expr = static _ => true;
@@ -977,7 +977,7 @@ public sealed class InvokeBashFindCommand : BashCmdlet
             if (workDir is not null)
             {
                 // -execdir: the command runs in the entry's directory, `pwd` included (ChildDirectory).
-                string here = SessionState.Path.CurrentFileSystemLocation.Path;
+                string here = SessionDirectory.StartOf(SessionState);
                 childDir = ChildDirectory.Enter(this, Path.GetFullPath(workDir.Length == 0 ? "/" : workDir, here));
             }
             FileSystemHelpers.SetLastExitCode(this, 0);

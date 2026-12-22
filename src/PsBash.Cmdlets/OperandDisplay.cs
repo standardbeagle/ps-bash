@@ -49,7 +49,7 @@ internal static class OperandDisplay
     {
         if (message.Length == 0) return message;
         string? cwd;
-        try { cwd = cmdlet.SessionState.Path.CurrentFileSystemLocation.ProviderPath; }
+        try { cwd = SessionDirectory.StartOf(cmdlet.SessionState); }
         catch { return message; } // non-filesystem location / no session state
         if (string.IsNullOrEmpty(cwd)) return message;
 

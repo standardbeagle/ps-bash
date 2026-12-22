@@ -191,7 +191,7 @@ public sealed class InvokeBashLessCommand : BashCmdlet
             {
                 FileName = nativeSource!,
                 UseShellExecute = false,
-                WorkingDirectory = SessionState.Path.CurrentLocation.Path,
+                WorkingDirectory = SessionDirectory.StartOf(SessionState),
             };
             foreach (var a in pagerArgs) psi.ArgumentList.Add(a);
             // Raw Process.Start (interactive pager — exempt from RunChildProcess),

@@ -1415,7 +1415,7 @@ public sealed class InvokeBashLsCommand : BashCmdlet
                 var matched = new List<string>();
                 try
                 {
-                    matched.AddRange(ProviderPaths.Resolved(SessionState.Path, p));
+                    matched.AddRange(ProviderPaths.Resolved(SessionState, p));
                 }
                 catch
                 {
