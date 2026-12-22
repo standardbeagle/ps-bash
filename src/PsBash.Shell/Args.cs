@@ -37,6 +37,11 @@ public record ShellArgs(
             ? home.TrimEnd('/', '\\') + "/.bash_history"
             : null;
 
+    /// <summary>The folder of the history file: HOME as the user wrote it, null (no history file) when it is relative, and the
+    /// account's when it is not set.</summary>
+    internal static string? HistoryHome(string? home, bool windows, Func<string?> accountFolder)
+        => home is null ? accountFolder() : Path.IsPathRooted(home) ? home : null;
+
     /// <summary>
     /// The script text with the command-line options (<see cref="Prelude"/>) run first. They go on the script's first
     /// line, so <c>$LINENO</c> is unchanged; a first line that is a <c>#!</c> line is a comment after the <c>;</c>.

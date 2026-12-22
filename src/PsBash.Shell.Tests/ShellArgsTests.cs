@@ -24,6 +24,54 @@ public class ShellArgsTests
     public void DefaultHistFile_SetOnlyForAnInteractiveShellWithoutOne(bool interactive, string? current, string? home, string? expected)
         => Assert.Equal(expected, ShellArgs.DefaultHistFile(interactive, current, home));
 
+    // On Windows `/home/u` and `\u` are folders on whatever drive is current and `C:u` one below the current folder. Such a HOME
+    // gives no history file: not one there, and not the user's own either, which `history -w` would overwrite.
+    [Theory]
+    [InlineData(@"C:\Users\u", true)]
+    [InlineData("C:/Users/u", true)]
+    [InlineData("/c/Users/u", true)]
+    [InlineData("/mnt/c/Users/u", true)]
+    [InlineData(@"\\server\share\u", true)]
+    [InlineData("//server/share/u", true)]
+    [InlineData("/tmp", true)]
+    [InlineData("/tmp/u", true)]
+    [InlineData("/tmp/a/../u", true)]
+    [InlineData("/tmp/..", false)]
+    [InlineData("/tmp/../u", false)]
+    [InlineData(@"/tmp\..\u", false)]
+    [InlineData("/tmp/a/../../u", false)]
+    [InlineData("/tmp/../tmp/u", false)] // the folder beside the temporary one
+    [InlineData("/tmpx", false)]
+    [InlineData("/home/u", false)]
+    [InlineData(@"\u", false)]
+    [InlineData("/", false)]
+    [InlineData(@"\", false)]
+    [InlineData("C:u", false)]
+    [InlineData("C:", false)]
+    [InlineData("u", false)]
+    [InlineData("", false)]
+    public void HistoryHome_OnWindows_IsAFullPathOrBelowTmp_ElseThereIsNoHistoryFile(string home, bool valid)
+    {
+        var found = ShellArgs.HistoryHome(home, windows: true, () => @"C:\Users\account");
+
+        Assert.Equal(valid ? home : null, found);
+        if (!valid) Assert.Null(ShellArgs.DefaultHistFile(true, null, found));
+    }
+
+    [Theory]
+    [InlineData("/home/u", "/home/u")]
+    [InlineData("/tmp/../u", "/tmp/../u")]
+    [InlineData("u", null)]
+    [InlineData("", null)]
+    public void HistoryHome_OnLinuxAndMacOS_IsAnyPathFromTheRoot(string home, string? expected)
+        => Assert.Equal(expected, ShellArgs.HistoryHome(home, windows: false, () => "/home/account"));
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void HistoryHome_WhenHomeIsNotSet_IsTheAccountsFolder(bool windows)
+        => Assert.Equal("/c/account", ShellArgs.HistoryHome(null, windows, () => "/c/account"));
+
     [Fact]
     public void Parse_EmptyArgs_ReturnsDefaults()
     {

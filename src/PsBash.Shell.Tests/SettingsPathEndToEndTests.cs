@@ -55,4 +55,25 @@ public sealed class SettingsPathEndToEndTests : IDisposable
         Assert.Contains("from-the-new-home", said);
         Assert.DoesNotContain("from-the-old-home", said);
     }
+
+    // Reads the variable only: nothing here writes a history file.
+    [SkippableTheory]
+    [InlineData("/home/nobody-here", "")]
+    [InlineData(@"\nobody-here", "")]
+    [InlineData("C:nobody-here", "")]
+    [InlineData("/tmp/../nobody-here", "")]
+    [InlineData("/tmp/nobody-here", "/tmp/nobody-here/.bash_history")]
+    [InlineData("/c/Users/nobody-here", "/c/Users/nobody-here/.bash_history")]
+    [InlineData("C:/Users/nobody-here", "C:/Users/nobody-here/.bash_history")]
+    public async Task OnWindows_AHomeThatIsNoFullPath_GivesNoHistoryFile(string home, string expected)
+    {
+        Skip.IfNot(OperatingSystem.IsWindows(), "Windows-only: elsewhere every path from / is a full path");
+        Skip.If(InteractiveShellHarness.FindPsBashBinary() is null, "ps-bash binary not built");
+
+        var (exit, stdout, stderr) = await _host.RunArgsAsync(["-i", "-c", "echo \"[$HISTFILE]\""],
+            new Dictionary<string, string?> { ["HOME"] = home, ["HISTFILE"] = null }, cwd: _root);
+
+        Assert.True(exit == 0, stdout + stderr);
+        Assert.Equal($"[{expected}]", stdout.Trim());
+    }
 }

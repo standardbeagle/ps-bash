@@ -880,9 +880,8 @@ static bool HasNoTempFolder()
     return true;
 }
 
-// HOME as the user wrote it; a relative one is no home, and an unset one the account's.
 static string? HistoryHome()
-    => Environment.GetEnvironmentVariable("HOME") is { } home ? (Path.IsPathRooted(home) ? home : null) : SettingsPaths.UserFolder();
+    => ShellArgs.HistoryHome(Environment.GetEnvironmentVariable("HOME"), OperatingSystem.IsWindows(), SettingsPaths.UserFolder);
 
 static string? ResolveHostBinary()
 {
