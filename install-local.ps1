@@ -39,7 +39,9 @@ dotnet test src/PsBash.Core.Tests/PsBash.Core.Tests.csproj -c Release -m:1 -node
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 $publishDir = "src/PsBash.Shell/bin/Release/net10.0/win-x64/publish"
-$destDir = "$env:USERPROFILE\.local\bin"
+. (Join-Path $PSScriptRoot 'scripts/paths.ps1')
+$destDir = "$(Get-FullFolder USERPROFILE)\.local\bin"
+$tempDir = Get-TempFolder
 
 # The daemon hosts of the build being replaced. They are retired AFTER the swap (below), each only once it runs no
 # command, so an agent's long build or test run finishes instead of dying with exit 125. REGRESSION: this script asked
@@ -140,7 +142,7 @@ $bashShim = Join-Path $destDir 'bash.exe'
 Move-OutOfTheWay $bashShim
 Copy-Item (Join-Path $destDir 'ps-bash.exe') $bashShim -Force
 
-Remove-Item "$env:TEMP\ps-bash\module-*" -Recurse -Force -ErrorAction SilentlyContinue
+Remove-Item "$tempDir\ps-bash\module-*" -Recurse -Force -ErrorAction SilentlyContinue
 
 Write-Host "Deployed ps-bash to $destDir\ps-bash.exe (agent shell alias: $bashShim)" -ForegroundColor Green
 
@@ -195,6 +197,7 @@ if ($oldHosts.Count -gt 0) {
 # psm1's probe loop (see PsBash.psm1) prefers the Runtime.dll variant.
 
 $documentsDir = [Environment]::GetFolderPath('MyDocuments')
+if (-not $documentsDir) { throw 'This account has no Documents folder to install the module into.' }
 $moduleRoot   = Join-Path $documentsDir 'PowerShell\Modules'
 $psBashDir    = Join-Path $moduleRoot   'PsBash'
 $cmdletsDir   = Join-Path $moduleRoot   'PsBash.Cmdlets'
@@ -223,7 +226,7 @@ function Ensure-RealDirectory($dir) {
 # Build the binary cmdlets DLL (Release) for the module install. PsBash.Cmdlets
 # multi-targets net8.0 + net10.0; PSGallery distribution and the user's stock
 # pwsh 7.4 both expect net8.0.
-$cmdletsBuildDir = Join-Path $env:TEMP 'ps-bash\module-build\PsBash.Cmdlets\net8.0'
+$cmdletsBuildDir = Join-Path $tempDir 'ps-bash\module-build\PsBash.Cmdlets\net8.0'
 Remove-Item $cmdletsBuildDir -Recurse -Force -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Path $cmdletsBuildDir -Force | Out-Null
 

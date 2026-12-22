@@ -12,6 +12,9 @@ $script = Join-Path $PSScriptRoot "pages/$Page.ps1"
 if (-not (Test-Path $script)) {
   throw "No page script $script. Pages: $((Get-ChildItem (Join-Path $PSScriptRoot pages) -Filter *.ps1).BaseName -join ', ')"
 }
+# Every page's fixture folder is made under TEMP and removed again.
+. (Join-Path $PSScriptRoot '../../../scripts/paths.ps1')
+$env:TEMP = $env:TMP = Get-TempFolder
 $user = [regex]::Escape($env:USERNAME)
 & {
   . (Join-Path $PSScriptRoot 'header.ps1')

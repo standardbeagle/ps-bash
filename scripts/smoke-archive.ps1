@@ -45,6 +45,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'paths.ps1')
 
 if (-not (Test-Path -LiteralPath $StageDir)) {
     throw "package directory not found: $StageDir"
@@ -77,7 +78,7 @@ if (-not $IsWindows) {
 }
 
 # Randomized endpoint: never adopt a host left behind by another step or a developer shell.
-$smokeDir = Join-Path ([IO.Path]::GetTempPath()) 'ps-bash'
+$smokeDir = Join-Path (Get-TempFolder) 'ps-bash'
 [void](New-Item -ItemType Directory -Force $smokeDir)
 $env:PSBASH_IPC_ENDPOINT = 'unix:' + (Join-Path $smokeDir ('smoke-' + [guid]::NewGuid().ToString('N').Substring(0, 8) + '.sock'))
 
