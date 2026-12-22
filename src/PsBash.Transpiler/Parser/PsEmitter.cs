@@ -9084,8 +9084,8 @@ public static partial class PsEmitter
                 return false;
             if (head.Length > 0) parts = parts.Insert(0, new WordPart.Literal(head));
             // bash 5.2 leaves a tilde on the right of an associative `[key]=value` literal (an indexed one expands it).
-            if (parts.Any(p => p is WordPart.TildeSub))
-                parts = parts.Select(p => p is WordPart.TildeSub ts ? (WordPart)new WordPart.Literal("~" + ts.User + (ts.SlashConsumed ? "/" : "")) : p).ToImmutableArray();
+            if (parts.Any(p => p is WordPart.TildeSub or WordPart.SingleQuoted { Tilde: not null }))
+                parts = parts.Select(p => p is WordPart.SingleQuoted { Tilde: { } written } ? new WordPart.Literal(written) : p is WordPart.TildeSub ts ? (WordPart)new WordPart.Literal("~" + ts.User + (ts.SlashConsumed ? "/" : "")) : p).ToImmutableArray();
             string valueExpr = "(" + EmitAssignmentValue(new CompoundWord(parts)) + ")";
             entries.Add(keyExpr + ", " + valueExpr);
             indexedEntries.Add("[string](Invoke-BashArith ([string]" + keyExpr + ")), " + valueExpr);
@@ -10082,7 +10082,7 @@ public static partial class PsEmitter
         int slash = s.IndexOf('/');
         string prefix = slash < 0 ? s : s[..(slash + 1)];
         var head = BashParser.DecomposeWord(prefix, braceExpansion: false);
-        if (head.IsDefaultOrEmpty || head[0] is not WordPart.TildeSub) return word;
+        if (head.IsDefaultOrEmpty || head[0] is not (WordPart.TildeSub or WordPart.SingleQuoted { Tilde: not null })) return word;
         if (slash >= 0 && slash + 1 < s.Length) head = head.Add(new WordPart.Literal(s[(slash + 1)..]));
         return head.AddRange(word.RemoveRange(0, n));
     }
@@ -12592,18 +12592,25 @@ public static partial class PsEmitter
         if (suffix.StartsWith("/") && !suffix.StartsWith("//"))
         {
             var (find, replace) = SplitPatsubOperands(suffix[1..]);
-            return SubstituteExpr(open, varRef, TildeFind(find), replace, first: true);
+            return SubstituteExpr(open, varRef, TildeFind(find), TildeUser(replace), first: true);
         }
         // Replace all: ${VAR//find/replace} — escape find literally; 2-arg overload = all.
         if (suffix.StartsWith("//"))
         {
             var (find, replace) = SplitPatsubOperands(suffix[2..]);
-            return SubstituteExpr(open, varRef, TildeFind(find), replace, first: false);
+            return SubstituteExpr(open, varRef, TildeFind(find), TildeUser(replace), first: false);
         }
 
         // A leading unquoted `~` / `~/` of the pattern is the home directory (matched literally).
         static string TildeFind(string find)
             => find == "~" || find.StartsWith("~/", StringComparison.Ordinal) ? "\"$HOME\"" + find[1..] : find;
+
+        // A leading unquoted `~user` of the replacement is that user's home folder.
+        static string TildeUser(string replace)
+        {
+            var m = System.Text.RegularExpressions.Regex.Match(replace, @"^~([A-Za-z0-9_][\w.-]*)(?=/|$)");
+            return m.Success && PsBash.Core.Platform.AccountNames.TryHomeFolder(m.Groups[1].Value, out var home) ? home + replace[m.Length..] : replace;
+        }
 
         // A quoted / variable operand (`$'\n'`, `$nl`, `'x'`) is the quote-removed VALUE, matched literally; `$` in the
         // replacement is doubled because .NET reads `$1` / `$&` there.

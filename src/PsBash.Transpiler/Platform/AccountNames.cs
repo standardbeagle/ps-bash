@@ -13,7 +13,8 @@ namespace PsBash.Core.Platform;
 /// </para>
 /// <para>
 /// Layout: only the FIRST member of <c>struct passwd</c> (<c>pw_name</c>) and <c>struct group</c> (<c>gr_name</c>) is
-/// read, and it is the first member on glibc, musl and Darwin alike, so no per-target offsets are needed. The struct
+/// read by the id lookups, and it is the first member on glibc, musl and Darwin alike; only <see cref="TryHomeFolder"/>
+/// needs an offset. The struct
 /// buffer is oversized (the largest, Darwin's <c>struct passwd</c>, is 72 bytes).
 /// </para>
 /// </summary>
@@ -58,6 +59,40 @@ public static unsafe class AccountNames
         catch (Exception e) when (e is EntryPointNotFoundException or DllNotFoundException) { return null; }
         return TryUserName(euid, out var name) ? name : null;
     }
+
+    /// <summary>
+    /// The home folder of the user <paramref name="name"/> (<c>~name</c>), from libc <c>getpwnam_r</c>. False when there is
+    /// no such user, or on a system that cannot be asked (Windows).
+    /// </summary>
+    public static bool TryHomeFolder(string name, out string home)
+    {
+        home = "";
+        // pw_dir's offset: glibc and musl have name, passwd, uid, gid, gecos, dir; Darwin has change, class before gecos.
+        int offset = OperatingSystem.IsLinux() ? 32 : OperatingSystem.IsMacOS() ? 48 : 0;
+        if (offset == 0 || IntPtr.Size != 8 || !Supported || name.Length == 0 || name.Contains('\0')) return false;
+        byte* entry = stackalloc byte[StructBytes];
+        for (int size = InitialStringBytes; size <= MaxStringBytes; size *= 4)
+        {
+            var buf = new byte[size];
+            fixed (byte* b = buf)
+            fixed (byte* n = System.Text.Encoding.UTF8.GetBytes(name + "\0"))
+            {
+                IntPtr result = IntPtr.Zero;
+                int rc;
+                try { rc = getpwnam_r(n, entry, b, (nuint)size, &result); }
+                catch (Exception e) when (e is EntryPointNotFoundException or DllNotFoundException) { return false; }
+                if (rc == ERANGE) continue;
+                if (rc != 0 || result == IntPtr.Zero) return false;
+                var dir = *(IntPtr*)((byte*)result + offset);
+                home = dir == IntPtr.Zero ? "" : Marshal.PtrToStringUTF8(dir) ?? "";
+                return home.StartsWith('/');
+            }
+        }
+        return false;
+    }
+
+    [DllImport("libc", EntryPoint = "getpwnam_r")]
+    private static extern int getpwnam_r(byte* name, byte* pwd, byte* buf, nuint buflen, IntPtr* result);
 
     [DllImport("libc", EntryPoint = "geteuid")]
     private static extern uint geteuid();
