@@ -1,0 +1,13 @@
+PSBASH-ORACLE-CASSETTE v1
+bash-version: 5.3.9(1)-release
+exit-code: 0
+script-length: 433
+stdout-length: 117
+stderr-length: 0
+==== SCRIPT ====
+cd "$(mktemp -d)" || exit 1; : > f1; : > f2; : > '*'; P=/usr/bin/printf; set -- '*' '~' '~/x' 'f?' '[f]1' 'a b' '' -x:y -- '\*'; v='~ *'; e=; set -f; set -- /usr/bin/printf '<%s>'; "$@" $v "$v" -x:y -- a{b,c} $((1+2)) $e "$e" ~"$e" $(echo '~'); c=(printf '<%s>' -a); "${c[@]}" $v -b 'c d'; /usr/bin/printf '<%s>' "${c[@]}" --% "$v"; /usr/bin/printf '<%s>' --% 'a  b'; "$@" --% 'a  b'; set --; "$@" /usr/bin/printf '<%s>' '~' ok; echo
+==== STDOUT ====
+<~><*><~ *><-x:y><--><ab><ac><3><><~><~><-a><~><*><-b><c d><printf><<%s>><-a><--%><~ *><--%><a  b><--%><a  b><~><ok>
+
+==== STDERR ====
+

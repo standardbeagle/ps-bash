@@ -1,0 +1,13 @@
+PSBASH-ORACLE-CASSETTE v1
+bash-version: 5.3.9(1)-release
+exit-code: 0
+script-length: 194
+stdout-length: 3
+stderr-length: 0
+==== SCRIPT ====
+cd "$(mktemp -d)" || exit 1; : > f1; : > f2; : > '*'; P=/usr/bin/printf; set -- '*' '~' '~/x' 'f?' '[f]1' 'a b' '' -x:y -- '\*'; OLDPWD="$PWD/f?"; /usr/bin/printf '%s\n' ~- | sed 's,.*/,,'; echo
+==== STDOUT ====
+f?
+
+==== STDERR ====
+

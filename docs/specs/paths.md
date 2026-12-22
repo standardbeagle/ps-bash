@@ -68,10 +68,28 @@ names the only exceptions: tar member names, which are archive data, not filesys
 | `mktemp` | `InvokeBashMktempCommand` (`BashText`; `Path` stays native for PowerShell callers) |
 | `realpath`, `readlink` | `InvokeBashRealpathCommand`, `InvokeBashReadlinkCommand` |
 | `which`, `type`, `command -v`/`-V` | `InvokeBashWhichCommand`, `InvokeBashTypeCommand.PathFiles` (PATH entry + `/` + file), `InvokeBashCommandCommand.Describe` |
-| glob results | `BashGlob` keeps the pattern's own separators; `ConvertToBashWordsCommand` relativizes through `ToShell` |
+| glob results | `BashGlob` keeps the pattern's own separators; `ConvertToBashWordsCommand` relativizes through `ToShell`. A backslash that begins a name is no separator (see below) |
 | `find`, `ls`, `du`, `tree`, `file`, `stat` names | the per-cmdlet display helpers (`OperandDisplay`, `FileHeaders`) |
 | file-name prefixes and headers (`grep`, `rg`, `head`/`tail` `==> f <==`, `wc`, `cat`, `sed`, `sort`, `split`, `gzip`, `tar -v`, `cp`/`mv`/`ln`/`rm`/`mkdir`/`rmdir`/`install`/`chmod`/`tee` `-v` and errors) | `BashPath.ToShell` at each display site (was a per-cmdlet `Replace`) |
 | prompt `\w` / `\W` | `BashPromptText` (reads `$PWD`; `HOME` and the fallback cwd through `ToShell`) |
+
+### A backslash before a pattern never names a root
+
+On Windows a literal backslash in a pattern separates only **after a name or a drive letter**: `dir\\*`, `C:\\dir\\*`,
+`C:\\*`. One that begins a name (at the start of the word, or after `/`) is part of that name, as in bash, and since no
+Windows file has it, the word matches nothing and stays text:
+
+| Word | bash | ps-bash on Windows |
+|---|---|---|
+| `\\*`, `$dir\\*` with an empty `dir`, `/\\*`, `dir/\\*` | text | text |
+| `\\\\server\\share\\*` | text | text: with an empty variable it would reach a server the script never named. ps-bash expands no pattern on a UNC path; `//server/share/*` is `/server/share/*` on the current drive |
+| `$dir/*` with an empty `dir`, `/*` | the root | the root of the current drive |
+| `dir\\*`, `C:\\dir\\*`, `C:\\*` | text | the directory written; an expansion never starts higher than the script wrote |
+
+`BashGlobText.BeginsNameWithBackslash` is the one rule, for `BashGlob` (every word the shell expands), for the operands a command
+expands itself in a direct module call (`FileSystemHelpers.IsCmdletGlobOperand`, `ResolveOperandPaths`) and for the module's
+`Resolve-BashGlob`. From v0.14.3 to v0.15.10 `\\*` listed the root of the current drive. Tests: `BashGlobTests`,
+`BackslashBeforePatternTests` (Core and Differential), `WordShapeTests`.
 
 ### Inbound mappers (one helper)
 

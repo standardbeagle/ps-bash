@@ -33,6 +33,26 @@ public class WordShapeTests
         return Compare("program", "/usr/bin/printf");
     }
 
+    /// <summary>
+    /// What a real program is started with, on Windows too, where there is no <c>/usr/bin/printf</c>: the ps-bash launcher
+    /// itself, run as an external program that prints its own arguments. One process per word, so a few words only.
+    /// </summary>
+    [SkippableTheory]
+    [InlineData(@"\\*", @"$e\\*", @"""$e""\\*", @"$e\\*/x", @"\\\\srv\\share\\*", @"/\\*", @"$x\\*", @"'\'*")]
+    [InlineData("{}/x", "{}.bak", "{}", "{}{}", @"$e\\*{}/x", @"\*", @"\~", "\"q r\"/")]
+    public async Task Words_ToAStartedProgram_AreBashsArguments(params string[] words)
+    {
+        Skip.If(AssertOracle.PsBashPath is null, "ps-bash binary not built");
+        Skip.If(OracleCassette.CurrentMode == OracleRunMode.Record, "the answers are recorded by the full comparison");
+        string printer = "'" + AssertOracle.PsBashPath!.Replace('\\', '/') + "' -c 'f=$1; shift; printf \"$f\" \"$@\"' print-arguments";
+        var bash = ReadAnswers();
+        var numbered = words.Select((w, i) => (Id: i, Word: w)).ToList();
+        var result = await AssertOracle.RunPsBashOnlyAsync(WordShapes.Script(EmptyDir.Value, printer, numbered), TimeSpan.FromMinutes(2));
+        var actual = WordShapes.Answers(result.Stdout);
+        Assert.True(actual.Count == words.Length, $"{actual.Count} of {words.Length} words printed.\n{result.Stdout}\n{result.Stderr}");
+        Assert.Equal(words.Select(w => w + "  " + bash[w]), numbered.Select(w => w.Word + "  " + actual[w.Id]));
+    }
+
     /// <summary>The recorded answers cover exactly the shapes the generator makes.</summary>
     [Fact]
     public void RecordedAnswers_CoverEveryShape()

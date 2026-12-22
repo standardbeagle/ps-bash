@@ -137,7 +137,7 @@ public class WordGuardTests
     {
         var ps = PsEmitter.Transpile("\"$@\" '<%s>' a,b -x[abc -a,b")!;
         Assert.DoesNotContain(Refusal, ps);
-        Assert.Contains("'a,b' '-x[abc' '-a,b'", ps);
+        Assert.All(["'<%s>'", "'a,b'", "'-x[abc'", "'-a,b'"], w => Assert.Contains("$__dyn += @(" + w + ")", ps));
     }
 
     /// <summary>No ordinary word meets the guard: every pair of word pieces, as an operand and as a redirect target.</summary>

@@ -72,7 +72,7 @@ public sealed class ConvertToBashWordsCommand : BashCmdlet
     private IEnumerable<string> ExpandGlob(string word)
     {
         string pattern = OperatingSystem.IsWindows() && word.Length >= 3 && char.IsAsciiLetter(word[0])
-            && word[1] == ':' && word[2] == '\\'
+            && word[1] == ':' && word[2] == '\\' && !BashGlobText.BeginsNameWithBackslash(word)
             ? BashPath.ToShell(word)
             : word;
         if (ConvertToBashGlobCommand.IsNoGlob(SessionState) || !BashGlob.HasPattern(pattern)) return new[] { word };

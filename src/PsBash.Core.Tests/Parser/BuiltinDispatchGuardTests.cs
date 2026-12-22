@@ -62,7 +62,7 @@ public class BuiltinDispatchGuardTests
     [InlineData("c=break; for i in 1; do $c; done", " -LoopMode 0)")]
     [InlineData("c=break; $c", " -LoopMode 1)")]
     [InlineData("c=break; while :; do eval '$c'; done", " -LoopMode 0)")]   // static eval text, inline in the loop
-    [InlineData("run() { \"$@\"; }; for i in 1; do run continue; done", "& (Resolve-BashCommand $__dyn[0] -LoopMode 1)")]
+    [InlineData("run() { \"$@\"; }; for i in 1; do run continue; done", "& (Resolve-BashProgram (Resolve-BashCommand $__dyn[0] -LoopMode 1)")]
     public void Transpile_UnitNamingLoopControl_PassesTheCallSitesLoopMode(string bash, string expected)
         => Assert.Contains(expected, PsEmitter.Transpile(bash));
 

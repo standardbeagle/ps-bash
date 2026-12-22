@@ -1,0 +1,25 @@
+PSBASH-ORACLE-CASSETTE v1
+bash-version: 5.3.9(1)-release
+exit-code: 0
+script-length: 278
+stdout-length: 77
+stderr-length: 0
+==== SCRIPT ====
+cd "$(mktemp -d)" || exit 1; e=; for w in \\*; do printf '<%s>\n' "$w"; done; for w in $e\\* "$e"\\*/x '\'* \\\\*; do printf '<%s>\n' "$w"; done; a=(\\* $e\\*); a+=("$e"\\*); a[3]=$e\\*; printf '<%s>\n' ${#a[@]} "${a[@]}"; set -- $e\\* \\\\srv\\share\\*; printf '<%s>\n' $# "$@"
+==== STDOUT ====
+<\*>
+<\*>
+<\*/x>
+<\*>
+<\\*>
+<4>
+<\*>
+<\*>
+<\*>
+<\*>
+<2>
+<\*>
+<\\srv\share\*>
+
+==== STDERR ====
+

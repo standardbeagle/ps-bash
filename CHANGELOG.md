@@ -6,7 +6,34 @@ the most recent releases to stay under the PSGallery ReleaseNotes size cap; this
 file is the complete history. See also the GitHub releases:
 https://github.com/standardbeagle/ps-bash/releases
 
-## v0.15.11
+## v0.15.12
+
+**On Windows, `\\*` no longer lists the root of the drive.** A word that begins with a literal backslash was read as a path from
+the root of the current drive. So `rm -rf $dir\\*` with an empty `dir` named everything on the drive, where bash passes the text
+`\*`. Every version from 0.14.3 to 0.15.10 has this fault. A backslash now separates only after a name or a drive letter
+(`dir\\*`, `C:\\dir\\*`); one that begins a name stays text, as in bash. This holds for every command, `for` lists, arrays,
+`set --`, redirect targets and `eval`. `\\\\server\\share\\*` stays text too.
+
+**A program gets the arguments bash made.** On Linux and macOS, ps-bash's words to external programs were expanded a second time, by
+PowerShell, which also reads a backslash as a slash. So `sudo rm -rf $dir\\*` with an empty `dir` named everything in the root,
+`git rm -- "$@"` with an argument `*` named every file, and `~` became the home directory. Earlier versions do this too; 0.15.7 was
+checked. This covers `prog "$@"`,
+`prog "${a[@]}"`, `prog $v`, `prog *` with a file whose own name is a pattern, a command named by a variable, and `xargs`,
+`find -exec`, `env`, `command` and `time` in front of a program. ps-bash's own commands (`rm`, `mv`, `cp`, …) were not affected.
+
+**On Windows, `rm` and `mv` refuse a drive root in every spelling.** `C:`, `C:.` and `C:..` are the current folder of that drive and
+its parent: `rm -rf C:` could remove that folder, and is now refused like `rm -rf .`. The device names of a volume
+(`\\?\GLOBALROOT\Device\…`) and `\\` count as the root too. `mv` refuses a root as its source before it copies anything. `C:foo`
+stays an ordinary name.
+
+**Known issue, also in 0.15.7: text that isn't UTF-8.** On Linux and macOS, text that isn't valid UTF-8 is changed when it is kept in
+a variable: a Latin-1 file read with `$(cat file)` and written back is damaged. Copy such files with `cp`. The fix comes in
+0.15.13.
+
+**Known issue, also in 0.15.7: array names that differ only in case** are one array, on Windows plain variables too. After
+`files=(a b)` and later `FILES=(c)`, `rm "${files[@]}"` removes `c`. Until this is fixed, give such variables different names.
+
+This version also brings everything below, which was prepared as v0.15.11 and never published.
 
 **One bash word is always one argument.** Several words became two arguments, so a command could act on a name the script
 never wrote:
@@ -36,6 +63,10 @@ file once instead of two or three times, and on Windows take sizes and times fro
 that listing late: while another program keeps a file open, or changed it through another hard link, a repeated search can
 miss the latest change. `--no-index` asks each file instead; `rg`, `grep`, `find`, `ls`, `du` and `tree` accept it. Output
 order is unchanged.
+
+## v0.15.11
+
+Tagged, but never published: a test on Windows found the `\\*` fault described under v0.15.12, which contains all of its changes.
 
 ## v0.15.10
 
