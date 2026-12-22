@@ -9370,8 +9370,11 @@ public static partial class PsEmitter
         if (word.Parts is [WordPart.EscapedLiteral { Value: " " or "\t" }, ..])
             return FlattenPartsToDoubleQuotedString(word.Parts);
 
-        // A blank only PowerShell ends a word at (a no-break space) beside other parts: one string.
-        if (word.Parts.Length > 1 && word.Parts.Any(p => p is WordPart.Literal { Value: var v } && v.Any(PsBuild.IsPowerShellBlank))
+        // Literal text PowerShell reads as syntax (a brace, a no-break space) beside other parts: one string. Escaped in a
+        // bare word it is not enough: PowerShell takes the braces of `{`}"$x" for a format item and fails.
+        if (word.Parts.Length > 1
+            && word.Parts.Any(p => p is WordPart.Literal { Value: var v } && PsBuild.BarewordNeedsEscape(v, atWordStart: false)
+                || p is WordPart.EscapedLiteral { Value: var e } && PsBuild.BarewordNeedsEscape(e, atWordStart: false))
             && !word.Parts.Any(p => p is WordPart.GlobPart or WordPart.ProcessSub))
             return TransformWordPath(FlattenPartsToDoubleQuotedString(word.Parts));
 
@@ -10180,7 +10183,8 @@ public static partial class PsEmitter
         {
             null => "$HOME",
             "+" => "$env:PWD",      // ~+  -> $PWD (the shell form, docs/specs/paths.md)
-            "-" => "$env:OLDPWD",   // ~-  -> $OLDPWD
+            // Unset, bash leaves the text: `rm -rf ~-/x` must not become `/x`.
+            "-" => "$($env:OLDPWD ?? '~-')",   // ~-  -> $OLDPWD
             // ~user / ~N (dirstack) have no faithful PowerShell equivalent; keep
             // the literal `~user` (degrade) rather than emitting a bogus var.
             _ => $"~{ts.User}",
@@ -12984,7 +12988,7 @@ public static partial class PsEmitter
         // at the closing brace, so `"${f}x"` / `"${f}_bak"` / `x="${f}1"` emitted `$env:fx` (another,
         // unset variable) and printed "" silently. A `$f` (no braces) is never followed by a name
         // char — the parser takes it into the name — but `$f?` is.
-        static bool Folds(char c) => c is ':' or '.' or '_' or '?' || char.IsAsciiLetterOrDigit(c);
+        static bool Folds(char c) => c is ':' or '.' or '_' or '?' || char.IsLetterOrDigit(c);
         // Quoted text glued after the variable folds the same way once flattened into one string:
         // `$y'x'`, `$y"x"`, `"$y""x"`.
         return part switch

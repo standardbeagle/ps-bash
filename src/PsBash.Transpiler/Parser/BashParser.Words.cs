@@ -1077,7 +1077,8 @@ public sealed partial class BashParser
         int start = pos;
         while (pos < len && raw[pos] != '/')
         {
-            if (raw[pos] is '\'' or '"' or '\\' or '$' or '`') return 0;
+            // Nor for anything else no login name holds (`~{}`, `~,`, `~*`): it stays text, or a glob.
+            if (!(char.IsLetterOrDigit(raw[pos]) || raw[pos] is '_' or '.' or '-' or '+' or ':' or '@')) return 0;
             pos++;
         }
 

@@ -62,8 +62,8 @@ public static class BashLexer
                 if (end >= pos + 4 && input[end - 1] == ')' && input[end - 2] == ')') arithEnd = end;
             }
 
-            // Comments: skip to end of line.
-            if (c == '#')
+            // Comments: skip to end of line. Only a word starts one: the `#` of `!#` is text.
+            if (c == '#' && !AfterBang(tokens, pos))
             {
                 while (pos < len && input[pos] != '\n')
                     pos++;
@@ -221,9 +221,10 @@ public static class BashLexer
             // A brace is reserved only as a token of its own. Glued to more text (`{a,b}`, `{x}_a`, `}_{a,b}`, `{fd}>f`,
             // `{}`, `{}.bak`) it is an ordinary character of a word, scanned below like any other: a word cut after `{}`
             // made `xargs -I{} rm -rf {}/build` run `rm -rf x /build`.
-            // A redirect's target or delimiter is always a word: `<<{`, `<<!`, `> !x`.
+            // So is one glued to a `!` (`!{`). A redirect's target or delimiter is always a word: `<<{`, `<<!`, `> !x`.
             bool wordChar = c is '{' or '}' && pos + 1 < len
                     && (!IsBlankOrOperatorChar(input[pos + 1]) || StartsProcessSub(input, pos + 1))
+                || c is '{' or '}' && AfterBang(tokens, pos)
                 || c is '{' or '}' or '!' && tokens.Count > 0 && IsRedirectOperator(tokens[^1].Kind);
 
             // `!(` is the extglob NEGATION in argument / pattern position (`[[ x == !(*.log) ]]`,
@@ -581,6 +582,10 @@ public static class BashLexer
     /// </summary>
     /// <summary>A CR that ends a line: CRLF (Windows scripts) or the last character of the input.</summary>
     private static bool IsLineEndCr(string input, int pos) => pos + 1 >= input.Length || input[pos + 1] == '\n';
+
+    /// <summary>True when <paramref name="pos"/> touches a <c>!</c> token: bash reads <c>!x</c> as one word (the parser joins them).</summary>
+    private static bool AfterBang(List<BashToken> tokens, int pos)
+        => tokens.Count > 0 && tokens[^1] is { Kind: BashTokenKind.Bang } bang && bang.Position + 1 == pos;
 
     private static bool StartsProcessSub(string input, int pos)
         => input[pos] is '<' or '>' && pos + 1 < input.Length && input[pos + 1] == '(';
