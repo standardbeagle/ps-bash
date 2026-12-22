@@ -72,18 +72,77 @@ internal static class RmRootPolicyResolver
     public static bool IsAllSlashes(string display) => display.Length > 0 && display.All(c => c == '/');
 
     /// <summary>
-    /// Whether the full path <paramref name="fullPath"/> (<see cref="Path.GetFullPath(string)"/> of an existing
-    /// operand, so <c>/usr/..</c> is already <c>/</c>) is a filesystem root: <c>/</c>, a drive root <c>C:\</c>, a
-    /// share root <c>\\srv\share</c>. The one root decision of rm and chmod's <c>--preserve-root</c>.
+    /// Whether an operand is a filesystem root: <c>/</c>, a drive root <c>C:\</c>, a share root <c>\\srv\share</c>.
+    /// <paramref name="typed"/> is the operand as written, <paramref name="fullPath"/> its full path (so <c>/usr/..</c> is
+    /// already <c>/</c>), <paramref name="windows"/> which system's paths they are. The one root decision of rm's guards
+    /// and of chmod's <c>--preserve-root</c>. It works on the text alone and looks nothing up, so every system's
+    /// spellings are tested on every system, and no test needs a command aimed at a real root.
     /// </summary>
-    public static bool IsRootPath(string fullPath)
+    public static bool IsRootOperand(string typed, string fullPath, bool windows)
+        => IsAllSlashes(typed) || IsRootText(fullPath, windows) || SamePath(fullPath, TestRoot, windows);
+
+    /// <summary>Whether <paramref name="fullPath"/> is the home folder <paramref name="home"/>, by the text alone.</summary>
+    public static bool IsHomeOperand(string fullPath, string? home, bool windows)
+        => SamePath(fullPath, home, windows) || SamePath(fullPath, TestHome, windows);
+
+    /// <summary>
+    /// What rm says instead of removing an operand it must never remove, or null when it may go on: GNU's refusal of a
+    /// recursive removal of the root (unless <c>--no-preserve-root</c>), then ps-bash's own guard, which no option lifts:
+    /// a root and the home folder are never removed. rm asks this before it does anything to the operand.
+    /// </summary>
+    public static string? Refusal(string typed, string fullPath, string? home, bool recursive, RmRootPolicy policy, bool windows)
     {
-        var normalized = fullPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-        var pathRoot = Path.GetPathRoot(fullPath) ?? string.Empty;
-        var normalizedRoot = pathRoot.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-        return (string.IsNullOrEmpty(normalized) && !string.IsNullOrEmpty(pathRoot))
-            || (!string.IsNullOrEmpty(normalizedRoot)
-                && string.Equals(normalized, normalizedRoot, StringComparison.OrdinalIgnoreCase));
+        bool isRoot = IsRootOperand(typed, fullPath, windows);
+        if (recursive && isRoot && policy != RmRootPolicy.None) return DangerousMessage(typed);
+        return isRoot || IsHomeOperand(fullPath, home, windows) ? $"rm: refusing to remove '{typed}': protected path" : null;
+    }
+
+    /// <summary>
+    /// Tests only: one more folder that counts as a root (<see cref="TestRoot"/>) or as the home folder
+    /// (<see cref="TestHome"/>), so that rm itself can be run against its guard on a private temp folder. They only ADD a
+    /// protected folder: the real root and home stay protected whatever they hold. Nothing in the product sets them, and
+    /// no script, variable, environment or setting can.
+    /// </summary>
+    internal static string? TestRoot { get; set; }
+
+    /// <inheritdoc cref="TestRoot"/>
+    internal static string? TestHome { get; set; }
+
+    private static bool SamePath(string fullPath, string? other, bool windows)
+    {
+        if (string.IsNullOrEmpty(other)) return false;
+        var trimmed = TrimSeparators(other, windows);
+        return trimmed.Length > 0 && string.Equals(TrimSeparators(fullPath, windows), trimmed, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static string TrimSeparators(string path, bool windows) => windows ? path.TrimEnd('\\', '/') : path.TrimEnd('/');
+
+    private static bool IsRootText(string fullPath, bool windows)
+    {
+        int root = windows ? WindowsRootLength(fullPath) : fullPath.StartsWith('/') ? 1 : 0;
+        return root > 0 && TrimSeparators(fullPath, windows).Length <= TrimSeparators(fullPath[..root], windows).Length;
+    }
+
+    /// <summary>The length of a Windows path's root, as <see cref="Path.GetPathRoot(string)"/> gives it there: <c>C:\</c>,
+    /// <c>C:</c>, <c>\</c>, <c>\\srv\share</c>, each also behind <c>\\?\</c> or <c>\\.\</c>.</summary>
+    private static int WindowsRootLength(string path)
+    {
+        static bool Sep(char c) => c is '\\' or '/';
+        int Drive(int at) => path.Length > at + 1 && char.IsAsciiLetter(path[at]) && path[at + 1] == ':'
+            ? at + (path.Length > at + 2 && Sep(path[at + 2]) ? 3 : 2) : 0;
+        int NextSeparator(int at) { while (at < path.Length && !Sep(path[at])) at++; return at; }
+        // server and share: two names
+        int Share(int at) { int server = NextSeparator(at); return server >= path.Length ? path.Length : NextSeparator(server + 1); }
+
+        if (path.Length == 0) return 0;
+        if (!Sep(path[0])) return Drive(0);
+        if (path.Length == 1 || !Sep(path[1])) return 1;
+        if (path.Length >= 4 && (path[2] == '?' || path[2] == '.') && Sep(path[3]))
+        {
+            if (path.Length >= 8 && path.AsSpan(4, 3).Equals("UNC", StringComparison.OrdinalIgnoreCase) && Sep(path[7])) return Share(8);
+            return Drive(4) is > 0 and var drive ? drive : Math.Min(path.Length, NextSeparator(4) + 1);
+        }
+        return Share(2);
     }
 
     /// <summary>The refusal of <c>--preserve-root=all</c> for a directory on another device.</summary>

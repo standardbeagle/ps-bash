@@ -327,61 +327,12 @@ public sealed class InvokeBashRmCommand : BashCmdlet
             }
             catch { /* fall through */ }
 
-            if (resolvedFull is not null)
+            if (resolvedFull is not null
+                && RmRootPolicyResolver.Refusal(display, resolvedFull, homeDir, recursive, rootPolicy, isWindows) is { } refusal)
             {
-                var normalized = resolvedFull.TrimEnd(
-                    Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-                var pathRoot = Path.GetPathRoot(resolvedFull) ?? string.Empty;
-                var normalizedRoot = pathRoot.TrimEnd(
-                    Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-
-                bool isProtected = false;
-
-                // --preserve-root (the default): a RECURSIVE removal of the root is refused with GNU's
-                // two-line message. --no-preserve-root skips this, but the protected-path guard below
-                // still refuses the root (a deliberate ps-bash difference: nothing here can delete C:\ or /).
-                bool isRoot = RmRootPolicyResolver.IsRootPath(resolvedFull);
-                if (recursive && isRoot && rootPolicy != RmRootPolicy.None)
-                {
-                    FileSystemHelpers.WriteBashError(this, RmRootPolicyResolver.DangerousMessage(display));
-                    hadError = true;
-                    continue;
-                }
-
-                // Filesystem root: on POSIX `Path.GetPathRoot("/")` returns
-                // "/" which trims to "" — both the path and root are empty
-                // after trimming. Catch this case explicitly so the protected
-                // guard fires for "/" (not just for a non-empty Windows
-                // drive root like "C:").
-                if (string.IsNullOrEmpty(normalized) && !string.IsNullOrEmpty(pathRoot))
-                {
-                    FileSystemHelpers.WriteBashError(this,
-                        $"rm: refusing to remove '{display}': protected path");
-                    hadError = true;
-                    isProtected = true;
-                }
-                else if (!string.IsNullOrEmpty(normalizedRoot) &&
-                         string.Equals(normalized, normalizedRoot, StringComparison.OrdinalIgnoreCase))
-                {
-                    FileSystemHelpers.WriteBashError(this,
-                        $"rm: refusing to remove '{display}': protected path");
-                    hadError = true;
-                    isProtected = true;
-                }
-                else if (!string.IsNullOrEmpty(homeDir))
-                {
-                    var normalizedHome = homeDir.TrimEnd(
-                        Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-                    if (!string.IsNullOrEmpty(normalizedHome) &&
-                        string.Equals(normalized, normalizedHome, StringComparison.OrdinalIgnoreCase))
-                    {
-                        FileSystemHelpers.WriteBashError(this,
-                            $"rm: refusing to remove '{display}': protected path");
-                        hadError = true;
-                        isProtected = true;
-                    }
-                }
-                if (isProtected) continue;
+                FileSystemHelpers.WriteBashError(this, refusal);
+                hadError = true;
+                continue;
             }
 
             bool isFile = File.Exists(target);

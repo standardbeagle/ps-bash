@@ -96,19 +96,8 @@ public class FsStateDifferentialTests
         EqualAsync(LnTree(), "ln d z 2>&1");
 
     // ───────────── rm: root protection, mount boundaries, . and .. ─────────────
-    // (Only refusals are ever aimed at the real root here: bash's default --preserve-root rejects them.)
-
-    [SkippableFact] public Task Rm_RecursiveOnRoot_IsRefused() =>
-        EqualAsync(Tree(("d/f", "x")), "rm -r / 2>&1");
-
-    [SkippableFact] public Task Rm_RecursiveForceOnDoubleSlash_NamesTheSameAsRoot() =>
-        EqualAsync(Tree(("d/f", "x")), "rm -rf // 2>&1");
-
-    [SkippableFact] public Task Rm_ExplicitPreserveRootOnRoot_IsRefused() =>
-        EqualAsync(Tree(("d/f", "x")), "rm -r --preserve-root / 2>&1");
-
-    [SkippableFact] public Task Rm_LastRootOptionWins_PreserveRootAfterNoPreserveRoot() =>
-        EqualAsync(Tree(("d/f", "x")), "rm -r --no-preserve-root --preserve-root / 2>&1");
+    // (Nothing here is ever aimed at the real root, a home folder or `..`, not even to see it refused: RmRootPolicyTests
+    // tests the guard's decision with strings.)
 
     [SkippableFact] public Task Rm_NoPreserveRoot_RemovesAnOrdinaryTree() =>
         EqualAsync(Tree(("d/e/f", "x"), ("keep", "k")), "rm -r --no-preserve-root d");
@@ -130,9 +119,6 @@ public class FsStateDifferentialTests
 
     [SkippableFact] public Task Rm_DotOperand_IsNeverRemoved() =>
         EqualAsync(Tree(("d/f", "x")), "cd d && rm -rf . 2>&1");
-
-    [SkippableFact] public Task Rm_DotDotOperand_IsNeverRemoved() =>
-        EqualAsync(Tree(("d/f", "x")), "cd d && rm -r .. 2>&1");
 
     [SkippableFact] public Task Rm_TrailingDotComponent_IsNeverRemoved() =>
         EqualAsync(Tree(("d/f", "x")), "rm -r d/. 2>&1");

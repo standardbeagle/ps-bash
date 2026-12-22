@@ -5,9 +5,9 @@ namespace PsBash.Cmdlets.Tests;
 
 /// <summary>
 /// rm <c>--preserve-root[=all]</c>, <c>--no-preserve-root</c>, <c>--one-file-system</c>. Wording, exit
-/// statuses and option resolution were checked against GNU coreutils 9.4 (<c>wsl bash</c>); the real
-/// root is never removed by these tests (the refusal is the behaviour under test, and ps-bash's
-/// protected-path guard backs it up).
+/// statuses and option resolution were checked against GNU coreutils 9.4 (<c>wsl bash</c>).
+/// NEVER run a command here on the real root, a drive root or the home folder, not even to see it refused: the day the
+/// guard is broken, such a test deletes the machine it runs on. The guard's decision is tested with strings.
 /// </summary>
 public class RmRootPolicyTests : IDisposable, IClassFixture<SharedPwshFixture>
 {
@@ -98,28 +98,104 @@ public class RmRootPolicyTests : IDisposable, IClassFixture<SharedPwshFixture>
         Assert.Equal(expected, RmRootPolicyResolver.IsDotOrDotDot(typed));
     }
 
+    [Theory]
+    [InlineData("/", true)]
+    [InlineData("//", true)]
+    [InlineData("/////", true)]
+    [InlineData("/a", false)]
+    [InlineData("/.", false)]   // decided by its full path (below), not by its text
+    [InlineData("", false)]
+    public void IsAllSlashes_DecidesFromTheText(string typed, bool expected)
+        => Assert.Equal(expected, RmRootPolicyResolver.IsAllSlashes(typed));
+
+    // The operand reaches the decision as a full path, so every spelling of the root is already the root.
+    public static TheoryData<string, bool> RootSpellings()
+    {
+        var d = new TheoryData<string, bool>();
+        if (OperatingSystem.IsWindows())
+        {
+            foreach (var root in new[] { @"C:\", "C:/", @"C:\.", @"C:\..", @"C:\Windows\..", "C:/../..", @"c:\", @"\\srv\share", @"\\srv\share\" }) d.Add(root, true);
+            foreach (var other in new[] { @"C:\a", @"C:\Windows", @"\\srv\share\d" }) d.Add(other, false);
+        }
+        else
+        {
+            foreach (var root in new[] { "/", "//", "/.", "/./", "/..", "/../..", "/usr/..", "/a/b/../.." }) d.Add(root, true);
+            foreach (var other in new[] { "/a", "/usr", "/.x", "/..x", "/usr/../a" }) d.Add(other, false);
+        }
+        return d;
+    }
+
+    [Theory]
+    [MemberData(nameof(RootSpellings))]
+    public void IsRootOperand_KnowsEverySpellingOfARoot_OnThisSystem(string typed, bool expected)
+        => Assert.Equal(expected, RmRootPolicyResolver.IsRootOperand(typed, Path.GetFullPath(typed), OperatingSystem.IsWindows()));
+
+    // Text only, so Windows' roots are decided on every system.
+    [Theory]
+    [InlineData(true, @"C:\", true)]
+    [InlineData(true, "C:/", true)]
+    [InlineData(true, @"c:\\", true)]
+    [InlineData(true, "C:", true)]
+    [InlineData(true, @"\", true)]
+    [InlineData(true, @"\\srv\share", true)]
+    [InlineData(true, @"\\srv\share\", true)]
+    [InlineData(true, @"\\?\C:\", true)]
+    [InlineData(true, @"\\?\UNC\srv\share", true)]
+    [InlineData(true, @"C:\a", false)]
+    [InlineData(true, @"C:\a\", false)]
+    [InlineData(true, @"\a", false)]
+    [InlineData(true, @"\\srv\share\d", false)]
+    [InlineData(true, @"\\?\C:\a", false)]
+    [InlineData(true, "", false)]
+    [InlineData(false, "/", true)]
+    [InlineData(false, "//", true)]
+    [InlineData(false, "/a", false)]
+    [InlineData(false, "/a/", false)]
+    [InlineData(false, @"C:\", false)]
+    [InlineData(false, "", false)]
+    public void IsRootOperand_DecidesFromTheText(bool windows, string full, bool expected)
+        => Assert.Equal(expected, RmRootPolicyResolver.IsRootOperand("x", full, windows));
+
+    [Theory]
+    [InlineData("/", "/", false)]
+    [InlineData("/usr/..", "/", false)]
+    [InlineData("//", "/", false)]
+    [InlineData("C:/", @"C:\", true)]
+    [InlineData(@"\\srv\share", @"\\srv\share", true)]
+    public void Refusal_TheRoot_IsRefusedWhateverTheOptions(string typed, string full, bool windows)
+    {
+        foreach (var policy in Enum.GetValues<RmRootPolicy>())
+        foreach (var recursive in new[] { true, false })
+        {
+            var said = RmRootPolicyResolver.Refusal(typed, full, null, recursive, policy, windows);
+            Assert.Equal(recursive && policy != RmRootPolicy.None
+                ? RmRootPolicyResolver.DangerousMessage(typed)
+                : $"rm: refusing to remove '{typed}': protected path", said);
+        }
+    }
+
+    [Theory]
+    [InlineData("~", "/home/me", "/home/me", false)]
+    [InlineData("me/", "/home/me/", "/home/me", false)]
+    [InlineData("me", @"C:\Users\Me", @"C:\Users\me", true)]
+    [InlineData("me", "C:/Users/me", @"C:/Users/me\", true)]
+    public void Refusal_TheHomeFolder_IsRefusedWhateverTheOptions(string typed, string full, string home, bool windows)
+    {
+        foreach (var policy in Enum.GetValues<RmRootPolicy>())
+        foreach (var recursive in new[] { true, false })
+            Assert.Equal($"rm: refusing to remove '{typed}': protected path",
+                RmRootPolicyResolver.Refusal(typed, full, home, recursive, policy, windows));
+    }
+
+    [Theory]
+    [InlineData("/home/me/d", "/home/me", false)]
+    [InlineData("/home/meagain", "/home/me", false)]
+    [InlineData("/home/me", "", false)]           // no home folder known: nothing is it, and "" is not the root
+    [InlineData(@"C:\Users\me\d", @"C:\Users\me", true)]
+    public void Refusal_AnythingElse_IsLeftToRm(string full, string home, bool windows)
+        => Assert.Null(RmRootPolicyResolver.Refusal("x", full, home, true, RmRootPolicy.Root, windows));
+
     // ───────────── cmdlet behaviour ─────────────
-
-    [Fact]
-    public void RecursiveOnRoot_IsRefusedWithGnuWording()
-    {
-        // The root must survive whatever this asserts: the refusal is the behaviour under test.
-        InTmp("Invoke-BashRm -r /").AssertFailed(1,
-            "rm: it is dangerous to operate recursively on '/'", "rm: use --no-preserve-root to override this failsafe");
-    }
-
-    [Fact]
-    public void RecursiveForceOnRoot_IsRefused()
-    {
-        InTmp("Invoke-BashRm -rf /").AssertFailed(1, "dangerous to operate recursively on '/'");
-    }
-
-    [Fact]
-    public void ExplicitPreserveRoot_StillRefusesTheRoot()
-    {
-        InTmp("Invoke-BashRm '-r' '--preserve-root' /").AssertFailed(1, "dangerous to operate recursively on '/'");
-        InTmp("Invoke-BashRm '-r' '--preserve-root=all' /").AssertFailed(1, "dangerous to operate recursively on '/'");
-    }
 
     [Fact]
     public void NoPreserveRoot_RemovesAnOrdinaryTreeAsBefore()
@@ -127,13 +203,6 @@ public class RmRootPolicyTests : IDisposable, IClassFixture<SharedPwshFixture>
         File1("d/e/f");
         InTmp("Invoke-BashRm '-r' '--no-preserve-root' d").AssertSuccess();
         Assert.False(Exists("d"));
-    }
-
-    [Fact]
-    public void NoPreserveRoot_DoesNotLiftPsBashsOwnProtectedPathGuard()
-    {
-        // Deliberate difference from GNU (which would delete /): the protected-path guard stays.
-        InTmp("Invoke-BashRm '-r' '--no-preserve-root' /").AssertFailed(1, "protected path");
     }
 
     [Fact]
@@ -156,9 +225,10 @@ public class RmRootPolicyTests : IDisposable, IClassFixture<SharedPwshFixture>
     public void DotAndDotDot_AreNeverRemoved()
     {
         File1("d/f");
-        InTmp("Set-Location d; Invoke-BashRm '-rf' .").AssertFailed(1, "rm: refusing to remove '.' or '..' directory: skipping '.'");
-        InTmp("Set-Location d; Invoke-BashRm '-r' ..").AssertFailed(1, "rm: refusing to remove '.' or '..' directory: skipping '..'");
-        InTmp("Invoke-BashRm '-r' d/.").AssertFailed(1, "skipping 'd/.'");
+        File1("d/e/g");
+        // Always inside a folder of this test's own: `cd d; rm -r ..` is its parent's when the cd fails.
+        InTmp("Invoke-BashRm '-rf' d/.").AssertFailed(1, "rm: refusing to remove '.' or '..' directory: skipping 'd/.'");
+        InTmp("Invoke-BashRm '-r' d/e/..").AssertFailed(1, "rm: refusing to remove '.' or '..' directory: skipping 'd/e/..'");
         Assert.True(Exists("d/f"));
     }
 
