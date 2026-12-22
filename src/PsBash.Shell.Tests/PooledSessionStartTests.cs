@@ -57,6 +57,22 @@ public class PooledSessionStartTests
         finally { Stop(endpoint, temp); }
     }
 
+    /// <summary>What <c>read</c> and <c>printf -v</c> set in a nested shell or a job stays there, an exported name included.</summary>
+    [SkippableFact]
+    public async Task ReadAndPrintfV_InAChild_StayInTheChild()
+    {
+        const string script =
+            "export v=mine; w=own; bash -c 'read v w <<< \"a b\"; printf -v v new; printf -v x new; export v; echo in $v $w $x'; "
+            + "{ read v w <<< 'c d'; printf -v v job; } & wait; echo out $v $w ${x-unset}; sh -c 'echo child $v ${x-unset}'";
+        var endpoint = Start(out var temp);
+        try
+        {
+            for (int call = 0; call < 2; call++)
+                Assert.Equal("in new b new\nout mine own unset\nchild mine unset", await Run(endpoint, temp, null, script));
+        }
+        finally { Stop(endpoint, temp); }
+    }
+
     /// <summary>
     /// A caller without HOME, and a shell that unset it: <c>~</c> is the account's own folder in every child (bash: the user
     /// database), never what a caller before it had or set.
