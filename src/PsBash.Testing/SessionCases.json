@@ -1,0 +1,138 @@
+{
+  "about": "Small scripts and what bash prints, for every runner of SessionCases: bash itself, ps-bash as a program, and two sessions in one process. `in` names the session a step runs in; the steps of one session are one shell. Each session starts in a folder of its own (a, b) holding zwho (its name) and zsub/zwho (its name-sub). Recorded with GNU bash 5.3.9.",
+  "cases": [
+    { "name": "read replaces a value", "steps": [
+      {"in": "a", "run": "d=old; read d <<< new; echo $d", "prints": "new\n"} ] },
+    { "name": "read fills several names", "steps": [
+      {"in": "a", "run": "x=1; y=2; read x y <<< 'p q r'; echo \"$x|$y\"", "prints": "p|q r\n"} ] },
+    { "name": "read in a loop", "steps": [
+      {"in": "a", "run": "l=old; printf 'p\\nq\\n' > zl; while read l; do echo $l; done < zl; echo \"[$l]\"", "prints": "p\nq\n[]\n"} ] },
+    { "name": "read -a replaces an array", "steps": [
+      {"in": "a", "run": "r=(1 2 3); read -a r <<< 'p q'; echo ${#r[@]} ${r[1]}", "prints": "2 q\n"} ] },
+    { "name": "printf -v replaces a value", "steps": [
+      {"in": "a", "run": "d=old; printf -v d '%s-%s' p q; echo $d", "prints": "p-q\n"} ] },
+    { "name": "arithmetic changes a value", "steps": [
+      {"in": "a", "run": "i=5; (( i++ )); (( i += 2 )); let i=i*2; echo $i $((i+1))", "prints": "16 17\n"} ] },
+    { "name": "arithmetic loop ends", "steps": [
+      {"in": "a", "run": "n=9; for (( n=0; n<3; n++ )); do echo $n; done; echo $n", "prints": "0\n1\n2\n3\n"} ] },
+    { "name": "for replaces a value", "steps": [
+      {"in": "a", "run": "f=old; for f in p q; do echo $f; done; echo $f", "prints": "p\nq\nq\n"} ] },
+    { "name": "a subshell's assignment ends with it", "steps": [
+      {"in": "a", "run": "d=a; ( d=b; echo $d ); echo $d", "prints": "b\na\n"} ] },
+    { "name": "a subshell's read ends with it", "steps": [
+      {"in": "a", "run": "d=a; ( read d <<< b; echo $d ); echo $d", "prints": "b\na\n"} ] },
+    { "name": "a subshell's new name ends with it", "steps": [
+      {"in": "a", "run": "unset n; ( n=1 ); echo \"[${n-unset}]\"", "prints": "[unset]\n"} ] },
+    { "name": "a subshell's unset ends with it", "steps": [
+      {"in": "a", "run": "d=a; ( unset d; echo \"[${d-unset}]\" ); echo $d", "prints": "[unset]\na\n"} ] },
+    { "name": "local hides and gives back", "steps": [
+      {"in": "a", "run": "v=out; f() { local v=in; echo $v; read v <<< deep; echo $v; }; f; echo $v", "prints": "in\ndeep\nout\n"} ] },
+    { "name": "local without a value", "steps": [
+      {"in": "a", "run": "v=out; f() { local v; echo \"[${v-unset}]\"; v=x; }; f; echo $v", "prints": "[unset]\nout\n"} ] },
+    { "name": "a function changes a global", "steps": [
+      {"in": "a", "run": "v=1; f() { v=2; (( v++ )); }; f; echo $v", "prints": "3\n"} ] },
+    { "name": "arrays", "steps": [
+      {"in": "a", "run": "r=(p q r); r[1]=x; r+=(s); echo ${#r[@]} ${r[@]}; unset 'r[0]'; echo ${!r[@]}", "prints": "4 p x r s\n1 2 3\n"} ] },
+    { "name": "mapfile replaces an array", "steps": [
+      {"in": "a", "run": "m=(old old old); mapfile -t m <<< $'p\\nq'; echo ${#m[@]} ${m[1]}", "prints": "2 q\n"} ] },
+    { "name": "an associative array", "steps": [
+      {"in": "a", "run": "declare -A h=([p]=1); h[q]=2; echo ${#h[@]} ${h[p]} ${h[q]}", "prints": "2 1 2\n"} ] },
+    { "name": "IFS for one read", "steps": [
+      {"in": "a", "run": "IFS=: read x y <<< p:q; echo \"$x $y\"; z='p q'; set -- $z; echo $#", "prints": "p q\n2\n"} ] },
+    { "name": "IFS for the shell", "steps": [
+      {"in": "a", "run": "IFS=,; v=p,q,r; set -- $v; echo $#; echo \"$*\"; unset IFS; set -- $v; echo $#", "prints": "3\np,q,r\n1\n"} ] },
+    { "name": "set -e in a subshell", "steps": [
+      {"in": "a", "run": "( set -e; false; echo no ); echo $?", "prints": "1\n"} ] },
+    { "name": "a trap on EXIT", "steps": [
+      {"in": "a", "run": "d=1; ( trap 'echo bye $d' EXIT; d=2; echo hi ); echo $d", "prints": "hi\nbye 2\n1\n"} ] },
+    { "name": "positional parameters", "steps": [
+      {"in": "a", "run": "set -- p q r; shift; echo $1 $#; f() { echo $1 $#; }; f x; echo $1", "prints": "q 2\nx 1\nq\n"} ] },
+    { "name": "the last status", "steps": [
+      {"in": "a", "run": "false; echo $?; ( exit 7 ); echo $?; true; echo $?", "prints": "1\n7\n0\n"} ] },
+    { "name": "unset", "steps": [
+      {"in": "a", "run": "d=a; unset d; echo \"[${d-unset}]\"; d=b; echo $d", "prints": "[unset]\nb\n"} ] },
+    { "name": "set but empty", "steps": [
+      {"in": "a", "run": "d=; echo \"[${d-unset}]\"; [ -v d ] && echo set; d=x; d=''; echo \"[${d-unset}]\"", "prints": "[]\nset\n[]\n"} ] },
+    { "name": "read sets to empty", "steps": [
+      {"in": "a", "run": "d=old; read d <<< ''; echo \"[${d-unset}]\"", "prints": "[]\n"} ] },
+    { "name": "a default is assigned", "steps": [
+      {"in": "a", "run": "unset d; : ${d:=p}; echo $d; d=; : ${d:=q}; echo $d", "prints": "p\nq\n"} ] },
+    { "name": "getopts", "steps": [
+      {"in": "a", "run": "OPTIND=1; o=old; while getopts ab: o -a -b v; do echo $o $OPTARG; done; echo $OPTIND", "prints": "a\nb v\n4\n"} ] },
+    { "name": "a prefix is for one command", "steps": [
+      {"in": "a", "run": "d=old; d=new eval 'echo $d'; echo $d", "prints": "new\nold\n"} ] },
+    { "name": "export reaches a program", "steps": [
+      {"in": "a", "run": "d=old; export d; read d <<< new; bash -c 'echo $d'; d=one bash -c 'echo $d'; echo $d", "prints": "new\none\nnew\n"} ] },
+    { "name": "a command substitution keeps its own", "steps": [
+      {"in": "a", "run": "d=a; x=$(read d <<< b; echo $d); echo $x $d", "prints": "b a\n"} ] },
+    { "name": "a pipe stage keeps its own", "steps": [
+      {"in": "a", "run": "d=a; echo p | read d; echo $d; echo p | { read d; echo $d; }; echo $d", "prints": "a\np\na\n"} ] },
+    { "name": "a job has a copy", "steps": [
+      {"in": "a", "run": "d=a; { read d <<< b; echo $d; } & wait; echo $d", "prints": "b\na\n"} ] },
+    { "name": "a value lasts to the next command", "steps": [
+      {"in": "a", "run": "read d <<< p; (( i = 3 )); set -- x y", "prints": ""},
+      {"in": "a", "run": "echo $d $i $2", "prints": "p 3 y\n"} ] },
+    { "name": "a name read in one session is not in the other", "steps": [
+      {"in": "a", "run": "read zq1 <<< p; printf -v zq2 q; (( zq3 = 4 )); mapfile -t zq4 <<< r; echo $zq1 $zq2 $zq3 $zq4", "prints": "p q 4 r\n"},
+      {"in": "b", "run": "echo \"[${zq1-unset}] [${zq2-unset}] [${zq3-unset}] [${zq4-unset}]\"", "prints": "[unset] [unset] [unset] [unset]\n"} ] },
+    { "name": "the same names in both sessions", "steps": [
+      {"in": "a", "run": "d=1; read d <<< a1; (( n = 1 ))", "prints": ""},
+      {"in": "b", "run": "d=2; read d <<< b1; (( n = 2 ))", "prints": ""},
+      {"in": "a", "run": "echo $d $n; (( n += 10 ))", "prints": "a1 1\n"},
+      {"in": "b", "run": "echo $d $n", "prints": "b1 2\n"},
+      {"in": "a", "run": "echo $n", "prints": "11\n"} ] },
+    { "name": "an unset stays in its session", "steps": [
+      {"in": "a", "run": "read d <<< a1", "prints": ""},
+      {"in": "b", "run": "read d <<< b1; unset d; echo \"[${d-unset}]\"", "prints": "[unset]\n"},
+      {"in": "a", "run": "echo $d", "prints": "a1\n"} ] },
+    { "name": "a subshell leaves the other session alone", "steps": [
+      {"in": "a", "run": "d=a1; ( d=x )", "prints": ""},
+      {"in": "b", "run": "read e <<< b1; ( d=y; e=z ); echo $e", "prints": "b1\n"},
+      {"in": "a", "run": "( read d <<< q ); echo $d", "prints": "a1\n"} ] },
+    { "name": "IFS stays in its session", "steps": [
+      {"in": "a", "run": "IFS=,", "prints": ""},
+      {"in": "b", "run": "v=p,q; set -- $v; echo $#", "prints": "1\n"},
+      {"in": "a", "run": "v=p,q; set -- $v; echo $#; unset IFS", "prints": "2\n"} ] },
+    { "name": "positional parameters stay in their session", "steps": [
+      {"in": "a", "run": "set -- p q", "prints": ""},
+      {"in": "b", "run": "set -- x; echo $1 $#", "prints": "x 1\n"},
+      {"in": "a", "run": "echo $1 $#; set --", "prints": "p 2\n"} ] },
+    { "name": "the last status stays in its session", "steps": [
+      {"in": "a", "run": "false", "prints": ""},
+      {"in": "b", "run": "true; echo $?", "prints": "0\n"},
+      {"in": "a", "run": "( exit 3 ); echo $?", "prints": "3\n"} ] },
+    { "name": "an export stays in its session", "steps": [
+      {"in": "a", "run": "export zx=a1", "prints": ""},
+      {"in": "b", "run": "bash -c 'echo \"[${zx-unset}]\"'", "prints": "[unset]\n"},
+      {"in": "a", "run": "bash -c 'echo $zx'; unset zx", "prints": "a1\n"} ] },
+    { "name": "a function stays in its session", "steps": [
+      {"in": "a", "run": "f() { echo fa; }", "prints": ""},
+      {"in": "b", "run": "f() { echo fb; }; f", "prints": "fb\n"},
+      {"in": "a", "run": "f", "prints": "fa\n"} ] },
+    { "name": "a value typed into one session", "steps": [
+      {"in": "a", "run": "read -s zpass <<< hunter2; echo ${#zpass}", "prints": "7\n"},
+      {"in": "b", "run": "echo \"[${zpass-unset}]\"; ( env; set ) | grep -c '^zpass='", "prints": "[unset]\n0\n"},
+      {"in": "a", "run": "echo $zpass; unset zpass", "prints": "hunter2\n"} ] },
+    { "name": "a relative cd starts in its session", "steps": [
+      {"in": "a", "run": "cd zsub", "prints": ""},
+      {"in": "b", "run": "cd zsub; echo x > zmark; cd ..; echo ${PWD##*/}", "prints": "b\n"},
+      {"in": "a", "run": "cat zwho; cd ..; echo ${PWD##*/}; [ -e zsub/zmark ] || echo none", "prints": "a-sub\na\nnone\n"} ] },
+    { "name": "a redirect lands in its session", "steps": [
+      {"in": "b", "run": "cd zsub; cd ..", "prints": ""},
+      {"in": "a", "run": "echo p > zo; echo q >> zo; cat zo", "prints": "p\nq\n"},
+      {"in": "b", "run": "[ -e zo ] || echo none", "prints": "none\n"},
+      {"in": "a", "run": "cat zwho", "prints": "a\n"} ] },
+    { "name": "the folder after a subshell", "steps": [
+      {"in": "a", "run": "( cd zsub; cat zwho )", "prints": "a-sub\n"},
+      {"in": "b", "run": "( cd zsub ); cat zwho", "prints": "b\n"},
+      {"in": "a", "run": "cat zwho; echo ${PWD##*/}", "prints": "a\na\n"} ] },
+    { "name": "pushd and popd in their session", "steps": [
+      {"in": "b", "run": "cd zsub", "prints": ""},
+      {"in": "a", "run": "pushd zsub > /dev/null; cat zwho; popd > /dev/null; cat zwho", "prints": "a-sub\na\n"},
+      {"in": "b", "run": "cat zwho; cd ..", "prints": "b-sub\n"} ] },
+    { "name": "descriptors in their session", "steps": [
+      {"in": "a", "run": "exec 3> zo", "prints": ""},
+      {"in": "b", "run": "exec 3> zo; echo q >&3; exec 3>&-", "prints": ""},
+      {"in": "a", "run": "echo p >&3; exec 3>&-; cat zo", "prints": "p\n"} ] }
+  ]
+}
