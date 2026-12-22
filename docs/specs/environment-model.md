@@ -508,3 +508,18 @@ Rules:
 Not protected: a program granted a secret can print it or pass it on, and any process running as the same user can
 read it from that program's `/proc/PID/environ`. The host redacts output (BeagleTerm `docs/design/secrets/SPEC.md`
 §7.1). Tests: `Cmdlets.Tests/ShellSecretsTests`.
+
+## 14. The folders a shared host opens its runspaces with (`HostFolders`)
+
+PowerShell reads `HOME`, the XDG folders and the temporary folder (`USERPROFILE`, `TMP`, `TEMP` on Windows) from the process
+environment while a runspace OPENS: for its cache and module folders and its `Temp:` drive. While a command runs, that environment is
+its caller's (section 3). A spare that opens for the next caller must not see it, so:
+
+1. the host remembers its own values at start (`HostFolders.Keep`; not in a stateful session, whose environment is its user's);
+2. when a command ends, still under the execution lease, `HostFolders.Restore` counts up and then puts them back;
+3. `WorkerPool` starts a spare only while they are in place, and throws one away when the count or the folders changed while it opened.
+
+Model: `models/races/host-spares.kdl` (`statewalk check`), with variants in `unprotected/` that lack one step each and break
+(`models/races/expect-violations.sh`). Tests: `Host.Tests/Runtime/HostFoldersTests`, `Shell.Tests/HostRobustnessTests`
+(`ACallersUnusableHome_…`, `ACallersTempFolder_…`). Not covered: a command that sets one of these folders and puts it back itself, both
+while a spare opens; job runspaces, which open while their own caller's command runs.
