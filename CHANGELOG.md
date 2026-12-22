@@ -6,6 +6,14 @@ the most recent releases to stay under the PSGallery ReleaseNotes size cap; this
 file is the complete history. See also the GitHub releases:
 https://github.com/standardbeagle/ps-bash/releases
 
+## v0.15.12
+
+**A program gets the arguments bash made.** On Linux and macOS PowerShell expanded `*`, `?`, `[ ]` and a leading `~` once more
+in arguments that arrive at run time, so `git rm -- "$@"` with an argument `*` named every file, and `~` became the home
+directory. This covers `prog "$@"`, `prog "${a[@]}"`, `prog $v`, `prog *` with a file whose own name is a pattern, a command
+named by a variable, and `xargs`, `find -exec`, `env`, `command` and `time` in front of a program. ps-bash's own commands
+(`rm`, `mv`, `cp`, …) were not affected.
+
 ## v0.15.11
 
 **One bash word is always one argument.** Several words became two arguments, so a command could act on a name the script

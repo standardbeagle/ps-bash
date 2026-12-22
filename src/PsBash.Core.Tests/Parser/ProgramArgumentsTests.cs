@@ -1,0 +1,42 @@
+using PsBash.Core.Parser;
+using Xunit;
+
+namespace PsBash.Core.Tests.Parser;
+
+/// <summary>
+/// PowerShell expands <c>*</c> and a leading <c>~</c> in arguments to a program that are not written in quotes. What each
+/// form does against bash is in Differential.Tests/ProgramArgumentsTests; here is which commands take the detour.
+/// </summary>
+public class ProgramArgumentsTests
+{
+    [Theory]
+    [InlineData("prog \"$@\"", "& (Resolve-BashProgram prog $__bashsplat0) @__bashsplat0")]
+    [InlineData("prog -a $v \"${a[@]}\"", "& (Resolve-BashProgram prog $__bashsplat0 $__bashsplat1) -a @__bashsplat0 @__bashsplat1")]
+    [InlineData("/usr/bin/prog *", "& (Resolve-BashProgram /usr/bin/prog $__bashsplat0) @__bashsplat0")]
+    [InlineData("$cmd $v", "& (Resolve-BashProgram $__bashhead $__bashsplat0) @__bashsplat0")]
+    [InlineData("\"$@\"", "& (Resolve-BashProgram (Resolve-BashCommand $__dyn[0]")]
+    public void SplattedOperandsOfAProgram_ChooseItsLauncherAtRunTime(string bash, string expected)
+        => Assert.Contains(expected, PsEmitter.Transpile(bash));
+
+    // `prog ~"$e"`: one value, so quotes are enough.
+    [Theory]
+    [InlineData("prog ~\"$e\"")]
+    [InlineData("prog $((0))\"$s\"")]
+    public void OneWordOperandThatMayHoldAPattern_IsInQuotes(string bash)
+        => Assert.Matches("^prog \"[^ ]", PsEmitter.Transpile(bash)!);
+
+    // ps-bash's own commands, functions of the script and PowerShell commands bind what they are given.
+    [Theory]
+    [InlineData("rm \"$@\"")]
+    [InlineData("echo $v")]
+    [InlineData("f() { :; }; f \"$@\"")]
+    [InlineData("Get-Thing $v")]
+    [InlineData("./x.sh \"$@\"")]
+    [InlineData("prog a \"$x\" 'b*' -c $((1+2)) $?")]
+    public void OtherCommands_AreCalledAsBefore(string bash)
+    {
+        var ps = PsEmitter.Transpile(bash)!;
+        Assert.DoesNotContain("Resolve-BashProgram", ps);
+        Assert.DoesNotContain("$args[0] }", ps);
+    }
+}
