@@ -1083,9 +1083,17 @@ public sealed partial class BashParser
         }
 
         string? user = pos > start ? raw[start..pos] : null;
-        // ~CURRENTUSER is the home directory (there is no passwd database to ask for any other login name).
+        // ~CURRENTUSER is the home directory.
         if (user is not null && string.Equals(user, Environment.UserName, StringComparison.OrdinalIgnoreCase))
             user = null;
+        // ~USER is that user's home folder: text that is neither split nor a pattern, as in bash. No such user, or a
+        // system without a user database (Windows): the word stays as written. REGRESSION: it always stayed as written, so
+        // `cp f ~bob` made a file called `~bob`.
+        if (user is not null && PsBash.Core.Platform.AccountNames.TryHomeFolder(user, out var home))
+        {
+            parts.Add(new WordPart.SingleQuoted(home) { Tilde = "~" + user });
+            return pos;
+        }
         // Consume the '/' separator so it doesn't appear in the following literal;
         // the emitter re-inserts a platform separator after a TildeSub that consumed one (see
         // PsEmitter.EmitWord / AppendTildeSeparator).

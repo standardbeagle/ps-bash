@@ -16,7 +16,11 @@ public abstract record WordPart : BashNode
     public sealed record EscapedLiteral(string Value) : WordPart;
 
     /// <summary>A single-quoted string, e.g. <c>'hello world'</c>.</summary>
-    public sealed record SingleQuoted(string Value) : WordPart;
+    public sealed record SingleQuoted(string Value) : WordPart
+    {
+        /// <summary>The source text when this is no quoted string but another user's home folder (<c>~root</c>).</summary>
+        public string? Tilde { get; init; }
+    }
 
     /// <summary>
     /// An ANSI-C quoted string, e.g. <c>$'\n'</c> or <c>$'\x41'</c>. <paramref name="Value"/>
