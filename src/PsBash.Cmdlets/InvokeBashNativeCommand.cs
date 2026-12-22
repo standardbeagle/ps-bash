@@ -51,6 +51,13 @@ public sealed class InvokeBashNativeCommand : BashCmdlet
     [Parameter]
     public SwitchParameter HostTerminal { get; set; }
 
+    /// <summary>
+    /// Set by a stand-in that steps this cmdlet (<see cref="PsBash.Core.Parser.PsBuild.SteppedProgram"/>): it is told that the program
+    /// reads no more, and asks the stages before it to stop itself. Without one the cmdlet asks.
+    /// </summary>
+    [Parameter]
+    public SteppedProgram? Stepped { get; set; }
+
     private StreamingChildProcess? _child;
     // The shell's stdin, fed to the program in place of the process stdin (JobStdin).
     private PsBash.Core.StdinCursor? _shellStdin;
@@ -110,7 +117,8 @@ public sealed class InvokeBashNativeCommand : BashCmdlet
         {
             // The program stopped reading: bash's producer dies of SIGPIPE.
             Finish();
-            UpstreamStop.Throw(this);
+            if (Stepped is { } standIn) standIn.Stopped(this);
+            else UpstreamStop.Throw(this);
             return;
         }
         _child.PumpAvailable(this);

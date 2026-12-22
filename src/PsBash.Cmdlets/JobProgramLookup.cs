@@ -47,10 +47,7 @@ internal static class JobProgramLookup
     {
         var p = PsBash.Core.Parser.PsBuild.SingleQuote(path);
         const string argv = PsBash.Core.Parser.PsBuild.ArgvSplat;
-        return "begin { " + PsBash.Core.Parser.PsBuild.ArgvLiterals
-               + "; if ($MyInvocation.ExpectingInput) { $__psbjS = { Invoke-BashNative -- " + p
-               + " " + argv + " }.GetSteppablePipeline(); $__psbjS.Begin($true) } }\n"
-               + "process { if ($__psbjS) { $__psbjS.Process($_) } }\n"
-               + "end { if ($__psbjS) { $__psbjS.End() } else { Invoke-BashNative -- " + p + " " + argv + " } }";
+        return PsBash.Core.Parser.PsBuild.SteppedProgram(path)
+               + "end { if ($__psbtS) { if (-not $__psbtR.StoppedReading) { $__psbtS.End() } } else { Invoke-BashNative -- " + p + " " + argv + " } }";
     }
 }

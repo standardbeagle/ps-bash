@@ -1,0 +1,37 @@
+PSBASH-ORACLE-CASSETTE v1
+bash-version: 5.3.9(1)-release
+exit-code: 0
+script-length: 124
+stdout-length: 100
+stderr-length: 0
+==== SCRIPT ====
+cd "$(mktemp -d)" || exit 1; : > f1; set -- '*'; P=/usr/bin/printf; for i in $(seq 1 25); do echo x | $P '<%s>\n' "$@"; done
+==== STDOUT ====
+<*>
+<*>
+<*>
+<*>
+<*>
+<*>
+<*>
+<*>
+<*>
+<*>
+<*>
+<*>
+<*>
+<*>
+<*>
+<*>
+<*>
+<*>
+<*>
+<*>
+<*>
+<*>
+<*>
+<*>
+<*>
+
+==== STDERR ====
+
