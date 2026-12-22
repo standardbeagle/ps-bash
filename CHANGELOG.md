@@ -6,15 +6,24 @@ the most recent releases to stay under the PSGallery ReleaseNotes size cap; this
 file is the complete history. See also the GitHub releases:
 https://github.com/standardbeagle/ps-bash/releases
 
-## Unreleased
+## v0.15.11
 
-**`{}` glued to text stays in its word.** `{}/build` and `{}.bak` became two arguments (`{}` and `/build`), so
-`xargs -I{} rm -rf {}/build` removed the item itself and `/build`, and `find -exec cp {} {}.bak \;` failed. It is one word now,
-as in bash; so are `--rcfile=<(cmd)` and a here-document delimiter that starts with a brace, whose body lines ran as commands.
+**One bash word is always one argument.** Several words became two arguments, so a command could act on a name the script
+never wrote:
 
-**A deleting or overwriting command is never run on a word that split.** When ps-bash can tell that a word of `rm`, `mv`, `cp`,
-`find -delete`, `xargs rm`, `tee`, `sed -i` … did not stay one argument, it prints why and returns 2 instead of running it. No
-known command line meets this check.
+- `{}` glued to text: `xargs -I{} rm -rf {}/build` ran `rm -rf x /build`, and `find -exec cp {} {}.bak \;` failed.
+- A no-break space (or another blank only PowerShell knows) in a name: `rm` of one such file removed the two files named by its
+  halves.
+- `"$dir"é/x` read a variable called `diré` and became `/x`; `~-/x` with no `OLDPWD` became `/x`; `~{}`, `!{`, `!#x`.
+- `--rcfile=<(cmd)`, `-x.y`, `-x[y` and `-j$((n))` to a program; `\*` and `\~` to a program were expanded.
+- A here-document delimiter that is no plain name (`<<!`, `<<{}.end`): its body lines ran as commands.
+
+About 3,400 joined words are now compared with bash's own answers in the test suite.
+
+**A deleting or overwriting command is never run on a word that was cut.** When ps-bash finds that a word of `rm`, `mv`, `cp`,
+`git`, `chmod`, `tar`, `tee`, `sed -i`, `find -delete`, `xargs rm` … or of a command named by a variable did not stay one
+argument, it prints why and returns 2 instead of running it. No known command line meets this check. `!rm x` (no blank) is
+refused as well: bash looks for a command called `!rm`.
 
 **`rg` and `grep -r` allocate far less.** Files that cannot match are ruled out from their bytes, before a string is made per
 line; a search of 12,000 small files went from 1,134 MB of garbage to 24 MB, and from 631 to 144 ms on Linux. Small files
