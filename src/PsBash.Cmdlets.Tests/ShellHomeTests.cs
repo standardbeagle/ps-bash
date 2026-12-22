@@ -35,14 +35,19 @@ public class ShellHomeTests
     [Fact]
     public void AHomeThatCannotBeSet_IsAnError_NotTheOldHome()
     {
-        // Constant: not even -Force changes it.
-        var state = InitialSessionState.Create();
-        state.LanguageMode = PSLanguageMode.FullLanguage;
-        state.Variables.Add(new SessionStateVariableEntry("HOME", "/earlier", "", ScopedItemOptions.Constant | ScopedItemOptions.AllScope));
-        using var rs = Open(state);
+        using var rs = Open(InitialSessionState.CreateDefault());
+        using (var ps = PowerShell.Create())
+        {
+            // Constant: not even -Force changes it.
+            ps.Runspace = rs;
+            ps.AddScript("Remove-Variable HOME -Scope Global -Force; New-Variable HOME /earlier -Option Constant,AllScope -Scope Global").Invoke();
+            Assert.False(ps.HadErrors, string.Join("; ", ps.Streams.Error));
+        }
         Assert.ThrowsAny<Exception>(() => ShellHome.HandOver(rs, "/mine"));
         Exception? seen = null;
-        InPipeline(rs, session => seen = Record.Exception(() => ShellHome.Restore(session, "/mine")));
+        bool ran = false;
+        InPipeline(rs, session => { ran = true; seen = Record.Exception(() => ShellHome.Restore(session, "/mine")); });
+        Assert.True(ran);
         Assert.NotNull(seen);
         Assert.Equal("/earlier", rs.SessionStateProxy.GetVariable("HOME"));
     }
