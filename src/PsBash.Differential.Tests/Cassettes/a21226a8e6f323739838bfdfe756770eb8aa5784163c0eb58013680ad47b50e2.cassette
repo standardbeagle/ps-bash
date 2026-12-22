@@ -1,0 +1,20 @@
+PSBASH-ORACLE-CASSETTE v1
+bash-version: 5.3.9(1)-release
+exit-code: 0
+script-length: 39
+stdout-length: 19
+stderr-length: 0
+==== SCRIPT ====
+cat <<EOF
+foo \
+EOF
+more
+EOF
+echo after
+==== STDOUT ====
+foo EOF
+more
+after
+
+==== STDERR ====
+

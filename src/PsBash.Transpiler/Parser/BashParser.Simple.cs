@@ -552,6 +552,9 @@ public sealed partial class BashParser
                 // The span is raw source, so a folded CRLF line ending arrives as
                 // "\r\n"; bash bodies are LF-only, so normalize before storing.
                 body = _input.Substring(bodyStart, bodyEnd - bodyStart).Replace("\r\n", "\n");
+                // Unquoted delimiter: a backslash at the end of a line joins it to the next, before `<<-` strips tabs.
+                if (expand)
+                    body = JoinContinuedLines(body);
                 // A body that runs to end of input with no delimiter line and no
                 // final newline ("here-document delimited by end-of-file") still
                 // ends its last line with "\n" in bash, like every other line.
@@ -562,6 +565,26 @@ public sealed partial class BashParser
             }
             hereDocs.Add(new HereDoc(body, expand, stripTabs, fdVar, hereFd));
         }
+    }
+
+    /// <summary>
+    /// Drops each backslash-newline of an expanding body; a backslash before any other character (`\\`, `\$`) keeps
+    /// it for the expansion, so `\\` at the end of a line does not join.
+    /// </summary>
+    private static string JoinContinuedLines(string body)
+    {
+        if (!body.Contains("\\\n", StringComparison.Ordinal)) return body;
+        var sb = new System.Text.StringBuilder(body.Length);
+        for (int i = 0; i < body.Length; i++)
+        {
+            if (body[i] == '\\' && i + 1 < body.Length)
+            {
+                if (body[++i] == '\n') continue;
+                sb.Append('\\');
+            }
+            sb.Append(body[i]);
+        }
+        return sb.ToString();
     }
 
     // For <<- bash strips leading TABS (and only tabs) from every body line before

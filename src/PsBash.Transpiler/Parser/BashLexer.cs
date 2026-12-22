@@ -34,7 +34,7 @@ public static class BashLexer
         // index) as it is seen and, at the newline that ends the command line, skip
         // past the bodies in raw source — recording each body's exact span on its
         // delimiter token so the parser never has to recompute it.
-        var pendingHeredocs = new List<(string Delim, bool StripTabs, int DelimTokenIndex)>();
+        var pendingHeredocs = new List<(string Delim, bool StripTabs, bool Expand, int DelimTokenIndex)>();
         // The next word token is a heredoc delimiter: 0 = none, 1 = `<<`, 2 = `<<-`.
         int heredocDelimPending = 0;
         // Line of the `for` command whose header word list is being scanned (0 = none).
@@ -308,8 +308,8 @@ public static class BashLexer
             // so the body skip knows which line ends each body.
             if (heredocDelimPending != 0)
             {
-                var (delim, _) = ParseHeredocDelimiter(value);
-                pendingHeredocs.Add((delim, heredocDelimPending == 2, tokens.Count - 1));
+                var (delim, expand) = ParseHeredocDelimiter(value);
+                pendingHeredocs.Add((delim, heredocDelimPending == 2, expand, tokens.Count - 1));
                 heredocDelimPending = 0;
             }
         }
@@ -326,7 +326,7 @@ public static class BashLexer
     /// offset where normal tokenizing resumes (the line after the last delimiter,
     /// or end of input if a delimiter never appears — bash's "here-document
     /// delimited by end-of-file"). Matches bash exactly: the delimiter is compared
-    /// against whole physical lines with no quote or comment interpretation;
+    /// against whole lines with no quote or comment interpretation;
     /// <c>&lt;&lt;-</c> strips leading tabs before the comparison.
     ///
     /// The recorded span is <c>[bodyStart, delimLineStart)</c>: it covers the body
@@ -339,13 +339,13 @@ public static class BashLexer
     private static int SkipHeredocBodies(
         string input,
         int pos,
-        List<(string Delim, bool StripTabs, int DelimTokenIndex)> pending,
+        List<(string Delim, bool StripTabs, bool Expand, int DelimTokenIndex)> pending,
         List<BashToken> tokens)
     {
-        foreach (var (delim, stripTabs, delimTokenIndex) in pending)
+        foreach (var (delim, stripTabs, expand, delimTokenIndex) in pending)
         {
             int bodyStart = pos;
-            pos = SkipHeredocBody(input, pos, delim, stripTabs, out int bodyEnd);
+            pos = SkipHeredocBody(input, pos, delim, stripTabs, expand, out int bodyEnd);
             tokens[delimTokenIndex] = tokens[delimTokenIndex] with
             {
                 BodyStart = bodyStart,
@@ -358,31 +358,39 @@ public static class BashLexer
     /// <summary>
     /// Skip one heredoc body starting at <paramref name="pos"/> (the first body line): whole
     /// physical lines, no quote or comment interpretation, until a line equal to
-    /// <paramref name="delim"/> (leading tabs stripped for <c>&lt;&lt;-</c>) or end of input.
+    /// <paramref name="delim"/> (leading tabs stripped for <c>&lt;&lt;-</c>) or end of input. With an unquoted
+    /// delimiter (<paramref name="expand"/>) a line ending in an unescaped backslash continues on the next one, which
+    /// is then body text even when it spells the delimiter.
     /// Returns the offset just past the delimiter line; <paramref name="bodyEnd"/> is where
     /// the delimiter line starts (the end of the body text).
     /// </summary>
-    private static int SkipHeredocBody(string input, int pos, string delim, bool stripTabs, out int bodyEnd)
+    private static int SkipHeredocBody(string input, int pos, string delim, bool stripTabs, bool expand, out int bodyEnd)
     {
         int len = input.Length;
         bodyEnd = pos;
+        bool continued = false;
         while (pos < len)
         {
             int nlPos = input.IndexOf('\n', pos);
             int lineEnd = nlPos < 0 ? len : nlPos;
             int textEnd = lineEnd > pos && input[lineEnd - 1] == '\r' ? lineEnd - 1 : lineEnd;
             var line = input.AsSpan(pos, textEnd - pos);
+            bool continues = expand && EndsInContinuation(line);
             if (stripTabs) line = line.TrimStart('\t');
-            if (line.SequenceEqual(delim))
+            if (!continued && line.SequenceEqual(delim))
             {
                 bodyEnd = pos;
                 return nlPos < 0 ? len : nlPos + 1;
             }
+            continued = continues;
             bodyEnd = nlPos < 0 ? len : nlPos + 1;
             pos = bodyEnd;
         }
         return pos;
     }
+
+    /// <summary>True when the line ends in a backslash that is not itself escaped (an odd run of them).</summary>
+    private static bool EndsInContinuation(ReadOnlySpan<char> line) => (line.Length - line.TrimEnd('\\').Length) % 2 == 1;
 
     /// <summary>
     /// Is the next token an argument or a case pattern (not a command start)? True right after a
@@ -1063,15 +1071,15 @@ public static class BashLexer
         // body is raw text, so an apostrophe (`it's`) or `)` in it must not be read as a quote or
         // the closer. Delimiters queue at `<<`; at the next newline their bodies are skipped
         // whole, exactly as the top-level lexer does (SkipHeredocBody).
-        List<(string Delim, bool StripTabs)>? heredocs = null;
+        List<(string Delim, bool StripTabs, bool Expand)>? heredocs = null;
         while (pos < len && depth > 0)
         {
             char c = input[pos];
             if (c == '\n' && heredocs is { Count: > 0 })
             {
                 pos++;
-                foreach (var (delim, stripTabs) in heredocs)
-                    pos = SkipHeredocBody(input, pos, delim, stripTabs, out _);
+                foreach (var (delim, stripTabs, expand) in heredocs)
+                    pos = SkipHeredocBody(input, pos, delim, stripTabs, expand, out _);
                 heredocs.Clear();
                 continue;
             }
@@ -1081,7 +1089,10 @@ public static class BashLexer
                 bool stripTabs = pos + 2 < len && input[pos + 2] == '-';
                 int after = ReadRawHeredocDelimiter(input, pos + (stripTabs ? 3 : 2), out var rawDelim);
                 if (rawDelim.Length > 0)
-                    (heredocs ??= new()).Add((ParseHeredocDelimiter(rawDelim).Delimiter, stripTabs));
+                {
+                    var (delim, expand) = ParseHeredocDelimiter(rawDelim);
+                    (heredocs ??= new()).Add((delim, stripTabs, expand));
+                }
                 pos = after;
                 continue;
             }

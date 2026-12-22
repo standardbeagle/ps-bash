@@ -2251,6 +2251,18 @@ public class BashParserTests
         Assert.False(hereDoc.StripTabs);
     }
 
+    // REGRESSION: a backslash-newline stayed in the body. Bodies are bash 5.2's own output for the same text.
+    [Theory]
+    [InlineData("cat <<EOF\na \\\nb\nEOF", "a b\n")]
+    [InlineData("cat <<EOF\r\na \\\r\nb\r\nEOF\r\n", "a b\n")]
+    [InlineData("cat <<EOF\na \\\\\nb\nEOF", "a \\\\\nb\n")]   // an escaped backslash does not join
+    [InlineData("cat <<EOF\na \\\nEOF\nb\nEOF", "a EOF\nb\n")]    // the joined line is no delimiter
+    [InlineData("cat <<-EOF\n\ta \\\n\tb\n\tEOF", "a \tb\n")]    // `<<-` strips the start of the joined line only
+    [InlineData("cat <<'EOF'\na \\\nb\nEOF", "a \\\nb\n")]        // quoted delimiter: raw
+    [InlineData("cat <<'EOF'\na \\\nEOF", "a \\\n")]
+    public void Parse_HeredocLineContinuation(string src, string body)
+        => Assert.Equal(body, Assert.Single(Assert.IsType<Command.Simple>(Parse(src)).HereDocs).Body);
+
     [Fact]
     public void Parse_HeredocWithVariableExpansion_SetsExpandTrue()
     {
