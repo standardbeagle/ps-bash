@@ -1,0 +1,89 @@
+// The shared host's spare runspaces against the home and temporary folders of the command that runs meanwhile.
+//
+// A spare is opened in the background for whoever comes next. PowerShell reads HOME, the XDG folders and TMPDIR from the
+// process environment while a runspace opens, and while a command runs that environment is its caller's. Without a guard the
+// next caller got a runspace opened with the last caller's folders: commands failed after a caller whose HOME cannot be
+// created, or printed "The specified drive root ... does not exist" after one whose TMPDIR did not exist.
+//
+// The protection (src/PsBash.Host/Runtime/HostFolders.cs, WorkerPool.cs), one atomic step per action:
+//   - no spare starts to open unless the host's own folders are in place (`open`);
+//   - a command's end counts up BEFORE it puts the folders back (`count`, then `putBack`);
+//   - a spare is kept only if the count is what it was when the opening began AND the folders are in place (`keep`),
+//     otherwise it is thrown away (`discard`).
+// The variants in unprotected/ each lack one of these and must break.
+//
+// Not in the model: a command that sets a folder and puts it back itself, both while a spare opens (HostFolders says so).
+// The same steps in the real pool: Host.Tests/Runtime/HostFoldersTests; a real host: Shell.Tests/HostRobustnessTests.
+//
+//   statewalk check models/races/host-spares.kdl       exit 0
+//   models/races/expect-violations.sh                  each variant breaks (exit 0 when all do)
+model "host-spares"
+fixture "host-started"
+
+actor "host" role="host"
+
+machine "Folders" {
+    state "Own" initial=#true observe="the process has the host's own folders"
+    state "Callers" observe="a command runs; the process has its caller's folders"
+    state "Counted" observe="the command has ended and is counted; the caller's folders are still there"
+    instance "f"
+
+    action "command" environment=#true description="a command with folders of its own begins" {
+        move from="Own" to="Callers"
+        roles "host"
+    }
+    action "count" environment=#true description="HostFolders.Restore counts up" {
+        move from="Callers" to="Counted"
+        roles "host"
+        effect instance="c" from="Same" to="Changed"
+    }
+    action "putBack" environment=#true description="HostFolders.Restore writes the host's own values" {
+        move from="Counted" to="Own"
+        roles "host"
+    }
+}
+
+machine "Count" {
+    state "Same" initial=#true observe="HostFolders.Restores is what it was when the present opening began"
+    state "Changed" observe="it is not"
+    instance "c"
+}
+
+machine "Spare" {
+    state "None" initial=#true observe="no spare"
+    state "Opening" observe="opening; has read only the host's own folders so far"
+    state "OpeningForeign" observe="opening; has read a caller's folder"
+    state "Idle" observe="ready for the next caller"
+    state "IdleForeign" observe="ready for the next caller, with another caller's folder"
+    instance "s"
+
+    action "open" environment=#true description="TopUpWarm starts a spare" {
+        move from="None" to="Opening"
+        roles "host"
+        requires "f is Own" bound=#true
+        effect instance="c" from="Changed" to="Same"
+    }
+    action "read" environment=#true description="the opening runspace reads a folder that is the caller's" {
+        move from="Opening" to="OpeningForeign"
+        roles "host"
+        requires "f in (Callers, Counted)" bound=#true
+    }
+    action "keep" environment=#true description="WarmOneAsync puts the open spare in the pool" {
+        move from="Opening" to="Idle"
+        move from="OpeningForeign" to="IdleForeign"
+        roles "host"
+        requires "c is Same and f is Own" bound=#true
+    }
+    action "discard" environment=#true description="WarmOneAsync throws the open spare away" {
+        move from="Opening" to="None"
+        move from="OpeningForeign" to="None"
+        roles "host"
+        requires "c is Changed or f in (Callers, Counted)" bound=#true
+    }
+    action "take" environment=#true description="the next command takes the spare" {
+        move from="Idle" to="None"
+        roles "host"
+    }
+}
+
+invariant "no-spare-with-anothers-folders" "count(Spare, IdleForeign) == 0"

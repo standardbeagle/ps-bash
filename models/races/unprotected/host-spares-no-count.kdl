@@ -1,0 +1,72 @@
+// ../host-spares.kdl without one protection; it must break.
+// Only the present folders are looked at: a command that began and ended while the spare opened is missed.
+model "host-spares-no-count"
+fixture "host-started"
+
+actor "host" role="host"
+
+machine "Folders" {
+    state "Own" initial=#true observe="the process has the host's own folders"
+    state "Callers" observe="a command runs; the process has its caller's folders"
+    state "Counted" observe="the command has ended and is counted; the caller's folders are still there"
+    instance "f"
+
+    action "command" environment=#true description="a command with folders of its own begins" {
+        move from="Own" to="Callers"
+        roles "host"
+    }
+    action "count" environment=#true description="HostFolders.Restore counts up" {
+        move from="Callers" to="Counted"
+        roles "host"
+        effect instance="c" from="Same" to="Changed"
+    }
+    action "putBack" environment=#true description="HostFolders.Restore writes the host's own values" {
+        move from="Counted" to="Own"
+        roles "host"
+    }
+}
+
+machine "Count" {
+    state "Same" initial=#true observe="HostFolders.Restores is what it was when the present opening began"
+    state "Changed" observe="it is not"
+    instance "c"
+}
+
+machine "Spare" {
+    state "None" initial=#true observe="no spare"
+    state "Opening" observe="opening; has read only the host's own folders so far"
+    state "OpeningForeign" observe="opening; has read a caller's folder"
+    state "Idle" observe="ready for the next caller"
+    state "IdleForeign" observe="ready for the next caller, with another caller's folder"
+    instance "s"
+
+    action "open" environment=#true description="TopUpWarm starts a spare" {
+        move from="None" to="Opening"
+        roles "host"
+        requires "f is Own" bound=#true
+        effect instance="c" from="Changed" to="Same"
+    }
+    action "read" environment=#true description="the opening runspace reads a folder that is the caller's" {
+        move from="Opening" to="OpeningForeign"
+        roles "host"
+        requires "f in (Callers, Counted)" bound=#true
+    }
+    action "keep" environment=#true description="WarmOneAsync puts the open spare in the pool" {
+        move from="Opening" to="Idle"
+        move from="OpeningForeign" to="IdleForeign"
+        roles "host"
+        requires "f is Own" bound=#true
+    }
+    action "discard" environment=#true description="WarmOneAsync throws the open spare away" {
+        move from="Opening" to="None"
+        move from="OpeningForeign" to="None"
+        roles "host"
+        requires "c is Changed or f in (Callers, Counted)" bound=#true
+    }
+    action "take" environment=#true description="the next command takes the spare" {
+        move from="Idle" to="None"
+        roles "host"
+    }
+}
+
+invariant "no-spare-with-anothers-folders" "count(Spare, IdleForeign) == 0"
