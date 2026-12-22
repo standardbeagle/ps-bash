@@ -435,19 +435,12 @@ public sealed class InvokeBashLnCommand : BashCmdlet
             }
             else
             {
-                // System.IO has no hard-link API; New-Item -ItemType HardLink delegates to the OS
-                // call (CreateHardLink / link(2)). The source is the PowerShell-location-resolved
-                // path checked above, so the two cannot name different files.
-                var rc = InvokeCommand.InvokeScript(
-                    "param($lk, $tg) New-Item -ItemType HardLink -Path $lk -Target $tg -Force | Out-Null; $?",
-                    linkAbsolute, targetPath);
-                if (rc.Count == 0 || !(rc[0] is PSObject po && po.BaseObject is bool ok && ok))
+                // The OS call itself: New-Item reads a `\` in either name as `/`, so it linked another file.
+                if (FileLinks.TryCreateHardLink(linkAbsolute, targetPath) is { } reason)
                 {
-                    FileSystemHelpers.WriteBashError(this,
-                        $"ln: failed to create hard link '{linkName}': New-Item returned failure");
+                    FileSystemHelpers.WriteBashError(this, $"ln: failed to create hard link '{linkName}': {reason}");
                     return false;
                 }
-                WorkspaceCache.NotifyEntryChange(linkAbsolute);
             }
         }
         catch (Exception ex)

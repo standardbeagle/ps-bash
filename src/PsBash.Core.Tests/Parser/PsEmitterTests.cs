@@ -310,7 +310,7 @@ public class PsEmitterTests
     public void Transpile_LoneInputRedirectInCommandSub_ReadsTheFile()
     {
         var ps = PsEmitter.Transpile("x=$(< f)")!;
-        Assert.Contains("Get-Content", ps);
+        Assert.Contains("Invoke-BashCat f", ps);
         Assert.DoesNotContain("Out-Null", ps);
     }
 
@@ -321,7 +321,7 @@ public class PsEmitterTests
     public void Transpile_BareInputRedirectElsewhere_OnlyOpensTheFile(string bash)
     {
         var ps = PsEmitter.Transpile(bash)!;
-        Assert.Contains("Get-Content", ps);
+        Assert.Contains("Invoke-BashCat f", ps);
         Assert.Contains("Out-Null", ps);
     }
 
@@ -895,18 +895,18 @@ public class PsEmitterTests
 
     [Theory]
     // `$(<file)` is bash's read-a-file shorthand: an input redirect with NO command,
-    // whose value is the file's contents. The usual `Get-Content f | <cmd>` shape left
+    // whose value is the file's contents. The usual `Invoke-BashCat f | <cmd>` shape left
     // a dangling `|` when <cmd> was empty ("An empty pipe element is not allowed"),
     // failing the parse of the entire file. With no command, the redirect IS the
     // command. Oracle-verified: `x=$(<f)` equals `x=$(cat f)`.
-    [InlineData("x=$(<f.txt)", "Get-Content f.txt |")]
-    [InlineData("x=$(< f.txt)", "Get-Content f.txt |")]
+    [InlineData("x=$(<f.txt)", "Invoke-BashCat f.txt |")]
+    [InlineData("x=$(< f.txt)", "Invoke-BashCat f.txt |")]
     public void Transpile_ReadFileShorthand_EmitsNoDanglingPipe(
         string bash, string notExpected)
     {
         var result = PsEmitter.Transpile(bash);
 
-        Assert.Contains("Get-Content f.txt", result);
+        Assert.Contains("Invoke-BashCat f.txt", result);
         Assert.DoesNotContain("|  |", result);
         Assert.DoesNotContain(notExpected + " |", result);
     }
