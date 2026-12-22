@@ -74,6 +74,29 @@ public class TempFolderTests
         Assert.Null(OnWindows("", there: "", account: Local));
     }
 
+    // What the system makes of the folder that was found (Path.GetFullPath, played here): its answer counts by the same rule.
+    [Theory]
+    [InlineData(@"C:\Users\RUNNER~1\Temp", @"C:\Users\runneradmin\Temp", @"C:\Users\runneradmin\Temp")]
+    [InlineData(@"D:\a\..\t", @"D:\t", @"D:\t")]
+    [InlineData(@"D:\t", @"D:\t\", @"D:\t")]
+    [InlineData(@"D:\t\.. ", @"D:\", null)] // the root after all
+    [InlineData(@"\\server\share\t\.. ", @"\\server\share\", null)]
+    [InlineData(@"D:\nul", @"\\.\nul", null)] // a device
+    [InlineData(@"D:\t", "", null)]
+    public void Windows_TheFolderIsSpelledAsTheSystemDoes(string found, string full, string? expected)
+        => Assert.Equal(expected, TempFolder.Whole(found, path => path == found ? full : throw new InvalidOperationException(path)));
+
+    [Theory]
+    [InlineData(typeof(PathTooLongException))]
+    [InlineData(typeof(ArgumentException))]
+    [InlineData(typeof(System.Security.SecurityException))]
+    public void Windows_AFolderTheSystemCannotSpell_IsNone(Type error)
+        => Assert.Null(TempFolder.Whole(@"D:\t", _ => throw (Exception)Activator.CreateInstance(error)!));
+
+    [Fact]
+    public void Windows_NoFolder_IsNotAskedFor()
+        => Assert.Null(TempFolder.Whole(null, _ => throw new InvalidOperationException()));
+
     [Theory]
     [InlineData(null, "/tmp")]
     [InlineData("", "/tmp")]

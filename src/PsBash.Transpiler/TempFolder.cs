@@ -7,7 +7,8 @@ namespace PsBash.Core;
 /// A name counts only when it is a whole path and not the root of a drive or share: <c>/tmp/x</c> would otherwise be a file of
 /// the working folder or <c>C:\x</c>. An empty variable is an absent one. (<see cref="Path.GetTempPath"/> must not be asked:
 /// with <c>TMP</c> or <c>TEMP</c> set to nothing it returns text that is no path, and with neither set nor a
-/// <c>USERPROFILE</c> the Windows folder.)
+/// <c>USERPROFILE</c> the Windows folder. It also turned a short name, <c>C:\Users\RUNNER~1</c>, into the long one that the
+/// system answers with once a command stands in the folder. <see cref="Find(Func{string, string?})"/> does that itself.)
 /// </para>
 /// <para>
 /// Windows: <c>TEMP</c>, <c>TMP</c>, then the Temp folder of <c>LOCALAPPDATA</c>, of <c>USERPROFILE</c>, of the account, and
@@ -25,8 +26,20 @@ public static class TempFolder
 
     /// <inheritdoc cref="Find()"/>
     public static string? Find(Func<string, string?> get) => OperatingSystem.IsWindows()
-        ? FindOnWindows(get, Directory.Exists, AccountFolder, CanWrite)
+        ? Whole(FindOnWindows(get, Directory.Exists, AccountFolder, CanWrite), Path.GetFullPath)
         : FindOnUnix(get);
+
+    /// <summary><paramref name="folder"/> as the system spells it: long names, no <c>.</c> or <c>..</c>. Null when it has no
+    /// such spelling or that is no folder below a root, never the text as it was.</summary>
+    /// <param name="folder">What <see cref="FindOnWindows"/> found.</param>
+    /// <param name="fullPath"><see cref="Path.GetFullPath(string)"/>. It also handles a folder that is not there yet.</param>
+    internal static string? Whole(string? folder, Func<string, string> fullPath)
+    {
+        if (folder is null) return null;
+        try { return WindowsFolder(fullPath(folder)); }
+        catch (Exception e) when (e is ArgumentException or IOException or NotSupportedException or UnauthorizedAccessException
+            or System.Security.SecurityException) { return null; }
+    }
 
     internal static string FindOnUnix(Func<string, string?> get)
         => get("TMPDIR") is { Length: > 0 } dir && dir[0] == '/' && HasFolder(dir, 1) ? dir.TrimEnd('/') : "/tmp";
