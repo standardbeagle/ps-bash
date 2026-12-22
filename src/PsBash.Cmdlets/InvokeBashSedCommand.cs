@@ -522,7 +522,9 @@ public sealed class InvokeBashSedCommand : BashCmdlet
     {
         if (_term == '\n')
         {
-            WriteObject(BashRuntime.BytesRecord(terminated ? record + "\n" : record));
+            // A CR (and a named file's mark) the script did not see: a reader of sed's output does not see it either.
+            int beside = _hideCr ? BashRuntime.TakeBeside(ref record, first: !_pipelineMode || _sawMark, terminated) : 0;
+            WriteObject(BashRuntime.WithBeside(BashRuntime.BytesRecord(terminated ? record + "\n" : record), beside));
         }
         else
         {
@@ -534,6 +536,9 @@ public sealed class InvokeBashSedCommand : BashCmdlet
 
     /// <summary>The script does not see the CR of a CRLF, and each line is written with the end it had (<see cref="SedLineEnds"/>).</summary>
     private bool _hideCr = true;
+
+    /// <summary>The pipeline brought the first line of a named file with a byte-order mark.</summary>
+    private bool _sawMark;
 
     // ---- pipeline mode: records stream through the engine as they arrive -------------------------------
 
@@ -603,10 +608,15 @@ public sealed class InvokeBashSedCommand : BashCmdlet
             var parts = BashRuntime.SplitRecordExact(InputObject, out bool unterminated);
             if (parts.Length == 0) return; // `printf ''`: no bytes, so no line
             _sawRecord = true;
+            // `cat f | sed`: the first line of a file with a byte-order mark, as if sed had read the file.
+            int beside = BashRuntime.Beside(InputObject);
+            bool marked = (beside & StdoutRecord.Mark) != 0;
+            if (marked) { parts[0] = "\uFEFF" + parts[0]; _sawMark = true; }
+            if ((beside & StdoutRecord.Cr) != 0) parts[^1] += "\r";
             for (int i = 0; i < parts.Length; i++)
             {
                 // Only the unterminated tail of the input is a line without its newline.
-                _engine!.Feed(parts[i], terminated: !(unterminated && i == parts.Length - 1));
+                _engine!.Feed(parts[i], terminated: !(unterminated && i == parts.Length - 1), fileStart: marked && i == 0);
                 if (_engine.Done) break;
             }
         }

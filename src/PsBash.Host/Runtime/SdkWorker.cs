@@ -906,7 +906,8 @@ public sealed class SdkWorker : IWorker, ICompletionWorker
         if (bashText is not null)
         {
             bool exact = item.Properties[PsBash.Core.StdoutRecord.ExactBytesProperty]?.Value is true;
-            return PsBash.Core.StdoutRecord.Bytes(bashText.ToString() ?? "", exact, eol);
+            int beside = item.Properties[PsBash.Core.StdoutRecord.BesideProperty]?.Value is int b ? b : 0;
+            return PsBash.Core.StdoutRecord.Written(bashText.ToString() ?? "", exact, beside, eol);
         }
 
         if (item.BaseObject is System.Management.Automation.ErrorRecord record)

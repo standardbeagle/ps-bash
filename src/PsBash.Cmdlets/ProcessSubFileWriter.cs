@@ -38,7 +38,8 @@ public sealed class ProcessSubFileWriter : IDisposable
     public void Add(PSObject? item)
     {
         Records++;
-        _bytes.Encode(item, _sink);
+        // Mostly read as text (`while read l; do …; done < <(cat f)`), where the mark would be in the first line.
+        _bytes.Encode(item, _sink, mark: false);
     }
 
     /// <summary>Pushes the file buffer to disk without closing (test seam: shows the bytes are already on disk).</summary>

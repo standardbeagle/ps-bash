@@ -328,7 +328,7 @@ public sealed class InvokeBashTrCommand : BashCmdlet
         // makes `seq 1 3 | tr -d '\n'` (seq emits bare lines) "123" exactly like `printf '1\n2\n3\n'`.
         // A plain record whose text already ends in a "\n" (a bare "a\n" string) still gets the boundary one:
         // the one record → bytes rule, BashRuntime.RecordBytes.
-        string chunk = BashRuntime.RecordBytes(InputObject);
+        string chunk = BashRuntime.WrittenBytes(InputObject);
 
         // STREAMING, whatever the table: each record is transformed and written as it arrives
         // (`tail -f log | tr '\n' ' '` emits per line; `yes | tr '\n' x | head -c 5` terminates).

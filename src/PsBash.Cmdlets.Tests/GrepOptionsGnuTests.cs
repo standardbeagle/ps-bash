@@ -215,7 +215,7 @@ public class GrepOptionsGnuTests : GrepOptionsGnuHarness, IClassFixture<SharedPw
     public void ByteOffset_CountsCrAndBom_LikeGnu()
     {
         var crlf = FB("crlf.txt", B("ab\r\ncd\r\n"));
-        Assert.Equal(new[] { "4:cd\r" }, G("'-b' 'cd'", crlf).Lines);   // exact bytes: the CR stays
+        Assert.Equal(new[] { "4:cd" }, G("'-b' 'cd'", crlf).Lines);   // the CR counts, and is beside the text (StdoutRecord.BesideProperty)
         var bom = FB("bom.txt", 0xEF, 0xBB, 0xBF, (byte)'h', (byte)'i', (byte)'\n');
         var r = G("'-b' 'hi'", bom);
         Assert.Equal(new[] { "0:﻿hi" }, r.Lines);

@@ -472,6 +472,8 @@ public sealed class InvokeBashSortCommand : BashCmdlet
         var lineNos = new List<int>();
         var sourceStarts = new List<int>();
 
+        bool marked = false;   // an input began with a byte-order mark
+
         void AddPipeline()
         {
             sourceStarts.Add(items.Count);
@@ -489,6 +491,12 @@ public sealed class InvokeBashSortCommand : BashCmdlet
                 var pieces = BashRuntime.SplitRecord(item, out _);
                 if (pieces.Length == 1)
                 {
+                    if (BashRuntime.HasMark(item))
+                    {
+                        marked = true;
+                        items.Add(BashRuntime.WithBeside(BashRuntime.NewBashObject(BashRuntime.GetBashText(item)), BashRuntime.Beside(item) & StdoutRecord.Cr)); texts.Add(pieces[0]); labels.Add("-"); lineNos.Add(++line);
+                        continue;
+                    }
                     items.Add(item); texts.Add(pieces[0]); labels.Add("-"); lineNos.Add(++line);
                     continue;
                 }
@@ -528,10 +536,15 @@ public sealed class InvokeBashSortCommand : BashCmdlet
                         // Compared without the CR of a CRLF, written with it (as a line from stdin is).
                         foreach (var (line, terminated) in plan.Plan.Zero
                                      ? NulRecords.ReadFile(filePath).Select(r => (r, false))
-                                     : BashFileSystem.ReadTextLines(filePath, keepCr: true).Select(l => (l.Text, l.HasTrailingNewline)))
+                                     : BashFileSystem.ReadTextLines(filePath, keepCr: true, keepMark: true).Select(l => (l.Text, l.HasTrailingNewline)))
                         {
-                            items.Add(plan.Plan.Zero ? line : BashRuntime.NewBashObject(line));
-                            texts.Add(terminated ? CrLf.TrimLineEnd(line) : line);
+                            string text = line;
+                            int beside = plan.Plan.Zero ? 0 : BashRuntime.TakeBeside(ref text, first: fileLine == 0, terminated);
+                            // The mark belongs to the file, not to the line that happens to come first: it goes to the start of
+                            // the output.
+                            marked |= (beside & StdoutRecord.Mark) != 0;
+                            items.Add(plan.Plan.Zero ? line : BashRuntime.WithBeside(BashRuntime.NewBashObject(text), beside & StdoutRecord.Cr));
+                            texts.Add(text);
                             labels.Add(label);
                             lineNos.Add(++fileLine);
                         }
@@ -575,9 +588,9 @@ public sealed class InvokeBashSortCommand : BashCmdlet
         // first, so `sort -o f f` sorts in place.
         if (plan.Output != null)
         {
-            var sb = new System.Text.StringBuilder();
+            var sb = new System.Text.StringBuilder(marked ? "\uFEFF" : "");
             foreach (int idx in order)
-                sb.Append(plan.Plan.Zero ? texts[idx] : BashRuntime.NormalizeBashText(items[idx] as string ?? BashRuntime.GetBashText(items[idx])))
+                sb.Append(plan.Plan.Zero ? texts[idx] : BashRuntime.NormalizeBashText(BashRuntime.GetBashText(items[idx])) + ((BashRuntime.Beside(items[idx]) & StdoutRecord.Cr) != 0 ? "\r" : ""))
                     .Append(NulRecords.Terminator(plan.Plan.Zero));
             try
             {
@@ -612,6 +625,11 @@ public sealed class InvokeBashSortCommand : BashCmdlet
             // PassTerminated strips a stale missing-newline flag (the flagged record may sort
             // anywhere). Bare strings get wrapped into the default PsBash.TextOutput shape.
             var item = items[idx];
+            if (marked)
+            {
+                marked = false;
+                item = BashRuntime.WithBeside(BashRuntime.NewBashObject(BashRuntime.GetBashText(item)), StdoutRecord.Mark | (BashRuntime.Beside(item) & StdoutRecord.Cr));
+            }
             if (item is PSObject ps) WriteObject(BashRuntime.PassTerminated(ps));
             else if (item is string str) WriteObject(BashRuntime.NewBashObject(str));
             else WriteObject(item);

@@ -338,7 +338,7 @@ public sealed class InvokeBashHeadCommand : BashCmdlet
             }
             // This record's share of the byte stream (BashText + terminator unless exact), cut at
             // the bytes still owed; the slice is a TRANSFORMER output: fresh text, exact bytes.
-            byte[] recBytes = RawBytes.GetBytes(BashRuntime.RecordStreamText(new object[] { InputObject }));
+            byte[] recBytes = RawBytes.GetBytes(BashRuntime.WrittenBytes(InputObject));
             int take = (int)Math.Min(_bytesRemaining, recBytes.Length);
             foreach (var rec in BashRuntime.ByteSliceRecords(RawBytes.GetString(recBytes, 0, take)))
                 WriteObject(rec);
@@ -520,7 +520,7 @@ public sealed class InvokeBashHeadCommand : BashCmdlet
             }
             if (byteCount != null)
             {
-                byte[] bytes = RawBytes.GetBytes(BashRuntime.RecordStreamText(pipeline));
+                byte[] bytes = RawBytes.GetBytes(string.Concat(pipeline.Select(r => BashRuntime.WrittenBytes(r))));
                 // GNU head: -c N takes the first N bytes; -c -K takes all but the last K.
                 int take = byteCount.Value >= 0
                     ? Math.Min(byteCount.Value, bytes.Length)
@@ -621,7 +621,7 @@ public sealed class InvokeBashHeadCommand : BashCmdlet
                 {
                     // GNU head -n -K: emit all lines but the last K. Buffer the file's
                     // lines, then emit the first (total - K).
-                    var allLines = BashFileSystem.ReadTextLines(filePath, exactIfBinary: true, keepCr: true).ToList();
+                    var allLines = BashFileSystem.ReadTextLines(filePath, exactIfBinary: true, keepCr: true, keepMark: true).ToList();
                     int emit = Math.Max(0, allLines.Count + count);
                     for (int idx = 0; idx < emit; idx++)
                     {
@@ -632,7 +632,7 @@ public sealed class InvokeBashHeadCommand : BashCmdlet
                 {
                     int li = 0;
                     if (count == 0) return;
-                    foreach (var line in BashFileSystem.ReadTextLines(filePath, exactIfBinary: true, keepCr: true))
+                    foreach (var line in BashFileSystem.ReadTextLines(filePath, exactIfBinary: true, keepCr: true, keepMark: true))
                     {
                         li++;
                         WriteCatLine(line.Text, li, filePath, !line.HasTrailingNewline);
@@ -660,6 +660,7 @@ public sealed class InvokeBashHeadCommand : BashCmdlet
     /// </summary>
     private void WriteCatLine(string line, int lineNumber, string filePath, bool unterminated = false)
     {
+        int beside = BashRuntime.TakeBeside(ref line, first: lineNumber == 1, terminated: !unterminated);
         var obj = new PSObject();
         obj.TypeNames.Insert(0, "PsBash.CatLine");
         obj.Properties.Add(new PSNoteProperty("LineNumber", lineNumber));
@@ -668,7 +669,7 @@ public sealed class InvokeBashHeadCommand : BashCmdlet
         obj.Properties.Add(new PSNoteProperty(
             "BashText", BashRuntime.NormalizeBashText(line)));
         if (unterminated) obj.Properties.Add(new PSNoteProperty("NoTrailingNewline", true));
-        WriteObject(obj);
+        WriteObject(BashRuntime.WithBeside(obj, beside));
     }
 
     private static bool IsAllDigits(string s)

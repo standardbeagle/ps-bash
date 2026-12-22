@@ -662,12 +662,30 @@ public sealed class InvokeBashGrepCommand : BashCmdlet
         _fileModeRun = () => RunFileMode(operands, walkFilter);
     }
 
+    private bool _fileHasMark;
+
+    private static bool StartsWithMark(Stream fs)
+    {
+        Span<byte> head = stackalloc byte[3];
+        long at = fs.Position;
+        int n = fs.ReadAtLeast(head, 3, throwOnEndOfStream: false);
+        fs.Position = at;
+        return n == 3 && head.SequenceEqual("\uFEFF"u8);
+    }
+
     /// <summary>The scanner's output sink: a line / count / name becomes one pipeline record.</summary>
     private void EmitScanned(string text, bool exact, string? label, int lineNo, string? line, object? original)
     {
         if (exact) WriteObject(BashRuntime.TextRecord(text, unterminated: true));
         else if (original != null) WriteObject(BashRuntime.PassTerminated(original));
-        else if (label != null && line != null) WriteObject(BuildGrepMatch(label, lineNo, line, text));
+        else if (label != null && line != null)
+        {
+            // The scanner ends the text of a CRLF line with its CR. The mark of the file goes with its first line when that is
+            // written whole and with nothing before it.
+            int beside = BashRuntime.TakeBeside(ref text, first: false, terminated: true);
+            if (lineNo == 1 && _fileHasMark && text == line) beside |= StdoutRecord.Mark;
+            WriteObject(BashRuntime.WithBeside(BuildGrepMatch(label, lineNo, line, text), beside));
+        }
         else WriteObject(BashRuntime.NewBashObject(text));
     }
 
@@ -902,6 +920,7 @@ public sealed class InvokeBashGrepCommand : BashCmdlet
             }
             long size = !plan.InitialTab ? -1 : FileSystemHelpers.IsNullDevice(path) ? 0 : fs is { CanSeek: true } ? fs.Length : -1;
 
+            _fileHasMark = fs is { CanSeek: true } && StartsWithMark(fs);
             scanner.Begin(shown, showName, binary, size, typed: true);
             foreach (var (text, term) in fs is null
                          ? GrepIo.ReadRecords(path, plan.NullData, exact: plan.ByteOffset)

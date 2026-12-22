@@ -477,12 +477,12 @@ public class InvokeBashGrepCommandTests : IDisposable, IClassFixture<SharedPwshF
     }
 
     [Fact]
-    public void Grep_FileMode_Crlf_MatchesWithoutTheCr_AndWritesIt()
+    public void Grep_FileMode_Crlf_MatchesWithoutTheCr_AndCarriesIt()
     {
         var file = MakeFile("crlf.txt", "apple\r\nbanana\r\ncherry\r\n");
         var lines = RunLines($"Invoke-BashGrep 'banana$' '{Q(file)}'");
         Assert.Single(lines);
-        Assert.Equal("banana\r", lines[0]);
+        Assert.Equal("banana", lines[0]);
     }
 
     [Fact]

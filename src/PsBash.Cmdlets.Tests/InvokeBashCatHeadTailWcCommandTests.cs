@@ -300,12 +300,12 @@ public class InvokeBashCatHeadTailWcCommandTests : IClassFixture<SharedPwshFixtu
     }
 
     [Fact]
-    public void Cat_File_KeepsTheLinesOwnEnds()
+    public void Cat_File_CrIsBesideTheText()
     {
-        // cat passes the CR of a CRLF on, as `cat < f` does; the line reader behind it drops it for itself (CrLf).
+        // A reader meets the text alone; the CR is written where bytes are written (LineEndsAreKeptTests).
         var f = WriteFile("crlf.txt", "x\r\ny\r\n");
         var lines = RunBashText($"Invoke-BashCat '{f.Replace("\\", "\\\\")}'");
-        Assert.Equal(new[] { "x\r", "y\r" }, lines);
+        Assert.Equal(new[] { "x", "y" }, lines);
     }
 
     [Fact]

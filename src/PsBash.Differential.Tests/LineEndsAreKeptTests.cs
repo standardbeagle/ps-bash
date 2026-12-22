@@ -96,4 +96,46 @@ public class LineEndsAreKeptTests
         var r = await AssertOracle.RunPsBashOnlyAsync("cd \"$(mktemp -d)\" || exit 1; " + script);
         Assert.Equal(expected, r.Stdout.ReplaceLineEndings("\n"));
     }
+
+    // Whatever writes bytes keeps the mark; `< f` is exact for its reader too.
+    [SkippableTheory]
+    [InlineData("cat f > g; od -An -tx1 g")]
+    [InlineData("cat f f > g; od -An -tx1 g")]
+    [InlineData("cat -n f > g; od -An -tx1 g")]
+    [InlineData("cat < f > g; od -An -tx1 g")]
+    [InlineData("cat f | tee g > h; od -An -tx1 g h")]
+    [InlineData("cat f | cat > g; od -An -tx1 g")]
+    [InlineData("cat f | /bin/cat > g; od -An -tx1 g | head -c 9")]
+    [InlineData("head -n 1 f > g; od -An -tx1 g")]
+    [InlineData("tail -n 9 f > g; od -An -tx1 g")]
+    [InlineData("tail -n 1 f > g; od -An -tx1 g")]
+    [InlineData("head -c 5 f > g; od -An -tx1 g")]
+    [InlineData("grep b f > g; od -An -tx1 g")]
+    [InlineData("grep -c '^b' < f")]
+    [InlineData("cat f | wc -c")]
+    [InlineData("cat f | od -An -tx1")]
+    [InlineData("cat f | head -c 5 | od -An -tx1")]
+    [InlineData("cat f | tail -c 5 | od -An -tx1")]
+    [InlineData("cat f | tr b B | od -An -tx1")]
+    [InlineData("cat f | md5sum")]
+    [InlineData("cat f | base64")]
+    [InlineData("printf '\\377\\376x\\0\\n\\0' > u; cat u > g; od -An -tx1 g")]
+    public Task AFilesMark_GoesWithItsBytes(string command)
+    {
+        Skip.If(OperatingSystem.IsWindows() && command.Contains("/bin/cat", StringComparison.Ordinal), "no /bin/cat");
+        return AssertOracle.EqualAsync(BomSetup + command, timeout: TimeSpan.FromSeconds(30));
+    }
+
+    /// <summary>The differences that stay: what reads text does not meet the mark, and sort leaves it at the start.</summary>
+    [SkippableTheory]
+    [InlineData("cat f | grep -c '^b'", "1\n", "0\n")]
+    [InlineData("v=$(cat f); echo ${#v}", "5\n", "7\n")]
+    [InlineData("cat f | while read -r l; do echo ${#l}; done", "3\n1\n", "5\n1\n")]
+    [InlineData("sort f | od -An -tx1", " ef bb bf 61 0a 62 20 78 0d 0a\n", " 61 0a ef bb bf 62 20 78 0d 0a\n")]
+    public async Task WhereAMarkDiffersFromBash(string script, string expected, string bash)
+    {
+        Assert.NotEqual(bash, expected);
+        var r = await AssertOracle.RunPsBashOnlyAsync(BomSetup + script);
+        Assert.Equal(expected, r.Stdout.ReplaceLineEndings("\n"));
+    }
 }
