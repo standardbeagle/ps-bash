@@ -14,24 +14,54 @@ the root of the current drive. So `rm -rf $dir\\*` with an empty `dir` got the n
 (`dir\\*`, `C:\\dir\\*`); one that begins a name stays text, as in bash. This holds for every command, `for` lists, arrays,
 `set --`, redirect targets and `eval`. `\\\\server\\share\\*` stays text too.
 
-**A program gets the arguments bash made.** On Linux and macOS, ps-bash's words to external programs were expanded a second time, by
-PowerShell, which also reads a backslash as a slash. So `sudo rm -rf $dir\\*` with an empty `dir` gave `rm` the name of everything in
+**Words a script passes on reach a program unchanged.** On Linux and macOS, ps-bash's words to external programs were expanded a
+second time, by PowerShell, which also reads a backslash as a slash. So `sudo rm -rf $dir\\*` with an empty `dir` gave `rm` the name of everything in
 the root, `git rm -- "$@"` with an argument `*` the name of every file, and `~` became the home directory. Earlier versions do this
 too; 0.15.7 was checked. This covers `prog "$@"`, `prog "${a[@]}"`, `prog $v`, `prog *` with a file whose own name is a pattern, a
-program named by a variable, and `xargs`, `find -exec`, `command` and `time` in front of a program. ps-bash's own commands get the
-right words in earlier versions too.
+program named by a variable, and `xargs`, `find -exec`, `command` and `time` in front of a program. A program whose own name is
+written as a pattern (`/usr/bin/print?`) still gets such words expanded twice.
 
 **On Windows, `rm` and `mv` refuse a drive root in every spelling.** `C:`, `C:.` and `C:..` are the current folder of that drive and
 its parent: `rm -rf C:` could remove that folder, and is now refused like `rm -rf .`. The device names of a volume
 (`\\?\GLOBALROOT\Device\…`) and `\\` count as the root too. `mv` refuses a root as its source before it copies anything. `C:foo`
 stays an ordinary name.
 
-**Known issue, also in 0.15.7: text that isn't UTF-8.** On Linux and macOS, text that isn't valid UTF-8 is changed when it is kept in
-a variable: a Latin-1 file read with `$(cat file)` and written back is damaged. Copy such files with `cp`. The fix comes in
-0.15.13.
+**A program in a background job keeps its output** when it is done before it has read its input: `{ seq 20000 | prog; } &` could
+print nothing.
 
-**Known issue, also in 0.15.7: array names that differ only in case** are one array, on Windows plain variables too. After
-`files=(a b)` and later `FILES=(c)`, `rm "${files[@]}"` gets `c`. Until this is fixed, give such variables different names.
+**Nested shells and background jobs start as children of their own shell.** Since 0.15.8, `sh -c` and `bash -c` could see the `HOME` of
+an earlier call to the same host, and `shopt` options that another nested shell had set. `~` in a background job could be an earlier
+caller's in 0.15.7 too. Each now gets its own caller's `HOME`; a job gets its shell's options, a nested shell the defaults.
+
+**`HOME` and `~`.**
+
+- A `HOME` set in a subshell ends with it: `(HOME=/x); echo ~` printed `/x`.
+- `~user` is that user's home folder on Linux and macOS. It stayed text.
+- Commands run when `HOME` can't be created. The host used to end with an error.
+
+**`export SHELLOPTS` passes the options on as they are now**, also from a nested shell, and `bash -c - 'cmd'` runs `cmd`. Both were
+wrong since 0.15.8.
+
+**macOS: Ctrl+C reaches the shell** of a `ps-bash session` terminal, and with `PSBASH_PTY=1`.
+
+**Known issues.** Earlier versions do the same.
+
+- **Quoted text beside an unquoted variable** still counts as a pattern: with `f='photo[1]'` and `ext=.jpg`, `rm "$f"$ext` gets
+  `photo1.jpg` when that file exists. Quote the whole word: `"$f$ext"`.
+- **A name that begins with `~`**: ps-bash's own commands read a quoted `'~/build'` as `build` in the home folder. Write `"./~/build"` for
+  the folder called `~`, and `"$HOME/build"` for the one in the home folder.
+- **`~` and `$HOME` don't follow `HOME`** after `read HOME`, `local HOME=/x`, `unset HOME` or `HOME=/x somefunction`. Write `HOME=/x` or
+  `export HOME=/x` on a line of its own.
+- **`rm -r link`**: when the link itself can't be removed, for example in a read-only folder, ps-bash empties the folder it points to.
+  Check with `ls -ld` that you may write to the folder that holds the link, or use a real bash.
+- **A program that ends before it has read all of its piped input** can lose its output, and its status can read 0, on Linux and macOS.
+- **Line ends and binary data**: ps-bash removes the carriage return before line ends when it writes text to a file, `sed -i` included,
+  and changes binary output of programs. Use `cp`, a program's own output option (`curl -o`, `git archive -o`), or a real bash for files
+  with Windows line ends or binary data.
+- **Text that isn't valid UTF-8** is changed on Linux and macOS when it is kept in a variable: a Latin-1 file read with `$(cat file)` and
+  written back is damaged. Copy such files with `cp`.
+- **Array names that differ only in case** are one array, on Windows plain variables too: after `files=(a b)` and `FILES=(c)`,
+  `rm "${files[@]}"` gets `c`. Give such variables different names.
 
 This version also brings everything below, which was prepared as v0.15.11 and never published.
 
