@@ -1,0 +1,13 @@
+PSBASH-ORACLE-CASSETTE v1
+bash-version: 5.3.9(1)-release
+exit-code: 0
+script-length: 76
+stdout-length: 39
+stderr-length: 0
+==== SCRIPT ====
+p='p q'; printf '<%s>' a"q r""$p" a's''s' /"$p""$p" -é$((1+2)) a$ $é/x; echo
+==== STDOUT ====
+<aq rp q><ass></p qp q><-é3><a$><$é/x>
+
+==== STDERR ====
+

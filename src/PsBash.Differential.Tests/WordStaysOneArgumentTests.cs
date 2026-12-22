@@ -57,4 +57,20 @@ public class WordStaysOneArgumentTests
     [SkippableFact]
     public Task RedirectTargetThatStartsOddly_IsOneFile()
         => Eq("cd \"$(mktemp -d)\" || exit 1; echo a > !x; echo b >> {; echo c > {}.z; echo d &> }y; cat < !x; cat <<< !a{}; ls -A");
+
+    [SkippableFact]
+    public Task QuotedPartsInARow_KeepTheirText()
+        => Eq("p='p q'; printf '<%s>' a\"q r\"\"$p\" a's''s' /\"$p\"\"$p\" -é$((1+2)) a$ $é/x; echo");
+
+    // `\~` and `\*` name files called ~ and *; PowerShell expanded them for a program, so `sudo rm -r \~` named the home
+    // directory.
+    [SkippableFact]
+    public Task EscapedTildeAndStar_ReachAProgramAsText()
+        => EqUnix("cd \"$(mktemp -d)\" || exit 1; : > f1; : > f2; /usr/bin/printf '<%s>' \\~ \\~/x \\* \\f\\* \\?1 \\[f]1; echo");
+
+    private static Task EqUnix(string script)
+    {
+        Skip.If(OperatingSystem.IsWindows(), "no /usr/bin/printf");
+        return Eq(script);
+    }
 }

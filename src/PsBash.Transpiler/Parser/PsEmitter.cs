@@ -9370,12 +9370,7 @@ public static partial class PsEmitter
         if (word.Parts is [WordPart.EscapedLiteral { Value: " " or "\t" }, ..])
             return FlattenPartsToDoubleQuotedString(word.Parts);
 
-        // Literal text PowerShell reads as syntax (a brace, a no-break space) beside other parts: one string. Escaped in a
-        // bare word it is not enough: PowerShell takes the braces of `{`}"$x" for a format item and fails.
-        if (word.Parts.Length > 1
-            && word.Parts.Any(p => p is WordPart.Literal { Value: var v } && PsBuild.BarewordNeedsEscape(v, atWordStart: false)
-                || p is WordPart.EscapedLiteral { Value: var e } && PsBuild.BarewordNeedsEscape(e, atWordStart: false))
-            && !word.Parts.Any(p => p is WordPart.GlobPart or WordPart.ProcessSub))
+        if (LiteralNeedsQuotes(word.Parts))
             return TransformWordPath(FlattenPartsToDoubleQuotedString(word.Parts));
 
         if (word.Parts.Length == 1)
@@ -9445,6 +9440,33 @@ public static partial class PsEmitter
             ? "`" + emitted
             : emitted;
 
+    /// <summary>
+    /// True for a word whose literal text PowerShell would read as something else in an unquoted argument, so that it must be
+    /// one string: a brace or a blank only PowerShell knows beside other parts (escaped, <c>`{`}"$x"</c> still fails: the
+    /// braces are taken for a format item); a <c>$</c> that bash found no name after (<c>$\u00e9</c> reads a variable); an escaped
+    /// <c>\\*</c> or <c>\\~</c>, which PowerShell expands for a program (<c>sudo rm -r \\~</c> named the home directory).
+    /// </summary>
+    private static bool LiteralNeedsQuotes(ImmutableArray<WordPart> parts)
+    {
+        bool needs = false;
+        foreach (var p in parts)
+        {
+            switch (p)
+            {
+                case WordPart.GlobPart or WordPart.ProcessSub or WordPart.BracedTuple or WordPart.BracedRange:
+                    return false;
+                case WordPart.Literal { Value: var v }:
+                    needs |= parts.Length > 1 && PsBuild.BarewordNeedsEscape(v, atWordStart: false) || v.Length > 1 && v.Contains('$')
+                        || parts.Length > 1 && v == "$";
+                    break;
+                case WordPart.EscapedLiteral { Value: var e }:
+                    needs |= e is "*" or "?" or "[" or "~" || parts.Length > 1 && PsBuild.BarewordNeedsEscape(e, atWordStart: false);
+                    break;
+            }
+        }
+        return needs;
+    }
+
     /// <summary>True for a word holding an expandable tilde (~, ~+, ~-) that can render as one string: no glob, brace or process-substitution part (those keep their dedicated emitters).</summary>
     private static bool NeedsTildeFlatten(ImmutableArray<WordPart> parts)
     {
@@ -9479,6 +9501,14 @@ public static partial class PsEmitter
         if (parts[0] is WordPart.SingleQuoted or WordPart.DoubleQuoted
                      or WordPart.AnsiCQuoted or WordPart.CommandSub)
             return true;
+        // `-\u00e9$((1+2))`: PowerShell ends a parameter name of letters outside ASCII at the `$`.
+        if (parts[^1] is WordPart.ArithSub && parts[0] is WordPart.Literal { Value: ['-', .., var last] } && last > '\x7f')
+            return true;
+        // Two quoted parts in a row: `a"$x""$y"` holds a doubled quote, which is ONE quote mark inside a PowerShell string.
+        for (int i = 0; i + 1 < parts.Length; i++)
+            if (parts[i] is WordPart.SingleQuoted or WordPart.DoubleQuoted or WordPart.AnsiCQuoted
+                && parts[i + 1] is WordPart.SingleQuoted or WordPart.DoubleQuoted or WordPart.AnsiCQuoted)
+                return true;
         // An expansion followed by more text (`$f.txt`, `$f[0]`, `${f}:x`, `$f,x`, `$((n)).x`).
         // Glued in a PowerShell argument-mode bareword, the text folds into the variable token:
         // `.txt` is MEMBER ACCESS (even on `${env:f}`), `[0]` indexing, `,` an array — so
