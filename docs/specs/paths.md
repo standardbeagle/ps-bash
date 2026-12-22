@@ -126,6 +126,11 @@ every OS, in `GetUnresolvedProviderPathFromPSPath`, `GetResolvedProviderPathFrom
   is resolved from there (`ProviderPaths`), and what the session starts gets its own record: a nested shell, a job, a
   process-substitution producer (`SessionDirectory.StandIn` / `Stand` / `StandForChild`). Every command that takes a
   path has a case with a relative name in such a folder, and a new one needs one (`RelativeNameTableTests`).
+  A command that hands a relative name to .NET as it is fails its case too: the process stands in another folder there.
+- The record ends when the location moves again (`Set-Location`, `Push-Location dir`, `Pop-Location`; seen through
+  `LocationChangedAction`, a handler already there keeps running): the shell is then where PowerShell was sent, also when
+  that is the folder the location never left. The end of a subshell puts its parent's record back.
+- Off Windows a name with a colon and no such PowerShell drive (`a:b`) is a file in the session's folder.
 - PowerShell starts a program in its own location, and looks `./prog` up there. After such a `cd`, ps-bash starts the
   session's programs itself, and `ProgramPaths` finds a program named by its path.
 - `pushd` from such a folder is refused, status 1: the directory stack is PowerShell's and would hold the folder before.
