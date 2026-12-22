@@ -51,7 +51,9 @@ public static class HostTerminalLookup
             // A session that holds secrets starts its programs here too: PowerShell's native-command processor copies the
             // process environment, which never has them, so `python app.py` would not get its granted key (ShellSecrets).
             // A batch file in any runspace: that processor passes its arguments to cmd.exe unescaped (BatchFile).
+            // A session in a folder PowerShell's location could not enter: it would start the program in the one before.
             if (HostTerminal.For(Runspace.DefaultRunspace) is null && PsBash.Core.ShellSecrets.Current is null
+                && !SessionDirectory.MayBeAhead
                 && !InvokeBashNativeCommand.IsBatchFile(app.Path)) return;
             e.CommandScriptBlock = s_standIns.GetOrAdd(app.Path, static path => ScriptBlock.Create(StandIn(path)));
         }

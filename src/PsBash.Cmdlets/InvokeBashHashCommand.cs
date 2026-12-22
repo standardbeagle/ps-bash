@@ -102,7 +102,7 @@ public sealed class InvokeBashHashCommand : BashCmdlet
             if (name.IndexOfAny(['/', '\\']) >= 0) continue; // bash runs a slash name as given: nothing to hash
             if (pathname is not null)
             {
-                if (Directory.Exists(BashRuntime.MapPath(pathname))) Fail(1, $"hash: {pathname}: Is a directory");
+                if (Directory.Exists(SessionDirectory.FullPath(SessionState, BashRuntime.MapPath(pathname)))) Fail(1, $"hash: {pathname}: Is a directory");
                 else table.Add(name, pathname, pathValue);
             }
             else if (delete)

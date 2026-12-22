@@ -61,8 +61,10 @@ internal static class InnerCommand
         // (BashBuiltins.CallStackBuiltins); there is no command of that name to find. (`env true`: the program.)
         if (name is ":" or "true" || name == "builtin" && wrapper.ShellBuiltins) { FileSystemHelpers.SetLastExitCode(cmdlet, 0); return; }
         if (name == "false") { FileSystemHelpers.SetLastExitCode(cmdlet, 1); return; }
+        // A program file PowerShell would look for in another folder is found here, and only here.
+        string? own = ProgramPaths.Own(cmdlet.SessionState, name);
         CommandInfo? target = null;
-        try
+        if (own is null) try
         {
             // A builtin is its run-time command first (`command bind`, `command enable -n x`): Invoke-Bash<Name>, a cmdlet
             // or a module function, which the bare name finds only when an alias maps it (BashBuiltins, the one table).
@@ -86,7 +88,7 @@ internal static class InnerCommand
         if (searchPath is not null && target is null or ApplicationInfo && name.IndexOfAny(['/', '\\']) < 0)
             target = PsBash.Core.ExecutableLookup.Find(name, searchPath) is { } onDefaultPath ? ApplicationAt(cmdlet, onDefaultPath) : null;
 
-        if (target == null)
+        if (own is null ? target == null : !File.Exists(own) && !Directory.Exists(own))
         {
             wrapper.NotFound(cmdlet, name);
             return;
@@ -94,14 +96,17 @@ internal static class InnerCommand
 
         // A program file the OS cannot start as it is (`command ./configure`, a #! script on PATH): Get-Command hands
         // back the raw ApplicationInfo, so the lookup hook's stand-in never applied; ProgramFile gives the same one.
-        object invokeTarget = target;
-        if (target is ApplicationInfo file && PsBash.Core.ProgramFile.Plan(file.Path) is { } launch)
+        object? invokeTarget = target;
+        if (own is not null)
+            invokeTarget = ProgramPaths.StandIn(own, name) is { } instead ? ScriptBlock.Create(instead) : null;
+        else if (target is ApplicationInfo file && PsBash.Core.ProgramFile.Plan(file.Path) is { } launch)
             invokeTarget = ScriptBlock.Create(launch.StandInScript(PsBash.Core.ProgramFile.Shown(name, file.Path)));
+        string? program = invokeTarget is null ? own : (invokeTarget as ApplicationInfo)?.Path;
 
         // `env X=1 htop`, `command vim`: a program this command runs is on the host's terminal when the command itself
         // writes to the host (HostTerminal) - a bare statement, nothing piped in, stderr not merged.
-        if (invokeTarget is ApplicationInfo onTerminal && stdin.Count == 0 && !StderrMerge.JoinsStdout(cmdlet)
-            && HostTerminalLookup.TryRun(cmdlet, name, onTerminal.Path, argv.Skip(1).ToArray()))
+        if (program is not null && stdin.Count == 0 && !StderrMerge.JoinsStdout(cmdlet)
+            && HostTerminalLookup.TryRun(cmdlet, name, program, argv.Skip(1).ToArray()))
             return;
 
         // `command prog 2>&1`: a program gets ONE pipe for stdout and stderr (docs/specs/stdio-messaging.md §4). In a
@@ -109,13 +114,13 @@ internal static class InnerCommand
         // environment, not the job's scalars or the session's granted secrets (no lookup hook sees a CommandInfo run
         // directly). A batch file always: PowerShell's launcher passes its arguments to cmd.exe unescaped (BatchFile). And when
         // PowerShell would expand an argument again (`env prog '*'`, ProgramArguments).
-        if (invokeTarget is ApplicationInfo app
-            && (StderrMerge.JoinsStdout(cmdlet) || InvokeBashNativeCommand.OwnsEnvironment
-                || InvokeBashNativeCommand.IsBatchFile(app.Path) || ProgramArguments.Rewritten(cmdlet, argv.Skip(1))))
+        if (program is not null
+            && (own is not null || StderrMerge.JoinsStdout(cmdlet) || InvokeBashNativeCommand.OwnsLaunch
+                || InvokeBashNativeCommand.IsBatchFile(program) || ProgramArguments.Rewritten(cmdlet, argv.Skip(1))))
         {
             try
             {
-                FileSystemHelpers.SetLastExitCode(cmdlet, InvokeBashNativeCommand.RunMerged(cmdlet, app.Path, argv.Skip(1),
+                FileSystemHelpers.SetLastExitCode(cmdlet, InvokeBashNativeCommand.RunMerged(cmdlet, program, argv.Skip(1),
                     inheritStdin: true, input: stdin.Count > 0 ? stdin : null));
             }
             catch (Exception ex)
@@ -140,7 +145,7 @@ internal static class InnerCommand
         string call = (name == "[" ? "& '[' @rest" : "& $c @rest") + capture;
         var invokeBody = stdin.Count > 0 ? prologue + "$input | " + call : prologue + call;
         var invokeArgs = new object[argv.Length];
-        invokeArgs[0] = invokeTarget;
+        invokeArgs[0] = invokeTarget!;
         for (int k = 1; k < argv.Length; k++) invokeArgs[k] = argv[k];
 
         // A program is fed the records' BYTES, as a pipe into it is (ConvertTo-BashNativeStdin): PowerShell's native
