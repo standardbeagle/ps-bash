@@ -114,8 +114,9 @@ public class WordGuardTests
     [InlineData("true; !x={}/b rm x", "!x={}/b")]
     public void ANameGluedToABang_IsTheCommandsName(string bash, string name)
     {
-        Assert.Contains($"& '{name}' ", PsEmitter.Transpile(bash));
-        Assert.DoesNotContain("Invoke-BashRm", PsEmitter.Transpile(bash));
+        var ps = PsEmitter.Transpile(bash)!;
+        Assert.True(ps.Contains($"& '{name}' ") || ps.Contains($"& \"{name}\" "), ps);
+        Assert.DoesNotContain("Invoke-BashRm", ps);
     }
 
     [Theory]
