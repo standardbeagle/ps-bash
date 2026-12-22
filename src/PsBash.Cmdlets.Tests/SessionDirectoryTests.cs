@@ -376,6 +376,7 @@ public sealed class SessionDirectoryTests : IClassFixture<TwoSessionsFixture>, I
         Directory.CreateDirectory(Path.Combine(_root, "left"));
         if (!fromA) Move(_one, Path.Combine(_root, "left"));
         A(fromA ? "cd 'x\\y'" : "cd '../a/x\\y'");
+        Assert.Equal(Shell(odd), A("pwd"));
         Move(_two, _root);
         Move(_two, _b);
         Assert.Equal(_b, SameDirectory(Environment.CurrentDirectory, _b));
@@ -650,6 +651,9 @@ public sealed class SessionDirectoryTests : IClassFixture<TwoSessionsFixture>, I
     [InlineData("Push-Location -LiteralPath $args[1]; Pop-Location", false)]
     [InlineData("Set-Location -LiteralPath $args[1]; Set-Location -LiteralPath $args[0]", false)]
     [InlineData("Set-Location -LiteralPath $args[1]; Push-Location -LiteralPath $args[0]", true)]
+    [InlineData("Set-Location -LiteralPath $args[0]; Set-Location -LiteralPath $args[1]; Set-Location -LiteralPath $args[0]", false)]
+    [InlineData("Set-Location -LiteralPath $args[0]; Set-Location -LiteralPath $args[1]; Set-Location -LiteralPath $args[0]", true)]
+    [InlineData("Set-Location -LiteralPath $args[1]; Set-Location ..; Set-Location -LiteralPath $args[0]", true)]
     public void OutOfAFolderNamedWithABackslash_ByPowerShellsOwnCommands_TheLocationDecides(string script, bool readable)
     {
         var (odd, _) = EnterOdd(readable: readable);
@@ -660,6 +664,23 @@ public sealed class SessionDirectoryTests : IClassFixture<TwoSessionsFixture>, I
         Assert.Equal(["zo", "zp", "zq", "zr", "zs"], Directory.GetFiles(left).Select(Path.GetFileName).Order(StringComparer.Ordinal));
         Assert.Equal(before, Contents(odd));
         PowerShellRuns(_one, "Get-Location -Stack | ForEach-Object { Pop-Location }");
+    }
+
+    /// <summary>Every later move counts too, not only the one that left the folder; a <c>cd</c> back in ends that.</summary>
+    [SkippableFact]
+    public void OutOfAFolderNamedWithABackslash_ByPowerShellsOwnCommands_PwdFollowsEveryMove()
+    {
+        var (odd, _) = EnterOdd();
+        string left = Path.Combine(_root, "left"), empty = Path.Combine(_a, "zempty");
+        foreach (var folder in new[] { empty, _b, left, empty })
+        {
+            PowerShellRuns(_one, "Set-Location -LiteralPath $args[0]", folder);
+            Assert.Equal(Shell(folder), A("pwd"));
+            Assert.Equal(Shell(folder), A("bash -c 'pwd'"));
+            Assert.Equal(Shell(folder), A("( pwd )"));
+        }
+        A($"cd '{odd}'");
+        Assert.Equal(Shell(odd) + "from-odd\n", A("pwd; cat zf"));
     }
 
     /// <summary>A handler the host installed for location changes keeps running, and ours beside it.</summary>
