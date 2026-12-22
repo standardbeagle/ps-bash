@@ -110,9 +110,9 @@ public class ProcessLifecycleTests
     {
         Skip.IfNot(OperatingSystem.IsWindows(), "Windows-only");
 
-        // Acceptance: `ps-bash -c "exit 0"` must exit within a couple seconds
-        // and leave no orphaned host process whose command-line references our
-        // ps-bash PID. The Job Object ensures the host dies with us.
+        // `ps-bash -c "exit 0"` must exit, and the host it started must be gone after its idle window. Hosts are
+        // started through a trampoline that has exited, so ps-bash is not their parent: looking for hosts with that
+        // parent found none, whatever was left running. The host's own log names it.
         var psi = new ProcessStartInfo
         {
             FileName = PsBashExe,
@@ -124,56 +124,80 @@ public class ProcessLifecycleTests
         };
         psi.Environment[IpcTransportFactory.EndpointEnvVar] = PsBashTestProcess.CreateEndpoint();
         psi.Environment["PSBASH_HOST_IDLE_SECS"] = "1";
+        // The host's log for this test alone: every host in it is one this ps-bash started.
+        var logDir = Directory.CreateTempSubdirectory("ps-bash-short-command-");
+        var hostLog = Path.Combine(logDir.FullName, "host.log");
+        psi.Environment["PSBASH_HOST_LOG"] = hostLog;
         PsBashTestProcess.ClearInheritedNesting(psi);
         using var process = Process.Start(psi)!;
-        int ourPid = process.Id;
+        var running = new List<Process>();
         try
         {
             // Hang guard only: the test's purpose is "no orphan workers leak," not a perf gate.
             using var cts = new CancellationTokenSource(HangGuard.Limit);
             await process.WaitForExitAsync(cts.Token);
-            Assert.True(process.HasExited, "ps-bash -c 'exit 0' did not exit (hang guard)");
             Assert.Equal(0, process.ExitCode);
 
-            // Poll until no host process remains whose parent was our (now-dead) ps-bash (its 1 s idle window
-            // ends it), bounded by the hang guard: a loaded box only makes that slower.
-            var reapDeadline = DateTime.UtcNow + HangGuard.Limit;
-            while (true)
+            // A host logs its start before it serves, so the line is there once the command is done. Without the
+            // line nobody knows what is left running: that is a failure, not "nothing".
+            var log = await ReadHostLogAsync(hostLog);
+            var started = System.Text.RegularExpressions.Regex.Matches(log, @"^(\S+) pid=(\d+) .* start launcher-pid=",
+                System.Text.RegularExpressions.RegexOptions.Multiline);
+            Assert.True(started.Count > 0, $"no host logged its start for ps-bash -c 'exit 0'. The log:\n{log}");
+            foreach (System.Text.RegularExpressions.Match line in started)
             {
-                var orphan = false;
-                foreach (var p in Process.GetProcessesByName("ps-bash-host"))
-                {
-                    try
-                    {
-                        var pp = JobObjectWatchdog.GetParentProcessId(p.Handle);
-                        if (pp == ourPid) orphan = true;
-                    }
-                    catch { /* process may have exited during enumeration */ }
-                    finally { p.Dispose(); }
-                }
-                if (!orphan || DateTime.UtcNow >= reapDeadline) break;
-                await Task.Delay(50);
+                var logged = DateTime.Parse(line.Groups[1].Value, null, System.Globalization.DateTimeStyles.RoundtripKind);
+                if (OpenIfStartedBefore(int.Parse(line.Groups[2].Value), logged) is { } host) running.Add(host);
             }
 
-            // Final assertion: no orphan whose parent is ours.
-            foreach (var p in Process.GetProcessesByName("ps-bash-host"))
-            {
-                try
-                {
-                    var pp = JobObjectWatchdog.GetParentProcessId(p.Handle);
-                    Assert.NotEqual(ourPid, pp);
-                }
-                catch { /* process may have exited during enumeration */ }
-                finally { p.Dispose(); }
-            }
+            // The 1 s idle window ends it; the limit is only a hang guard.
+            foreach (var host in running)
+                Assert.True(host.WaitForExit(HangGuard.LimitMs),
+                    $"ps-bash-host (pid {host.Id}) still ran {HangGuard.Limit.TotalMinutes} min after ps-bash -c 'exit 0', with a 1 s idle window");
         }
         finally
         {
-            if (!process.HasExited)
+            foreach (var p in running.Prepend(process))
             {
-                try { process.Kill(entireProcessTree: true); } catch { }
+                try { if (!p.HasExited) p.Kill(); } catch { }
             }
+            foreach (var host in running)
+            {
+                host.WaitForExit(5000); // it holds its log until it is gone
+                host.Dispose();
+            }
+            try { logDir.Delete(recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
         }
+    }
+
+    /// <summary>The process <paramref name="pid"/> that wrote a log line at <paramref name="logged"/> (UTC), its handle
+    /// open, or null if it has exited. A process that started after the line only took over the id.</summary>
+    private static Process? OpenIfStartedBefore(int pid, DateTime logged)
+    {
+        Process? process = null;
+        try
+        {
+            process = Process.GetProcessById(pid);
+            _ = process.Handle;
+            if (process.StartTime.ToUniversalTime() <= logged) return process;
+        }
+        catch (ArgumentException) { /* no such process */ }
+        catch (InvalidOperationException) { /* it exited just now */ }
+        catch (System.ComponentModel.Win32Exception) { /* ending, or not ours: a host of ours that runs can be opened */ }
+        process?.Dispose();
+        return null;
+    }
+
+    /// <summary>The host log so far, "" if there is none. The host may write to it meanwhile.</summary>
+    private static async Task<string> ReadHostLogAsync(string hostLog)
+    {
+        try
+        {
+            using var stream = new FileStream(hostLog, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            using var reader = new StreamReader(stream);
+            return await reader.ReadToEndAsync();
+        }
+        catch (IOException) { return ""; }
     }
 
     [SkippableFact]
@@ -275,18 +299,12 @@ public class ProcessLifecycleTests
         var deadline = DateTime.UtcNow + HangGuard.Limit;
         while (DateTime.UtcNow < deadline && !launcher.HasExited)
         {
-            try
+            if (start.Match(await ReadHostLogAsync(hostLog)) is { Success: true } line)
             {
-                using var stream = new FileStream(hostLog, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-                using var reader = new StreamReader(stream);
-                if (start.Match(await reader.ReadToEndAsync()) is { Success: true } line)
-                {
-                    var host = Process.GetProcessById(int.Parse(line.Groups[1].Value));
-                    _ = host.Handle;
-                    return host;
-                }
+                var host = Process.GetProcessById(int.Parse(line.Groups[1].Value));
+                _ = host.Handle;
+                return host;
             }
-            catch (IOException) { /* not written yet */ }
             await Task.Delay(100);
         }
         return null;
