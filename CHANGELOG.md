@@ -6,6 +6,36 @@ the most recent releases to stay under the PSGallery ReleaseNotes size cap; this
 file is the complete history. See also the GitHub releases:
 https://github.com/standardbeagle/ps-bash/releases
 
+## v0.15.14
+
+**On Windows, `/tmp` can no longer be the root of the drive.** `/tmp` was put together from `TEMP` each time it was used. With `TEMP`
+missing, empty or `C:\`, `/tmp/x` was therefore `C:\x`, so `rm -rf /tmp/x` could remove a folder in the root. It is now the first of
+these that is a full path and not the root of a drive: `TEMP`, `TMP`, then your account's own temporary folder. Without any of them the
+command stops with `/tmp: no folder for temporary files`. Earlier versions have this fault; 0.15.13 was checked. **Until you have
+updated, don't empty or unset `TEMP`**, and check it before you use `/tmp`: `[ -d "$TEMP" ]`.
+
+**On Windows, `/tmp` stays where it is while a command runs.** `export TEMP=...`, `TEMP=` or `unset TEMP` in a script moved it from one
+line to the next. It is now fixed when the command starts, as in Git Bash. The programs a script starts still get the `TEMP` it set.
+Git Bash asks `TMP` before `TEMP`; ps-bash asks `TEMP` first, as it always has.
+
+**`mktemp` and `<( )` use the caller's temporary folder.** They used the folder of whoever had called ps-bash's shared host first. An
+empty or relative `TMPDIR` is now passed over for `/tmp` on Linux and macOS. It used to put scratch files in the folder you were in.
+
+**ps-bash starts without `TEMP`, `TMP` and `USERPROFILE` on Windows.** The first call hung or failed with "Access to the path ... is
+denied".
+
+**`~` is your own home folder, or an error.** With an empty `HOME`, or on Windows a `USERPROFILE` that is no full path, `~/x` could be `/x`,
+a folder below the current one or an earlier caller's home. It is now the home folder of your account, and an error when that is not known.
+`~+/x` stays as typed when `PWD` is unset, as in bash. It used to become `/x`. At the prompt,
+`source ~/file` after `HOME=...` reads the file in the new home. It took one of that name in the old home first.
+
+**Settings paths must be absolute, or are made so once.** A relative `PSBASH_TRACE` or `PSBASH_HOST_LOG` named another file in each
+folder a command moved to. Such a path now counts from the folder ps-bash was started in. A `PSBASH_HOME` that is not absolute is
+passed over for the default folder.
+
+**The install scripts stop when a folder they need is not set.** Without a usable temporary folder, `LOCALAPPDATA` or `HOME` they now
+end with an error that names the variable.
+
 ## v0.15.13
 
 0.15.12 was tagged but never published; its changes, listed below, are new in this release too.

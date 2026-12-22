@@ -65,7 +65,7 @@ translation is on ([path mode](/ps-bash/agents/setup/#path-mode)):
 | Drive, backslash | `C:\Users\me` |
 | MSYS / Git Bash | `/c/Users/me` |
 | WSL | `/mnt/c/Users/me` |
-| Temp directory | `/tmp/x` (mapped to `%TEMP%\x`) |
+| Temp directory | `/tmp/x` (`%TEMP%\x`, or `%TMP%\x` when `TEMP` is empty; fixed when the command starts) |
 | UNC | `//server/share/x` |
 
 Device names such as `/dev/null`, `/dev/stdout`, `/dev/stderr` and `/dev/fd/N` are recognised on
