@@ -128,8 +128,8 @@ public class BashGlobTests : IClassFixture<SharedPwshFixture>, IDisposable
         Assert.Equal(native + "/sub/a1|" + native + "/sub/b1", Glob(gitBash + "/sub/?1"));
         Assert.Equal(native + "/y.txt", Glob("/mnt" + gitBash + "/*.txt"));
 
-        // /tmp is $env:TEMP (RuntimePath), as `cat /tmp/x` and `> /tmp/x` take it.
-        string temp = Environment.GetEnvironmentVariable("TEMP")!;
+        // /tmp is the caller's temporary folder (ShellTmp), as `cat /tmp/x` and `> /tmp/x` take it.
+        string temp = PsBash.Core.ShellTmp.Dir();
         string name = "psb-gt-" + Guid.NewGuid().ToString("N")[..8];
         Directory.CreateDirectory(Path.Combine(temp, name));
         try

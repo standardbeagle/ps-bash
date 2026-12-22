@@ -33,27 +33,23 @@ public static class PsBuild
     // ─────────────────────────────── Portable /tmp ───────────────────────────────
 
     /// <summary>
-    /// Runtime-evaluated temp directory for a bash <c>/tmp</c> operand. The transpiled text
-    /// may run on any OS: Windows has no <c>/tmp</c> (map to <c>$env:TEMP</c>), while on
-    /// Linux/macOS <c>$env:TEMP</c> is usually unset (keep the literal <c>/tmp</c>).
-    /// <c>$env:OS</c> is <c>Windows_NT</c> only on Windows.
+    /// The folder a bash <c>/tmp</c> operand names, asked at run time because the transpiled text may run on any OS:
+    /// <see cref="PsBash.Core.ShellTmp"/>, the owner the runtime path policy reads too. Never <c>$env:TEMP</c>: a script may
+    /// have emptied it, and <c>/tmp/x</c> was then <c>/x</c>, the root of the drive. Without a folder the shell ends with an
+    /// error (<c>Stop-BashWithoutTmp</c>), as at a failed <c>${x:?}</c>.
     /// </summary>
-    public const string TempDirExpr = "$($env:OS -eq 'Windows_NT' ? $env:TEMP : '/tmp')";
+    public const string TempDirExpr = "$([PsBash.Cmdlets.BashRuntime]::TmpDir() ?? (Stop-BashWithoutTmp))";
 
     /// <summary>
     /// Word form of <c>/tmp/REST</c>: <c>"TempDirExpr/REST"</c>. Double-quoted because a bare
     /// <c>$(…)/rest</c> is two arguments in PowerShell. <paramref name="rest"/> is emitted word
-    /// text and must already be safe inside double quotes (no bare <c>"</c>); a REST containing
-    /// one falls back to the Windows-only legacy form.
+    /// text and must already be safe inside double quotes (no bare <c>"</c>).
     /// </summary>
-    public static string TempPath(string rest)
-        => rest.Contains('"')
-            ? "$env:TEMP\\" + rest
-            : "\"" + TempDirExpr + "/" + rest + "\"";
+    public static string TempPath(string rest) => "\"" + TempDirExpr + "/" + rest + "\"";
 
     /// <summary>
     /// <paramref name="valueExpr"/> (a PowerShell VALUE expression) through the runtime path policy:
-    /// <c>[PsBash.Cmdlets.BashRuntime]::MapPath([string](expr))</c> — <c>/tmp</c> → <c>$env:TEMP</c> and
+    /// <c>[PsBash.Cmdlets.BashRuntime]::MapPath([string](expr))</c> — <c>/tmp</c> → the caller's folder and
     /// unix drive paths on Windows, unchanged elsewhere (PsBash.Core.RuntimePath). For paths only
     /// known at run time (<c>cd $d</c>, <c>[ -e "$d/f" ]</c>); the Cmdlets static, not the Transpiler
     /// type, so it resolves in any runspace that has the cmdlets loaded.

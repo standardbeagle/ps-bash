@@ -6420,7 +6420,7 @@ public static partial class PsEmitter
     /// The file of a <c>&lt; file</c> redirect, as an argument for the native <c>Get-Content</c> that
     /// reads it. A literal was mapped by <see cref="TransformRedirectTarget"/>; a target known only at
     /// run time (<c>&lt; $d/f</c>, d=/tmp) goes through the runtime path policy, or Get-Content —
-    /// which no ps-bash resolver sees — read <c>C:\tmp\f</c> where every cmdlet reads <c>$env:TEMP\f</c>.
+    /// which no ps-bash resolver sees — read <c>C:\tmp\f</c> where every cmdlet reads the caller's temporary folder.
     /// </summary>
     private static string EmitInputRedirectTarget(CompoundWord word)
     {
@@ -14664,11 +14664,12 @@ public static partial class PsEmitter
 
         // The success branch captures the dir we are leaving into $OLDPWD BEFORE
         // overwriting CurrentDirectory, so the next `cd -` can return to it.
-        // The target goes through the runtime path policy (BashRuntime.MapPath: /tmp → $env:TEMP,
+        // The target goes through the runtime path policy (BashRuntime.MapPath: /tmp → the caller's temporary folder,
         // unix drive paths) — an expanded `cd $d` (d=/tmp) must reach the directory `cd /tmp` and
         // every cmdlet resolve, not GetFullPath's `C:\tmp`.
+        // Emptied first: where the policy throws (no folder for /tmp), it would still name the folder of the last cd.
         var resolveAndAct =
-            "$__psbash_cd_resolved = [System.IO.Path]::GetFullPath(" + PsBuild.RuntimeMapPath("[string]$__psbash_cd_target") + ", $__psbash_cd_base); " +
+            "$__psbash_cd_resolved = $null; $__psbash_cd_resolved = [System.IO.Path]::GetFullPath(" + PsBuild.RuntimeMapPath("[string]$__psbash_cd_target") + ", $__psbash_cd_base); " +
             "if ([System.IO.Directory]::Exists($__psbash_cd_resolved) -and [PsBash.Cmdlets.BashRuntime]::CdPathWalkExists(" + PsBuild.RuntimeMapPath("[string]$__psbash_cd_target") + ", $__psbash_cd_base)) { " +
             // The process moves first: the OS can refuse a directory that exists, and then nothing else may move.
             "$__psbash_cd_why = [PsBash.Cmdlets.BashRuntime]::EnterDirectory($__psbash_cd_resolved); " +
@@ -16202,9 +16203,9 @@ public static partial class PsEmitter
             // quotes mixed into a glob) keeps its bare emission.
             if (word.Parts.All(p => p is WordPart.Literal or WordPart.GlobPart))
             {
-                var globText = TransformWordPath(emitted);
-                if (!globText.StartsWith("$env:TEMP\\", StringComparison.Ordinal))
-                    return PsBuild.SingleQuote(globText);
+                // `/tmp/*,x` was rendered as a string already (TryEmitTmpRootedWord), so it never gets here.
+                if (!emitted.StartsWith('"'))
+                    return PsBuild.SingleQuote(TransformWordPath(emitted));
             }
             return emitted;
         }

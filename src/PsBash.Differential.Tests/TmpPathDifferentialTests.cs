@@ -5,7 +5,7 @@ namespace PsBash.Differential.Tests;
 
 /// <summary>
 /// Differential oracle for /tmp paths that arrive by EXPANSION (<c>d=/tmp; … $d/f</c>). The emitter
-/// rewrites a literal <c>/tmp/f</c> to <c>$env:TEMP</c> on Windows; an expanded one used to reach
+/// rewrites a literal <c>/tmp/f</c> to the caller's temporary folder on Windows; an expanded one used to reach
 /// cmdlets, <c>cd</c>, <c>[ -e ]</c> and <c>&lt;</c> unmapped and resolve to <c>C:\tmp</c>. Each script
 /// MIXES the literal and the expanded spelling of one file, so it fails on the old code whether or
 /// not this machine has a C:\tmp (missing: the write fails; present: the two spellings disagree).

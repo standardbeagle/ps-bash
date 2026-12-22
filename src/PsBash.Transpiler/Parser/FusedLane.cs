@@ -202,7 +202,7 @@ internal static class FusedLane
                 var val = PsEmitter.TryGetStaticArgValue(s.Words[i]);
                 if (val is null) return null; // non-literal arg → no stage list, use fallback
                 // The fallback path runs the arg through TransformWordPath (operand
-                // path rewrites: /tmp/… → $env:TEMP\…, MSYS drive paths). The stage
+                // path rewrites: /tmp/… → the caller's temporary folder, MSYS drive paths). The stage
                 // list carries the RAW literal, so if the transform would change the
                 // value the two paths would diverge — decline (conservatively also for
                 // a quoted path that the fallback would leave literal; correctness over

@@ -157,7 +157,7 @@ public static class TranspileCache
         if (_cacheDirResolved) return _cacheDir;
         try
         {
-            var dir = Path.Combine(Path.GetTempPath(), "ps-bash", "transpile-cache");
+            var dir = Path.Combine(HostTempPath.Get(), "ps-bash", "transpile-cache");
             Directory.CreateDirectory(dir);
             _cacheDir = dir;
         }

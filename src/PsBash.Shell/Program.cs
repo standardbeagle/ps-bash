@@ -65,6 +65,7 @@ if (!string.IsNullOrEmpty(tracePath))
 
 if (HostCommands.IsHostCommand(args))
 {
+    if (HasNoTempFolder()) return 1;
     // No usable socket directory (unwritable, insecure, too long): the reason in one line, not a stack trace.
     try { return await HostCommands.RunAsync(args); }
     catch (IOException ex)
@@ -76,6 +77,7 @@ if (HostCommands.IsHostCommand(args))
 
 if (SessionCommands.IsSessionCommand(args))
 {
+    if (HasNoTempFolder()) return 1;
     return await SessionCommands.RunAsync(args);
 }
 
@@ -162,6 +164,8 @@ if (shellArgs.ShowHelp)
     Console.WriteLine("  --help            Print this help and exit.");
     return 0;
 }
+
+if (HasNoTempFolder()) return 1;
 
 // Path mode: explicit --unix-paths / --windows-paths flag wins; otherwise
 // fall back to PSBASH_UNIX_PATHS env var; otherwise default to Windows-native
@@ -865,6 +869,15 @@ static async Task<int> RunOnTerminalHostAsync(string hostBinary, string pwshComm
     }
     await host.WaitForExitAsync();
     return host.ExitCode;
+}
+
+// Running anything needs a folder for ps-bash's own files (the host's socket, the module, here-documents). Without one, say
+// so at once: the host could not start either, and waiting for it took minutes.
+static bool HasNoTempFolder()
+{
+    if (PsBash.Core.TempFolder.Find() is not null) return false;
+    Console.Error.WriteLine(new PsBash.Core.NoTempFolderException("ps-bash").Message);
+    return true;
 }
 
 // HOME as the user wrote it; a relative one is no home, and an unset one the account's.

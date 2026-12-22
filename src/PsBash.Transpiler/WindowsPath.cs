@@ -98,10 +98,18 @@ public static class WindowsPath
         return path;
     }
 
+    /// <summary>A Windows path spelled with backslashes only (<c>\\server/share</c>, <c>/x</c>, which <see cref="Normalize"/> leaves).</summary>
+    internal static string Backslashes(string path) => path.Replace('/', '\\');
+
+    /// <summary>True for <c>/tmp</c>, <c>/tmp/x</c> and <c>/tmp\x</c>; not for <c>/tmpx</c>.</summary>
+    public static bool IsTmpRooted(string? path)
+        => path is not null && path.StartsWith("/tmp", System.StringComparison.Ordinal)
+            && (path.Length == 4 || path[4] is '/' or '\\');
+
     /// <summary>
     /// Map a <b>/tmp-rooted path</b> (<c>/tmp</c>, <c>/tmp/x</c>, <c>/tmp\x</c>) onto
     /// <paramref name="tempDir"/> — the RUNTIME twin of the emitter's literal rewrite
-    /// (<c>PsBuild.TempDirExpr</c>, which reads <c>$env:TEMP</c> on Windows), for a path that
+    /// (<c>PsBuild.TempDirExpr</c>), for a path that
     /// arrives by expansion (<c>d=/tmp; cat $d/f</c>). Only the whole <c>/tmp</c> segment matches:
     /// <c>/tmpx</c>, <c>/var/tmp</c>, <c>./tmp</c> are not rewritten. Pure: the caller supplies
     /// the temp directory and decides when it applies (Windows only — see <see cref="RuntimePath"/>).
@@ -109,11 +117,9 @@ public static class WindowsPath
     public static bool TryMapTmpRoot(string? path, string tempDir, out string result)
     {
         result = path ?? string.Empty;
-        if (string.IsNullOrEmpty(path) || string.IsNullOrEmpty(tempDir)
-            || !path.StartsWith("/tmp", System.StringComparison.Ordinal)
-            || (path.Length > 4 && path[4] is not ('/' or '\\')))
+        if (string.IsNullOrEmpty(tempDir) || !IsTmpRooted(path))
             return false;
-        var rest = path.Substring(4).TrimStart('/', '\\').Replace('/', '\\');
+        var rest = path!.Substring(4).TrimStart('/', '\\').Replace('/', '\\');
         var root = tempDir.TrimEnd('/', '\\');
         result = rest.Length == 0 ? root : root + "\\" + rest;
         return true;

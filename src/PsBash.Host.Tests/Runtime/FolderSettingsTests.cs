@@ -59,6 +59,7 @@ public sealed class FolderSettingsTests : IAsyncLifetime
     [Fact]
     public async Task AfterACommand_TheHostDoesNotStandInTheCallersTempFolder()
     {
+        PsBash.Core.HostTempPath.Capture(); // as the host does when it starts (Program.cs); a worker made here has no such start
         var worker = _fixture.CreateWorker();
         var theirs = Folder("callers-temp");
 

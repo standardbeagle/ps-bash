@@ -179,12 +179,18 @@ public sealed class InvokeBashMktempCommand : BashCmdlet
             return;
         }
 
-        var defaultDir = Path.Combine(PsBash.Core.HostTempPath.Get(), "ps-bash", "proc-sub");
+        // "" when the shell has no folder for scratch files: only a name that is to go there fails.
+        var defaultDir = PsBash.Core.ShellTmp.TryScratch() is { } scratch ? Path.Combine(scratch, "ps-bash", "proc-sub") : "";
         var plan = Plan(operands.Count == 1 ? operands[0] : null, tOption, dirArg, suffix,
             BashVariableStore.GetExported("TMPDIR"), defaultDir);
         if (plan.Error is not null)
         {
             Fail(plan.Error, quiet);
+            return;
+        }
+        if (plan.Dir is "")
+        {
+            Fail("mktemp: " + PsBash.Core.TempFolder.NoneMessage, quiet);
             return;
         }
         if (plan.Dir == defaultDir)

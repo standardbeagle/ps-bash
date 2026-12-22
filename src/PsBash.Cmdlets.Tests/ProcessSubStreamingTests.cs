@@ -24,7 +24,7 @@ public class ProcessSubStreamingTests : IClassFixture<SharedPwshFixture>
     }
 
     private const string SnapshotFn =
-        "function Get-SubNames { $d = Join-Path ([System.IO.Path]::GetTempPath()) 'ps-bash/proc-sub'; " +
+        "function Get-SubNames { $d = Join-Path ([PsBash.Cmdlets.BashRuntime]::ScratchDir()) 'ps-bash/proc-sub'; " +
         "if (Test-Path $d) { @(Get-ChildItem $d | ForEach-Object Name) } else { @() } }; ";
 
     [Fact]
@@ -37,7 +37,7 @@ public class ProcessSubStreamingTests : IClassFixture<SharedPwshFixture>
             // The directory is shared: a test running beside this one can add its own (empty) file, so the
             // first new name is not necessarily this producer's. Take the largest new file on each poll.
             "  if ($_ -eq 110000) { " +
-            "    $dir = Join-Path ([System.IO.Path]::GetTempPath()) 'ps-bash/proc-sub'; $sw = [Diagnostics.Stopwatch]::StartNew(); " +
+            "    $dir = Join-Path ([PsBash.Cmdlets.BashRuntime]::ScratchDir()) 'ps-bash/proc-sub'; $sw = [Diagnostics.Stopwatch]::StartNew(); " +
             "    do { $global:mid = [long](@(Get-SubNames | Where-Object { $before -notcontains $_ } | " +
             "      ForEach-Object { [long](Get-Item (Join-Path $dir $_) -ErrorAction Ignore).Length }) + 0 | Measure-Object -Maximum).Maximum " +
             "    } while ($global:mid -le 0 -and $sw.ElapsedMilliseconds -lt " + PsBash.Testing.HangGuard.LimitMs + ") } " + // hang guard only
@@ -84,7 +84,7 @@ public class ProcessSubStreamingTests : IClassFixture<SharedPwshFixture>
             SnapshotFn +
             $"$before = Get-SubNames; $err = ''; $m = '{marker}'; " +
             "try { [void](Invoke-ProcessSub { 1..20000 | ForEach-Object { \"$m $_\" }; throw 'producer failed' }) } catch { $err = $_.Exception.Message }; " +
-            "$dir = Join-Path ([System.IO.Path]::GetTempPath()) 'ps-bash/proc-sub'; " +
+            "$dir = Join-Path ([PsBash.Cmdlets.BashRuntime]::ScratchDir()) 'ps-bash/proc-sub'; " +
             "$left = @(Get-SubNames | Where-Object { $before -notcontains $_ } | Where-Object { " +
             "  $t = Get-Content -Raw -LiteralPath (Join-Path $dir $_) -ErrorAction Ignore; $t -and $t.Contains($m) }).Count; " +
             "\"$err|$left\"");

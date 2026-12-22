@@ -182,11 +182,11 @@ public class InvokeBashSourceCommandTests : IClassFixture<SharedPwshFixture>
     [SkippableFact]
     public void SourceClaudeSnapshotMissingUnixTmp_CreatesEmptySnapshotWithoutError()
     {
-        // /tmp -> %TEMP% is a Windows-only mapping (ResolveSourcePath); elsewhere /tmp is the real /tmp, not GetTempPath().
-        Skip.IfNot(OperatingSystem.IsWindows(), "the /tmp -> $env:TEMP mapping exists only on Windows (macOS TMPDIR is /var/folders/...)");
+        // /tmp is the caller's temporary folder on Windows only (ShellTmp); elsewhere it is the real /tmp.
+        Skip.IfNot(OperatingSystem.IsWindows(), "/tmp is a folder of its own elsewhere");
         var pwsh = _fixture.AcquireFresh();
         var snapshotName = $"claude-shell-snapshot-{Guid.NewGuid():N}.sh";
-        var translatedPath = Path.Combine(Path.GetTempPath(), snapshotName);
+        var translatedPath = Path.Combine(PsBash.Core.ShellTmp.Dir(), snapshotName);
         File.Delete(translatedPath);
         pwsh.Streams.Error.Clear();
 
@@ -208,10 +208,10 @@ public class InvokeBashSourceCommandTests : IClassFixture<SharedPwshFixture>
     [SkippableFact]
     public void SourceUnixTmpPath_WhenUnixPathsEnabled_ReadsFromWindowsTemp()
     {
-        Skip.IfNot(OperatingSystem.IsWindows(), "the /tmp -> $env:TEMP mapping exists only on Windows (macOS TMPDIR is /var/folders/...)");
+        Skip.IfNot(OperatingSystem.IsWindows(), "/tmp is a folder of its own elsewhere");
         var pwsh = _fixture.AcquireFresh();
         var fileName = $"psbash_source_unix_tmp_{Guid.NewGuid():N}.sh";
-        var translatedPath = Path.Combine(Path.GetTempPath(), fileName);
+        var translatedPath = Path.Combine(PsBash.Core.ShellTmp.Dir(), fileName);
         File.WriteAllText(translatedPath, "export PSBASH_SOURCE_UNIX_TMP_TEST=ok");
         pwsh.Streams.Error.Clear();
 

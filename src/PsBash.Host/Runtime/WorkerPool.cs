@@ -43,7 +43,7 @@ public sealed class WorkerPool<TWorker> : IAsyncDisposable where TWorker : class
         if (Environment.GetEnvironmentVariable("PSBASH_POOL_DIAG") != "1") return;
         try
         {
-            var p = Path.Combine(Path.GetTempPath(), "psbash-pool-diag.log");
+            var p = Path.Combine(PsBash.Core.HostTempPath.Get(), "psbash-pool-diag.log");
             File.AppendAllText(p, $"{DateTime.UtcNow:HH:mm:ss.fff} t{Environment.CurrentManagedThreadId} {msg}{Environment.NewLine}");
         }
         catch { }

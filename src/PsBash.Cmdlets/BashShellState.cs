@@ -685,6 +685,9 @@ public sealed class BashParamErrorException : Exception
     /// </summary>
     public static BashParamErrorException AssignmentEnd() => End("assignment error");
 
+    /// <summary><c>/tmp</c> names no folder (<see cref="PsBash.Core.ShellTmp"/>): reported already, and the shell ends with 1.</summary>
+    public static BashParamErrorException NoTmpEnd() => End("no folder for /tmp");
+
     // A reported error that ends a non-interactive shell (or the subshell it runs in) with status 1.
     private static BashParamErrorException End(string kind)
     {
