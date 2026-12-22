@@ -1,0 +1,24 @@
+PSBASH-ORACLE-CASSETTE v1
+bash-version: 5.3.9(1)-release
+exit-code: 0
+script-length: 211
+stdout-length: 44
+stderr-length: 0
+==== SCRIPT ====
+!echo no 2>/dev/null; echo $?; !\
+echo no 2>/dev/null; echo $?; !x={}/b echo no 2>/dev/null; echo $?; ! echo yes; echo $?; !\
+ echo yes; echo $?; !(echo yes); echo $?; set -- printf; "$@" '<%s>' a,b -x[abc; echo
+==== STDOUT ====
+127
+127
+127
+yes
+1
+yes
+1
+yes
+1
+<a,b><-x[abc>
+
+==== STDERR ====
+

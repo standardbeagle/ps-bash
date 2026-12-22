@@ -108,11 +108,29 @@ public class WordGuardTests
     }
 
     /// <summary><c>!rm x</c> is a command named <c>!rm</c> in bash (not found); it must not run rm.</summary>
-    [Fact]
-    public void ANameGluedToABang_IsNotRun()
+    [Theory]
+    [InlineData("!rm x", "!rm")]
+    [InlineData("!\\\nrm x", "!rm")]
+    [InlineData("true; !x={}/b rm x", "!x={}/b")]
+    public void ANameGluedToABang_IsTheCommandsName(string bash, string name)
     {
-        Assert.Contains(Refusal, PsEmitter.Transpile("!rm x"));
-        Assert.DoesNotContain(Refusal, PsEmitter.Transpile("! rm x"));
+        Assert.Contains($"& '{name}' ", PsEmitter.Transpile(bash));
+        Assert.DoesNotContain("Invoke-BashRm", PsEmitter.Transpile(bash));
+    }
+
+    [Theory]
+    [InlineData("! rm x")]
+    [InlineData("!\\\n rm x")]
+    [InlineData("!(rm x)")]
+    public void ABangOfItsOwn_Negates(string bash) => Assert.Contains("Invoke-BashRm x", PsEmitter.Transpile(bash));
+
+    /// <summary>Operands of a command named by <c>"$@"</c> go the same way as any other's: a comma is no array.</summary>
+    [Fact]
+    public void OperandsOfARunTimeCommand_AreNotRefused()
+    {
+        var ps = PsEmitter.Transpile("\"$@\" '<%s>' a,b -x[abc -a,b")!;
+        Assert.DoesNotContain(Refusal, ps);
+        Assert.Contains("'a,b' '-x[abc' '-a,b'", ps);
     }
 
     /// <summary>No ordinary word meets the guard: every pair of word pieces, as an operand and as a redirect target.</summary>

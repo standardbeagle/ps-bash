@@ -225,6 +225,8 @@ public static class BashLexer
             bool wordChar = c is '{' or '}' && pos + 1 < len
                     && (!IsBlankOrOperatorChar(input[pos + 1]) || StartsProcessSub(input, pos + 1))
                 || c is '{' or '}' && AfterBang(tokens, pos)
+                // `!rm x` runs a command named `!rm` (not found); only a `!` of its own negates.
+                || c == '!' && IsCommandWordPosition(tokens, tokens.Count) && ContinuesWord(input, pos + 1)
                 || c is '{' or '}' or '!' && tokens.Count > 0 && IsRedirectOperator(tokens[^1].Kind);
 
             // `!(` is the extglob NEGATION in argument / pattern position (`[[ x == !(*.log) ]]`,
@@ -587,6 +589,14 @@ public static class BashLexer
     /// <summary>True when <paramref name="pos"/> touches a <c>!</c> token: bash reads <c>!x</c> as one word (the parser joins them).</summary>
     private static bool AfterBang(List<BashToken> tokens, int pos)
         => tokens.Count > 0 && tokens[^1] is { Kind: BashTokenKind.Bang } bang && bang.Position + 1 == pos;
+
+    /// <summary>True when the text at <paramref name="pos"/> belongs to the word before it, line continuations skipped.</summary>
+    private static bool ContinuesWord(string input, int pos)
+    {
+        while (pos + 1 < input.Length && input[pos] == '\\' && input[pos + 1] is '\n' or '\r')
+            pos += input[pos + 1] == '\r' && pos + 2 < input.Length && input[pos + 2] == '\n' ? 3 : 2;
+        return pos < input.Length && !IsBlankOrOperatorChar(input[pos]);
+    }
 
     private static bool StartsProcessSub(string input, int pos)
         => input[pos] is '<' or '>' && pos + 1 < input.Length && input[pos + 1] == '(';

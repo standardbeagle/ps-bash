@@ -89,7 +89,7 @@ public static partial class PsEmitter
         for (int i = 1; i < cmd.Words.Length; i++)
         {
             if (TryGetStaticArgValue(cmd.Words[i]) == "-delete") return true;
-            if (CommandBaseName(cmd.Words[i]) is not { } carried) continue;
+            if (CommandBaseName(cmd.Words[i]) is not { } carried) return true; // `env "$cmd" x`: known only at run time
             if (OverwritingCommands.Contains(carried) || carried == "sed" && cmd.Words.Skip(i + 1).Any(IsSedInPlace)) return true;
         }
         return false;

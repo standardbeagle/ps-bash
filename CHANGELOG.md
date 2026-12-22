@@ -22,8 +22,10 @@ About 3,400 joined words are now compared with bash's own answers in the test su
 
 **A deleting or overwriting command is never run on a word that was cut.** When ps-bash finds that a word of `rm`, `mv`, `cp`,
 `git`, `chmod`, `tar`, `tee`, `sed -i`, `find -delete`, `xargs rm` … or of a command named by a variable did not stay one
-argument, it prints why and returns 2 instead of running it. No known command line meets this check. `!rm x` (no blank) is
-refused as well: bash looks for a command called `!rm`.
+argument, it prints why and returns 2 instead of running it. No known command line meets this check.
+
+**`!rm x` without a blank no longer runs `rm`.** As in bash it names a command called `!rm` (not found, 127); only a `!` of its own
+negates.
 
 **`rg` and `grep -r` allocate far less.** Files that cannot match are ruled out from their bytes, before a string is made per
 line; a search of 12,000 small files went from 1,134 MB of garbage to 24 MB, and from 631 to 144 ms on Linux. Small files

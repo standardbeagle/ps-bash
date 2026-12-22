@@ -1329,7 +1329,7 @@ public sealed partial class BashParser
         {
             char c = raw[i];
             // A quoted or escaped `}` / `,` is item text (`{a,'}'}` is `a }`).
-            if (c is '\'' or '"' or '\\') { i = SkipBraceItemQuote(raw, i); continue; }
+            if (OpensBraceItemSpan(raw, i)) { i = SkipBraceItemSpan(raw, i); continue; }
             if (c == '{') depth++;
             else if (c == '}' && depth > 0) depth--;
             else if (c == '}')
@@ -1353,7 +1353,7 @@ public sealed partial class BashParser
         int braceDepth = 0;
         while (closePos < len)
         {
-            if (raw[closePos] is '\'' or '"' or '\\') { closePos = SkipBraceItemQuote(raw, closePos); continue; }
+            if (OpensBraceItemSpan(raw, closePos)) { closePos = SkipBraceItemSpan(raw, closePos); continue; }
             if (raw[closePos] == '{') braceDepth++;
             else if (raw[closePos] == '}')
             {
@@ -1496,7 +1496,7 @@ public sealed partial class BashParser
         for (int i = 0; i < s.Length; i++)
         {
             char c = s[i];
-            if (c is '\'' or '"' or '\\') { i = SkipBraceItemQuote(s, i) - 1; continue; }
+            if (OpensBraceItemSpan(s, i)) { i = SkipBraceItemSpan(s, i) - 1; continue; }
             if (c == '{') depth++;
             else if (c == '}') depth--;
             else if (c == ',' && depth == 0) return true;
@@ -1504,10 +1504,18 @@ public sealed partial class BashParser
         return false;
     }
 
-    /// <summary>The index just past the quoted span or <c>\x</c> escape at <paramref name="i"/> in brace text.</summary>
-    private static int SkipBraceItemQuote(string s, int i)
+    /// <summary>
+    /// True where text starts whose braces and commas are not the brace expansion's: a quote, an escape, a backtick, or a
+    /// command or process substitution (<c>{&lt;(cmd a,b)}</c> is one word, not two).
+    /// </summary>
+    private static bool OpensBraceItemSpan(string s, int i)
+        => s[i] is '\'' or '"' or '\\' or '`' || s[i] is '$' or '<' or '>' && i + 1 < s.Length && s[i + 1] == '(';
+
+    /// <summary>The index just past the span that opens at <paramref name="i"/> (<see cref="OpensBraceItemSpan"/>).</summary>
+    private static int SkipBraceItemSpan(string s, int i)
     {
         if (s[i] == '\\') return Math.Min(s.Length, i + 2);
+        if (s[i] is '$' or '<' or '>') return BashLexer.ScanBalancedParens(s, i + 2, 1);
         int close = s.IndexOf(s[i], i + 1);
         return close < 0 ? s.Length : close + 1;
     }
@@ -1522,7 +1530,7 @@ public sealed partial class BashParser
         int depth = 0, start = 0;
         for (int i = 0; i < s.Length; i++)
         {
-            if (s[i] is '\'' or '"' or '\\') { i = SkipBraceItemQuote(s, i) - 1; continue; }
+            if (OpensBraceItemSpan(s, i)) { i = SkipBraceItemSpan(s, i) - 1; continue; }
             if (s[i] == '{') depth++;
             else if (s[i] == '}') depth--;
             else if (s[i] == ',' && depth == 0)
@@ -1558,6 +1566,7 @@ public sealed partial class BashParser
         int depth = 0, braceEnd = braceStart + 1;
         while (braceEnd < item.Length)
         {
+            if (OpensBraceItemSpan(item, braceEnd)) { braceEnd = SkipBraceItemSpan(item, braceEnd); continue; }
             if (item[braceEnd] == '{') depth++;
             else if (item[braceEnd] == '}')
             {

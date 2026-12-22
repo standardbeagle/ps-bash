@@ -8393,7 +8393,7 @@ public static partial class PsEmitter
             // `"$@" extra`: the first element is the command, the rest of the array and the operands its arguments.
             var extra = new StringBuilder();
             for (int i = 1; i < cmd.Words.Length; i++)
-                extra.Append(' ').Append(GuardArgument(cmd.Words[i], QuoteGeneralArgIfNeeded(EmitWord(cmd.Words[i]))));
+                extra.Append(' ').Append(OrderedArgDashLiteral(cmd.Words[i]) is { } dash ? PsBuild.SingleQuote(dash) : EmitArgWord(cmd.Words[i]));
             string wordsExpr = braceName ? "@(" + EmitArgWord(cmd.Words[0]) + ")" : EmitUnquotedSplitWordArray(cmd.Words[0]);
             sb.Append("& { $__dyn = " + wordsExpr + "; if ($__dyn.Count -gt 0) { $__dynrest = @($__dyn | Select-Object -Skip 1); & (Resolve-BashCommand $__dyn[0]" + RunTimeNameLoopModeArg() + ") @__dynrest" + extra + " } else { $global:LASTEXITCODE = 0 } }");
             AppendRedirectTail(sb, cmd.Redirects);

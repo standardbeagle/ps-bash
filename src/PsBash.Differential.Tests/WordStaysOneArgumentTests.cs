@@ -48,12 +48,18 @@ public class WordStaysOneArgumentTests
 
     [SkippableFact]
     public Task ProcessSubstitution_StaysInItsWord()
-        => Eq("n() { echo $#; }; n --rcfile=<(:) a<(:)b <(:)x {}<(:) {<(:) *<(:) ~/<(:)");
+        => Eq("n() { echo $#; }; n {<(: a,b)} {$(echo a,b)} {<(: a,b),c}; n --rcfile=<(:) a<(:)b <(:)x {}<(:) {<(:) *<(:) ~/<(:)");
 
     [SkippableFact]
     public Task HereDocDelimiterThatIsNoPlainName_EndsItsBody()
         => Eq("cat <<{}.end\necho m1 $((1+1))\n{}.end\ncat <<!\necho m2\n!\ncat <<{\necho m3\n{\ncat <<{a,b}\necho m4\n{a,b}\n"
             + "cat <<{}$LINENO\necho m5\n{}$LINENO\ncat << <(true)x\necho m6\n<(true)x\nprintf '[%s]' \"$(cat <<{}<(:)\necho m7\n{}<(:)\n)\" end; echo");
+
+    // Only a `!` of its own negates; `!echo` names a command (not found, 127).
+    [SkippableFact]
+    public Task NameGluedToABang_IsTheCommandsName()
+        => Eq("!echo no 2>/dev/null; echo $?; !\\\necho no 2>/dev/null; echo $?; !x={}/b echo no 2>/dev/null; echo $?; ! echo yes; echo $?; !\\\n echo yes; echo $?; !(echo yes); echo $?; "
+            + "set -- printf; \"$@\" '<%s>' a,b -x[abc; echo");
 
     [SkippableFact]
     public Task RedirectTargetThatStartsOddly_IsOneFile()
