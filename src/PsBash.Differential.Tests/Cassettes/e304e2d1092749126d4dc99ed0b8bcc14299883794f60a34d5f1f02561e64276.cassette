@@ -1,0 +1,49 @@
+PSBASH-ORACLE-CASSETTE v1
+bash-version: 5.3.9(1)-release
+exit-code: 0
+script-length: 311
+stdout-length: 225
+stderr-length: 0
+==== SCRIPT ====
+d=$(mktemp -d) && cd "$d" && { mkdir -p s/k d e f g && echo 1 > s/f && echo 2 > s/k/g && echo 3 > s/.h && echo old > d/f; cp -r s/. d; echo rc=$?; cp -r ./s/./ e/; echo rc=$?; cp -a s/k/.. f; echo rc=$?; (cd s && cp -r . ../g); echo rc=$?; cp -r s/. new; echo rc=$?; cat d/f; find . | sort; }; cd /; rm -rf "$d"
+==== STDOUT ====
+rc=0
+rc=0
+rc=0
+rc=0
+rc=0
+1
+.
+./d
+./d/f
+./d/.h
+./d/k
+./d/k/g
+./e
+./e/f
+./e/.h
+./e/k
+./e/k/g
+./f
+./f/f
+./f/.h
+./f/k
+./f/k/g
+./g
+./g/f
+./g/.h
+./g/k
+./g/k/g
+./new
+./new/f
+./new/.h
+./new/k
+./new/k/g
+./s
+./s/f
+./s/.h
+./s/k
+./s/k/g
+
+==== STDERR ====
+

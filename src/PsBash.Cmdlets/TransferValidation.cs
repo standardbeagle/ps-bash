@@ -33,11 +33,17 @@ internal static class TransferValidation
     }
 
     /// <summary>The path <paramref name="src"/> lands at: inside <paramref name="destAbs"/> when that
-    /// is an existing directory (keeping the source's basename), else <paramref name="destAbs"/> itself.</summary>
-    public static string ResolveTarget(string src, string destAbs, bool destIsDir) =>
-        destIsDir
+    /// is an existing directory (keeping the source's basename), else <paramref name="destAbs"/> itself. A source typed
+    /// as <c>dir/.</c> or <c>dir/..</c> has no name of its own: it lands ON the destination directory, which is how
+    /// <c>cp -r dir/. dest</c> copies the contents (<paramref name="src"/> is resolved and has lost the dot).</summary>
+    public static string ResolveTarget(string src, string srcDisplay, string destAbs, bool destIsDir) =>
+        destIsDir && !IsDotOperand(srcDisplay)
             ? Path.Combine(destAbs, Path.GetFileName(src.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)))
             : destAbs;
+
+    /// <summary>True when the last component of an operand as typed is <c>.</c> or <c>..</c> (trailing slashes aside).</summary>
+    public static bool IsDotOperand(string typed) =>
+        Path.GetFileName(typed.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)) is "." or "..";
 
     /// <summary>True when both paths name the same location once normalized.</summary>
     public static bool IsSamePath(string a, string b) =>
