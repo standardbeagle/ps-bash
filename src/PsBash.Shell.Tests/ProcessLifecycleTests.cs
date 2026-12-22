@@ -19,6 +19,86 @@ public class ProcessLifecycleTests
     private static string PsBashExe => InteractiveShellHarness.FindPsBashBinary()
         ?? throw new FileNotFoundException("no ps-bash.exe of this build: build src/PsBash.Shell first");
 
+    /// <summary>
+    /// A ps-bash under test whose answer the test reads. Both streams are read from the start, and a wrong answer
+    /// fails with everything that tells the causes apart: exit code, times, stdout, stderr and the host's log.
+    /// REGRESSION: a run failed on an empty stdout and nobody could say whether ps-bash had reported an error or had
+    /// ended with 0 and lost its output.
+    /// </summary>
+    private sealed class PsBashRun : IDisposable
+    {
+        private readonly string _hostLog;
+        private readonly Task<string> _stdout, _stderr;
+
+        public Process Process { get; }
+
+        /// <summary>Starts <paramref name="psi"/>, both of its output streams redirected. Its hosts log to <paramref name="hostLog"/>.</summary>
+        public PsBashRun(ProcessStartInfo psi, string hostLog)
+        {
+            _hostLog = psi.Environment["PSBASH_HOST_LOG"] = hostLog;
+            Process = Process.Start(psi)!;
+            _stdout = Process.StandardOutput.ReadToEndAsync();
+            _stderr = Process.StandardError.ReadToEndAsync();
+        }
+
+        /// <summary>Waits for ps-bash to end: with code 0 and, if given, with <paramref name="expected"/> in its stdout.</summary>
+        public async Task AssertSucceedsAsync(string? expected = null)
+        {
+            using var cts = new CancellationTokenSource(HangGuard.Limit);
+            var stdout = "";
+            try
+            {
+                await Process.WaitForExitAsync(cts.Token);
+                if (Process.ExitCode == 0 && expected is not null)
+                    stdout = await _stdout.WaitAsync(cts.Token);
+            }
+            catch (OperationCanceledException)
+            {
+                Assert.Fail($"ps-bash HUNG: not done after {HangGuard.Limit.TotalMinutes} min.\n{await EvidenceAsync()}");
+            }
+            if (Process.ExitCode != 0)
+                Assert.Fail($"ps-bash FAILED: exit code {Process.ExitCode}, expected 0.\n{await EvidenceAsync()}");
+            if (expected is not null && !stdout.Contains(expected, StringComparison.Ordinal))
+                Assert.Fail($"ps-bash LOST OUTPUT: exit code 0, but no \"{expected}\" in its stdout.\n{await EvidenceAsync()}");
+        }
+
+        private async Task<string> EvidenceAsync()
+            => $"started {Process.StartTime.ToUniversalTime():O}, "
+               + (Process.HasExited ? $"ended {Process.ExitTime.ToUniversalTime():O}\n" : $"still running {DateTime.UtcNow:O}\n")
+               + $"--- stdout\n{await ReadAsync(_stdout)}\n--- stderr\n{await ReadAsync(_stderr)}\n"
+               + $"--- host log\n{await ReadHostLogAsync(_hostLog)}\n---";
+
+        // Bounded: a stream stays open while ps-bash, or a process it left behind, holds it. That is evidence itself.
+        private static async Task<string> ReadAsync(Task<string> stream)
+        {
+            try { return await stream.WaitAsync(TimeSpan.FromSeconds(10)); }
+            catch (TimeoutException) { return "(still open: a process holds it)"; }
+        }
+
+        public void Dispose() => Process.Dispose();
+    }
+
+    /// <summary>Deletes a test's folder with its host.log. After a failure the log is first copied to the folder that
+    /// PSBASH_TEST_EVIDENCE names (suites.yml uploads it when the job fails).</summary>
+    private static void DeleteLogDir(DirectoryInfo logDir, bool passed)
+    {
+        var log = Path.Combine(logDir.FullName, "host.log");
+        if (!passed && Environment.GetEnvironmentVariable("PSBASH_TEST_EVIDENCE") is { Length: > 0 } evidence && File.Exists(log))
+        {
+            // The test has failed already: a copy that fails must not replace its message.
+            try
+            {
+                Directory.CreateDirectory(evidence);
+                File.Copy(log, Path.Combine(evidence, logDir.Name + ".host.log"), overwrite: true);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                Console.Error.WriteLine($"the host log was not kept: {ex.Message}");
+            }
+        }
+        try { logDir.Delete(recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+    }
+
     [SkippableFact]
     public async Task ClosedStdinPipeWithEmptyCommand_ExitsImmediately()
     {
@@ -36,18 +116,18 @@ public class ProcessLifecycleTests
             CreateNoWindow = true,
         };
         PsBashTestProcess.ClearInheritedNesting(psi);
-        using var process = Process.Start(psi)!;
+        var logDir = Directory.CreateTempSubdirectory("ps-bash-closed-stdin-");
+        using var run = new PsBashRun(psi, Path.Combine(logDir.FullName, "host.log"));
+        var process = run.Process;
+        var passed = false;
         try
         {
             // Close the stdin pipe immediately — simulates a dead parent whose
             // handle was inherited but never written to.
             process.StandardInput.Close();
 
-            using var cts = new CancellationTokenSource(HangGuard.Limit);
-            await process.WaitForExitAsync(cts.Token);
-
-            Assert.True(process.HasExited, "ps-bash did not exit within 15s on closed-stdin EOF");
-            Assert.Equal(0, process.ExitCode);
+            await run.AssertSucceedsAsync();
+            passed = true;
         }
         finally
         {
@@ -55,6 +135,7 @@ public class ProcessLifecycleTests
             {
                 try { process.Kill(entireProcessTree: true); } catch { }
             }
+            DeleteLogDir(logDir, passed);
         }
     }
 
@@ -127,16 +208,15 @@ public class ProcessLifecycleTests
         // The host's log for this test alone: every host in it is one this ps-bash started.
         var logDir = Directory.CreateTempSubdirectory("ps-bash-short-command-");
         var hostLog = Path.Combine(logDir.FullName, "host.log");
-        psi.Environment["PSBASH_HOST_LOG"] = hostLog;
         PsBashTestProcess.ClearInheritedNesting(psi);
-        using var process = Process.Start(psi)!;
+        using var run = new PsBashRun(psi, hostLog);
+        var process = run.Process;
         var running = new List<Process>();
+        var passed = false;
         try
         {
             // Hang guard only: the test's purpose is "no orphan workers leak," not a perf gate.
-            using var cts = new CancellationTokenSource(HangGuard.Limit);
-            await process.WaitForExitAsync(cts.Token);
-            Assert.Equal(0, process.ExitCode);
+            await run.AssertSucceedsAsync();
 
             // A host logs its start before it serves, so the line is there once the command is done. Without the
             // line nobody knows what is left running: that is a failure, not "nothing".
@@ -154,6 +234,7 @@ public class ProcessLifecycleTests
             foreach (var host in running)
                 Assert.True(host.WaitForExit(HangGuard.LimitMs),
                     $"ps-bash-host (pid {host.Id}) still ran {HangGuard.Limit.TotalMinutes} min after ps-bash -c 'exit 0', with a 1 s idle window");
+            passed = true;
         }
         finally
         {
@@ -166,7 +247,7 @@ public class ProcessLifecycleTests
                 host.WaitForExit(5000); // it holds its log until it is gone
                 host.Dispose();
             }
-            try { logDir.Delete(recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            DeleteLogDir(logDir, passed);
         }
     }
 
@@ -229,6 +310,7 @@ public class ProcessLifecycleTests
         PsBashTestProcess.ClearInheritedNesting(psi);
         using var parent = Process.Start(psi)!;
         Process? psBash = null, host = null;
+        var passed = false;
         try
         {
             psBash = await WaitForChildAsync("ps-bash", parent);
@@ -251,6 +333,7 @@ public class ProcessLifecycleTests
                 $"ps-bash (pid {psBash.Id}) still ran {HangGuard.Limit.TotalMinutes} min after its parent died");
             Assert.True(psBash.ExitCode == 0,
                 $"ps-bash ended with code {psBash.ExitCode}, not by its parent watcher (code 0)");
+            passed = true;
         }
         finally
         {
@@ -263,7 +346,7 @@ public class ProcessLifecycleTests
             psBash?.Dispose();
             host?.WaitForExit(5000); // it holds its log until it is gone
             host?.Dispose();
-            try { logDir.Delete(recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            DeleteLogDir(logDir, passed);
         }
     }
 
@@ -335,7 +418,6 @@ public class ProcessLifecycleTests
         // The host's log for this test alone: it says how the host ended.
         var logDir = Directory.CreateTempSubdirectory("ps-bash-idle-exit-");
         var hostLog = Path.Combine(logDir.FullName, "host.log");
-        psi.Environment["PSBASH_HOST_LOG"] = hostLog;
         psi.Environment["PSBASH_HOST_IDLE_SECS"] = "2";
         psi.Environment["PSBASH_PER_INVOCATION"] = "0";
         // The sidecar below is named after THIS endpoint, which only a top-level launcher binds.
@@ -345,11 +427,12 @@ public class ProcessLifecycleTests
         var scheme = endpoint[..colon];
         var name = endpoint[(colon + 1)..];
         int? hostPid = null;
+        var passed = false;
         try
         {
-            using (var launcher = Process.Start(psi)!)
+            using (var run = new PsBashRun(psi, hostLog))
             {
-                var stdoutTask = launcher.StandardOutput.ReadToEndAsync();
+                var launcher = run.Process;
                 // The sidecar exists only while the host serves; read the pid now.
                 var pidDeadline = DateTime.UtcNow + HangGuard.Limit;
                 while (hostPid is null && DateTime.UtcNow < pidDeadline && !launcher.HasExited)
@@ -360,9 +443,7 @@ public class ProcessLifecycleTests
                 // Under load this loop has paused for five seconds, past the launcher's exit. The host keeps the
                 // sidecar for its idle window after that, so one more look tells "looked too late" from "never written".
                 hostPid ??= HostMetadata.TryRead(scheme, name)?.Pid;
-                using var cts = new CancellationTokenSource(HangGuard.Limit);
-                await launcher.WaitForExitAsync(cts.Token);
-                Assert.Contains("bgdone", await stdoutTask);
+                await run.AssertSucceedsAsync("bgdone");
             }
             Assert.NotNull(hostPid);
 
@@ -386,6 +467,7 @@ public class ProcessLifecycleTests
             var log = File.Exists(hostLog) ? await File.ReadAllLinesAsync(hostLog) : [];
             Assert.True(log.Any(l => l.Contains($" pid={hostPid} ") && l.Contains(" exit code=0 reason=idle timeout")),
                 $"ps-bash-host (pid {hostPid}) did not end by itself after its idle window. Its log:\n{string.Join('\n', log)}");
+            passed = true;
         }
         finally
         {
@@ -398,7 +480,7 @@ public class ProcessLifecycleTests
                 }
                 catch { }
             }
-            try { logDir.Delete(recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            DeleteLogDir(logDir, passed);
         }
     }
 
@@ -417,9 +499,11 @@ public class ProcessLifecycleTests
         var tempRoot = Path.Combine(Path.GetTempPath(), "r-" + Guid.NewGuid().ToString("N")[..8]);
         var runtimeDir = Path.Combine(tempRoot, "ps-bash");
         Directory.CreateDirectory(runtimeDir);
+        var logDir = Directory.CreateTempSubdirectory("ps-bash-one-host-");
+        var passed = false;
         try
         {
-            async Task<(int Exit, int? HostPid)> RunOnceAsync()
+            async Task<int?> RunOnceAsync()
             {
                 var psi = new ProcessStartInfo
                 {
@@ -440,9 +524,8 @@ public class ProcessLifecycleTests
                 psi.Environment["PSBASH_HOST_IDLE_SECS"] = "30";
                 PsBashTestProcess.ClearInheritedNesting(psi);
 
-                using var child = Process.Start(psi)!;
-                using var cts = new CancellationTokenSource(HangGuard.Limit);
-                await child.WaitForExitAsync(cts.Token);
+                using var run = new PsBashRun(psi, Path.Combine(logDir.FullName, "host.log"));
+                await run.AssertSucceedsAsync("ok");
 
                 int? hostPid = null;
                 var sidecars = Directory.GetFiles(runtimeDir, "*.host.json");
@@ -454,28 +537,28 @@ public class ProcessLifecycleTests
                         .FirstOrDefault(p => p is > 0);
                     hostPid = pidText;
                 }
-                return (child.ExitCode, hostPid);
+                return hostPid;
             }
 
             var first = await RunOnceAsync();
-            Assert.Equal(0, first.Exit);
-            Assert.NotNull(first.HostPid);
+            Assert.NotNull(first);
 
             var second = await RunOnceAsync();
-            Assert.Equal(0, second.Exit);
-
-            Assert.Equal(first.HostPid, second.HostPid);
+            Assert.Equal(first, second);
             Assert.Single(Directory.GetFiles(runtimeDir, "*.host.json"));
 
             // The reused host is genuinely alive (warm), not a fresh spawn.
-            using var host = Process.GetProcessById(second.HostPid!.Value);
+            using var host = Process.GetProcessById(second!.Value);
             Assert.False(host.HasExited);
             Assert.Equal("ps-bash-host", host.ProcessName, ignoreCase: true);
             try { host.Kill(entireProcessTree: true); } catch { }
+            host.WaitForExit(5000); // it holds its log until it is gone
+            passed = true;
         }
         finally
         {
             try { Directory.Delete(tempRoot, recursive: true); } catch { }
+            DeleteLogDir(logDir, passed);
         }
     }
 }
