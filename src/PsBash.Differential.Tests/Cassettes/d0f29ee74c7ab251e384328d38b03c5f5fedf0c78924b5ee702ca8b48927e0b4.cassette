@@ -1,0 +1,14 @@
+PSBASH-ORACLE-CASSETTE v1
+bash-version: 5.3.9(1)-release
+exit-code: 0
+script-length: 97
+stdout-length: 26
+stderr-length: 0
+==== SCRIPT ====
+unset OLDPWD; printf '<%s>' ~{}/x ~,x ~-/x ~}; echo; cd "$(mktemp -d)" || exit 1; : > '~f'; ls ~*
+==== STDOUT ====
+<~{}/x><~,x><~-/x><~}>
+~f
+
+==== STDERR ====
+

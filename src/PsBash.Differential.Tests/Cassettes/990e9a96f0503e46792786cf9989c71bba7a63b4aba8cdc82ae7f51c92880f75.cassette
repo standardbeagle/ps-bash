@@ -1,0 +1,17 @@
+PSBASH-ORACLE-CASSETTE v1
+bash-version: 5.3.9(1)-release
+exit-code: 0
+script-length: 163
+stdout-length: 53
+stderr-length: 0
+==== SCRIPT ====
+a=$'v w'; printf '<%s>' a b c　d  x y  a "$a" {} {} {p q,r} $'x\vy'z; echo; f() { echo $#; }; f a b c
+cd "$(mktemp -d)" || exit 1; : > m; : > n; : > m n; rm m n; ls
+==== STDOUT ====
+<a b><c　d>< x><y ><a v w><{} {}><p q><r><xyz>
+2
+m
+n
+
+==== STDERR ====
+
