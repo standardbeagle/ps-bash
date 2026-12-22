@@ -85,7 +85,7 @@ public class QuotedPartsAreTextTests
     [SkippableFact]
     public Task ColonNames_AreFiles()
     {
-        Skip.If(OperatingSystem.IsWindows(), "a colon is no file name character there");
+        Skip.If(OperatingSystem.IsWindows(), "a colon is no file name character on Windows");
         return Eq("cd \"$(mktemp -d)\" || exit 1; LC_ALL=C; echo one > Temp:x; echo two > 'Env:PATH'; touch a:b; mkdir Temp:d; echo three | tee Temp:d/y; printf '%s\\n' *; cat Temp:x Env:PATH Temp:d/y; wc -c Env:PATH; stat -c '%n %s' Temp:x; grep one Temp:x; find Temp:d; ls Temp:d; cat a:b/../../../../../../../../../../nosuch 2>/dev/null || echo none");
     }
 }

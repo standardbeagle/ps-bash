@@ -62,7 +62,7 @@ public class LiteralOperandTests : IClassFixture<SharedPwshFixture>
     [InlineData(@"FileSystem::a\b")]
     public void OffWindows_ABackslashAndATildeOrColon_AreAllCharacters(string operand)
     {
-        Skip.If(OperatingSystem.IsWindows(), "a backslash separates there");
+        Skip.If(OperatingSystem.IsWindows(), "a backslash separates folders on Windows");
         WithSession(bash: true, (session, dir) => Assert.Equal(dir + "/" + operand, ProviderPaths.Unresolved(session, operand)));
     }
 
@@ -77,7 +77,7 @@ public class LiteralOperandTests : IClassFixture<SharedPwshFixture>
     [InlineData(@"\\server\share\x", @"\\server\share\x")]
     public void OnWindows_ADriveLetterAndAServer_StayWhatTheyAre(string operand, string expected)
     {
-        Skip.IfNot(OperatingSystem.IsWindows(), "no drives elsewhere");
+        Skip.IfNot(OperatingSystem.IsWindows(), "drive letters are Windows-only");
         WithSession(bash: true, (session, _) => Assert.Equal(expected, ProviderPaths.Unresolved(session, operand)));
     }
 
