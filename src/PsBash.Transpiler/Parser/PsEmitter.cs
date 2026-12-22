@@ -8680,7 +8680,7 @@ public static partial class PsEmitter
         // `> a-{one,two}`: brace expansion gives several words, also an ambiguous redirect (the array reached -Path).
         if (!word.Parts.IsDefaultOrEmpty && word.Parts.Any(p => p is WordPart.BracedTuple or WordPart.BracedRange))
             return OneWordOrAmbiguous(EmitArgWord(word), word);
-        return GuardTarget(word, TransformRedirectTarget(EmitArgWord(word)));
+        return EmitGuardedTarget(word);
     }
 
     /// <summary>The single word <paramref name="words"/> expands to, else the ambiguous-redirect stand-in naming <paramref name="word"/>.</summary>
@@ -9716,6 +9716,10 @@ public static partial class PsEmitter
                 // text. PowerShell would read the glued parenthesised expression as another argument.
                 case WordPart.GlobPart gp when !inDq && parts.Any(q => q is WordPart.ProcessSub):
                     segs.Add(PsBuild.SingleQuote(gp.Pattern));
+                    break;
+                case WordPart.TildeSub ts when !inDq && parts.Any(q => q is WordPart.ProcessSub):
+                    segs.Add(ts.User is null or "+" or "-" ? EmitWordPart(ts) : PsBuild.SingleQuote("~" + ts.User));
+                    if (ts.SlashConsumed) segs.Add("'/'");
                     break;
                 case WordPart.BracedVarSub bvs when inDq && BracedVarLeavesString(bvs):
                     FlushRun();

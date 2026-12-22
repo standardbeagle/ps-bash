@@ -38,8 +38,13 @@ public static partial class PsEmitter
     /// A redirect target whose <paramref name="emitted"/> text is split names no file: its open fails as an ambiguous redirect
     /// does (status 1, the command does not run), instead of emptying a file named by the first piece.
     /// </summary>
-    private static string GuardTarget(CompoundWord word, string emitted)
-        => PsArgumentText.IsSplit(emitted) ? OneWordOrAmbiguous("", word) : emitted;
+    private static string EmitGuardedTarget(CompoundWord word)
+    {
+        string? noted = _splitWord; // the target's own answer is the ambiguous redirect, not the command's refusal
+        string emitted = TransformRedirectTarget(EmitArgWord(word));
+        _splitWord = noted;
+        return PsArgumentText.IsSplit(emitted) ? OneWordOrAmbiguous("", word) : emitted;
+    }
 
     /// <summary>Emits <paramref name="cmd"/>, or its refusal when it could delete or overwrite and a word of it is split.</summary>
     private static string EmitSimple(Command.Simple cmd)
@@ -65,7 +70,7 @@ public static partial class PsEmitter
 
     /// <summary>
     /// True when the command, or a command it carries (<c>xargs rm</c>, <c>find -exec mv</c>, <c>$SUDO rm</c>), deletes or
-    /// overwrites files. Redirects have their own guard (<see cref="GuardTarget"/>).
+    /// overwrites files. Redirects have their own guard (<see cref="EmitGuardedTarget"/>).
     /// </summary>
     internal static bool MayOverwrite(Command.Simple cmd)
     {
@@ -78,7 +83,7 @@ public static partial class PsEmitter
         if (name is not null && !CommandCarriers.Contains(name)) return false;
         for (int i = 1; i < cmd.Words.Length; i++)
         {
-            if (GetLiteralValue(cmd.Words[i]) == "-delete") return true;
+            if (TryGetStaticArgValue(cmd.Words[i]) == "-delete") return true;
             if (CommandBaseName(cmd.Words[i]) is not { } carried) continue;
             if (OverwritingCommands.Contains(carried) || carried == "sed" && cmd.Words.Skip(i + 1).Any(IsSedInPlace)) return true;
         }
@@ -99,5 +104,5 @@ public static partial class PsEmitter
     }
 
     private static string? CommandBaseName(CompoundWord word) =>
-        GetLiteralValue(word) is { } text ? text[(text.LastIndexOf('/') + 1)..] : null;
+        TryGetStaticArgValue(word) is { } text ? text[(text.LastIndexOf('/') + 1)..] : null;
 }

@@ -7,8 +7,8 @@ namespace PsBash.Core.Parser;
 /// </summary>
 internal static class PsArgumentText
 {
-    private static readonly System.Buffers.SearchValues<char> NameChars =
-        System.Buffers.SearchValues.Create("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_");
+    private static readonly System.Buffers.SearchValues<char> MemberChars =
+        System.Buffers.SearchValues.Create("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_:.");
 
     /// <summary>
     /// True when <paramref name="text"/> is certainly more than one argument. Text this reader cannot follow to its end is
@@ -60,11 +60,11 @@ internal static class PsArgumentText
                     continue;
                 // A method call or an index on a variable: `$a.Split(' ')`, `$a[$i, 1]`.
                 case '[' when text[0] == '$':
-                case '(' when text[0] == '$' && text[text.AsSpan(0, i).LastIndexOfAnyExcept(NameChars)] == '.':
+                case '(' when IsMethodCall(text.AsSpan(0, i)):
                     i = SkipNested(text, i);
                     if (i < 0) return false;
                     continue;
-                case ' ' or '\t' or '\r' or '\n' or '(' or ')' or '{' or '}' or ',' or ';' or '|' or '&' or '<' or '>':
+                case ' ' or '\t' or '\r' or '\n' or '(' or ')' or '{' or '}' or ',' or ';' or '|' or '&':
                     return true;
                 default:
                     if (PsBuild.IsPowerShellBlank(text[i])) return true;
@@ -74,6 +74,13 @@ internal static class PsArgumentText
         }
         return false;
     }
+
+    /// <summary>
+    /// True for <c>$a.Split</c>, <c>$env:x.Trim</c>: a variable and member names only. In <c>$HOME/a.b(x)</c> the parenthesis
+    /// starts another argument.
+    /// </summary>
+    private static bool IsMethodCall(ReadOnlySpan<char> head)
+        => head[0] == '$' && head.Contains('.') && head[1..].IndexOfAnyExcept(MemberChars) < 0;
 
     /// <summary>The index past the string that opens at <paramref name="open"/>, or -1 when it does not close. A doubled quote stays inside.</summary>
     private static int SkipQuoted(string text, int open)

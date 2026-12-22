@@ -221,8 +221,10 @@ public static class BashLexer
             // A brace is reserved only as a token of its own. Glued to more text (`{a,b}`, `{x}_a`, `}_{a,b}`, `{fd}>f`,
             // `{}`, `{}.bak`) it is an ordinary character of a word, scanned below like any other: a word cut after `{}`
             // made `xargs -I{} rm -rf {}/build` run `rm -rf x /build`.
-            bool braceInWord = c is '{' or '}' && pos + 1 < len
-                && (!IsBlankOrOperatorChar(input[pos + 1]) || StartsProcessSub(input, pos + 1));
+            // A redirect's target or delimiter is always a word: `<<{`, `<<!`, `> !x`.
+            bool wordChar = c is '{' or '}' && pos + 1 < len
+                    && (!IsBlankOrOperatorChar(input[pos + 1]) || StartsProcessSub(input, pos + 1))
+                || c is '{' or '}' or '!' && tokens.Count > 0 && IsRedirectOperator(tokens[^1].Kind);
 
             // `!(` is the extglob NEGATION in argument / pattern position (`[[ x == !(*.log) ]]`,
             // `case $f in !(*.o))`), but at command position `!(false)` is `!` + a subshell
@@ -235,7 +237,7 @@ public static class BashLexer
 
             // Single-character operators. Interned literal token text avoids the
             // per-token c.ToString() allocation.
-            (BashTokenKind Kind, string Text)? one = extGlobBang || braceInWord || procSub ? null : c switch
+            (BashTokenKind Kind, string Text)? one = extGlobBang || wordChar || procSub ? null : c switch
             {
                 '|' => (BashTokenKind.Pipe, "|"),
                 ';' => (BashTokenKind.Semi, ";"),
@@ -292,7 +294,7 @@ public static class BashLexer
                 forLine = 0;
             if (value == "for" && (tokens.Count == 0 || !(tokens[^1].Kind == BashTokenKind.Word && !IsReservedWord(tokens[^1].Value))))
                 forLine = LineAt(input, wordStart);
-            if (value.Contains("LINENO", StringComparison.Ordinal))
+            if (heredocDelimPending == 0 && value.Contains("LINENO", StringComparison.Ordinal)) // a delimiter is not expanded
                 value = SubstituteLineNumber(value, input, wordStart, forLine > 0 ? forLine : 0);
             BashTokenKind wordKind = ClassifyWord(value);
             tokens.Add(new BashToken(wordKind, value, wordStart));
@@ -1187,6 +1189,9 @@ public static class BashLexer
 
         tokens[^1] = last with { Kind = BashTokenKind.IoNumber };
     }
+
+    private static bool IsRedirectOperator(BashTokenKind kind) =>
+        IsRedirectKind(kind) || kind is BashTokenKind.TLess or BashTokenKind.AmpGreat or BashTokenKind.AmpDGreat;
 
     private static bool IsRedirectKind(BashTokenKind kind) =>
         kind is BashTokenKind.Less or BashTokenKind.Great

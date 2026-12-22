@@ -829,14 +829,29 @@ public class BashLexerTests
     [InlineData("{x}y")]
     [InlineData("}x")]
     [InlineData("<(a b)x")]
-    public void Tokenize_BraceWordAsHeredocDelimiter_SkipsTheBody(string delimiter)
+    [InlineData("{")]
+    [InlineData("}")]
+    [InlineData("!")]
+    [InlineData("!{}.end")]
+    [InlineData("{}$LINENO")]
+    public void Tokenize_OddHeredocDelimiter_SkipsTheBody(string delimiter)
     {
-        AssertTokens(Tokenize($"cat <<{delimiter}\necho marker\n{delimiter}\nz"),
+        AssertTokens(Tokenize($"cat << {delimiter}\necho marker\n{delimiter}\nz"),
             (BashTokenKind.Word, "cat"),
             (BashTokenKind.DLess, "<<"),
             (BashTokenKind.Word, delimiter),
             (BashTokenKind.Newline, "\n"),
             (BashTokenKind.Word, "z"));
+    }
+
+    [Theory]
+    [InlineData("> !x", BashTokenKind.Great, ">", "!x")]
+    [InlineData(">> {", BashTokenKind.DGreat, ">>", "{")]
+    [InlineData("&> }x", BashTokenKind.AmpGreat, "&>", "}x")]
+    [InlineData("<<< !", BashTokenKind.TLess, "<<<", "!")]
+    public void Tokenize_RedirectTarget_IsAWord(string redirect, BashTokenKind op, string opText, string target)
+    {
+        AssertTokens(Tokenize("echo " + redirect), (BashTokenKind.Word, "echo"), (op, opText), (BashTokenKind.Word, target));
     }
 
     [Theory]

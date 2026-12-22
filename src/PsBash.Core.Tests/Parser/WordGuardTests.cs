@@ -27,7 +27,7 @@ public class WordGuardTests
     [InlineData("a{}")]
     [InlineData("a b")]
     [InlineData("a;b")]
-    [InlineData("a>b")]
+    [InlineData("$HOME/a.b(x)")]
     [InlineData("a\u00a0b")]
     [InlineData("a\u2003b")]
     public void IsSplit_SeveralArguments(string text) => Assert.True(PsArgumentText.IsSplit(text));
@@ -51,6 +51,7 @@ public class WordGuardTests
     [InlineData("(-join @('a', (@(\n@'\nit's (\n'@\n) -join ' ')))")]   // a here-string with an odd quote and paren
     [InlineData("(Invoke-ProcessSub { Invoke-BashEcho a]]]] | cat })")]
     [InlineData("a`\u00a0b")]
+    [InlineData("a>b")]
     [InlineData("(never closed 'x")]                                     // not proven
     [InlineData("'never closed")]
     public void IsSplit_OneArgument_OrNotProven(string text) => Assert.False(PsArgumentText.IsSplit(text));
@@ -87,6 +88,14 @@ public class WordGuardTests
     [InlineData("grep", "rm", "x")]
     public void ACutWord_LeavesOtherCommandsAlone(params string[] words) =>
         Assert.DoesNotContain(Refusal, PsEmitter.Emit(Cut("x/build", words)));
+
+    /// <summary>A quoted command name is the same command.</summary>
+    [Fact]
+    public void ACutWord_StopsAQuotedCommandName()
+    {
+        var cut = Cut("x/build", "rm", "x", "/build");
+        Assert.Contains(Refusal, PsEmitter.Emit(cut with { Words = cut.Words.SetItem(0, new CompoundWord([new WordPart.SingleQuoted("rm")])) }));
+    }
 
     /// <summary>No ordinary word meets the guard: every pair of word pieces, as an operand and as a redirect target.</summary>
     [Fact]
