@@ -11,7 +11,8 @@ paths:
 - multi-char ops longest-first: `<<<` > `<<-` > `<<`.
 - IoNumber reclass needs adjacency: only when `token.Position + token.Value.Length == redirectPos` (no gap).
 - process-sub `<(` `>(` detected BEFORE single `<`/`>`.
-- brace-expansion `{a,b,c}` via `IsBraceExpansion()` before `{` → `LBrace`.
+- `{` / `}` are tokens only when they stand alone; glued to text (`{a,b}`, `{}`, `{}.bak`, `{fd}>f`) they are part of an ordinary word.
+- a word ends only at a blank, a newline or an operator: two word tokens never touch (`BashParser.SplitWordAtCursor`, the word guard in `PsEmitter.WordGuard.cs`).
 
 ## PARSER (BashParser.cs)
 - `ParseSimple` is core: collects words + redirects + heredocs + here-strings + env pairs in ONE loop.

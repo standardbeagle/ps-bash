@@ -8,6 +8,14 @@ https://github.com/standardbeagle/ps-bash/releases
 
 ## Unreleased
 
+**`{}` glued to text stays in its word.** `{}/build` and `{}.bak` became two arguments (`{}` and `/build`), so
+`xargs -I{} rm -rf {}/build` removed the item itself and `/build`, and `find -exec cp {} {}.bak \;` failed. It is one word now,
+as in bash; so are `--rcfile=<(cmd)` and a here-document delimiter that starts with a brace, whose body lines ran as commands.
+
+**A deleting or overwriting command is never run on a word that split.** When ps-bash can tell that a word of `rm`, `mv`, `cp`,
+`find -delete`, `xargs rm`, `tee`, `sed -i` … did not stay one argument, it prints why and returns 2 instead of running it. No
+known command line meets this check.
+
 **`rg` and `grep -r` allocate far less.** Files that cannot match are ruled out from their bytes, before a string is made per
 line; a search of 12,000 small files went from 1,134 MB of garbage to 24 MB, and from 631 to 144 ms on Linux. Small files
 in memory are decoded into pooled buffers, for every command that reads lines.
