@@ -135,6 +135,8 @@ public sealed class NestedShell : IDisposable
         string? zero;
         List<string> args;
         bool isFile = !dashC;
+        // `bash -c - 'cmd'`: a lone - ends the options, as -- does (without -c it means the program is on stdin).
+        if (dashC && argv[k] == "-" && ++k >= argv.Count) return null;
         if (dashC)
         {
             text = argv[k];
