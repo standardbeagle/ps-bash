@@ -8449,7 +8449,7 @@ public static partial class PsEmitter
         // through Invoke-BashNative, which starts it with ONE pipe for both (PowerShell reads two and interleaves them
         // in whatever order its readers ran). Its dash operands are quoted: `-foo:bar` is one argument.
         bool mergeRunner = !dynamicName && !needsCallOperator && !isScriptCommand && leading.Length == 0 && cmd.Words.Length > 0
-            && NativeMergeRunner(cmd);
+            && (NativeMergeRunner(cmd) || PassesStopParsing(cmd));
         if (mergeRunner) leading = "Invoke-BashNative -- ";
 
         // A program's operands: PowerShell expands `*` and a leading `~` in every one that is not written in quotes.

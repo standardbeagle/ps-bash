@@ -21,6 +21,10 @@ public static partial class PsEmitter
         return "\"$(" + PsBuild.ArgValue(emitted) + ")\"";
     }
 
+    /// <summary><c>prog --% x</c>: PowerShell takes the word for itself, quoted or not, so <c>Invoke-BashNative</c> starts the program.</summary>
+    private static bool PassesStopParsing(Command.Simple cmd)
+        => cmd.Words.Skip(1).Any(w => TryGetStaticArgValue(w) == "--%") && IsProgramName(cmd);
+
     /// <summary>failglob: the expansion error ends only its own statement, so stop before the command runs.</summary>
     private const string FailglobStop = "if (-not $?) { return }; ";
 

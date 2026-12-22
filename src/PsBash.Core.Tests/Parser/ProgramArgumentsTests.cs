@@ -15,6 +15,7 @@ public class ProgramArgumentsTests
     [InlineData("/usr/bin/prog *", "& (Resolve-BashProgram /usr/bin/prog $__bashsplat0) @__bashsplat0")]
     [InlineData("command -v prog || prog() { :; }; prog \"$@\"", "& (Resolve-BashProgram prog $__bashsplat0) @__bashsplat0")]
     [InlineData("man \"$@\"", "& (Resolve-BashProgram man $__bashsplat0) @__bashsplat0")]
+    [InlineData("prog --% \"$v\"", "Invoke-BashNative -- prog '--%' ")]
     [InlineData("$cmd $v", "& (Resolve-BashProgram $__bashhead $__bashsplat0) @__bashsplat0")]
     [InlineData("\"$@\"", "& (Resolve-BashProgram (Resolve-BashCommand $__dyn[0]")]
     public void SplattedOperandsOfAProgram_ChooseItsLauncherAtRunTime(string bash, string expected)
