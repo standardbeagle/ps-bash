@@ -814,7 +814,7 @@ public sealed class InvokeBashFindCommand : BashCmdlet
 
     // ───────────── actions ─────────────
 
-    private FindPrintItem PrintItem(FindCtx c) => new() { Path = c.Display, Start = c.Start, Depth = c.Depth, StatFn = () => c.Stat };
+    private FindPrintItem PrintItem(FindCtx c) => new() { Path = c.Display, FullPath = c.Eff.FullName, Start = c.Start, Depth = c.Depth, StatFn = () => c.Stat };
 
     /// <summary>The default action: a typed <c>PsBash.FindEntry</c> per match.</summary>
     private void EmitEntry(FindCtx c)

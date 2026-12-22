@@ -26,12 +26,29 @@ internal static class ProviderPaths
     /// what the provider throws (<see cref="DriveNotFoundException"/> for an unknown drive, ...).
     /// </summary>
     public static string Unresolved(SessionState session, string psPath)
-        => Unresolved(session.Path, IsRelative(psPath) && SessionDirectory.Ahead(session) is { } folder ? Path.Join(folder, psPath) : psPath);
+        => Unresolved(session.Path, OwnStart(session, psPath, out var rest) is { } start ? rest.Length == 0 ? start : Path.Join(start, rest) : psPath);
+
+    /// <summary>
+    /// The folder <paramref name="psPath"/> starts in where the provider would start it in another one: a relative name
+    /// while the location is behind the session's folder, and <c>~</c> when the home folder's own name holds a <c>\</c>
+    /// (the provider folds it). <paramref name="rest"/> is the name from there. Null: the provider's answer is right.
+    /// </summary>
+    private static string? OwnStart(SessionState session, string psPath, out string rest)
+    {
+        rest = psPath;
+        if (System.OperatingSystem.IsWindows()) return null;
+        if (IsRelative(psPath)) return SessionDirectory.Ahead(session);
+        if (!IsHome(psPath) || session.Provider.GetOne("FileSystem").Home is not { } home || !HoldsBackslash(home)) return null;
+        rest = psPath.Length > 2 ? psPath[2..] : "";
+        return home;
+    }
+
+    private static bool IsHome(string psPath) => psPath == "~" || psPath.StartsWith("~/", System.StringComparison.Ordinal);
 
     /// <summary>A name the provider resolves from the current location: not rooted, not <c>~</c>, not on a named drive or provider.</summary>
     private static bool IsRelative(string psPath)
     {
-        if (psPath.Length == 0 || psPath[0] == '/' || psPath == "~" || psPath.StartsWith("~/", System.StringComparison.Ordinal)) return false;
+        if (psPath.Length == 0 || psPath[0] == '/' || IsHome(psPath)) return false;
         int colon = psPath.IndexOf(':');
         return colon < 0 || psPath.IndexOf('/') is >= 0 and var slash && slash < colon;
     }
@@ -57,7 +74,7 @@ internal static class ProviderPaths
         var paths = session.Path;
         var matches = new List<string>();
         // The folder's own name is no pattern: `cd 'a\b[1]'` and `*` list that folder.
-        var folder = IsRelative(pattern) ? SessionDirectory.Ahead(session) : null;
+        var folder = OwnStart(session, pattern, out _);
         if (folder is null && !HoldsBackslash(pattern))
         {
             foreach (var p in paths.GetResolvedProviderPathFromPSPath(pattern, out _)) matches.Add(p);
@@ -110,10 +127,10 @@ internal static class ProviderPaths
     /// </summary>
     public static bool FoldsBackslash(object? path) => path is string s && HoldsBackslash(s);
 
-    /// <summary><see cref="FoldsBackslash(object?)"/>, or a relative name while the location is behind the session's folder:
-    /// a provider cmdlet would look in the folder <c>cd</c> left.</summary>
+    /// <summary><see cref="FoldsBackslash(object?)"/>, or a name a provider cmdlet would look up in another folder
+    /// (<see cref="OwnStart"/>).</summary>
     public static bool Misreads(SessionState session, object? path)
-        => path is string s && (HoldsBackslash(s) || (IsRelative(s) && SessionDirectory.Ahead(session) is not null));
+        => path is string s && (HoldsBackslash(s) || OwnStart(session, s, out _) is not null);
 
     /// <summary>
     /// The item <paramref name="path"/> names, as <c>Get-Item -LiteralPath -Force</c> returns it, for a name the

@@ -29,7 +29,7 @@ internal static class FileSystemHelpers
     /// a path error: a drive PowerShell does not know (<c>Q:\x</c>, or <c>/q/x</c> mapped under
     /// <c>PSBASH_UNIX_PATHS</c>) raised <c>DriveNotFoundException</c> ("Cannot find drive") out of the
     /// cmdlet — outside its per-file error handling, so <c>cat /x</c> printed PowerShell's text and
-    /// exited 0. Such a path is returned as typed; the file access that follows then fails with the
+    /// exited 0. On Windows such a path is returned as typed; the file access that follows then fails with the
     /// ordinary not-found error every cmdlet already reports bash-style (status 1).
     /// </summary>
     public static string ProviderPath(PSCmdlet cmdlet, string psPath)
@@ -50,7 +50,9 @@ internal static class FileSystemHelpers
         psPath = NormalizeOperandPath(psPath);
         string resolved;
         try { resolved = ProviderPaths.Unresolved(cmdlet.SessionState, psPath); }
-        catch (System.Management.Automation.DriveNotFoundException) { return psPath; }
+        catch (System.Management.Automation.DriveNotFoundException) when (OperatingSystem.IsWindows()) { return psPath; }
+        // Off Windows `a:b` is an ordinary name in the session's folder; as typed, .NET looks it up in the process's.
+        catch (System.Management.Automation.DriveNotFoundException) { resolved = SessionDirectory.FullPath(cmdlet.SessionState, psPath); }
         catch (ArgumentException) when (ClimbsPastRoot(cmdlet, psPath) is { } clamped)
         {
             // POSIX: `..` of the root is the root, so `/../../etc/x` is /etc/x and `../../../..` from any

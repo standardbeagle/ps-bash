@@ -525,7 +525,7 @@ public sealed class InvokeBashLsCommand : BashCmdlet
             string? resolvedPath = null;
             try
             {
-                resolvedPath = Path.GetFullPath(target);
+                resolvedPath = Path.GetFullPath(SessionDirectory.FullPath(SessionState, target)); // a glob that matched nothing is still as typed
             }
             catch
             {
