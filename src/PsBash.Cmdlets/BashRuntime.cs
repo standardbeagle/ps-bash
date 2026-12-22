@@ -700,7 +700,7 @@ public static class BashRuntime
     {
         if (string.IsNullOrEmpty(logical) || !Path.IsPathRooted(logical)) return physical;
         var cmp = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
-        if (string.Equals(logical.TrimEnd('/', '\\'), physical.TrimEnd('/', '\\'), cmp)) return logical;
+        if (string.Equals(logical.TrimEnd(Separators), physical.TrimEnd(Separators), cmp)) return logical;
         try
         {
             return Directory.Exists(logical)
@@ -721,6 +721,9 @@ public static class BashRuntime
     /// <summary>For the script text of a started shell: <see cref="SessionDirectory.StandIn"/>.</summary>
     public static void StandIn(SessionState session, string folder) => SessionDirectory.StandIn(session, folder);
 
+    // Off Windows a `\` is part of a name.
+    private static readonly char[] Separators = OperatingSystem.IsWindows() ? ['/', '\\'] : ['/'];
+
     /// <summary>
     /// bash's logical <c>cd</c> checks each directory it walks through before applying a <c>..</c>:
     /// <c>cd nonexistent/..</c> fails, whereas <c>GetFullPath</c> collapses it to the current directory. True when the
@@ -729,7 +732,7 @@ public static class BashRuntime
     public static bool CdPathWalkExists(string path, string cwd)
     {
         if (string.IsNullOrEmpty(path) || path.IndexOf("..", StringComparison.Ordinal) < 0) return true;
-        var segments = path.Split('/', '\\');
+        var segments = path.Split(Separators);
         if (Array.IndexOf(segments, "..") < 0) return true;
         string current;
         int i = 0;
@@ -737,7 +740,7 @@ public static class BashRuntime
         {
             current = Path.GetPathRoot(path)!;
             var rest = path[current.Length..];
-            segments = rest.Split('/', '\\');
+            segments = rest.Split(Separators);
         }
         else
         {
@@ -747,7 +750,7 @@ public static class BashRuntime
         {
             var seg = segments[i];
             if (seg.Length == 0 || seg == ".") continue;
-            if (seg == "..") { current = Path.GetDirectoryName(current.TrimEnd('/', '\\')) ?? current; continue; }
+            if (seg == "..") { current = Path.GetDirectoryName(current.TrimEnd(Separators)) ?? current; continue; }
             current = Path.Combine(current, seg);
             if (!Directory.Exists(current)) return false;
         }
@@ -764,10 +767,7 @@ public static class BashRuntime
     /// </summary>
     public static string? CdPathLookup(string? target, string cwd)
     {
-        if (string.IsNullOrEmpty(target) || target[0] is '/' or '\\' || Path.IsPathRooted(target)) return null;
-        if (target == "." || target == ".." || target.StartsWith("./", StringComparison.Ordinal)
-            || target.StartsWith("../", StringComparison.Ordinal) || target.StartsWith(".\\", StringComparison.Ordinal)
-            || target.StartsWith("..\\", StringComparison.Ordinal)) return null;
+        if (string.IsNullOrEmpty(target) || Path.IsPathRooted(target) || target.Split(Separators, 2)[0] is "" or "." or "..") return null;
         string? cdpath = BashVariableStore.Get("CDPATH");
         if (string.IsNullOrEmpty(cdpath)) return null;
         var entries = OperatingSystem.IsWindows()
