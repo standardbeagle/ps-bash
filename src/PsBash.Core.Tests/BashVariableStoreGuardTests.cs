@@ -128,6 +128,7 @@ public class BashVariableStoreGuardTests
         ("BashSubscriptExpansion.cs", "${x:=v} / ${x[0]:=v}"),
         ("BashVariableLookup.cs", "the assignment primitive for a name known at run time"),
         ("InvokeBashArithmeticCommand.cs", "(( x = 1 )) / $(( x++ ))"),
+        ("InvokeBashBashCommand.cs", "an exported SHELLOPTS: the shell's own variable, which bash keeps current as `set` changes the options"),
         ("InvokeBashExecFdCommand.cs", "exec {fd}>f binds fd"),
         ("InvokeBashGetoptsCommand.cs", "getopts NAME / OPTARG / OPTIND"),
         ("InvokeBashPushdCommand.cs", "pushd / popd set PWD and OLDPWD"),
