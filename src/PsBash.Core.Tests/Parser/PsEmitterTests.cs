@@ -2625,7 +2625,7 @@ public class PsEmitterTests
     // (BashRuntime.MapPath → RuntimePath.Map), as the emitter's literal /tmp rewrite does at
     // transpile time; a literal keeps its transpile-time mapping and no runtime call.
     [Theory]
-    [InlineData("cd $d/sub", "$__psbash_cd_target = $(& { [string]$args[0] } \"$env:d/sub\");")]
+    [InlineData("cd $d/sub", "$__psbash_cd_target = $(& { -join ($args | ForEach-Object { [string]$_ }) } \"$env:d/sub\");")]
     [InlineData("cd $d/sub", "GetFullPath([PsBash.Cmdlets.BashRuntime]::MapPath([string]([string]$__psbash_cd_target))")]
     [InlineData("[ -e \"$d/f\" ]", "Test-BashPath $(& { [PsBash.Cmdlets.BashRuntime]::MapPath([string]($args[0])) } \"$env:d/f\")")]
     [InlineData("while read l; do :; done < $d/f", "Invoke-BashCat $(& { [PsBash.Cmdlets.BashRuntime]::MapPath([string]($args[0])) } \"$env:d/f\") -RawStdinBytes")]
@@ -2644,12 +2644,12 @@ public class PsEmitterTests
     {
         var result = PsEmitter.Transpile("cd ~");
 
-        Assert.StartsWith("$__psbash_cd_target = $HOME", result);
+        Assert.StartsWith("$__psbash_cd_target = $null; $__psbash_cd_target = $HOME", result);
         Assert.Contains("Set-Location -LiteralPath $__psbash_cd_resolved -ErrorAction SilentlyContinue", result);
     }
 
     [Theory]
-    [InlineData("cd ~/work/x", "$__psbash_cd_target = $(& { [string]$args[0] } \"$HOME/work/x\")")]
+    [InlineData("cd ~/work/x", "$__psbash_cd_target = $null; $__psbash_cd_target = $(& { -join ($args | ForEach-Object { [string]$_ }) } \"$HOME/work/x\")")]
     [InlineData("ls ~/work/x", "Invoke-BashLs \"$HOME/work/x\"")]
     public void Transpile_TildeSlash_KeepsForwardSlashSeparator(string bash, string expectedPrefix)
     {
@@ -2671,7 +2671,7 @@ public class PsEmitterTests
         // is invalid PowerShell syntax at `$__psbash_cd_target = ~user`.
         var result = PsEmitter.Transpile("cd ~missinguser");
 
-        Assert.StartsWith("$__psbash_cd_target = '~missinguser'", result);
+        Assert.Contains("$__psbash_cd_target = '~missinguser'", result);
         // No unquoted bareword `= ~...` should survive.
         Assert.DoesNotMatch(@"=\s*~[^'""\s]", result);
     }
@@ -2746,13 +2746,55 @@ public class PsEmitterTests
     }
 
     [Fact]
-    public void Transpile_CdEscapedSpaceOnlyWord_StaysOnNormalEmission()
+    public void Transpile_CdEscapedSpaceWord_IsOneString()
     {
-        // No backslash survives reconstruction (`my\ dir` -> "my dir"), so the word is not a
-        // Windows path and must not be hijacked into a quoted drive-path literal.
+        // This test held the fault: it asked that the word NOT be a string, so `cd my\ dir` ran a command `my dir`.
         var result = PsEmitter.Transpile(@"cd my\ dir");
 
-        Assert.DoesNotContain(@"$__psbash_cd_target = 'my", result);
+        Assert.StartsWith(@"$__psbash_cd_target = 'my dir'", result);
+    }
+
+    /// <summary>
+    /// What stands on the right of the target's assignment is a value: a string, a variable or a parenthesis. A bare word
+    /// there is a command PowerShell runs, and a target only the run knows is cleared first and checked before cd moves.
+    /// </summary>
+    [Theory]
+    [InlineData(@"./my\ dir")]
+    [InlineData("./'my dir'")]
+    [InlineData("a\"b\"")]
+    [InlineData("ab''")]
+    [InlineData("a$'b'")]
+    [InlineData(@"\~")]
+    [InlineData(@"x\(1\)")]
+    [InlineData(@"C:\Users\x")]
+    [InlineData("'my dir'")]
+    [InlineData("a*")]
+    [InlineData("*")]
+    [InlineData("a*'b'")]
+    [InlineData("x[y]")]
+    [InlineData("{a,b}")]
+    [InlineData("a{b,c}'d'")]
+    [InlineData("$x")]
+    [InlineData("$x/'y z'")]
+    [InlineData("./$x")]
+    [InlineData("a$(b)c")]
+    [InlineData("$((1))")]
+    [InlineData("1$((1))")]
+    [InlineData("\"$x\"")]
+    [InlineData("~/'y z'")]
+    [InlineData("''")]
+    [InlineData("")]
+    public void Transpile_CdTarget_IsAlwaysAValueAndNeverSilentlyEmpty(string word)
+    {
+        foreach (string options in new[] { "", "-- ", "-P " })
+        {
+            string ps = PsEmitter.Transpile("cd " + options + word)!;
+
+            Assert.DoesNotMatch(@"\$__psbash_cd_target = [^$'""(@]", ps);
+            if (System.Text.RegularExpressions.Regex.IsMatch(ps, @"^\$__psbash_cd_target = '[^']")) continue;
+            Assert.Contains("$__psbash_cd_target = $null; $__psbash_cd_target = ", ps);
+            Assert.Contains("if ([string]::IsNullOrEmpty([string]$__psbash_cd_target))", ps);
+        }
     }
 
     [Fact]
