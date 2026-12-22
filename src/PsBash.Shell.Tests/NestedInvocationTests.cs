@@ -155,46 +155,117 @@ public class NestedInvocationTests
     // A nested ps-bash under the default per-session endpoint anchored a new session on the host running its parent
     // and started one more full daemon there (with its own slots), one per host: 19-21 hosts, 3.5 GB in one session.
     // It now joins the enclosing host's session: every host is the session base or one of its -x slots.
-    [SkippableFact]
-    public async Task NestedBashC_DefaultSessionEndpoint_JoinsTheSessionSlots_NoSecondDaemon()
+    // A second, unrelated session is busy in the same socket directory all the while, so joining the wrong one shows.
+    // The hosts are found by the pids the commands print, wherever the sockets are. REGRESSION: the test looked only under
+    // its own temp directory, but a temp path too long for a socket name moves the sockets out of it (macOS, Windows CI),
+    // so it found no host there and said nothing about the session. longTemp makes every system take that path.
+    [SkippableTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task NestedBashC_DefaultSessionEndpoint_JoinsTheSessionSlots_NoSecondDaemon(bool longTemp)
     {
         Skip.If(PsBashExe is null, "built ps-bash required");
         var tempRoot = Path.Combine(Path.GetTempPath(), "psb-nest-" + Guid.NewGuid().ToString("N")[..8]);
-        Directory.CreateDirectory(tempRoot);
+        var temp = longTemp ? Path.Combine(tempRoot, new string('t', 60)) : tempRoot;
+        Directory.CreateDirectory(temp);
+        var release = Path.Combine(tempRoot, "release");
+        var pids = new List<int>();
+        Process? other = null;
         try
         {
-            var psi = PsBashTestProcess.Create(new[] { "-c", "a=$(bash -c 'echo $$'); echo \"$a $$\"" }, isolatedIpc: false);
-            psi.Environment["TEMP"] = tempRoot;
-            psi.Environment["TMP"] = tempRoot;
-            psi.Environment["TMPDIR"] = tempRoot;
-            psi.Environment["XDG_RUNTIME_DIR"] = null;
-            psi.Environment[IpcTransportFactory.EndpointEnvVar] = null;
-            psi.Environment["PSBASH_SESSION"] = null;
-            psi.Environment["PSBASH_PER_INVOCATION"] = "0";
-            // The launcher path under test: a plain nested `bash -c` now runs in the caller's host (NestedShell).
-            psi.Environment["PSBASH_NESTED"] = "process";
-            psi.Environment["PSBASH_HOST_IDLE_SECS"] = "30";
-            var r = await RunAsync(psi, TimeSpan.FromSeconds(120));
-            Assert.Equal(0, r.Exit);
-            var pids = r.Out.Trim().Split(' ');
-            Assert.Equal(2, pids.Length);
-            Assert.NotEqual(pids[0], pids[1]);   // the nested call ran on another host (the outer one is busy)
+            other = Process.Start(Redirected(NestedSession(
+                $"a=$(bash -c 'echo $$'); echo \"$a $$\"; until [ -e '{release.Replace('\\', '/')}' ]; do sleep 0.1; done",
+                temp, session: "psb-nest-other")))!;
+            var otherErr = other.StandardError.ReadToEndAsync();
+            var otherLine = await other.StandardOutput.ReadLineAsync().WaitAsync(PsBash.Testing.HangGuard.Limit);
+            Assert.False(otherLine is null, "the other session printed nothing: " + (other.HasExited ? await otherErr : ""));
+            var (otherInner, otherOuter) = TwoPids(otherLine!, pids);
 
-            var endpoints = Directory.GetDirectories(tempRoot, "ps-bash*")
-                .SelectMany(d => Directory.GetFiles(d, "*.host.json"))
-                .Select(f => HostMetadata.TryRead("unix", f[..^".host.json".Length])?.Endpoint)
-                .OfType<string>()
-                .ToList();
-            Assert.Equal(2, endpoints.Count);
-            var bases = endpoints.Select(IpcTransportFactory.BaseOfSlotEndpoint).Distinct().ToList();
-            Assert.Single(bases);
-            Assert.Contains(bases[0] + "-x1", endpoints);
+            var r = await RunAsync(NestedSession("a=$(bash -c 'echo $$'); echo \"$a $$\"", temp, session: null), TimeSpan.FromSeconds(120));
+            Assert.True(r.Exit == 0, r.Err);
+            var (inner, outer) = TwoPids(r.Out, pids);
+            Assert.False(other.HasExited, "the other session ended before the check: " + (other.HasExited ? await otherErr : ""));
+
+            var hosts = HostsNear(tempRoot, temp);
+            string Endpoint(int pid) => Assert.Single(hosts, h => h.Pid == pid).Endpoint;
+            var session = Endpoint(outer);
+            Assert.Equal(session, IpcTransportFactory.BaseOfSlotEndpoint(session)); // the outer command: the session's own host
+            Assert.Equal(session + "-x1", Endpoint(inner));                         // the nested one: its first slot
+            // Every other host belongs to the other session: the nested call neither joined it nor started a third.
+            var otherSession = Endpoint(otherOuter);
+            Assert.NotEqual(session, otherSession);
+            Assert.Equal(otherSession + "-x1", Endpoint(otherInner));
+            Assert.Equal(2, hosts.Count(h => IpcTransportFactory.BaseOfSlotEndpoint(h.Endpoint) == session));
+            // Named after the same user and temp directory: a daemon of its own would be one more session here.
+            string Family(string endpoint) => endpoint[..(endpoint.LastIndexOf("-s", StringComparison.Ordinal) + 2)];
+            Assert.Equal(4, hosts.Count(h => h.Endpoint.StartsWith(Family(session), StringComparison.Ordinal)));
         }
         finally
         {
-            foreach (var d in Directory.GetDirectories(tempRoot, "ps-bash*")) KillHostsUnder(d);
+            File.WriteAllText(release, "");
+            if (other is not null)
+            {
+                try { await other.WaitForExitAsync().WaitAsync(PsBash.Testing.HangGuard.Limit); }
+                catch (TimeoutException) { other.Kill(entireProcessTree: true); }
+                other.Dispose();
+            }
+            foreach (var pid in pids)
+                try { using var h = Process.GetProcessById(pid); h.Kill(entireProcessTree: true); } catch { /* gone */ }
             try { Directory.Delete(tempRoot, recursive: true); } catch { }
         }
+    }
+
+    private static ProcessStartInfo NestedSession(string script, string temp, string? session)
+    {
+        var psi = PsBashTestProcess.Create(new[] { "-c", script }, isolatedIpc: false);
+        psi.Environment["TEMP"] = temp;
+        psi.Environment["TMP"] = temp;
+        psi.Environment["TMPDIR"] = temp;
+        psi.Environment["XDG_RUNTIME_DIR"] = null;
+        psi.Environment[IpcTransportFactory.EndpointEnvVar] = null;
+        psi.Environment["PSBASH_SESSION"] = session;
+        psi.Environment["PSBASH_PER_INVOCATION"] = "0";
+        // The launcher path under test: a plain nested `bash -c` now runs in the caller's host (NestedShell).
+        psi.Environment["PSBASH_NESTED"] = "process";
+        psi.Environment["PSBASH_HOST_IDLE_SECS"] = "60";
+        return psi;
+    }
+
+    private static ProcessStartInfo Redirected(ProcessStartInfo psi)
+    {
+        psi.RedirectStandardOutput = psi.RedirectStandardError = true;
+        psi.UseShellExecute = false;
+        return psi;
+    }
+
+    /// <summary>"inner outer", the pids of the hosts that ran the nested and the outer command: two different ones.</summary>
+    private static (int Inner, int Outer) TwoPids(string line, List<int> seen)
+    {
+        var pids = line.Trim().Split(' ').Select(int.Parse).ToArray();
+        seen.AddRange(pids);
+        Assert.Equal(2, pids.Length);
+        Assert.NotEqual(pids[0], pids[1]);
+        return (pids[0], pids[1]);
+    }
+
+    /// <summary>
+    /// The live hosts whose sidecars are where a launcher with this temp directory may put them: under it, or, when it is
+    /// too long for a socket name, in the per-user directory (docs/specs/host-lifecycle-contract.md).
+    /// </summary>
+    private static List<HostMetadata> HostsNear(params string[] temps)
+    {
+        var dirs = new List<string>();
+        foreach (var root in OperatingSystem.IsWindows()
+                     ? temps.Append(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData))
+                     : temps.Append("/tmp"))
+            dirs.AddRange(Directory.GetDirectories(root, "ps-bash*"));
+        var hosts = new List<HostMetadata>();
+        foreach (var dir in dirs.Distinct())
+        {
+            try { hosts.AddRange(HostMetadata.ReadAll(dir)); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { /* another user's */ }
+        }
+        return hosts.Where(h => { try { using var p = Process.GetProcessById(h.Pid); return !p.HasExited; } catch (ArgumentException) { return false; } }).ToList();
     }
 
     private static void KillHostsUnder(string runtimeDir)
