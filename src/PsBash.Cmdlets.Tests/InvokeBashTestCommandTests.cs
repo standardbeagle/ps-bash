@@ -331,7 +331,7 @@ public class InvokeBashTestCommandTests : IClassFixture<SharedPwshFixture>
         // The cmdlet must NOT evaluate it; -n on the literal string is true
         // (it's non-empty) but no nested PowerShell evaluation occurs.
         var (val, exit, _) = Run(
-            "Invoke-BashTest -n '$(throw \"INJECTED\"); rm -rf /'");
+            "Invoke-BashTest -n '$(throw \"INJECTED\"); echo INJECTED'");
         Assert.True(val);
         Assert.Equal(0, exit);
     }

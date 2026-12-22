@@ -128,7 +128,7 @@ public class InvokeBashShiftCommandTests : IClassFixture<SharedPwshFixture>
     {
         var arr = RunAndReadPositional(
             "$global:BashPositional = @('a','b','c'); " +
-            "Invoke-BashShift '$(throw \"pwn\");rm -rf /' -ErrorAction SilentlyContinue");
+            "Invoke-BashShift '$(throw \"pwn\");echo INJECTED' -ErrorAction SilentlyContinue");
         // Array should be untouched (non-numeric error path).
         Assert.Equal(new object?[] { "a", "b", "c" }, arr);
     }

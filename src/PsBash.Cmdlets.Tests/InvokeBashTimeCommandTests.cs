@@ -172,7 +172,7 @@ public class InvokeBashTimeCommandTests : IClassFixture<SharedPwshFixture>
     [Fact]
     public void Time_CommandNameWithSemicolon_IsTreatedAsLiteralName()
     {
-        // If args were concatenated into a script body, `echo;rm -rf /`
+        // If args were concatenated into a script body, `echo;echo INJECTED`
         // would run two statements. Instead the literal `echo;rm` must
         // be looked up as a single command name and fail to resolve.
         var (result, _) = Run("Invoke-BashTime 'echo;rm'");
