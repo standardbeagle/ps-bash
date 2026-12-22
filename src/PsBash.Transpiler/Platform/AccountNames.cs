@@ -91,11 +91,19 @@ public static unsafe class AccountNames
         return false;
     }
 
+    /// <summary>Test seam: what <see cref="CurrentHomeFolder"/> answers, null for an account the system does not know.</summary>
+    internal static Func<string?>? HomeFolderForTests { get; set; }
+
     /// <summary>
     /// The home folder of the account this process runs as, whatever HOME says: bash's <c>~</c> when there is no HOME.
     /// Null when the system cannot say.
     /// </summary>
-    public static string? CurrentHomeFolder()
+    public static string? CurrentHomeFolder() => HomeFolderForTests is { } fake ? fake() : AccountHome.Value;
+
+    // Asked once: every transpiled `~` needs it, and an account's home does not move under a running process.
+    private static readonly Lazy<string?> AccountHome = new(AskHomeFolder);
+
+    private static string? AskHomeFolder()
     {
         if (OperatingSystem.IsWindows())
             return Environment.GetFolderPath(Environment.SpecialFolder.UserProfile) is { Length: > 0 } profile ? profile : null;
