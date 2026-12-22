@@ -305,6 +305,10 @@ public class ProcessLifecycleTests
         psi.ArgumentList.Add("-c");
         psi.ArgumentList.Add("sleep 1 & wait; echo bgdone");
         psi.Environment[IpcTransportFactory.EndpointEnvVar] = endpoint;
+        // The host's log for this test alone: it says how the host ended.
+        var logDir = Directory.CreateTempSubdirectory("ps-bash-idle-exit-");
+        var hostLog = Path.Combine(logDir.FullName, "host.log");
+        psi.Environment["PSBASH_HOST_LOG"] = hostLog;
         psi.Environment["PSBASH_HOST_IDLE_SECS"] = "2";
         psi.Environment["PSBASH_PER_INVOCATION"] = "0";
         // The sidecar below is named after THIS endpoint, which only a top-level launcher binds.
@@ -348,7 +352,13 @@ public class ProcessLifecycleTests
                 catch (ArgumentException) { exited = true; break; }
                 await Task.Delay(200);
             }
-            Assert.True(exited, $"ps-bash-host (pid {hostPid}) still alive 20 s after a 2 s idle window following a background job");
+            Assert.True(exited, $"ps-bash-host (pid {hostPid}) still alive {HangGuard.Limit.TotalMinutes:0} min after a background job, with a 2 s idle window");
+
+            // Gone is not enough: a host that lingers is killed by its own ShutdownBackstop 30 s later, well inside the
+            // hang guard. That one logs "forced exit"; only a host that ended by itself logs its exit code.
+            var log = File.Exists(hostLog) ? await File.ReadAllLinesAsync(hostLog) : [];
+            Assert.True(log.Any(l => l.Contains($" pid={hostPid} ") && l.Contains(" exit code=0 reason=idle timeout")),
+                $"ps-bash-host (pid {hostPid}) did not end by itself after its idle window. Its log:\n{string.Join('\n', log)}");
         }
         finally
         {
@@ -361,6 +371,7 @@ public class ProcessLifecycleTests
                 }
                 catch { }
             }
+            try { logDir.Delete(recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
         }
     }
 
