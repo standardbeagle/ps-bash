@@ -24,10 +24,9 @@ public class SessionDirectoryGuardTests
 
     private static readonly Dictionary<string, (int Count, string Why)> LocationReaders = new(StringComparer.Ordinal)
     {
-        ["SessionDirectory.cs"] = (4, "the owner"),
+        ["SessionDirectory.cs"] = (5, "the owner"),
         ["BashShellState.cs"] = (2, "a subshell puts the location itself back; __PsBashCwd is saved beside it"),
         ["BashJobRunspaces.cs"] = (1, "where a pooled runspace stands, to move it only when it must"),
-        ["InvokeBashDirsCommand.cs"] = (1, "`dirs -c` empties the location stack and puts the location itself back"),
         ["InvokeBashPushdCommand.cs"] = (2, "where Push-Location/Pop-Location went; LogicalLocation asks Ahead first"),
         ["InvokeBashPwdCommand.cs"] = (1, "`pwd -P`, on any provider; asks Ahead first"),
         ["FileSystemHelpers.cs"] = (1, "which provider the location is on; asks Ahead for the folder"),

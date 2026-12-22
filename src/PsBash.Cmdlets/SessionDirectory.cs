@@ -21,10 +21,15 @@ namespace PsBash.Cmdlets;
 /// </summary>
 internal static class SessionDirectory
 {
-    private sealed record Unfollowed(string Entered, string? LocationBefore);
+    /// <param name="Entered">The folder <c>cd</c> went to.</param>
+    /// <param name="LocationBefore">Where the location stayed.</param>
+    /// <param name="Follows">The folder the emitted <c>cd</c>'s own <c>Set-Location</c> is still to take the location to
+    /// (<c>x/y</c> for <c>x\y</c>, when it exists): the one move that does not end the entry.</param>
+    private sealed record Unfollowed(string Entered, string? LocationBefore, string? Follows = null);
 
     // Off Windows PowerShell's location cannot enter a folder whose own name holds a `\` (ProviderPaths): `cd` moves the
-    // process and `pwd` there and the location stays behind. That one move is remembered, so the shell's folder is still known.
+    // process and `pwd` there and the location stays behind. That one move is remembered, so the shell's folder is still
+    // known, until the location moves again (LocationHook).
     private static readonly ConditionalWeakTable<Runspace, Unfollowed> Left = new();
 
     /// <summary>
@@ -86,15 +91,94 @@ internal static class SessionDirectory
 
     /// <summary>The emitted <c>cd</c>, and a subshell's end putting its parent's folder back: moves the process to
     /// <paramref name="path"/>; null, or why the OS refused.</summary>
-    public static string? Enter(string path, SessionState session)
+    /// <param name="followed">The caller sends the location after it with <c>Set-Location</c> (the emitted <c>cd</c>).</param>
+    public static string? Enter(string path, SessionState session, bool followed = false)
     {
-        var before = ProviderPaths.FoldsBackslash(path) ? LocationOf(session) : null;
         if (WorkingDirectory.TryEnter(path) is { } refused) return refused;
         if (OperatingSystem.IsWindows() || Runspace.DefaultRunspace is not { } rs) return null;
         if (!ProviderPaths.FoldsBackslash(path)) { Left.Remove(rs); return null; }
-        Left.AddOrUpdate(rs, new Unfollowed(path, before));
-        TakeOverPrograms(session);
+        var folded = path.Replace('\\', '/');
+        Note(session, path, followed && Directory.Exists(folded) ? folded : null);
         return null;
+    }
+
+    /// <summary>
+    /// A subshell's end: puts its parent back in <paramref name="folder"/>; null, or why the OS refused. A folder the
+    /// location cannot enter stays the parent's also when <see cref="Enter"/> is refused: a relative name must not mean the
+    /// folder the location is in.
+    /// </summary>
+    public static string? Return(string folder, SessionState session)
+    {
+        if (Enter(folder, session) is not { } refused) return null;
+        if (Runspace.DefaultRunspace is not { } rs) return refused;
+        if (ProviderPaths.FoldsBackslash(folder)) { Note(session, folder); return null; }
+        Left.Remove(rs);
+        return refused;
+    }
+
+    private static void Note(SessionState session, string folder, string? follows = null)
+    {
+        if (Runspace.DefaultRunspace is { } rs) Left.AddOrUpdate(rs, new Unfollowed(folder, LocationOf(session), follows));
+        TakeOverPrograms(session);
+    }
+
+    /// <summary>
+    /// The folder a program of this session starts in; null when the session has none (no file system location): it
+    /// inherits the process's. Throws when there is no such folder: the program must not
+    /// start in another one.
+    /// </summary>
+    public static string? ForProgram(SessionState session)
+    {
+        if ((Ahead(session) ?? LocationOf(session)) is not { Length: > 0 } folder) return null;
+        return Directory.Exists(folder) ? folder
+            : throw new DirectoryNotFoundException($"the current folder is gone: {folder}: No such file or directory");
+    }
+
+    /// <summary>Where the session is, to go back to with <see cref="GoBack"/> after the location moved.</summary>
+    internal readonly record struct Place(string Location, object? Stand, string? Logical);
+
+    internal static Place Here(SessionState session) => new(session.Path.CurrentLocation.Path, Save(), LogicalOf(session));
+
+    /// <summary>Back to <paramref name="place"/>: the location, and the folder it could not follow <c>cd</c> into.</summary>
+    internal static void GoBack(SessionState session, Place place)
+    {
+        session.Path.SetLocation(WildcardPattern.Escape(place.Location));
+        if (!string.Equals(LogicalOf(session), place.Logical, StringComparison.Ordinal)) session.PSVariable.Set("global:__PsBashCwd", place.Logical);
+        Restore(place.Stand);
+    }
+
+    /// <summary>
+    /// Ends the entry when the location moves again (<c>Set-Location</c>, <c>Push-Location dir</c>, <c>Pop-Location</c>):
+    /// PowerShell was sent there, so relative names and <c>pwd</c> go there too. Comparing the location with the one before
+    /// cannot see a move back to it. Installed with the program lookup hook (<see cref="ProgramPaths"/>).
+    /// </summary>
+    public static void WatchLocation(CommandInvocationIntrinsics invoke)
+    {
+        if (OperatingSystem.IsWindows() || invoke.LocationChangedAction?.Target is LocationHook) return;
+        invoke.LocationChangedAction = new LocationHook(invoke.LocationChangedAction).Run;
+    }
+
+    private sealed class LocationHook(EventHandler<LocationChangedEventArgs>? previous)
+    {
+        public void Run(object? sender, LocationChangedEventArgs e)
+        {
+            // First: the other handler sees the session where it is, and cannot keep this from happening by throwing.
+            Moved(sender as Runspace ?? Runspace.DefaultRunspace, e);
+            previous?.Invoke(sender, e);
+        }
+
+        private static void Moved(Runspace? rs, LocationChangedEventArgs e)
+        {
+            if (EntryOf(rs) is not { } left) return;
+            string? to = e.NewPath is { Provider.Name: "FileSystem" } path ? path.ProviderPath : null;
+            if (left.Follows is { } follows && SameFolder(to, follows))
+            {
+                Left.AddOrUpdate(rs!, left with { Follows = null });
+                return;
+            }
+            Left.Remove(rs!);
+            e.SessionState.PSVariable.Set("global:__PsBashCwd", to);
+        }
     }
 
     /// <summary>
@@ -140,12 +224,11 @@ internal static class SessionDirectory
     /// <summary>One child runs in <paramref name="folder"/> (<see cref="ChildDirectory"/>), whose name the location cannot follow.</summary>
     internal static void StandForChild(SessionState session, string folder)
     {
-        if (Runspace.DefaultRunspace is { } rs) Left.AddOrUpdate(rs, new Unfollowed(folder, LocationOf(session)));
-        TakeOverPrograms(session);
+        Note(session, folder);
     }
 
     // PowerShell starts a program in its own location: from here on this session starts them (ProgramPaths). A job runspace
-    // has its hooks from its opening.
+    // has its hooks from its opening. The same call watches the location.
     private static void TakeOverPrograms(SessionState session)
     {
         if (PsBash.Core.ScalarOverlay.Current is null) ProgramPaths.TakeOver(session.PSVariable.GetValue("ExecutionContext"));
@@ -157,7 +240,11 @@ internal static class SessionDirectory
            && string.Equals(left.Entered, logical, StringComparison.Ordinal)
            // The location is where it was, or where PowerShell's reading of the name (`\` as `/`) took it.
            && (string.Equals(location, left.LocationBefore, StringComparison.Ordinal)
-               || string.Equals(location, logical!.Replace('\\', '/'), StringComparison.Ordinal));
+               || SameFolder(location, logical!.Replace('\\', '/')));
+
+    // `cd 'x\y/'` keeps the slash, the location has none.
+    private static bool SameFolder(string? location, string folder)
+        => string.Equals(location, folder.Length > 1 ? folder.TrimEnd('/') : folder, StringComparison.Ordinal);
 
     private static string? LocationOf(SessionState session)
     {

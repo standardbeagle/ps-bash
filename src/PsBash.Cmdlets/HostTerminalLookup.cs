@@ -74,7 +74,9 @@ public static class HostTerminalLookup
         if (HostTerminal.For(Runspace.DefaultRunspace) is not { } terminal) return false;
         if (!WritesToHost(cmdlet)) return false;
 
-        var psi = InvokeBashNativeCommand.ProgramStartInfo(cmdlet, path, args);
+        System.Diagnostics.ProcessStartInfo psi;
+        try { psi = InvokeBashNativeCommand.ProgramStartInfo(cmdlet, path, args); }
+        catch (DirectoryNotFoundException ex) { return CannotRun(cmdlet, shownName, ex); }
         BashVariableStore.ApplyTo(psi);
         var environment = new Dictionary<string, string?>(psi.Environment.Count,
             OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
@@ -90,13 +92,18 @@ public static class HostTerminalLookup
         try { status = terminal.Run(launch, stop.Token); }
         catch (Exception ex) when (!FileSystemHelpers.IsPipelineStop(ex) && ex is not OperationCanceledException)
         {
-            // The host could not start it: bash's "cannot execute", 126, as a failed spawn reports.
-            FileSystemHelpers.WriteBashError(cmdlet, ShellDiagnostic.Prefix(cmdlet.SessionState) + $"{shownName}: {ex.Message}");
-            FileSystemHelpers.SetLastExitCode(cmdlet, 126);
-            return true;
+            return CannotRun(cmdlet, shownName, ex); // the host could not start it
         }
         if (status is not int code) return false;
         if (!cmdlet.Stopping) FileSystemHelpers.SetLastExitCode(cmdlet, code);
+        return true;
+    }
+
+    /// <summary>Bash's "cannot execute", 126, as a failed spawn reports. True: the command is answered.</summary>
+    private static bool CannotRun(PSCmdlet cmdlet, string shownName, Exception ex)
+    {
+        FileSystemHelpers.WriteBashError(cmdlet, ShellDiagnostic.Prefix(cmdlet.SessionState) + $"{shownName}: {ex.Message}");
+        FileSystemHelpers.SetLastExitCode(cmdlet, 126);
         return true;
     }
 

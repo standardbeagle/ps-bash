@@ -19,6 +19,7 @@ public class ChildDirectoryGuardTests
     private static readonly HashSet<string> Allowed = new(StringComparer.Ordinal)
     {
         "ChildDirectory.cs", "BashShellState.cs", "InvokeBashDirsCommand.cs",
+        "SessionDirectory.cs", // GoBack: the shell itself, back where it was
         "InvokeBashCdCommand.cs", // moves the shell itself, and back when the OS refuses the directory
     };
 

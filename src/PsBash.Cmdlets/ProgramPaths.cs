@@ -45,7 +45,8 @@ internal static class ProgramPaths
         Install(engine);
     }
 
-    /// <summary>The lookup hook for such names, for a job runspace: <see cref="JobProgramLookup"/> starts the rest.</summary>
+    /// <summary>The lookup hook for such names and the watch on the location, for a job runspace:
+    /// <see cref="JobProgramLookup"/> starts the rest.</summary>
     public static void Install(object? executionContext)
     {
         if (Engine(executionContext) is { } engine) Install(engine);
@@ -56,6 +57,7 @@ internal static class ProgramPaths
     private static void Install(EngineIntrinsics engine)
     {
         if (OperatingSystem.IsWindows()) return;
+        SessionDirectory.WatchLocation(engine.InvokeCommand);
         var previous = engine.InvokeCommand.PreCommandLookupAction;
         if (previous?.Target is Hook) return;
         engine.InvokeCommand.PreCommandLookupAction = new Hook(previous, engine.SessionState).Run;

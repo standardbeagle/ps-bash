@@ -44,18 +44,20 @@ public sealed class InvokeBashCdCommand : BashCmdlet
         // Splatted as a BOUND parameter, never concatenated into the script text, so a path
         // containing ; / $() / scriptblock characters stays a literal path (Directive 12).
         var before = InvokeBashPushdCommand.LogicalLocation(this);
-        if (Array.Find(args, a => a is "-" || a.Length > 0 && a[0] != '-' && a != "+") is { } operand && Unreachable(operand) is { } full)
+        var typed = args.Length == 0 ? "~" : Array.Find(args, a => a is "-" || a.Length > 0 && a[0] != '-' && a != "+");
+        if (typed is { } operand && Unreachable(operand) is { } full)
         {
             Move(operand, full, before);
             return;
         }
+        var here = SessionDirectory.Here(SessionState);
         InvokeCommand.InvokeScript("param($a) Set-Location @a", new object[] { args });
 
         // Only reached when the move succeeded — a throwing Set-Location propagates above. Set-Location also enters a
         // directory the OS refuses as a working directory: go back, or relative names would mean two places.
         if (before is not null && InvokeBashPushdCommand.LogicalLocation(this) is { } now && WorkingDirectory.TryEnter(now) is { } refused)
         {
-            SessionState.Path.SetLocation(WildcardPattern.Escape(before));
+            SessionDirectory.GoBack(SessionState, here);
             FileSystemHelpers.WriteBashError(this, $"cd: {PsBash.Core.BashPath.ToShell(now)}: {refused}");
             FileSystemHelpers.SetLastExitCode(this, 1);
             return;

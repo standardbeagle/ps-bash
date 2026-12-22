@@ -709,8 +709,8 @@ public static class BashRuntime
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException) { return physical; }
     }
 
-    /// <summary>For the emitted <c>cd</c>: <see cref="SessionDirectory.Enter"/>.</summary>
-    public static string? EnterDirectory(string path, SessionState session) => SessionDirectory.Enter(path, session);
+    /// <summary>For the emitted <c>cd</c>, whose <c>Set-Location</c> comes next: <see cref="SessionDirectory.Enter"/>.</summary>
+    public static string? EnterDirectory(string path, SessionState session) => SessionDirectory.Enter(path, session, followed: true);
 
     /// <summary>For script text: the folder this session's work starts in (<see cref="SessionDirectory.StartOf"/>).</summary>
     public static string StartFolder(SessionState session) => SessionDirectory.StartOf(session);

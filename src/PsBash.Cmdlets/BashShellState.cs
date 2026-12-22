@@ -438,7 +438,8 @@ public static class BashShellState
     /// <summary>
     /// Puts back what <see cref="SaveWorkingDirectory"/> read, touching PowerShell's location only for
     /// what the body changed. It runs in a <c>finally</c>, so it never throws: when a saved directory is
-    /// gone (the body removed it), the restore stops there, and the parent stays where the body left it.
+    /// gone (the body removed it), the restore stops there, and the parent stays where the body left it - except in a folder
+    /// the location cannot enter, which stays the parent's (<see cref="SessionDirectory.Return"/>).
     /// </summary>
     private static void RestoreWorkingDirectory(SessionState session, WorkingDirectory saved)
     {
@@ -471,15 +472,16 @@ public static class BashShellState
             // The body did not move this session. That the PROCESS is elsewhere says nothing: another shell of it may have
             // moved it. A `cd` PowerShell's location could not follow (SessionDirectory) shows in the logical folder only.
             if (string.Equals(SessionDirectory.LogicalOf(session), saved.Logical, StringComparison.Ordinal)) return;
-            SessionDirectory.Enter(saved.Folder, session);
+            SessionDirectory.Return(saved.Folder, session);
             session.PSVariable.Set("global:__PsBashCwd", saved.Logical);
             return;
         }
         // The folder PowerShell's location stands for, or the one it could not follow `cd` into.
-        var folder = ProviderPaths.FoldsBackslash(saved.Folder) ? saved.Folder : saved.ProviderPath;
+        bool unfollowed = SessionDirectory.NeedsStand(saved.Folder);
+        var folder = unfollowed ? saved.Folder : saved.ProviderPath;
         // A non-filesystem location (a registry drive) has no process working directory to give back.
-        if (!Directory.Exists(folder)) return;
-        if (SessionDirectory.Enter(folder, session) is not null) return;
+        if (!unfollowed && !Directory.Exists(folder)) return;
+        if (SessionDirectory.Return(folder, session) is not null) return;
         session.PSVariable.Set("global:__PsBashCwd", folder);
         // $PWD is the script-visible shell form (C:/x, docs/specs/paths.md), as every cd writes it.
         BashVariableStore.Set("PWD", BashRuntime.ToShellPath(folder));

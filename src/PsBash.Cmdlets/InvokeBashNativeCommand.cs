@@ -313,13 +313,7 @@ public sealed class InvokeBashNativeCommand : BashCmdlet
         {
             foreach (var a in args) psi.ArgumentList.Add(a);
         }
-        // The session's location, not the process cwd (one host process may run several sessions).
-        try
-        {
-            var loc = SessionDirectory.StartOf(cmdlet.SessionState);
-            if (!string.IsNullOrEmpty(loc) && Directory.Exists(loc)) psi.WorkingDirectory = loc;
-        }
-        catch { /* not a filesystem location: inherit */ }
+        if (SessionDirectory.ForProgram(cmdlet.SessionState) is { } folder) psi.WorkingDirectory = folder;
         return psi;
     }
 
