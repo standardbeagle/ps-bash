@@ -741,7 +741,9 @@ public sealed class InvokeBashXargsCommand : BashCmdlet
             _aggregateExit = 127;
             return false;
         }
-        catch (System.Exception ex)
+        // A reader that has what it needs (`xargs … | head -1`) stops xargs by throwing out of WriteObject. Taken for a
+        // command that cannot run, the stop never reached the pipeline and the rest of the script was dropped.
+        catch (System.Exception ex) when (!FileSystemHelpers.IsPipelineStop(ex))
         {
             // A command that exists but cannot be executed is 126.
             FileSystemHelpers.WriteBashError(this, $"xargs: {_displayCmd}: {ex.Message}");

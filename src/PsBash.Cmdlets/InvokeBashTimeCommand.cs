@@ -168,7 +168,7 @@ public sealed class InvokeBashTimeCommand : BashCmdlet
                 FileSystemHelpers.WriteBashError(this, er.ToString());
             }
         }
-        catch (System.Exception ex)
+        catch (System.Exception ex) when (!FileSystemHelpers.IsPipelineStop(ex)) // `time prog 2>&1 | head -1`
         {
             sw.Stop();
             FileSystemHelpers.WriteBashError(this, ex.Message);

@@ -366,6 +366,18 @@ public class InvokeBashXargsCommandTests : IClassFixture<SharedPwshFixture>
         Assert.DoesNotContain("\"", joined);
     }
 
+    // REGRESSION: xargs took its reader's stop for a command that cannot run: an error record, and nothing after the
+    // pipeline ran.
+    [Theory]
+    [InlineData("Invoke-BashXargs -n 1 echo")]
+    [InlineData("Invoke-BashXargs -I '{}' echo '{}'")]
+    public void Xargs_StoppedByItsReader_IsNoError(string xargs)
+    {
+        var (r, errs) = Run($"'1','2','3' | {xargs} | Select-Object -First 1; 'after'");
+        Assert.Equal("1\nafter", JoinBashText(r).Replace("\n\n", "\n"));
+        Assert.Empty(errs);
+    }
+
     [Fact]
     public void Xargs_ExitCode_InvocationFailure_Is123()
     {
