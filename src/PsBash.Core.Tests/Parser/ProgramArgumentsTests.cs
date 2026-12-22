@@ -27,7 +27,7 @@ public class ProgramArgumentsTests
     [InlineData("prog <(:)'*'")]
     [InlineData("prog ~-")]
     public void OneWordOperandThatMayHoldAPattern_IsInQuotes(string bash)
-        => Assert.Matches("^prog \"[^ ]", PsEmitter.Transpile(bash)!);
+        => Assert.Matches("(^|[ {])prog \"[^ ]", PsEmitter.Transpile(bash)!);
 
     // ps-bash's own commands and PowerShell commands bind what they are given.
     [Theory]

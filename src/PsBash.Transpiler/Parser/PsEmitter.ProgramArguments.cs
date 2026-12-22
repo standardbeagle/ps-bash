@@ -32,7 +32,9 @@ public static partial class PsEmitter
     {
         if (OrderedArgDashLiteral(word) is { } dash) return PsBuild.SingleQuote(dash);
         if (IsUnquotedSplitWord(word)) return EmitUnquotedSplitWordArray(word);
-        string value = PsBuild.ArgValue(EmitArgWord(word));
+        string text = EmitArgWord(word);
+        if (text.Length > 0 && text[0] is '\'' or '"') return text; // a quoted token is an expression already
+        string value = PsBuild.ArgValue(text);
         return HasBraceExpansion(word.Parts) ? value : "\"$(" + value + ")\"";
     }
 
