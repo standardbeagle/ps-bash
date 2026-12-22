@@ -34,6 +34,7 @@ internal sealed class Program
         using var posixSignals = ShellSignalSender.CatchPosixSignals(PsBash.Core.ShellSignals.Deliver);
         var exitCode = await MainCoreAsync(args);
         HostLog.SetExitReason("main returned (server stopped)");
+        UsableHome.Remove();
         // End the process explicitly. Returning from Main is not enough: the
         // process lives until its last FOREGROUND thread ends, and PowerShell
         // creates foreground PipelineThreads for runspaces that user commands
@@ -166,6 +167,7 @@ internal sealed class Program
 
     private static async Task<int> RunNonInteractiveAsync(string[] args, CancellationTokenSource cts)
     {
+        UsableHome.Ensure(); // before the first runspace opens
         // Warm a pool of isolated runspaces in the background — runspace creation
         // is the slow part (~2-8 s) and the pool keeps spares hot so steady-state
         // command latency is near zero. The transport starts listening while the
