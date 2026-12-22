@@ -177,7 +177,8 @@ internal static class SessionDirectory
                 return;
             }
             Left.Remove(rs!);
-            e.SessionState.PSVariable.Set("global:__PsBashCwd", to);
+            // Not the new folder: with the entry gone, the next move of this kind is not seen, and pwd would print this one.
+            e.SessionState.PSVariable.Set("global:__PsBashCwd", null);
         }
     }
 
