@@ -356,14 +356,19 @@ public class InvokeBashXargsCommandTests : IClassFixture<SharedPwshFixture>
         Assert.Contains("a b", JoinBashText(result));
     }
 
-    [Fact]
-    public void Xargs_DefaultInput_UnmatchedDoubleQuote_DropsToken()
+    // Oracle (findutils 4.10): the items before the bad quote run, the quoted one does not, status 1.
+    // REGRESSION: `it's` ran the command on `its` with status 0.
+    [Theory]
+    [InlineData("a \"b", "echo", "a", "double")]
+    [InlineData("a it's c", "echo", "a", "single")]
+    [InlineData("it's", "echo", "", "single")]
+    [InlineData("it's", "-I '{}' echo '{}'", "", "single")]
+    [InlineData("a b it's", "-n 1 echo", "a b", "single")]
+    public void Xargs_UnmatchedQuote_IsAnError(string input, string args, string ran, string kind)
     {
-        // GNU with an unmatched double quote warns and emits nothing for the
-        // malformed token. At minimum it must not treat the raw quote as data.
-        var (result, _) = Run("'a \"b' | Invoke-BashXargs echo 2>$null; $LASTEXITCODE");
-        var joined = JoinBashText(result);
-        Assert.DoesNotContain("\"", joined);
+        var (result, errors) = Run($"'{input.Replace("'", "''")}' | Invoke-BashXargs {args}; [string]$LASTEXITCODE");
+        Assert.Equal((ran + " 1").Trim(), string.Join(' ', JoinBashText(result).Split('\n', System.StringSplitOptions.RemoveEmptyEntries)));
+        Assert.Contains($"unmatched {kind} quote", Assert.Single(errors).ToString());
     }
 
     // REGRESSION: xargs took its reader's stop for a command that cannot run: an error record, and nothing after the
