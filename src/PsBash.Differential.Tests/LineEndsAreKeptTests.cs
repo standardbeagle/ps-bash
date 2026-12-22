@@ -38,4 +38,62 @@ public class LineEndsAreKeptTests
     [InlineData("cat $f | head -n 1")]
     public Task PassedOnLines_KeepTheirEnds(string command)
         => AssertOracle.EqualAsync(Setup + "{ " + command + "; }" + Show, timeout: TimeSpan.FromSeconds(30));
+
+    private const string BomSetup = "cd \"$(mktemp -d)\" || exit 1; printf '\\357\\273\\277b x\\r\\na\\n' > f; ";
+
+    [SkippableTheory]
+    [InlineData("sed s/zz/y/ $f")]
+    [InlineData("sed s/b/B/ $f")]
+    [InlineData("sed -n p $f")]
+    [InlineData("sed p $f")]
+    [InlineData("sed 1d $f")]
+    [InlineData("sed '1!d' $f")]
+    [InlineData("sed -n 's/b/B/p' $f")]
+    [InlineData("sed n $f")]
+    [InlineData("sed 1q $f")]
+    [InlineData("sed '1i top' $f")]
+    [InlineData("sed '1a below' $f")]
+    [InlineData("sed '1c other' $f")]
+    [InlineData("sed = $f")]
+    [InlineData("sed y/b/B/ $f")]
+    [InlineData("sed 's/\\r$//' $f")]
+    [InlineData("sed 's/[[:space:]]*$//' $f")]
+    [InlineData("sed 's/[ \\t]*$//' $f")]
+    [InlineData("sed N $f")]
+    [InlineData("sed 'N;P;D' $f")]
+    [InlineData("sed G $f")]
+    [InlineData("sed -n l $f")]
+    [InlineData("sed 'x;1d' $f")]
+    [InlineData("sed s/zz/y/ $f $f")]
+    [InlineData("sed s/zz/y/ < $f")]
+    [InlineData("cat $f | sed s/b/B/")]
+    [InlineData("cp $f i; sed -i s/zz/y/ i; cat < i")]
+    [InlineData("cp $f i; sed -i s/b/B/ i; cat < i")]
+    [InlineData("cp $f i; sed -i 's/\\r$//' i; cat < i")]
+    [InlineData("cp $f i; sed -i 1d i; cat < i")]
+    public Task Sed_WritesEachLineWithItsOwnEnd(string command)
+        => AssertOracle.EqualAsync(Setup + "{ " + command + "; }" + Show, timeout: TimeSpan.FromSeconds(30));
+
+    // The first line's byte-order mark stays with it, changed or not.
+    [SkippableTheory]
+    [InlineData("sed s/a/A/ f > g; od -An -tx1 g")]
+    [InlineData("sed s/b/B/ f > g; od -An -tx1 g")]
+    [InlineData("sed -i s/a/A/ f; od -An -tx1 f")]
+    [InlineData("sed -i s/b/B/ f; od -An -tx1 f")]
+    [InlineData("sed -i 1d f; od -An -tx1 f")]
+    [InlineData("sed -n p f f > g; od -An -tx1 g")]
+    public Task Sed_KeepsTheMarkOfAFile(string command) => AssertOracle.EqualAsync(BomSetup + command, timeout: TimeSpan.FromSeconds(30));
+
+    /// <summary>The differences that stay (intentional-differences.md): a script that says nothing about line ends does not
+    /// see the CR, so <c>$</c> is before it, and a pattern at the start matches behind a mark.</summary>
+    [SkippableTheory]
+    [InlineData("printf 'x\\r\\n' > f; sed 's/$/!/' f | od -An -c", "   x   !  \\r  \\n\n", "   x  \\r   !  \\n\n")]
+    [InlineData("printf 'x\\r\\n' > f; sed 's/x$/y/' f | od -An -c", "   y  \\r  \\n\n", "   x  \\r  \\n\n")]
+    [InlineData("printf '\\357\\273\\277x\\n' > f; sed 's/^x/y/' f | od -An -tx1", " ef bb bf 79 0a\n", " ef bb bf 78 0a\n")]
+    public async Task WhereSedDiffersFromBash(string script, string expected, string bash)
+    {
+        Assert.NotEqual(bash, expected);
+        var r = await AssertOracle.RunPsBashOnlyAsync("cd \"$(mktemp -d)\" || exit 1; " + script);
+        Assert.Equal(expected, r.Stdout.ReplaceLineEndings("\n"));
+    }
 }
