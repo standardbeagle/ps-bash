@@ -13,6 +13,9 @@ runs:
     - shell: bash
       run: ./scripts/ci-suite-watched.sh wait 240
     - if: env.SUITE_DONE != '1'
+      # Not blocking because the suite still runs: a failed upload (storage, network) would skip every later step, and with
+      # them `finish`, which alone decides the job by the suite's own status. What is lost is one part of the evidence.
+      continue-on-error: true
       uses: actions/upload-artifact@v4
       with:
         name: running-${{ inputs.suite }}-${{ inputs.part }}
