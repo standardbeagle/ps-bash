@@ -178,7 +178,13 @@ public static class BashJobRunspaces
             Interlocked.Increment(ref _coldOpens);
             rs = Open();
         }
-        try { SetHome(rs, home); }
+        try
+        {
+            var proxy = rs.SessionStateProxy;
+            ShellHome.Set(proxy.InvokeProvider, proxy.GetVariable("HOME"), home);
+            // PowerShell's own `~` in this session, as in the shell's (SdkWorker.SyncHomeToEnvironment).
+            if (proxy.GetVariable("HOME") is string { Length: > 0 } now) proxy.Provider.GetOne("FileSystem").Home = BashRuntime.MapPath(now);
+        }
         catch
         {
             Release(rs, false);
@@ -210,22 +216,6 @@ public static class BashJobRunspaces
         };
         // Where the host did not warm ahead (a plain module import, a one-shot host), the first job starts it.
         WarmAhead(null);
-    }
-
-    /// <summary>
-    /// <c>$HOME</c> of the idle <paramref name="rs"/>, in shell form, as PowerShell has it: read-only and in every scope. Through
-    /// the variable provider, whose <c>force</c> replaces a read-only variable without running a pipeline. The file system
-    /// provider's own home (PowerShell's <c>~</c>) follows.
-    /// </summary>
-    private static void SetHome(Runspace rs, string? home)
-    {
-        // No HOME: the account's folder, as bash's `~`. Without that either, nothing is known: what is there must not stay.
-        home ??= PsBash.Core.Platform.AccountNames.CurrentHomeFolder() is { } account ? PsBash.Core.BashPath.ToShell(account) : "";
-        var proxy = rs.SessionStateProxy;
-        if (string.Equals(proxy.GetVariable("HOME") as string, home, StringComparison.Ordinal)) return;
-        proxy.InvokeProvider.Item.Set(["Variable:HOME"],
-            new PSVariable("HOME", home, ScopedItemOptions.ReadOnly | ScopedItemOptions.AllScope), force: true, literalPath: true);
-        if (home.Length > 0) proxy.Provider.GetOne("FileSystem").Home = BashRuntime.MapPath(home);
     }
 
     /// <summary>

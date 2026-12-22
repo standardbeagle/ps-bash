@@ -57,6 +57,20 @@ public class PooledSessionStartTests
         finally { Stop(endpoint, temp); }
     }
 
+    /// <summary>A subshell and a command substitution that set HOME change nothing for the shell that runs them.</summary>
+    [SkippableFact]
+    public async Task HomeSetInASubshell_EndsWithTheSubshell()
+    {
+        const string script = "HOME=/a; (HOME=/sub; echo in ~); echo after ~; x=$(HOME=/cs; echo ~); echo $x ~; (HOME=/p; (HOME=/q); echo inner ~); "
+            + "echo a | (HOME=/pipe; cat); echo end ~ $HOME";
+        var endpoint = Start(out var temp);
+        try
+        {
+            Assert.Equal("in /sub\nafter /a\n/cs /a\ninner /p\na\nend /a /a", await Run(endpoint, temp, null, script));
+        }
+        finally { Stop(endpoint, temp); }
+    }
+
     /// <summary>What <c>read</c> and <c>printf -v</c> set in a nested shell or a job stays there, an exported name included.</summary>
     [SkippableFact]
     public async Task ReadAndPrintfV_InAChild_StayInTheChild()
