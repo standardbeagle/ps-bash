@@ -797,6 +797,35 @@ public class BashLexerTests
             (BashTokenKind.Word, "+"));
     }
 
+    // REGRESSION: the word ended after `{}`, so `{}/build` was two arguments and `xargs -I{} rm -rf {}/build` got `/build`.
+    [Theory]
+    [InlineData("{}.bak")]
+    [InlineData("{}/build")]
+    [InlineData("{}{}")]
+    [InlineData("{}\"q r\".x")]
+    [InlineData("{}$x")]
+    [InlineData("{},a")]
+    [InlineData("{}{a,b}")]
+    [InlineData("x{}y")]
+    [InlineData("{}}")]
+    public void Tokenize_EmptyBracesGluedToText_StayOneWord(string word)
+    {
+        AssertTokens(Tokenize($"cp {word} z"),
+            (BashTokenKind.Word, "cp"),
+            (BashTokenKind.Word, word),
+            (BashTokenKind.Word, "z"));
+    }
+
+    [Theory]
+    [InlineData("echo {};", BashTokenKind.Semi, ";")]
+    [InlineData("echo {}|", BashTokenKind.Pipe, "|")]
+    [InlineData("echo {}>", BashTokenKind.Great, ">")]
+    [InlineData("echo {})", BashTokenKind.RParen, ")")]
+    public void Tokenize_EmptyBraces_EndAtAnOperator(string input, BashTokenKind kind, string text)
+    {
+        AssertTokens(Tokenize(input), (BashTokenKind.Word, "echo"), (BashTokenKind.Word, "{}"), (kind, text));
+    }
+
     [Fact]
     public void Tokenize_EmptyBracesInXargs_LexesAsWord()
     {

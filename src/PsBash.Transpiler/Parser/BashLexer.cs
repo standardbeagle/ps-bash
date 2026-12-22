@@ -227,14 +227,6 @@ public static class BashLexer
                 }
             }
 
-            // Empty braces {} — literal word (find -exec, xargs -I{}, etc.)
-            if (c == '{' && pos + 1 < len && input[pos + 1] == '}')
-            {
-                tokens.Add(new BashToken(BashTokenKind.Word, "{}", pos));
-                pos += 2;
-                continue;
-            }
-
             // Brace expansion: {a,b,c} or {1..10} — treat as a word, not LBrace.
             if (c == '{' && IsBraceExpansion(input, pos))
             {
@@ -246,7 +238,8 @@ public static class BashLexer
             }
 
             // `{` / `}` glued to more word text (`}_{a,b}`, `{x}_a`, `{1.3}`) are ordinary characters of a word:
-            // they are reserved only as a standalone token.
+            // they are reserved only as a standalone token. So is `{}` with whatever follows it: a word cut after `{}`
+            // made `xargs -I{} rm -rf {}/build` run `rm -rf x /build`.
             if ((c == '{' || c == '}') && pos + 1 < len && !IsBlankOrOperatorChar(input[pos + 1])
                 && !(c == '{' && TryScanNamedFd(input, pos, out _)))
             {
