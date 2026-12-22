@@ -130,14 +130,10 @@ public sealed class SessionDirectoryTests : IClassFixture<TwoSessionsFixture>, I
         Assert.True(File.Exists(Path.Combine(_a, "zbuild", "zo")));
     }
 
-    /// <summary>Each command changes something in this session's folder and nothing in the other's.</summary>
-    /// <summary>What writes, moves or removes by a relative name.</summary>
+    /// <summary>What makes a new file or folder by a relative name.</summary>
     public static TheoryData<string> Writes => new()
     {
         "echo x > zo",
-        "echo x > zf",
-        "echo x >> zf",
-        "echo x >| zf",
         "cat zmissing 2> zo",
         "{ echo x; cat zmissing; } &> zo",
         ": > zo",
@@ -146,33 +142,52 @@ public sealed class SessionDirectoryTests : IClassFixture<TwoSessionsFixture>, I
         "( echo x ) > zo",
         "exec 7> zo; echo x >&7; exec 7>&-",
         "echo x | tee zo > /dev/null",
-        "echo x | tee -a zf > /dev/null",
         "printf '2\\n1\\n' | sort -o zo",
         "seq 3 | sed -n 'w zo'",
-        "sed -i s/from/to/ zf",
         "seq 3 | awk '{ print > \"zo\" }'",
         "uniq zf zo",
         "shuf -o zo zf",
-        "cp zf zo",
-        "cp -r zbuild zo",
-        "mv zf zo",
-        "rm zf",
-        "rm -r zbuild",
-        "rmdir zempty",
         "mkdir -p zo/p",
         "touch zo",
         "ln zf zo",
-        "gzip zf",
         "tar cf zo zf",
         "split -l 1 zf zp",
         "mktemp zo.XXXXXX > /dev/null",
-        "find . -name zf -delete",
         "find . -name zf -fprint zo",
         "flock zo true",
         "bash -c 'echo x > zo'",
         "env -C zbuild tee zo < zf > /dev/null",
     };
 
+    /// <summary>
+    /// What removes, renames, copies over or rewrites by a relative name: in the wrong folder it destroys, so the tests that
+    /// run these carry <see cref="ChangesFiles"/> and run on a machine nobody works on.
+    /// </summary>
+    public static TheoryData<string> Changes => new()
+    {
+        "echo x > zf",
+        "echo x >> zf",
+        "echo x >| zf",
+        "echo x | tee -a zf > /dev/null",
+        "sed -i s/from/to/ zf",
+        "cp zf zo",
+        "cp -r zbuild zo",
+        "mv zf zo",
+        "rm zf",
+        "rm -r zbuild",
+        "rmdir zempty",
+        "gzip zf",
+        "find . -name zf -delete",
+    };
+
+    private const string ChangesFiles = "ChangesFiles";
+
+    [Theory]
+    [Trait("Category", ChangesFiles)]
+    [MemberData(nameof(Changes))]
+    public void AChangeWithARelativeName_LandsInThisSessionsFolder(string bash) => AWriteWithARelativeName_LandsInThisSessionsFolder(bash);
+
+    /// <summary>Each command changes something in this session's folder and nothing in the other's.</summary>
     [Theory]
     [MemberData(nameof(Writes))]
     public void AWriteWithARelativeName_LandsInThisSessionsFolder(string bash)
@@ -318,10 +333,11 @@ public sealed class SessionDirectoryTests : IClassFixture<TwoSessionsFixture>, I
     // ---- one session, standing where PowerShell's location cannot follow ----
 
     /// <summary>
-    /// <c>a/x\y</c>, entered. The stale location is <c>a</c>, and <c>a/x/y</c> is what PowerShell's provider makes of the
-    /// name: both hold the same names with their own content, so work that goes by either is seen.
+    /// <c>a/x\y</c>, entered from an empty folder: PowerShell's location stays there, so work that goes by it finds nothing
+    /// and what it makes is seen. <paramref name="fromA"/>: entered from <c>a</c>, which holds the same names. <c>a/x/y</c> is
+    /// what PowerShell's provider makes of the name and holds them too.
     /// </summary>
-    private (string Odd, string Folded) EnterOdd()
+    private (string Odd, string Folded) EnterOdd(bool fromA = false)
     {
         Skip.If(OperatingSystem.IsWindows(), "a backslash separates on Windows");
         string odd = Path.Combine(_a, "x\\y"), folded = Path.Combine(_a, "x", "y");
@@ -339,20 +355,21 @@ public sealed class SessionDirectoryTests : IClassFixture<TwoSessionsFixture>, I
         File.WriteAllText(Path.Combine(odd, "zonly"), "1\n");
         File.WriteAllText(Path.Combine(folded, "zonlyfolded"), "1\n");
         File.Move(Path.Combine(_a, "zonly"), Path.Combine(_a, "zonlya"));
-        A("cd 'x\\y'");
+        Directory.CreateDirectory(Path.Combine(_root, "left"));
+        if (!fromA) Move(_one, Path.Combine(_root, "left"));
+        A(fromA ? "cd 'x\\y'" : "cd '../a/x\\y'");
         return (odd, folded);
     }
 
-    /// <summary>The stale folder's own content, without the two folders the case is about.</summary>
+    /// <summary>What the folders before hold, without the two folders the case is about.</summary>
     private string StaleContents()
-        => string.Join("\n", Contents(_a).Split('\n').Where(l => !l.StartsWith("x/", StringComparison.Ordinal) && !l.StartsWith("x\\y", StringComparison.Ordinal)));
+        => Contents(Path.Combine(_root, "left")) + "|" + string.Join("\n", Contents(_a).Split('\n').Where(l => !l.StartsWith("x/", StringComparison.Ordinal) && !l.StartsWith("x\\y", StringComparison.Ordinal)));
 
     [SkippableTheory]
     [MemberData(nameof(Writes))]
     [InlineData("( echo x > zo )")]
     [InlineData("( cd zbuild; echo x > zo )")]
     [InlineData("{ echo x > zo; } & wait")]
-    [InlineData("{ cp zf zo; } & wait")]
     [InlineData("{ /bin/sh -c 'echo x > zo'; } & wait")]
     [InlineData("bash -c '( echo x > zo )'")]
     [InlineData("bash -c '/bin/sh -c \"echo x > zo\"'")]
@@ -367,21 +384,28 @@ public sealed class SessionDirectoryTests : IClassFixture<TwoSessionsFixture>, I
     [InlineData("nohup /bin/sh -c 'echo x > zo' > /dev/null 2>&1")]
     [InlineData("echo zo | xargs /bin/touch")]
     [InlineData("echo zo | xargs touch")]
+    [InlineData("seq 3 | awk '{ system(\"echo x > zo\") }'")]
+    [InlineData("cd zbuild; cd ..; /bin/touch zo")]
+    [InlineData("f() { echo x > zo; }; f")]
+    [InlineData("n=$(echo x | tee zo)")]
+    [InlineData("cat <(echo x | tee zo) > /dev/null")]
+    public void InAFolderNamedWithABackslash_AWriteLandsThere(string bash) => LandsInOdd(bash, fromA: false);
+
+    /// <summary>The folder before holds the same names, so a command that went by it would have found them.</summary>
+    [SkippableTheory]
+    [Trait("Category", ChangesFiles)]
+    [MemberData(nameof(Changes))]
+    [InlineData("{ cp zf zo; } & wait")]
     [InlineData("find . -maxdepth 1 -name zf -exec /bin/cp {} zo ';'")]
     [InlineData("find . -maxdepth 1 -name zf -execdir /bin/cp {} zo ';'")]
     [InlineData("install zf zo")]
     [InlineData("dd if=zf of=zo 2>/dev/null")]
     [InlineData("mkdir zo; tar cf zo/t zf; tar xf zo/t -C zo")]
-    [InlineData("seq 3 | awk '{ system(\"echo x > zo\") }'")]
-    [InlineData("pushd zbuild > /dev/null; echo x > zo; popd > /dev/null")]
-    [InlineData("pushd zbuild > /dev/null; popd > /dev/null; /bin/touch zo")]
-    [InlineData("cd zbuild; cd ..; /bin/touch zo")]
-    [InlineData("f() { echo x > zo; }; f")]
-    [InlineData("n=$(echo x | tee zo)")]
-    [InlineData("cat <(echo x | tee zo) > /dev/null")]
-    public void InAFolderNamedWithABackslash_AWriteLandsThere(string bash)
+    public void InAFolderNamedWithABackslash_AChangeLandsThere(string bash) => LandsInOdd(bash, fromA: true);
+
+    private void LandsInOdd(string bash, bool fromA)
     {
-        var (odd, folded) = EnterOdd();
+        var (odd, folded) = EnterOdd(fromA);
         string mine = Contents(odd), stale = StaleContents(), other = Contents(folded);
         A(bash);
         Assert.Equal(stale, StaleContents());
@@ -434,22 +458,31 @@ public sealed class SessionDirectoryTests : IClassFixture<TwoSessionsFixture>, I
     [InlineData("command ./zprog", "prog-WHO\n")]
     [InlineData("env ./zprog", "prog-WHO\n")]
     [InlineData("{ cat zf; } | while read x; do echo $x; done", "from-WHO\n")]
-    [InlineData("pushd zbuild > /dev/null; cat zf; popd > /dev/null; cat zf", "build-WHO\nfrom-WHO\n")]
     [InlineData("[ -s zonly ] && echo yes", "yes\n")]
     [InlineData("[ -x zprog ] && echo yes", "yes\n")]
     [InlineData("[ -d zempty ] && echo yes", "yes\n")]
-    [InlineData("[ -e zonlya ] || echo no", "no\n")]
     [InlineData("[ zf -ef zbuild/../zf ] && echo yes", "yes\n")]
     [InlineData("stat -c %n zonly", "zonly\n")]
     [InlineData("wc -l zonly", "1 zonly\n")]
     [InlineData("basename \"$(realpath zonly)\"", "zonly\n")]
     [InlineData("diff zf zf && echo same", "same\n")]
     [InlineData("gzip -c zf | gzip -dc", "from-WHO\n")]
-    [InlineData("zonlya 2>/dev/null; ls zonlya 2>/dev/null; cat zonlya 2>/dev/null; echo $?", "1\n")]
     public void InAFolderNamedWithABackslash_AReadIsFromThere(string bash, string expected)
     {
         EnterOdd();
         Assert.Equal(expected.Replace("WHO", "odd"), A(bash));
+    }
+
+    /// <summary>The folder before holds the same names and one of its own: its content is not read, its own name not found.</summary>
+    [SkippableTheory]
+    [InlineData("cat zf; /bin/cat zf; bash -c 'cat zf'; ./zprog", "from-odd\nfrom-odd\nfrom-odd\nprog-odd\n")]
+    [InlineData("{ cat zf; /bin/cat zf; } & wait; ( cat zf ); cat <(cat zf)", "from-odd\nfrom-odd\nfrom-odd\nfrom-odd\n")]
+    [InlineData("[ -e zonlya ] || echo no", "no\n")]
+    [InlineData("ls zonlya 2>/dev/null; cat zonlya 2>/dev/null; echo $?; echo zonl*", "1\nzonly\n")]
+    public void InAFolderNamedWithABackslash_TheFolderBeforeIsNotRead(string bash, string expected)
+    {
+        EnterOdd(fromA: true);
+        Assert.Equal(expected, A(bash));
     }
 
     /// <summary><c>pwd</c>, in every shell the session starts, is the folder <c>cd</c> entered.</summary>
@@ -468,11 +501,30 @@ public sealed class SessionDirectoryTests : IClassFixture<TwoSessionsFixture>, I
     [InlineData("dirs -l")]
     [InlineData("cat <(pwd)")]
     [InlineData("cd ..; cd - ")]
-    [InlineData("pushd .. > /dev/null; popd > /dev/null; pwd")]
+    [InlineData("cd ..; pushd 'x\\y' > /dev/null; pwd")]
+    [InlineData("cd ..; Invoke-BashCd 'x\\y'; pwd")]
+    [InlineData("Invoke-BashCd ..; Invoke-BashCd -; pwd")]
     public void InAFolderNamedWithABackslash_PwdNamesIt(string bash)
     {
         var (odd, _) = EnterOdd();
         Assert.Equal(PsBash.Core.PhysicalPath.Of(odd) + "\n", A(bash).Replace(odd, PsBash.Core.PhysicalPath.Of(odd)));
+    }
+
+    /// <summary>
+    /// The directory stack is PowerShell's: it can hold the folder before, not this one. Going in is right and <c>popd</c>
+    /// returns; to leave it on the stack is refused, since <c>popd</c> would return to the folder before.
+    /// </summary>
+    [SkippableFact]
+    public void InAFolderNamedWithABackslash_PushdGoesIn_AndRefusesToKeepIt()
+    {
+        var (odd, _) = EnterOdd();
+        A("cd ..");
+        Assert.Equal("from-odd\nfrom-odd\n" + Shell(_a) + "from-a\nfrom-a\n",
+            A("pushd 'x\\y' > /dev/null; cat zf; /bin/cat zf; popd > /dev/null; pwd; cat zf; /bin/cat zf"));
+        Assert.Equal("1\n" + Shell(odd) + "from-odd\nfrom-odd\n",
+            A("cd 'x\\y'; pushd zbuild 2>/dev/null; echo $?; pwd; cat zf; /bin/cat zf"));
+        Assert.Equal("cannot be kept on the directory stack\n",
+            A("pushd zbuild 2>&1 | grep -o 'cannot be kept on the directory stack'"));
     }
 
     /// <summary>Jobs and nested shells reuse a few runspaces: each stands where ITS launcher stood, not where the last one did.</summary>
