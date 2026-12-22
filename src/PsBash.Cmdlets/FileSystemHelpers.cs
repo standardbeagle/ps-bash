@@ -108,13 +108,13 @@ internal static class FileSystemHelpers
     /// expanded it first (<see cref="OperandsShellExpanded"/>). The per-cmdlet glob slices route through this.
     /// </summary>
     public static bool IsCmdletGlobOperand(PSCmdlet cmdlet, string path) =>
-        (path.IndexOf('*') >= 0 || path.IndexOf('?') >= 0) && !OperandsShellExpanded(cmdlet);
+        (path.IndexOf('*') >= 0 || path.IndexOf('?') >= 0) && !BashGlobText.BeginsNameWithBackslash(path) && !OperandsShellExpanded(cmdlet);
 
     public static IEnumerable<string> ResolveOperandPaths(PSCmdlet cmdlet, string raw, bool expandWildcards = true)
     {
         string typed = raw;
         raw = NormalizeOperandPath(raw);
-        expandWildcards = expandWildcards && !OperandsShellExpanded(cmdlet);
+        expandWildcards = expandWildcards && !BashGlobText.BeginsNameWithBackslash(typed) && !OperandsShellExpanded(cmdlet);
         // *, ?, or a [..] character class → wildcard. A lone unmatched '[' matches
         // nothing and falls through to literal passthrough (bash-literal semantics).
         if (!expandWildcards || (raw.IndexOf('*') < 0 && raw.IndexOf('?') < 0 && raw.IndexOf('[') < 0))
@@ -213,7 +213,7 @@ internal static class FileSystemHelpers
     /// </summary>
     public static IEnumerable<OperandPath> ResolveOperands(PSCmdlet cmdlet, string raw, bool expandWildcards = true)
     {
-        expandWildcards = expandWildcards && !OperandsShellExpanded(cmdlet);
+        expandWildcards = expandWildcards && !BashGlobText.BeginsNameWithBackslash(raw) && !OperandsShellExpanded(cmdlet);
         bool wildcard = expandWildcards && (raw.IndexOf('*') >= 0 || raw.IndexOf('?') >= 0 || raw.IndexOf('[') >= 0);
         var paths = new List<string>(ResolveOperandPaths(cmdlet, raw, expandWildcards));
         string? cwd = null;

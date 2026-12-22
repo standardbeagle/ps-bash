@@ -1180,6 +1180,8 @@ function Resolve-BashGlob {
     param([string[]]$Paths)
     $resolved = [System.Collections.Generic.List[string]]::new()
     foreach ($p in $Paths) {
+        # `\*` names no drive root: a name that begins with a backslash matches nothing (one rule, in C#).
+        if ($p -match '[*?[]' -and [PsBash.Cmdlets.BashGlobText]::BeginsNameWithBackslash($p)) { $resolved.Add($p); continue }
         # Runtime safety net: on Windows, map unix-style drive paths
         # (/c/.., /mnt/c/..) and native drive variants (c:/..) to a native
         # Windows path via the SAME shared mapper the transpiler uses, so a
