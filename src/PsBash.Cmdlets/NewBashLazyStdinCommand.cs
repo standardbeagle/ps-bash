@@ -38,8 +38,14 @@ public sealed class NewBashLazyStdinCommand : BashCmdlet
 
         var ps = PowerShell.Create();
         ps.Runspace = runspace;
-        var cwd = SessionState.Path.CurrentFileSystemLocation.Path;
-        ps.AddScript("param($d) Set-Location -LiteralPath $d; " + Script).AddArgument(cwd);
+        var cwd = SessionDirectory.StartOf(SessionState);
+        if (SessionDirectory.NeedsStand(cwd))
+        {
+            SessionDirectory.Stand(runspace, cwd);
+            ProgramPaths.TakeOver(runspace.SessionStateProxy.GetVariable("ExecutionContext"));
+            ps.AddScript(Script);
+        }
+        else ps.AddScript("param($d) Set-Location -LiteralPath $d; " + Script).AddArgument(cwd);
 
         var output = new PSDataCollection<PSObject>();
         var source = new ProducerSource(output);

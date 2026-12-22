@@ -125,6 +125,7 @@ public static class BashJobRunspaces
             {
                 PsBash.Core.ScalarOverlay.Detach(bound);
                 BashFdTable.Release(bound);
+                SessionDirectory.Forget(bound);
             }
             ps.Dispose();
             throw;
@@ -138,12 +139,14 @@ public static class BashJobRunspaces
     /// to the job's <c>Set-Location</c>, and only when the runspace is elsewhere (a pooled runspace keeps the last job's):
     /// a location change costs 1-10 ms (PowerShell checks each component of the path), which on the launcher would
     /// widen the gap between two launches (the jobs' clocks start at their launches), and in the job is start lag, which
-    /// its clock pays back from its sleeps (cause 6).
+    /// its clock pays back from its sleeps (cause 6). A folder the location cannot enter is noted for the runspace here
+    /// (<see cref="SessionDirectory.Stand"/>), so the job has no move to make.
     /// </summary>
     private static void Inherit(PowerShell ps, Runspace rs, string location, System.Collections.IDictionary globals)
     {
         var proxy = rs.SessionStateProxy;
         foreach (System.Collections.DictionaryEntry g in globals) proxy.SetVariable((string)g.Key, g.Value);
+        if (SessionDirectory.NeedsStand(location)) { SessionDirectory.Stand(rs, location); return; }
         string? here = null;
         try { here = proxy.Path.CurrentFileSystemLocation.ProviderPath; }
         catch (Exception) { }
@@ -315,6 +318,7 @@ public static class BashJobRunspaces
     {
         PsBash.Core.ScalarOverlay.Detach(rs);
         BashFdTable.Release(rs);
+        SessionDirectory.Forget(rs);
         reusable = reusable && rs.RunspaceStateInfo.State == RunspaceState.Opened
             && Baselines.TryGetValue(rs, out var baseline) && baseline.Clean;
         if (reusable)
@@ -368,6 +372,7 @@ public static class BashJobRunspaces
             // Compiled once per process, here on the warm-up thread, not by the first job on its way to its body.
             JobScript.CompileFunction();
             JobProgramLookup.Install(rs.SessionStateProxy.InvokeCommand);
+            ProgramPaths.Install(rs.SessionStateProxy.GetVariable("ExecutionContext"));
             JobCommandNotFound.Install(rs.SessionStateProxy.InvokeCommand);
             Baselines.AddOrUpdate(rs, Baseline.Capture(rs.SessionStateProxy.InvokeProvider, rs.SessionStateProxy.Path));
             lock (Gate) _owned++;

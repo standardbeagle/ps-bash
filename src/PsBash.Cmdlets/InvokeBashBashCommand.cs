@@ -236,7 +236,7 @@ public sealed class InvokeBashBashCommand : BashCmdlet
         // pipes already do this).
         try
         {
-            var loc = SessionState.Path.CurrentFileSystemLocation.ProviderPath;
+            var loc = SessionDirectory.StartOf(SessionState);
             if (!string.IsNullOrEmpty(loc) && System.IO.Directory.Exists(loc)) psi.WorkingDirectory = loc;
         }
         catch { /* not a filesystem location: inherit */ }
@@ -272,7 +272,7 @@ public sealed class InvokeBashBashCommand : BashCmdlet
     private bool TryStartInHost(IReadOnlyList<string> argv, bool feedsStdin)
     {
         string location;
-        try { location = SessionState.Path.CurrentFileSystemLocation.ProviderPath; }
+        try { location = SessionDirectory.StartOf(SessionState); }
         catch (Exception) { return false; }
         if (string.IsNullOrEmpty(location) || !System.IO.Directory.Exists(location)) return false;
         if (NestedShell.TryPlan(argv, location, feedsStdin) is not { } plan) return false;

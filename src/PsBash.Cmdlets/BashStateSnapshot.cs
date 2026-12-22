@@ -46,8 +46,12 @@ public static class BashStateSnapshot
         var sb = new StringBuilder();
 
         // Set-Location moves the PowerShell location only; a relative path handed to .NET (cd, redirects, children) resolves against the process cwd, which a warm spare host still has from its own start.
-        var cwd = PsBuild.SingleQuote(session.Path.CurrentFileSystemLocation.ProviderPath);
-        sb.Append("Set-Location -LiteralPath ").Append(cwd).Append("; [System.Environment]::CurrentDirectory = ").Append(cwd).Append('\n');
+        var folder = SessionDirectory.StartOf(session);
+        var cwd = PsBuild.SingleQuote(folder);
+        if (SessionDirectory.NeedsStand(folder))
+            sb.Append("[PsBash.Cmdlets.BashRuntime]::StandIn($ExecutionContext.SessionState, ").Append(cwd).Append(")\n");
+        else
+            sb.Append("Set-Location -LiteralPath ").Append(cwd).Append("; [System.Environment]::CurrentDirectory = ").Append(cwd).Append('\n');
 
         foreach (var name in BashShellState.InheritedGlobalNames)
         {
@@ -126,7 +130,7 @@ public static class BashStateSnapshot
     /// The directory an in-process job starts in: the parent's. The job runspace is reused, so its PowerShell location is
     /// the last job's, or the host's start directory: without it a glob or relative path in the job resolved there.
     /// </summary>
-    public static string JobLocation(SessionState session) => session.Path.CurrentFileSystemLocation.ProviderPath;
+    public static string JobLocation(SessionState session) => SessionDirectory.StartOf(session);
 
     /// <summary>
     /// A job is a subshell: its ERR trap is the parent's only under errtrace (<c>set -E</c>), else none. Rebuilt from its

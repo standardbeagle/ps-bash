@@ -10,6 +10,7 @@ namespace PsBash.Cmdlets;
 /// <item>the process working directory (<see cref="Environment.CurrentDirectory"/>): .NET path resolution;</item>
 /// <item>the shell's logical cwd (<c>$global:__PsBashCwd</c>), which <c>pwd</c> prints.</item>
 /// </list>
+/// A folder the location cannot enter (<see cref="SessionDirectory"/>) is noted as the session's instead, for as long.
 /// <c>$PWD</c> / <c>$OLDPWD</c> stay as they were: GNU <c>env -C d printenv PWD</c> prints the caller's directory.
 /// REGRESSION: <c>env -C</c> moved only the location, so <c>env -C DIR pwd</c> printed the original directory while
 /// <c>env -C DIR ls</c> listed DIR. Guard: <c>ChildDirectoryGuardTests</c> (no other cmdlet moves the location).
@@ -22,6 +23,7 @@ internal sealed class ChildDirectory : IDisposable
     private readonly PSCmdlet _cmdlet;
     private readonly string _previousProcessCwd;
     private readonly object? _previousLogical;
+    private readonly object? _previousStand;
     private bool _pushed;
     private bool _disposed;
 
@@ -30,6 +32,7 @@ internal sealed class ChildDirectory : IDisposable
         _cmdlet = cmdlet;
         _previousProcessCwd = Environment.CurrentDirectory;
         _previousLogical = cmdlet.SessionState.PSVariable.GetValue(LogicalCwd, null);
+        _previousStand = SessionDirectory.Save();
     }
 
     /// <summary>Moves all three to <paramref name="fullPath"/> (an existing directory, provider form) until disposed.</summary>
@@ -40,8 +43,16 @@ internal sealed class ChildDirectory : IDisposable
         {
             cmdlet.SessionState.Path.PushCurrentLocation(StackName);
             scope._pushed = true;
-            cmdlet.SessionState.Path.SetLocation(WildcardPattern.Escape(fullPath));
-            Environment.CurrentDirectory = fullPath;
+            if (SessionDirectory.NeedsStand(fullPath))
+            {
+                Environment.CurrentDirectory = fullPath;
+                SessionDirectory.StandForChild(cmdlet.SessionState, fullPath);
+            }
+            else
+            {
+                cmdlet.SessionState.Path.SetLocation(WildcardPattern.Escape(fullPath));
+                Environment.CurrentDirectory = fullPath;
+            }
             cmdlet.SessionState.PSVariable.Set(LogicalCwd, fullPath);
             return scope;
         }
@@ -63,5 +74,6 @@ internal sealed class ChildDirectory : IDisposable
         }
         try { Environment.CurrentDirectory = _previousProcessCwd; } catch { /* best-effort */ }
         try { _cmdlet.SessionState.PSVariable.Set(LogicalCwd, _previousLogical); } catch { /* best-effort */ }
+        SessionDirectory.Restore(_previousStand);
     }
 }
