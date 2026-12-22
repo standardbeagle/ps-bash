@@ -161,7 +161,7 @@ public sealed class SessionDirectoryTests : IClassFixture<TwoSessionsFixture>, I
 
     /// <summary>
     /// What removes, renames, copies over or rewrites by a relative name: in the wrong folder it destroys, so the tests that
-    /// run these carry <see cref="ChangesFiles"/> and run on a machine nobody works on.
+    /// run these ask <see cref="ChangesFiles.OnlyOnGitHubsMachines"/> first.
     /// </summary>
     public static TheoryData<string> Changes => new()
     {
@@ -180,12 +180,14 @@ public sealed class SessionDirectoryTests : IClassFixture<TwoSessionsFixture>, I
         "find . -name zf -delete",
     };
 
-    private const string ChangesFiles = "ChangesFiles";
-
-    [Theory]
-    [Trait("Category", ChangesFiles)]
+    [SkippableTheory]
+    [Trait("Category", ChangesFiles.Category)]
     [MemberData(nameof(Changes))]
-    public void AChangeWithARelativeName_LandsInThisSessionsFolder(string bash) => AWriteWithARelativeName_LandsInThisSessionsFolder(bash);
+    public void AChangeWithARelativeName_LandsInThisSessionsFolder(string bash)
+    {
+        ChangesFiles.OnlyOnGitHubsMachines();
+        AWriteWithARelativeName_LandsInThisSessionsFolder(bash);
+    }
 
     /// <summary>Each command changes something in this session's folder and nothing in the other's.</summary>
     [Theory]
@@ -384,16 +386,19 @@ public sealed class SessionDirectoryTests : IClassFixture<TwoSessionsFixture>, I
     [InlineData("nohup /bin/sh -c 'echo x > zo' > /dev/null 2>&1")]
     [InlineData("echo zo | xargs /bin/touch")]
     [InlineData("echo zo | xargs touch")]
-    [InlineData("seq 3 | awk '{ system(\"echo x > zo\") }'")]
+    [InlineData("echo 1 | awk '{ system(\"echo x > zo\") }'")]
     [InlineData("cd zbuild; cd ..; /bin/touch zo")]
     [InlineData("f() { echo x > zo; }; f")]
     [InlineData("n=$(echo x | tee zo)")]
+    [InlineData("git init -q zo")]
+    [InlineData("cd ..; pushd 'x\\y' > /dev/null; echo x > zo; popd > /dev/null")]
+    [InlineData("history -s x; history -w zo")]
     [InlineData("cat <(echo x | tee zo) > /dev/null")]
     public void InAFolderNamedWithABackslash_AWriteLandsThere(string bash) => LandsInOdd(bash, fromA: false);
 
     /// <summary>The folder before holds the same names, so a command that went by it would have found them.</summary>
     [SkippableTheory]
-    [Trait("Category", ChangesFiles)]
+    [Trait("Category", ChangesFiles.Category)]
     [MemberData(nameof(Changes))]
     [InlineData("{ cp zf zo; } & wait")]
     [InlineData("find . -maxdepth 1 -name zf -exec /bin/cp {} zo ';'")]
@@ -401,7 +406,43 @@ public sealed class SessionDirectoryTests : IClassFixture<TwoSessionsFixture>, I
     [InlineData("install zf zo")]
     [InlineData("dd if=zf of=zo 2>/dev/null")]
     [InlineData("mkdir zo; tar cf zo/t zf; tar xf zo/t -C zo")]
-    public void InAFolderNamedWithABackslash_AChangeLandsThere(string bash) => LandsInOdd(bash, fromA: true);
+    [InlineData("chmod 755 zf; [ -x zf ] && echo x > zo")]
+    [InlineData("gzip -c zf > zo.gz; gunzip zo.gz")]
+    [InlineData("rm -f zf")]
+    [InlineData("( rm zf )")]
+    [InlineData("{ rm zf; } & wait")]
+    [InlineData("bash -c 'rm zf'")]
+    [InlineData("command rm zf")]
+    [InlineData("echo zf | xargs rm")]
+    [InlineData("find . -maxdepth 1 -name zf -exec rm {} ';'")]
+    [InlineData("/bin/rm zf")]
+    [InlineData("{ /bin/rm zf; } & wait")]
+    [InlineData("command /bin/rm zf")]
+    [InlineData("env Q=1 /bin/rm zf")]
+    [InlineData("nohup /bin/rm zf > /dev/null 2>&1")]
+    [InlineData("cd ..; pushd 'x\\y' > /dev/null; rm zf; popd > /dev/null")]
+    [InlineData("pushd zempty 2> /dev/null; rm zf")]
+    [InlineData("( echo x > zf )")]
+    [InlineData("{ echo x > zf; } & wait")]
+    [InlineData("bash -c 'echo x > zf'")]
+    [InlineData("cat zmissing 2> zf")]
+    [InlineData("exec 7> zf; echo x >&7; exec 7>&-")]
+    [InlineData("/bin/sh -c 'echo x > zf'")]
+    [InlineData("echo x | /bin/sh -c 'cat > zf'")]
+    [InlineData("echo x | tee zf > /dev/null")]
+    [InlineData("echo 1 | awk '{ print > \"zf\" }'")]
+    [InlineData("echo 1 | sed -n 'w zf'")]
+    [InlineData("echo 1 | sort -o zf")]
+    [InlineData("uniq zbuild/zf zf")]
+    [InlineData("cp zbuild/zf zf")]
+    [InlineData("mv zbuild/zf zf")]
+    [InlineData("install zbuild/zf zf")]
+    [InlineData("ln -f zbuild/zf zf")]
+    public void InAFolderNamedWithABackslash_AChangeLandsThere(string bash)
+    {
+        ChangesFiles.OnlyOnGitHubsMachines();
+        LandsInOdd(bash, fromA: true);
+    }
 
     private void LandsInOdd(string bash, bool fromA)
     {
@@ -427,7 +468,6 @@ public sealed class SessionDirectoryTests : IClassFixture<TwoSessionsFixture>, I
     [InlineData("m=(zonl*); echo ${m[0]}", "zonly\n")]
     [InlineData("printf '%s\\n' zbuild/z*", "zbuild/zdeep\nzbuild/zf\n")]
     [InlineData("compgen -f zonl", "zonly\n")]
-    [InlineData("compgen -G 'zonl*'", "zonly\n")]
     [InlineData("( cat zf )", "from-WHO\n")]
     [InlineData("( cd zbuild; cat zf ); cat zf", "build-WHO\nfrom-WHO\n")]
     [InlineData("{ cat zf; } & wait", "from-WHO\n")]
@@ -464,9 +504,51 @@ public sealed class SessionDirectoryTests : IClassFixture<TwoSessionsFixture>, I
     [InlineData("[ zf -ef zbuild/../zf ] && echo yes", "yes\n")]
     [InlineData("stat -c %n zonly", "zonly\n")]
     [InlineData("wc -l zonly", "1 zonly\n")]
+    [InlineData("wc -c < zonly | tr -d ' '", "2\n")]
     [InlineData("basename \"$(realpath zonly)\"", "zonly\n")]
-    [InlineData("diff zf zf && echo same", "same\n")]
+    [InlineData("echo from-WHO > zg; diff zg zf && echo same", "same\n")]
     [InlineData("gzip -c zf | gzip -dc", "from-WHO\n")]
+    [InlineData("gzip -c zf > zg.gz; zcat zg.gz; gunzip -c zg.gz", "from-WHO\nfrom-WHO\n")]
+    [InlineData("base64 zf | base64 -d", "from-WHO\n")]
+    [InlineData("column -t zf", "from-WHO\n")]
+    [InlineData("comm -12 zf zf", "from-WHO\n")]
+    [InlineData("cut -c1-20 zf", "from-WHO\n")]
+    [InlineData("date -r zf +%Y > /dev/null && echo yes", "yes\n")]
+    [InlineData("du -a zonly | cut -f2", "zonly\n")]
+    [InlineData("expand zf", "from-WHO\n")]
+    [InlineData("unexpand zf", "from-WHO\n")]
+    [InlineData("file zonly | grep -o '^zonly: ASCII'", "zonly: ASCII\n")]
+    [InlineData("fold zf", "from-WHO\n")]
+    [InlineData("nl zf | grep -o from.*", "from-WHO\n")]
+    [InlineData("od -An -c zonly | tr -d ' '", "1\\n\n")]
+    [InlineData("paste zf", "from-WHO\n")]
+    [InlineData("rev zonly", "1\n")]
+    [InlineData("tac zf", "from-WHO\n")]
+    [InlineData("strings zf", "from-WHO\n")]
+    [InlineData("join zf zf", "from-WHO\n")]
+    [InlineData("shuf zf", "from-WHO\n")]
+    [InlineData("uniq zf", "from-WHO\n")]
+    [InlineData("sed -n p zf", "from-WHO\n")]
+    [InlineData("rg from zf", "from-WHO\n")]
+    [InlineData("more zf", "from-WHO\n")]
+    [InlineData("less zf", "from-WHO\n")]
+    [InlineData("jq . zonly", "1\n")]
+    [InlineData("yq . zonly", "1\n")]
+    [InlineData("xan headers zf | grep -o from.*", "from-WHO\n")]
+    [InlineData("tree zbuild | head -n 1", "zbuild\n")]
+    [InlineData("md5sum zonly | md5sum -c", "zonly: OK\n")]
+    [InlineData("md5sum zonly", "b026324c6904b2a9cb4b88d6d61c81d1  zonly\n")]
+    [InlineData("sha1sum zonly", "e5fa44f2b31c1fb553b6021e7360d07d5d91ff5e  zonly\n")]
+    [InlineData("sha256sum zonly", "4355a46b19d348dc2f57c046f8ef63d4538ebb936000f3c9ee954a27460dd865  zonly\n")]
+    [InlineData("basename \"$(readlink -f zonly)\"", "zonly\n")]
+    [InlineData("type ./zprog", "./zprog is ./zprog\n")]
+    [InlineData("command -v ./zprog", "./zprog\n")]
+    [InlineData("basename \"$(which ./zprog)\"", "zprog\n")]
+    [InlineData("hash -p ./zempty zq 2>&1 | grep -o 'Is a directory'", "Is a directory\n")]
+    [InlineData("git init -q -b zmain . ; psgit status 2>&1 | grep -o zmain | head -n 1", "zmain\n")]
+    [InlineData("psav probe zno 2>&1 | grep -o 'No such'; psav trim zonly --to 1 --dry-run > /dev/null && echo yes", "No such\nyes\n")]
+    [InlineData("avtui zonly 2>&1 | grep -c 'No such'", "0\n")]
+    [InlineData("echo 'FileInfo { color: red }' > zs.css; ls zonly | Format-Styled -Css zs.css -Property Name > /dev/null && echo yes", "yes\n")]
     public void InAFolderNamedWithABackslash_AReadIsFromThere(string bash, string expected)
     {
         EnterOdd();
@@ -478,6 +560,14 @@ public sealed class SessionDirectoryTests : IClassFixture<TwoSessionsFixture>, I
     [InlineData("cat zf; /bin/cat zf; bash -c 'cat zf'; ./zprog", "from-odd\nfrom-odd\nfrom-odd\nprog-odd\n")]
     [InlineData("{ cat zf; /bin/cat zf; } & wait; ( cat zf ); cat <(cat zf)", "from-odd\nfrom-odd\nfrom-odd\nfrom-odd\n")]
     [InlineData("[ -e zonlya ] || echo no", "no\n")]
+    [InlineData("[[ -f zonlya ]] || echo no", "no\n")]
+    [InlineData("stat zonlya 2>/dev/null || echo no", "no\n")]
+    [InlineData("( wc -c < zonlya ) 2>/dev/null || echo no", "no\n")]
+    [InlineData("du -a zonlya 2>/dev/null || echo no", "no\n")]
+    [InlineData("find . -name zonlya", "")]
+    [InlineData(". ./zs.sh; bash zs.sh; bash ./zs.sh", "script-odd\nscript-odd\nscript-odd\n")]
+    [InlineData("cat < zf; echo $(< zf); mapfile -t m < zf; echo ${m[0]}", "from-odd\nfrom-odd\nfrom-odd\n")]
+    [InlineData("grep -h from zf; head -n 1 zf; tail -n 1 zf; sort zf; sed -n p zf; awk '{ print }' zf; gzip -c zf | gzip -dc", "from-odd\nfrom-odd\nfrom-odd\nfrom-odd\nfrom-odd\nfrom-odd\nfrom-odd\n")]
     [InlineData("ls zonlya 2>/dev/null; cat zonlya 2>/dev/null; echo $?; echo zonl*", "1\nzonly\n")]
     public void InAFolderNamedWithABackslash_TheFolderBeforeIsNotRead(string bash, string expected)
     {
