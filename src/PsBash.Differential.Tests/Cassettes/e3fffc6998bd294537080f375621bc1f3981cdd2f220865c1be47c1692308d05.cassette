@@ -1,0 +1,18 @@
+PSBASH-ORACLE-CASSETTE v1
+bash-version: 5.3.9(1)-release
+exit-code: 0
+script-length: 372
+stdout-length: 43
+stderr-length: 0
+==== SCRIPT ====
+cd "$(mktemp -d)" || exit 1; mkdir -p top/"my dir"/sub top/ab "top/x(1)" cdp/"far dir"; cd top; top=$PWD; n="my dir"; b=b
+r() { s=$?; p=${PWD%/}; case "$p" in "$top") echo "$1 $s stayed";; *) echo "$1 $s in ${p##*/}";; esac; cd "$top"; }
+pushd my\ dir >/dev/null; r 1; pushd ./'my dir' >/dev/null; echo "${PWD##*/}"; popd >/dev/null; r 2; pushd ./'nosuch' 2>/dev/null; r 3
+==== STDOUT ====
+1 0 in my dir
+my dir
+2 0 stayed
+3 1 stayed
+
+==== STDERR ====
+

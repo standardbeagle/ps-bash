@@ -1,0 +1,30 @@
+PSBASH-ORACLE-CASSETTE v1
+bash-version: 5.3.9(1)-release
+exit-code: 0
+script-length: 821
+stdout-length: 145
+stderr-length: 0
+==== SCRIPT ====
+cd "$(mktemp -d)" || exit 1; mkdir -p top/"my dir"/sub top/ab "top/x(1)" cdp/"far dir"; cd top; top=$PWD; n="my dir"; b=b
+r() { s=$?; p=${PWD%/}; case "$p" in "$top") echo "$1 $s stayed";; *) echo "$1 $s in ${p##*/}";; esac; cd "$top"; }
+(cd my\ dir; echo "1 $? ${PWD##*/}"); echo "2 $(cd ./'my dir'; echo "$? ${PWD##*/}")"; f() { cd my\ dir/sub || return 9; echo "3 ${PWD##*/}"; }; f; cd "$top"
+if cd ./my\ dir; then echo "4 ${PWD##*/}"; fi; cd "$top"; cd my\ dir || exit 1; echo "5 ${PWD##*/}"; cd "$top"; cd ./'my dir' >/dev/null; r 6
+cd my\ dir > /dev/null 2>&1 && echo "7 ${PWD##*/}"; cd "$top"; printf '%s\n' 'cd my\ dir' > s.sh; . ./s.sh; r 8; eval 'cd ./"my dir"'; r 9
+{ cd a'b'; echo "10 ${PWD##*/}"; }; cd "$top"; for i in 1; do cd my\ dir; done; r 11; cd my\ dir && cd - >/dev/null; r 12; ! cd ./'my dir'; r 13
+==== STDOUT ====
+1 0 my dir
+2 0 my dir
+3 sub
+4 my dir
+5 my dir
+6 0 in my dir
+7 my dir
+8 0 in my dir
+9 0 in my dir
+10 ab
+11 0 in my dir
+12 0 stayed
+13 1 in my dir
+
+==== STDERR ====
+
