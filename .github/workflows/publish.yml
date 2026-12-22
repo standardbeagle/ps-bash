@@ -1,7 +1,8 @@
 name: Publish Release
 
 on:
-  # A pushed v* tag is the standard deploy; a manual dispatch re-runs an EXISTING tag.
+  # A pushed v* tag is the standard deploy; a manual dispatch re-runs an EXISTING tag, and is
+  # started from that tag: gh workflow run publish.yml --ref vX.Y.Z -f version=X.Y.Z -f dry_run=false
   # Nothing is public until the final `release` job: binaries are built and tested as
   # workflow artifacts first, then promoted together. (A hand-published release trigger
   # is deliberately absent: that release is public before any gate has run.)
@@ -63,6 +64,11 @@ jobs:
             sha="$DISPATCH_SHA"
           elif ! sha=$(git rev-parse --verify --quiet "refs/tags/${tag}^{commit}"); then
             echo "::error::tag $tag does not exist; create and push it before publishing"; exit 1
+          fi
+          # The suites test the commit that started this run (suites.yml), so it must be the one that is published.
+          started=$(git rev-parse --verify "${DISPATCH_SHA}^{commit}")
+          if [ "$started" != "$sha" ]; then
+            echo "::error::this run was started from $started, but $tag is $sha. Start it from the tag: gh workflow run publish.yml --ref $tag -f version=${tag#v} -f dry_run=false"; exit 1
           fi
           # The version stamped into binaries must equal the tag; source csproj/psd1 are
           # rewritten from the tag later, so the tag is the single authority.
@@ -193,12 +199,11 @@ jobs:
             ./artifacts/*.sha256
           if-no-files-found: error
 
-  # The xUnit suites, the same ones a pull request runs.
+  # The xUnit suites, the same ones a pull request runs, on the commit that started this run: release-tag has made sure
+  # that it is the tag's.
   suites:
     needs: release-tag
     uses: ./.github/workflows/suites.yml
-    with:
-      ref: ${{ needs.release-tag.outputs.sha }}
 
   # Pester: the module inside a stock pwsh.
   test:

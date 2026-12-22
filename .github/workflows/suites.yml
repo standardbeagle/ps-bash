@@ -9,12 +9,8 @@ name: Suites
 # fails by itself with its transcript instead of the whole run being aborted.
 
 on:
+  # No input for the commit: it is always the one that started the calling workflow (Publish makes sure that this is the tag's).
   workflow_call:
-    inputs:
-      ref:
-        description: 'Commit to test; empty = the commit that started the workflow'
-        type: string
-        default: ''
 
 permissions:
   contents: read
@@ -41,8 +37,6 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@v4
-        with:
-          ref: ${{ inputs.ref }}
 
       - uses: actions/setup-dotnet@v4
         with:
