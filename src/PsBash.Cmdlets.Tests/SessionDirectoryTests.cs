@@ -748,6 +748,7 @@ public sealed class SessionDirectoryTests : IClassFixture<TwoSessionsFixture>, I
     /// that ends without a folder to go back to.
     /// </summary>
     [SkippableTheory]
+    [Trait("Category", ChangesFiles.Category)]
     [InlineData("GoneNow", false)]
     [InlineData("GoneNow", true)]
     [InlineData("( cd ..; GoneNow )", false)]
@@ -755,6 +756,7 @@ public sealed class SessionDirectoryTests : IClassFixture<TwoSessionsFixture>, I
     [InlineData("( Set-Location 'LEFT'; GoneNow )", false)]
     public void InAFolderNamedWithABackslash_ThatIsGone_NothingLandsElsewhere(string bash, bool readable)
     {
+        ChangesFiles.OnlyOnGitHubsMachines();
         var (odd, folded) = EnterOdd(readable: readable);
         PowerShellRuns(_one, "$global:odd = $args[0]; function global:GoneNow { [IO.Directory]::Move($global:odd, $global:odd + 'gone') }", odd);
         string stale = StaleContents(), other = readable ? Contents(folded) : "";
@@ -773,8 +775,10 @@ public sealed class SessionDirectoryTests : IClassFixture<TwoSessionsFixture>, I
     /// <c>command … 2&gt;&amp;1</c> and <c>bash -c</c>, which ps-bash starts itself, in a folder with an ordinary name.
     /// </summary>
     [SkippableFact]
+    [Trait("Category", ChangesFiles.Category)]
     public void CommandWithBothOutputs_AndBashC_AreNotStartedInAFolderThatIsGone()
     {
+        ChangesFiles.OnlyOnGitHubsMachines();
         Skip.If(OperatingSystem.IsWindows(), "/bin/echo");
         var gone = Path.Combine(_a, "zgone");
         Directory.CreateDirectory(gone);

@@ -6,21 +6,20 @@ using Xunit.Sdk;
 namespace PsBash.Cmdlets.Tests;
 
 /// <summary>
-/// Tests that delete, rename, copy over or rewrite by a relative name. When the code under test is wrong, that name is looked
-/// up in another folder, so they run only on a machine that is thrown away afterwards. The trait lets a filter leave them
-/// out; the call decides, whatever the filter was. <see cref="ChangesFilesGuardTests"/> requires it.
+/// Tests that delete, rename, copy over or rewrite by a relative name, or that make the folder a session is in disappear. When
+/// the code under test is wrong, a relative name is looked up in another folder, so they run only on a machine that is thrown
+/// away afterwards. The trait lets a filter leave them out; the call decides, whatever the filter was.
+/// <see cref="ChangesFilesGuardTests"/> requires it.
 /// </summary>
 internal static class ChangesFiles
 {
-    public const string Category = "ChangesFiles";
+    public const string Category = PsBash.Testing.GitHubMachine.Category;
 
     /// <summary>First statement of every test with the trait: skips except on a machine GitHub hosts.</summary>
     public static void OnlyOnGitHubsMachines()
-        => Skip.IfNot(
-            Environment.GetEnvironmentVariable("GITHUB_ACTIONS") == "true"
-            && Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT") == "github-hosted",
-            "deletes or rewrites files by a relative name: only on GitHub's own machines "
-            + "(GITHUB_ACTIONS=true and RUNNER_ENVIRONMENT=github-hosted)");
+        => Skip.IfNot(PsBash.Testing.GitHubMachine.IsThis,
+            "deletes or rewrites files by a relative name, or makes the session's folder disappear: "
+            + PsBash.Testing.GitHubMachine.OnlyThere);
 
     // The files the cases' folders start with, and the end of such a name.
     private const string Mark = @"[""']?(?:\./)?(?:zbuild/)?(?:zf|zs\.sh|zonlya?|zprog)(?![\w./-])";
@@ -36,6 +35,8 @@ internal static class ChangesFiles
         + @"|\buniq\s+\S+\s+" + Mark
         + @"|\btee\b[^|;&<>]*\s" + Mark
         + @"|\s-(?:o|fprint)\s*" + Mark
+        // The function the tests make the session's folder disappear with.
+        + @"|\bGoneNow\b"
         + @"|>[>|]?\s*" + Mark, RegexOptions.Compiled);
 
     /// <summary>Whether <paramref name="bash"/> holds a command that deletes, renames or rewrites what a name already stands for.
@@ -53,7 +54,7 @@ public class ChangesFilesGuardTests
     {
         var (checkedTests, violations) = PsBash.Testing.FirstCallGuard.Check(typeof(ChangesFilesGuardTests).Assembly, ChangesFiles.Category, Gate);
         Assert.True(violations.Count == 0, string.Join("\n", violations));
-        Assert.True(checkedTests.Count >= 3, "the trait is gone from: " + string.Join(", ", checkedTests));
+        Assert.True(checkedTests.Count >= 5, "the trait is gone from: " + string.Join(", ", checkedTests));
     }
 
     /// <summary>The guard sees the ways to get it wrong, a call that comes too late among them.</summary>
@@ -86,6 +87,7 @@ public class ChangesFilesGuardTests
     [InlineData("echo x &> \"zonly\"")]
     [InlineData("ln -sf zo zf")]
     [InlineData("find . -fprint zf")]
+    [InlineData("( cd ..; GoneNow )")]
     public void Destroys_SeesIt(string bash) => Assert.True(ChangesFiles.Destroys(bash));
 
     [Theory]
