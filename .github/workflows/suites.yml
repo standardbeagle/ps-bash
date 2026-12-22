@@ -82,7 +82,16 @@ jobs:
       - name: Cmdlets.Tests
         if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.suite == 'Units' }}
         timeout-minutes: 25
-        run: ./scripts/ci-suite.sh Cmdlets
+        # The `bash -c` tests start the launcher from the PATH and skip without it. It is this commit's, by its full path.
+        run: |
+          launcher="$PWD/src/PsBash.Shell/bin/Release/net10.0/ps-bash"
+          if [ "$RUNNER_OS" = Windows ]; then launcher="$launcher.exe"; fi
+          [ -x "$launcher" ] || { echo "::error::no launcher at $launcher"; exit 1; }
+          export PATH="$(dirname "$launcher"):$PATH"
+          found="$(command -v ps-bash)"
+          echo "ps-bash under test: $found"
+          [ "$found" -ef "$launcher" ] || { echo "::error::the PATH finds $found, not $launcher"; exit 1; }
+          ./scripts/ci-suite.sh Cmdlets
 
       - name: Host.Tests
         if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.suite == 'Units' }}

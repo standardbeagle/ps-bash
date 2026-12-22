@@ -233,7 +233,8 @@ public class NestedInvocationTests
 
     private static ProcessStartInfo Redirected(ProcessStartInfo psi)
     {
-        psi.RedirectStandardOutput = psi.RedirectStandardError = true;
+        psi.RedirectStandardOutput = true; psi.StandardOutputEncoding = System.Text.Encoding.UTF8;
+        psi.RedirectStandardError = true; psi.StandardErrorEncoding = System.Text.Encoding.UTF8;
         psi.UseShellExecute = false;
         return psi;
     }

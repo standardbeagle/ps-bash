@@ -11,17 +11,19 @@ in KNOWN_GAPS, with its reason and owner; that list only shrinks, and an entry t
 import glob, os, re, sys
 import xml.etree.ElementTree as ET
 
-PLATFORM = re.compile(r"\b(windows|linux|macos|posix|unix|bsd|conpty|cmd\.exe|/proc)\b|named-pipe fixture", re.I)
+PLATFORM = re.compile(r"\b(windows|linux|macos|posix|unix|bsd|conpty|cmd\.exe)\b|/proc\b|named-pipe fixture", re.I)
 ENVIRONMENT = [
     "oracle: live-only case",          # cassette-audit.yml runs these against a live bash
     "opt-in soak",                     # PSBASH_SOAK=1
     "strata is built in",              # the other half of a pair: one of the two always skips
     "strata is not built in",
     "sh is the stand-in program",
-    "not installed on this runner",    # vim, less, htop, perl, fnm, ...
-    "is not installed", "is not on path", "not found on path", "pwsh is not on path",
+    "not installed", "is not on path", "not found on path",
+    "file name character elsewhere", "directories of their own elsewhere",  # Windows path rules
+    "case-insensitive filesystems only", "allows long working directories",
+    "native tput on path overrides",
 ]
-NOT_BUILT = re.compile(r"(launcher|binary|ps-bash|host)\b.*\b(not found|not built|required|not next to)|build \S+ first", re.I)
+NOT_BUILT = re.compile(r"(launcher|binary|ps-bash|host)\b.*\b(not found|not built|required|not next to|not on path)|build \S+ first", re.I)
 _OWNER = "standardbeagle"
 KNOWN_GAPS = {  # test (class.method): (owner, what ps-bash does wrong)
     "ExportedEnvironmentDifferentialTests.APlainlyStartedProgram_SeesExportedVariables":
