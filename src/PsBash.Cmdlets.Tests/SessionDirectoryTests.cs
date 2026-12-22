@@ -337,14 +337,17 @@ public sealed class SessionDirectoryTests : IClassFixture<TwoSessionsFixture>, I
     /// <summary>
     /// <c>a/x\y</c>, entered from an empty folder: PowerShell's location stays there, so work that goes by it finds nothing
     /// and what it makes is seen. <paramref name="fromA"/>: entered from <c>a</c>, which holds the same names. <c>a/x/y</c> is
-    /// what PowerShell's provider makes of the name and holds them too.
+    /// what PowerShell's provider makes of the name and holds them too. Afterwards the process stands in <c>b</c> again
+    /// (session B went there last), so a command that hands its relative name to .NET as it is gets B's file.
     /// </summary>
-    private (string Odd, string Folded) EnterOdd(bool fromA = false)
+    /// <param name="readable">Whether <c>x/y</c> exists, which PowerShell reads the name as.</param>
+    private (string Odd, string Folded) EnterOdd(bool fromA = false, bool readable = true)
     {
         Skip.If(OperatingSystem.IsWindows(), "a backslash separates on Windows");
         string odd = Path.Combine(_a, "x\\y"), folded = Path.Combine(_a, "x", "y");
         foreach (var (dir, who) in new[] { (odd, "odd"), (folded, "folded"), (_a, "a") })
         {
+            if (dir == folded && !readable) continue;
             Directory.CreateDirectory(Path.Combine(dir, "zbuild", "zdeep"));
             Directory.CreateDirectory(Path.Combine(dir, "zempty"));
             File.WriteAllText(Path.Combine(dir, "zf"), $"from-{who}\n");
@@ -355,17 +358,20 @@ public sealed class SessionDirectoryTests : IClassFixture<TwoSessionsFixture>, I
             if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(prog, (UnixFileMode)0b111_101_101);
         }
         File.WriteAllText(Path.Combine(odd, "zonly"), "1\n");
-        File.WriteAllText(Path.Combine(folded, "zonlyfolded"), "1\n");
+        if (readable) File.WriteAllText(Path.Combine(folded, "zonlyfolded"), "1\n");
         File.Move(Path.Combine(_a, "zonly"), Path.Combine(_a, "zonlya"));
         Directory.CreateDirectory(Path.Combine(_root, "left"));
         if (!fromA) Move(_one, Path.Combine(_root, "left"));
         A(fromA ? "cd 'x\\y'" : "cd '../a/x\\y'");
+        Move(_two, _root);
+        Move(_two, _b);
+        Assert.Equal(_b, SameDirectory(Environment.CurrentDirectory, _b));
         return (odd, folded);
     }
 
-    /// <summary>What the folders before hold, without the two folders the case is about.</summary>
+    /// <summary>What the folders before and session B's hold, without the two folders the case is about.</summary>
     private string StaleContents()
-        => Contents(Path.Combine(_root, "left")) + "|" + string.Join("\n", Contents(_a).Split('\n').Where(l => !l.StartsWith("x/", StringComparison.Ordinal) && !l.StartsWith("x\\y", StringComparison.Ordinal)));
+        => Contents(_b) + "|" + Contents(Path.Combine(_root, "left")) + "|" + string.Join("\n", Contents(_a).Split('\n').Where(l => !l.StartsWith("x/", StringComparison.Ordinal) && !l.StartsWith("x\\y", StringComparison.Ordinal)));
 
     [SkippableTheory]
     [MemberData(nameof(Writes))]
@@ -394,6 +400,8 @@ public sealed class SessionDirectoryTests : IClassFixture<TwoSessionsFixture>, I
     [InlineData("cd ..; pushd 'x\\y' > /dev/null; echo x > zo; popd > /dev/null")]
     [InlineData("history -s x; history -w zo")]
     [InlineData("cat <(echo x | tee zo) > /dev/null")]
+    [InlineData("touch z:b")]
+    [InlineData("echo x > z:b")]
     public void InAFolderNamedWithABackslash_AWriteLandsThere(string bash) => LandsInOdd(bash, fromA: false);
 
     /// <summary>The folder before holds the same names, so a command that went by it would have found them.</summary>
@@ -460,6 +468,7 @@ public sealed class SessionDirectoryTests : IClassFixture<TwoSessionsFixture>, I
     [MemberData(nameof(Reads))]
     [InlineData("ls", Listing)]
     [InlineData("( ls )", Listing)]
+    [InlineData("echo x > 'z[q]'; ls z[q]", "z[q]\n")]
     [InlineData("{ ls; } & wait", Listing)]
     [InlineData("bash -c ls", Listing)]
     [InlineData("/bin/ls", Listing)]
@@ -498,6 +507,7 @@ public sealed class SessionDirectoryTests : IClassFixture<TwoSessionsFixture>, I
     [InlineData("command ./zprog", "prog-WHO\n")]
     [InlineData("env ./zprog", "prog-WHO\n")]
     [InlineData("{ cat zf; } | while read x; do echo $x; done", "from-WHO\n")]
+    [InlineData("echo from-WHO > z:b; cat z:b; /bin/cat z:b; cat < z:b", "from-WHO\nfrom-WHO\nfrom-WHO\n")]
     [InlineData("[ -s zonly ] && echo yes", "yes\n")]
     [InlineData("[ -x zprog ] && echo yes", "yes\n")]
     [InlineData("[ -d zempty ] && echo yes", "yes\n")]
@@ -615,6 +625,141 @@ public sealed class SessionDirectoryTests : IClassFixture<TwoSessionsFixture>, I
             A("cd 'x\\y'; pushd zbuild 2>/dev/null; echo $?; pwd; cat zf; /bin/cat zf"));
         Assert.Equal("cannot be kept on the directory stack\n",
             A("pushd zbuild 2>&1 | grep -o 'cannot be kept on the directory stack'"));
+    }
+
+    /// <summary>
+    /// PowerShell was sent somewhere else, so that is where the shell is: every relative name and <c>pwd</c>, also when it is
+    /// the folder the location never left. <c>$args</c>: that folder, and another one.
+    /// </summary>
+    [SkippableTheory]
+    [InlineData("Set-Location -LiteralPath $args[0]", false)]
+    [InlineData("Set-Location -LiteralPath $args[0]", true)]
+    [InlineData("Push-Location -LiteralPath $args[1]; Pop-Location", false)]
+    [InlineData("Set-Location -LiteralPath $args[1]; Set-Location -LiteralPath $args[0]", false)]
+    [InlineData("Set-Location -LiteralPath $args[1]; Push-Location -LiteralPath $args[0]", true)]
+    public void OutOfAFolderNamedWithABackslash_ByPowerShellsOwnCommands_TheLocationDecides(string script, bool readable)
+    {
+        var (odd, _) = EnterOdd(readable: readable);
+        string left = Path.Combine(_root, "left"), before = Contents(odd);
+        PowerShellRuns(_one, script, left, Path.Combine(_a, "zempty"));
+        Assert.Equal(Shell(left), A("pwd"));
+        A("echo x > zo; /bin/touch zp; touch zq; { echo x > zr; } & wait; bash -c 'echo x > zs'");
+        Assert.Equal(["zo", "zp", "zq", "zr", "zs"], Directory.GetFiles(left).Select(Path.GetFileName).Order(StringComparer.Ordinal));
+        Assert.Equal(before, Contents(odd));
+        PowerShellRuns(_one, "Get-Location -Stack | ForEach-Object { Pop-Location }");
+    }
+
+    /// <summary>A handler the host installed for location changes keeps running, and ours beside it.</summary>
+    [SkippableFact]
+    public void OutOfAFolderNamedWithABackslash_AnotherLocationHandlerKeepsRunning()
+    {
+        EnterOdd(readable: false);
+        string left = Path.Combine(_root, "left");
+        using var ps = PwshTestFixture.Create();
+        using var runspace = ps.Runspace;
+        PowerShellRuns(ps, "$global:moves = @(); $ExecutionContext.InvokeCommand.LocationChangedAction = { param($s, $e) $global:moves += $e.NewPath.Path }");
+        Move(ps, left);
+        Bash(ps, "cd '../a/x\\y'");
+        Assert.Equal("from-odd\n", Bash(ps, "cat zf"));
+        PowerShellRuns(ps, "Set-Location -LiteralPath $args[0]", left);
+        Assert.Equal("no\n", Bash(ps, "[ -e zf ] || echo no"));
+        var moves = (object[])ps.Runspace.SessionStateProxy.GetVariable("moves");
+        Assert.Equal([left, left], moves.Select(m => m.ToString()));
+    }
+
+    /// <summary>What moves the location for a while and puts it back leaves the shell where it was.</summary>
+    [SkippableTheory]
+    [InlineData("( Set-Location 'B'; Set-Location 'LEFT' )", false)]
+    [InlineData("( Set-Location 'B'; Set-Location 'LEFT' )", true)]
+    [InlineData("( Set-Location 'B' )", false)]
+    [InlineData("( cd 'B' )", false)]
+    [InlineData("env -C 'B' true", false)]
+    [InlineData("cd ..; pushd 'x\\y' > /dev/null; dirs -c", false)]
+    [InlineData("cd ..; pushd 'x\\y' > /dev/null; dirs -c", true)]
+    [InlineData("cd ..; cd 'x\\y/'", false)]
+    [InlineData("cd ..; cd 'x\\y/'", true)]
+    public void InAFolderNamedWithABackslash_ThereAndBack_IsStillInIt(string bash, bool readable)
+    {
+        EnterOdd(readable: readable);
+        A(bash.Replace("LEFT", Path.Combine(_root, "left")).Replace("'B'", $"'{_b}'"));
+        Assert.Equal("from-odd\nfrom-odd\nfrom-odd\n", A("cat zf; /bin/cat zf; bash -c 'cat zf'"));
+    }
+
+    /// <summary>
+    /// The folder is gone: a relative name fails there, as in bash. It may not mean the folder the location is in, or the
+    /// process's. The test renames it by its full path, from the session itself or from a subshell
+    /// that ends without a folder to go back to.
+    /// </summary>
+    [SkippableTheory]
+    [InlineData("GoneNow", false)]
+    [InlineData("GoneNow", true)]
+    [InlineData("( cd ..; GoneNow )", false)]
+    [InlineData("( cd ..; GoneNow )", true)]
+    [InlineData("( Set-Location 'LEFT'; GoneNow )", false)]
+    public void InAFolderNamedWithABackslash_ThatIsGone_NothingLandsElsewhere(string bash, bool readable)
+    {
+        var (odd, folded) = EnterOdd(readable: readable);
+        PowerShellRuns(_one, "$global:odd = $args[0]; function global:GoneNow { [IO.Directory]::Move($global:odd, $global:odd + 'gone') }", odd);
+        string stale = StaleContents(), other = readable ? Contents(folded) : "";
+        A(bash.Replace("LEFT", Path.Combine(_root, "left")));
+        Assert.False(Directory.Exists(odd));
+
+        foreach (var write in new[] { "echo x > zo", "touch zo", "/bin/touch zo", "/bin/sh -c 'echo x > zo'", "{ /bin/touch zo; } & wait", "bash -c '/bin/touch zo'" })
+            Tolerant(write);
+        Assert.Equal("", Tolerant("cat zf 2>/dev/null; /bin/cat zf 2>/dev/null; /bin/echo ran 2>/dev/null"));
+        Assert.Equal(stale, StaleContents());
+        Assert.Equal(other, readable ? Contents(folded) : "");
+        Assert.Contains("the current folder is gone", Tolerant("/bin/echo ran 2>&1"));
+    }
+
+    /// <summary>
+    /// <c>command … 2&gt;&amp;1</c> and <c>bash -c</c>, which ps-bash starts itself, in a folder with an ordinary name.
+    /// </summary>
+    [SkippableFact]
+    public void CommandWithBothOutputs_AndBashC_AreNotStartedInAFolderThatIsGone()
+    {
+        Skip.If(OperatingSystem.IsWindows(), "/bin/echo");
+        var gone = Path.Combine(_a, "zgone");
+        Directory.CreateDirectory(gone);
+        Move(_one, gone);
+        Move(_two, _b);
+        Directory.Delete(gone);
+        foreach (var program in new[] { "command /bin/echo ran 2>&1", "bash -c '/bin/echo ran' 2>&1" })
+        {
+            string said = Tolerant(program);
+            Assert.DoesNotContain("ran", said.Split('\n'));
+            Assert.NotEqual("", said);
+        }
+    }
+
+    /// <summary>What <paramref name="bash"/> printed, whether or not it ends in an error PowerShell throws.</summary>
+    private string Tolerant(string bash)
+    {
+        try { return A(bash); }
+        catch (RuntimeException ex) { return ex.Message; }
+    }
+
+    private static void PowerShellRuns(PowerShell ps, string script, params object[] args)
+    {
+        ps.Commands.Clear();
+        ps.AddScript(script);
+        foreach (var arg in args) ps.AddArgument(arg);
+        ps.Invoke();
+    }
+
+    /// <summary>The home folder's own name holds a <c>\</c>: <c>cd</c> alone and <c>~</c> go there, not to PowerShell's reading of it.</summary>
+    [SkippableTheory]
+    [InlineData("Invoke-BashCd", "from-odd\n")]
+    [InlineData("Invoke-BashCd '~'", "from-odd\n")]
+    [InlineData("Invoke-BashCd '~/zbuild'", "build-odd\n")]
+    public void AHomeFolderNamedWithABackslash_CdGoesThere(string cd, string expected)
+    {
+        var (odd, _) = EnterOdd();
+        using var ps = PwshTestFixture.Create();
+        using var runspace = ps.Runspace;
+        PowerShellRuns(ps, "(Get-PSProvider FileSystem).Home = $args[0]; Set-Location -LiteralPath $args[1]", odd, _b);
+        PowerShellRuns(ps, cd);
+        Assert.Equal(expected, Bash(ps, "cat zf"));
     }
 
     /// <summary>Jobs and nested shells reuse a few runspaces: each stands where ITS launcher stood, not where the last one did.</summary>

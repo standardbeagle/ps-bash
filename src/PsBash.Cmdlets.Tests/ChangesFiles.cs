@@ -1,4 +1,7 @@
+using System.Reflection;
+using System.Text.RegularExpressions;
 using Xunit;
+using Xunit.Sdk;
 
 namespace PsBash.Cmdlets.Tests;
 
@@ -18,6 +21,26 @@ internal static class ChangesFiles
             && Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT") == "github-hosted",
             "deletes or rewrites files by a relative name: only on GitHub's own machines "
             + "(GITHUB_ACTIONS=true and RUNNER_ENVIRONMENT=github-hosted)");
+
+    // The files the cases' folders start with, and the end of such a name.
+    private const string Mark = @"[""']?(?:\./)?(?:zbuild/)?(?:zf|zs\.sh|zonlya?|zprog)(?![\w./-])";
+
+    private static readonly Regex DestroysAName = new(
+        @"(?<![\w.$-])(?:rm|rmdir|mv|cp|install|dd|chmod|chown|unlink|truncate|shred|rsync)(?![\w.-])"
+        + @"|\s-delete\b"
+        + @"|\b(?:sed|perl)\b[^|;&]*\s(?:-\w*i|--in-place)"
+        + @"|\bsed\b[^|;&]*\bw\s+" + Mark
+        + @"|\b(?:gzip|gunzip|bzip2|xz)\b(?![^|;&]*\s(?:-\w*c\b|--stdout))"
+        + @"|\bln\s+-\w*f"
+        + @"|\btar\s+-?\w*x"
+        + @"|\buniq\s+\S+\s+" + Mark
+        + @"|\btee\b[^|;&<>]*\s" + Mark
+        + @"|\s-(?:o|fprint)\s*" + Mark
+        + @"|>[>|]?\s*" + Mark, RegexOptions.Compiled);
+
+    /// <summary>Whether <paramref name="bash"/> holds a command that deletes, renames or rewrites what a name already stands for.
+    /// It reads the text only: a name in a variable is not seen.</summary>
+    public static bool Destroys(string bash) => DestroysAName.IsMatch(bash);
 }
 
 /// <summary>Rule for <see cref="ChangesFiles"/>. Guard: PsBash.Testing.FirstCallGuard.</summary>
@@ -40,6 +63,45 @@ public class ChangesFilesGuardTests
         var (_, violations) = PsBash.Testing.FirstCallGuard.Check([typeof(Wrong), typeof(WrongByClass)], ChangesFiles.Category, Gate);
         Assert.Equal(["Never", "Late", "Inherited"], violations.Select(v => v.Split(':')[0].Split('.')[^1]));
     }
+
+    /// <summary>A case that destroys what it names stands in a theory that asks first, not among those that run everywhere.</summary>
+    [Fact]
+    public void ACaseThatDestroys_StandsOnlyWhereTheTestAsksFirst()
+    {
+        var (asking, others) = (Cases(asksFirst: true), Cases(asksFirst: false));
+        Assert.True(others.Count > 150 && asking.Count > 40, $"found too little: {others.Count} cases that run everywhere, {asking.Count} that ask first");
+        var misplaced = others.Where(c => ChangesFiles.Destroys(c.Bash)).Select(c => $"{c.Theory}: {c.Bash}: move it to SessionDirectoryTests.Changes or AChangeLandsThere");
+        Assert.True(!misplaced.Any(), string.Join("\n", misplaced));
+        // The detection itself: it knows every case that is there because it destroys.
+        Assert.Equal([], asking.Where(c => !ChangesFiles.Destroys(c.Bash)).Select(c => c.Bash));
+    }
+
+    [Theory]
+    [InlineData("cat zf; /usr/bin/rm zf")]
+    [InlineData("n=$(mv zf zo)")]
+    [InlineData("sed -n -i p zf")]
+    [InlineData("sed --in-place s/a/b/ zf")]
+    [InlineData("gzip -9 zf")]
+    [InlineData("echo x 2>> ./zf")]
+    [InlineData("echo x &> \"zonly\"")]
+    [InlineData("ln -sf zo zf")]
+    [InlineData("find . -fprint zf")]
+    public void Destroys_SeesIt(string bash) => Assert.True(ChangesFiles.Destroys(bash));
+
+    [Theory]
+    [InlineData("cat zf > zo; tee zo < zf")]
+    [InlineData("find . -name zf -print")]
+    [InlineData("gunzip -c zg.gz | sort -o zo")]
+    [InlineData("sed -n p zf > zfo")]
+    [InlineData("echo form farm cpu; ln zf zo")]
+    public void Destroys_LeavesTheRest(string bash) => Assert.False(ChangesFiles.Destroys(bash));
+
+    private static List<(string Theory, string Bash)> Cases(bool asksFirst)
+        => (from theory in typeof(SessionDirectoryTests).GetMethods()
+            where asksFirst == theory.CustomAttributes.Any(a => a.AttributeType == typeof(TraitAttribute) && a.ConstructorArguments[1].Value is ChangesFiles.Category)
+            from data in theory.GetCustomAttributes<DataAttribute>()
+            from row in data.GetData(theory)
+            select (theory.Name, (string)row[0])).ToList();
 
     // Abstract: xunit runs none of these.
     public abstract class Wrong
