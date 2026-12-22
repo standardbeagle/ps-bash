@@ -47,7 +47,10 @@ wrong since 0.15.8.
 **Known issues.** Earlier versions do the same.
 
 - **Quoted text beside an unquoted variable** still counts as a pattern: with `f='photo[1]'` and `ext=.jpg`, `rm "$f"$ext` gets
-  `photo1.jpg` when that file exists. Quote the whole word: `"$f$ext"`.
+  `photo1.jpg` when that file exists. Quote the whole word: `"$f$ext"`. The same happens inside braces: `rm {'*',c}` gets every file in
+  the folder. Write the words out: `'*' c`.
+- **`[ ]` and `[[ ]]` count a quoted name as a pattern too**, `./q[b]` as well: `[ -e 'q[b]' ]` and `[ -f '*' ]` can say a file is there when
+  only another one is. `test -e 'q[b]'` and `test -f '*'` take the name as it stands.
 - **A name that begins with `~`**: ps-bash's own commands read a quoted `'~/build'` as `build` in the home folder. Write `"./~/build"` for
   the folder called `~`, and `"$HOME/build"` for the one in the home folder.
 - **`~` and `$HOME` don't follow `HOME`** after `read HOME`, `local HOME=/x`, `unset HOME` or `HOME=/x somefunction`. Write `HOME=/x` or
