@@ -11840,6 +11840,16 @@ public static partial class PsEmitter
             else
             {
                 string plain = emitPlainArg(i);
+                // `prog "$@" "$(cmd)"`: cmd runs before Resolve-BashProgram looks at the arguments, for it can make a file
+                // that one of them matches.
+                if (programHead is not null && ContainsCommandSub(args[i].Parts))
+                {
+                    string v = $"$__bashsplat{splatCounter++}";
+                    prelude.Append(v).Append(" = ").Append(PsBuild.ArgValue(plain)).Append("; ");
+                    if (plain.Contains(PsBuild.ExpansionErrorFunction, StringComparison.Ordinal) || plain.Contains("Get-BashIndirectValue", StringComparison.Ordinal)) prelude.Append(PsBuild.AbandonIfExpansionFailed);
+                    call.Append(Hoisted(v));
+                    continue;
+                }
                 // A quoted word with a failing indirect reference (`"${!a[@]-d}"`, a=(x y)) abandons the command as
                 // well: evaluate it first, so the command never runs (it ran with the word empty).
                 if (plain.Contains("Get-BashIndirectValue", StringComparison.Ordinal) || plain.Contains(PsBuild.ExpansionErrorFunction, StringComparison.Ordinal))

@@ -30,6 +30,9 @@ public class StartedProgramTests
     [InlineData("positional parameters",
         @"SHOW ""$@""; SHOW x""$@""y",
         @"<*><~><a b><?.txt>", @"<x*><~><a b><?.txty>")]
+    [InlineData("beside a substitution that makes a matching file",
+        @"set -- '*.new' ; SHOW ""$@"" ""$(: > made.new)"" ""$(echo '*' x)"" end",
+        @"<*.new><><* x><end>")]
     [InlineData("an array",
         @"a=(""$@"" '*.txt'); SHOW ""${a[@]}""; SHOW ""${a[@]:1:2}"" ""${a[1]}""",
         @"<*><~><a b><?.txt><*.txt>", @"<~><a b><~>")]

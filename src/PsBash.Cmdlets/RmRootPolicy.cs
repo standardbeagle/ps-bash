@@ -134,6 +134,9 @@ internal static class RmRootPolicyResolver
             if (!p.StartsWith(device, StringComparison.Ordinal)) continue;
             var names = p[device.Length..].Split('\\', StringSplitOptions.RemoveEmptyEntries);
             int volume = names.Length > 0 && names[0].ToUpperInvariant() is "UNC" or "GLOBALROOT" ? 3 : 1;
+            // GLOBALROOT\Device\Harddisk0\Partition1 is a volume too, named by two parts.
+            if (names.Length > 3 && names[2].StartsWith("Harddisk", StringComparison.OrdinalIgnoreCase)
+                && names[3].StartsWith("Partition", StringComparison.OrdinalIgnoreCase) && names[2][8..].All(char.IsAsciiDigit)) volume = 4;
             return NothingLeft(names, volume, windows);
         }
         if (p.StartsWith(@"\\", StringComparison.Ordinal))
@@ -180,6 +183,24 @@ internal static class RmRootPolicyResolver
         var trimmed = windows ? typed.TrimEnd('/', '\\') : typed.TrimEnd('/');
         var leaf = trimmed.Length == 0 ? "" : trimmed[((windows ? trimmed.LastIndexOfAny(['/', '\\']) : trimmed.LastIndexOf('/')) + 1)..];
         return leaf is "." or ".." || windows && leaf.Length > 0 && leaf.Trim('.', ' ').Length == 0;
+    }
+
+    /// <summary>
+    /// The full path the guards are asked about. False, with the reason, when it cannot be told: the command must then refuse
+    /// the operand, for nobody knows whether it is a root. It looks nothing up, so a file that does not exist has a full path
+    /// and keeps its ordinary answer; so does an empty operand.
+    /// </summary>
+    public static bool TryFullPath(string path, out string fullPath, out string reason)
+    {
+        fullPath = path;
+        reason = "";
+        if (path.Length == 0) return true;
+        try { fullPath = Path.GetFullPath(path); return true; }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or IOException or UnauthorizedAccessException or System.Security.SecurityException)
+        {
+            reason = "its full path cannot be told: " + ex.Message;
+            return false;
+        }
     }
 
     /// <summary>What mv says instead of moving <paramref name="typed"/>, or null when it may go on. It asks before it touches

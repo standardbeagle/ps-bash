@@ -163,6 +163,12 @@ public sealed class InvokeBashChmodCommand : BashCmdlet
             }
             foreach (var op in resolvedOps)
             {
+                if (plan.Recursive && plan.PreserveRoot && !RmRootPolicyResolver.TryFullPath(op.Path, out _, out var unknown))
+                {
+                    FileSystemHelpers.WriteBashError(this, $"chmod: cannot access '{op.Display}': {unknown}");
+                    hadError = true;
+                    continue;
+                }
                 if (plan.Recursive && plan.PreserveRoot && IsRoot(op.Display, op.Path))
                 {
                     FileSystemHelpers.WriteBashError(this, RmRootPolicyResolver.DangerousMessage(op.Display, "chmod"));
@@ -208,10 +214,8 @@ public sealed class InvokeBashChmodCommand : BashCmdlet
 
     /// <summary>An existing directory that is a filesystem root (<c>/usr/..</c> resolves to <c>/</c> first).</summary>
     private static bool IsRoot(string typed, string path)
-    {
-        try { return Directory.Exists(path) && RmRootPolicyResolver.IsRootOperand(typed, Path.GetFullPath(path), OperatingSystem.IsWindows()); }
-        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException or IOException) { return false; }
-    }
+        => Directory.Exists(path) && RmRootPolicyResolver.TryFullPath(path, out var full, out _)
+            && RmRootPolicyResolver.IsRootOperand(typed, full, OperatingSystem.IsWindows());
 
     private static bool IsLink(string path)
     {

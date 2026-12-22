@@ -99,6 +99,18 @@ public class RmRootPolicyTests : IDisposable, IClassFixture<SharedPwshFixture>
             Assert.Equal(expected, RmRootPolicyResolver.IsDotOrDotDot(typed, windows));
     }
 
+    // A path whose full form cannot be told is never let through; a file that does not exist has one.
+    [Fact]
+    public void TryFullPath_SaysWhenItCannotTell()
+    {
+        Assert.False(RmRootPolicyResolver.TryFullPath("a\0b", out _, out var reason));
+        Assert.StartsWith("its full path cannot be told", reason);
+        Assert.True(RmRootPolicyResolver.TryFullPath("no-such-file", out var full, out _));
+        Assert.Equal(Path.GetFullPath("no-such-file"), full);
+        Assert.True(RmRootPolicyResolver.TryFullPath("", out var empty, out _));
+        Assert.Equal("", empty);
+    }
+
     // Windows only. `rm -rf C:` removed the current folder and `rm -rf C:..` its parent.
     [Theory]
     [InlineData("C:", true)]
@@ -147,6 +159,7 @@ public class RmRootPolicyTests : IDisposable, IClassFixture<SharedPwshFixture>
     [InlineData(@"\\?\")]
     [InlineData(@"\\?\Volume{0b1c2d3e-0000-0000-0000-100000000000}\")]
     [InlineData(@"\\?\GLOBALROOT\Device\HarddiskVolume3\")]
+    [InlineData(@"\\?\GLOBALROOT\Device\Harddisk0\Partition1\")]
     [InlineData(@"\\.\HarddiskVolume3\")]
     [InlineData(@"\\srv")]
     [InlineData(@"\\localhost\C$")]
@@ -172,6 +185,7 @@ public class RmRootPolicyTests : IDisposable, IClassFixture<SharedPwshFixture>
     [InlineData("/tmp/x")]
     [InlineData(@"\\?\C:\foo")]
     [InlineData(@"\\?\GLOBALROOT\Device\HarddiskVolume3\foo")]
+    [InlineData(@"\\?\GLOBALROOT\Device\Harddisk0\Partition1\foo")]
     [InlineData(@"\\srv\share\foo")]
     [InlineData(@"C:\foo\..\bar")]
     [InlineData("")]
@@ -250,6 +264,10 @@ public class RmRootPolicyTests : IDisposable, IClassFixture<SharedPwshFixture>
     [InlineData(true, @"\", true)]
     [InlineData(true, @"\\srv\share", true)]
     [InlineData(true, @"\\srv\share\", true)]
+    [InlineData(true, @"\\", true)]
+    [InlineData(true, @"\\?\GLOBALROOT\Device\HarddiskVolume3\", true)]
+    [InlineData(true, @"\\?\GLOBALROOT\Device\HarddiskVolume3\a", false)]
+    [InlineData(true, "C:a", false)]
     [InlineData(true, @"\\?\C:\", true)]
     [InlineData(true, @"\\?\UNC\srv\share", true)]
     [InlineData(true, @"C:\a", false)]

@@ -21,6 +21,15 @@ public class ProgramArgumentsTests
     public void SplattedOperandsOfAProgram_ChooseItsLauncherAtRunTime(string bash, string expected)
         => Assert.Contains(expected, PsEmitter.Transpile(bash));
 
+    /// <summary>A substitution may make a file that another argument matches, so it runs before the launcher is chosen.</summary>
+    [Fact]
+    public void ASubstitutionBesideASplat_RunsBeforeTheLauncherIsChosen()
+    {
+        var ps = PsEmitter.Transpile("prog \"$@\" \"$(cmd)\"")!;
+        Assert.InRange(ps.IndexOf("cmd ", StringComparison.Ordinal), 0, ps.IndexOf("Resolve-BashProgram", StringComparison.Ordinal));
+        Assert.EndsWith("@__bashsplat0 \"$__bashsplat1\" }", ps);
+    }
+
     // `prog ~"$e"`: one value, so quotes are enough.
     [Theory]
     [InlineData("prog ~\"$e\"")]
