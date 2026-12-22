@@ -78,6 +78,9 @@ internal sealed class Program
         // Byte-faithful console: escaped-byte markers (RawBytes) are written back as the single original
         // byte by Console.Write, and PowerShell decodes a native command's stdout with this encoding.
         RawConsole.Install();
+        // Started on a pseudo-terminal of its own (PtySpawner): Ctrl+C typed there must have somewhere to go.
+        if (args.Contains("--interactive") || args.Contains("--pty-probe"))
+            PsBash.Core.Platform.TerminalIoctl.TakeControllingTerminal();
         // PTY-2 probe mode: spawned by PtySpawnTests to verify the host's
         // System.Console is wired to a real terminal when invoked through
         // PtySpawner. Writes a single marker line to stdout and exits 0.

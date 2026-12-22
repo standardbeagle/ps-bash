@@ -32,9 +32,10 @@ namespace PsBash.Shell.Pty;
 ///     stderr and the original closed.</description></item>
 /// </list>
 ///
-/// <para>This is the contract called out in <c>docs/specs/pty.md</c>: the
-/// child becomes a session leader and owns the slave as its controlling tty
-/// before its <c>main()</c> executes.</para>
+/// <para>On Linux that is done before the child's <c>main()</c> executes. macOS runs the file actions BEFORE
+/// <c>setsid</c> (xnu kern_exec.c), so the open does not make the slave the controlling terminal there; the started
+/// program takes it itself, first thing (<c>TerminalIoctl.TakeControllingTerminal</c>, called by the launcher's and the
+/// host's interactive start). A program started here that is neither has no controlling terminal on macOS.</para>
 /// </summary>
 [UnsupportedOSPlatform("windows")]
 internal sealed partial class PosixPtySpawner : PtySpawner
