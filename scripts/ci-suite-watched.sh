@@ -14,10 +14,11 @@ finished='^ +(Passed|Failed|Skipped) '
 snapshot() {
   local to="$dir/diag/$1" p n
   mkdir -p "$to"
-  # The names of all processes, but the arguments only of the suite's own: the runner's could hold a token.
+  # The names of all processes, but the arguments only of the suite's programs: the runner's could hold a token. They are
+  # chosen by the program's name, since many command lines on the machine name a folder called ps-bash.
   ps -axo pid,ppid,etime,stat,comm > "$to/processes.txt"
   tail -5 "$log" > "$to/last-lines.txt"
-  for p in $(pgrep -f 'ps-bash|testhost' | head -12); do
+  for p in $(ps -ax -o pid= -o comm= | awk '{p = $1; sub(/^ *[0-9]+ +/, ""); sub(/.*\//, "")} /^(ps-bash|testhost|dotnet)/ {print p}' | head -20); do
     ps -o pid= -o command= -p "$p" >> "$to/commands.txt" 2>/dev/null || true
     n=$(basename "$(ps -o comm= -p "$p" 2>/dev/null || echo gone)")
     if command -v sample >/dev/null; then sample "$p" 1 -file "$to/$p-$n.sample.txt" >/dev/null 2>&1 & fi
