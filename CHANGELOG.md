@@ -21,9 +21,12 @@ checked. This covers `prog "$@"`,
 `prog "${a[@]}"`, `prog $v`, `prog *` with a file whose own name is a pattern, a command named by a variable, and `xargs`,
 `find -exec`, `env`, `command` and `time` in front of a program. ps-bash's own commands (`rm`, `mv`, `cp`, …) were not affected.
 
-**Known fault.** On Linux, and probably macOS, text that isn't valid UTF-8 is changed when it is kept in a variable: a Latin-1 file
-read with `$(cat file)` and written back is damaged. Earlier versions, 0.15.7 among them, do the same. Copy such files with `cp`.
-The fix comes in 0.15.13.
+**Known issue, also in 0.15.7: text that isn't UTF-8.** On Linux and macOS, text that isn't valid UTF-8 is changed when it is kept in
+a variable: a Latin-1 file read with `$(cat file)` and written back is damaged. Copy such files with `cp`. The fix comes in
+0.15.13.
+
+**Known issue, also in 0.15.7: array names that differ only in case** are one array, on Windows plain variables too. After
+`files=(a b)` and later `FILES=(c)`, `rm "${files[@]}"` removes `c`. Until this is fixed, give such variables different names.
 
 This version also brings everything below, which was prepared as v0.15.11 and never published.
 

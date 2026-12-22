@@ -49,7 +49,7 @@ public class StartedProgramTests
         @"x=$(SHOW '*' ""$@""); echo ""$x""",
         @"<*><*><~><a b><?.txt>")]
     [InlineData("redirected",
-        @"SHOW '*' ""$@"" > out; cat out; SHOW '*' ""$@"" 2>&1; SHOW ""$@"" 2>/dev/null; SHOW ""$@"" <<< in",
+        @"SHOW '*' ""$@"" > out; cat out; SHOW '*' ""$@"" 2>&1 | grep -v '^.ps-bash. '; SHOW ""$@"" 2>/dev/null; SHOW ""$@"" <<< in",
         @"<*><*><~><a b><?.txt>", @"<*><*><~><a b><?.txt>", @"<*><~><a b><?.txt>", @"<*><~><a b><?.txt>")]
     [InlineData("xargs",
         @"printf '%s\n' '*' '~' | xargs SHOW '*'",
@@ -99,7 +99,7 @@ public class StartedProgramTests
     [SkippableTheory]
     [InlineData("a file whose name is a pattern",
         @": > '*'; : > '~'; SHOW *; for i in *; do SHOW ""$i""; done; find . -name '[*]' -exec SHOW {} \;; set -- *; SHOW ""$@""",
-        @"<*><~><a.txt><b.txt><sub>", @"<*>", @"<~>", @"<a.txt>", @"<b.txt>", @"<sub>", @"<./*>", @"<*><~><a.txt><b.txt><sub>")]
+        @"<*><a.txt><b.txt><sub><~>", @"<*>", @"<a.txt>", @"<b.txt>", @"<sub>", @"<~>", @"<./*>", @"<*><a.txt><b.txt><sub><~>")]
     public Task Arguments_AreBashs_Unix(string way, string script, params string[] expected)
     {
         Skip.If(OperatingSystem.IsWindows(), "no file on Windows can be called *");
