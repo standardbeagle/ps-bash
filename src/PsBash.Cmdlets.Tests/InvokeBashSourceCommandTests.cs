@@ -183,7 +183,7 @@ public class InvokeBashSourceCommandTests : IClassFixture<SharedPwshFixture>
     public void SourceClaudeSnapshotMissingUnixTmp_CreatesEmptySnapshotWithoutError()
     {
         // /tmp is the caller's temporary folder on Windows only (ShellTmp); elsewhere it is the real /tmp.
-        Skip.IfNot(OperatingSystem.IsWindows(), "/tmp is a folder of its own elsewhere");
+        Skip.IfNot(OperatingSystem.IsWindows(), "Windows-only: elsewhere /tmp is a folder of the system");
         var pwsh = _fixture.AcquireFresh();
         var snapshotName = $"claude-shell-snapshot-{Guid.NewGuid():N}.sh";
         var translatedPath = Path.Combine(PsBash.Core.ShellTmp.Dir(), snapshotName);
@@ -208,7 +208,7 @@ public class InvokeBashSourceCommandTests : IClassFixture<SharedPwshFixture>
     [SkippableFact]
     public void SourceUnixTmpPath_WhenUnixPathsEnabled_ReadsFromWindowsTemp()
     {
-        Skip.IfNot(OperatingSystem.IsWindows(), "/tmp is a folder of its own elsewhere");
+        Skip.IfNot(OperatingSystem.IsWindows(), "Windows-only: elsewhere /tmp is a folder of the system");
         var pwsh = _fixture.AcquireFresh();
         var fileName = $"psbash_source_unix_tmp_{Guid.NewGuid():N}.sh";
         var translatedPath = Path.Combine(PsBash.Core.ShellTmp.Dir(), fileName);

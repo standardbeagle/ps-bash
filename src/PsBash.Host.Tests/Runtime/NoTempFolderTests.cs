@@ -78,7 +78,7 @@ public sealed class NoTempFolderTests : IAsyncLifetime
     [InlineData("d=/tmp; echo hi | tee $d/psb-none/x > /dev/null; echo \"status $?\"")]
     public async Task ACommandThatFindsNoTmp_FailsWithStatus1(string script)
     {
-        Skip.IfNot(OperatingSystem.IsWindows(), "/tmp in a value is a folder of its own elsewhere");
+        Skip.IfNot(OperatingSystem.IsWindows(), "Windows-only: elsewhere /tmp in a value is a folder of the system");
         var (_, text, err) = await RunAsync(script);
 
         Assert.Equal("status 1", text);
@@ -113,7 +113,7 @@ public sealed class NoTempFolderTests : IAsyncLifetime
     [InlineData("d=/tmp; echo hi | tee $d/psb-none/x > /dev/null && echo went")]
     public async Task TmpFromAVariable_FailsToo(string script)
     {
-        Skip.IfNot(OperatingSystem.IsWindows(), "/tmp in a value is a folder of its own elsewhere");
+        Skip.IfNot(OperatingSystem.IsWindows(), "Windows-only: elsewhere /tmp in a value is a folder of the system");
         var (exit, text, err) = await RunAsync(script);
 
         Assert.Equal("", text);
