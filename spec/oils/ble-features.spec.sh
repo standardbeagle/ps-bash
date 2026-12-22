@@ -19,19 +19,11 @@ f1() {
 }
 v=global
 f1 'global'
-
-
-
-# always-value-unset
-#   local-unset   = value-unset
-#   dynamic-unset = value-unset
-[global,local,(unset)] v: (unset)
-[global,local,(unlocal)] v: (unset)
 ## STDOUT:
 [global,local,(unset)] v: (unset)
 [global,local,(unlocal)] v: global
 ## END
-## status: 2
+## status: 0
 ## timeout: 10
 
 #### [bash_unset] local-unset / dynamic-unset for localvar (mutated from tempenv)
@@ -52,23 +44,11 @@ f1() {
 }
 v=global
 v=tempenv f1 'global,tempenv'
-
-
-# Note on bug in bash 4.3 to bash 5.0
-# [global,tempenv,local,(unset)] v: global
-# [global,tempenv,local,(unlocal)] v: global
-
-
-# always-value-unset
-#   local-unset   = value-unset
-#   dynamic-unset = value-unset
-[global,tempenv,local,(unset)] v: (unset)
-[global,tempenv,local,(unlocal)] v: (unset)
 ## STDOUT:
 [global,tempenv,local,(unset)] v: (unset)
 [global,tempenv,local,(unlocal)] v: global
 ## END
-## status: 2
+## status: 0
 ## timeout: 10
 
 #### [bash_unset] local-unset / dynamic-unset for tempenv
@@ -110,63 +90,6 @@ v=global
 f5 'global'
 v=tempenv f5 'global,tempenv'
 v=tempenv eval 'f5 "global,tempenv,(eval)"'
-
-
-# Note on bug in bash 4.3 to bash 5.0
-# [global] v: global
-# [global,local] v: (unset)
-# [global,local+unset] v: (unset)
-# [global,local+unlocal] v: global
-# [global,tempenv] v: tempenv
-# [global,tempenv,local] v: tempenv
-# [global,tempenv,local+unset] v: global
-# [global,tempenv,local+unlocal] v: global
-# [global,tempenv,(eval)] v: tempenv
-# [global,tempenv,(eval),local] v: tempenv
-# [global,tempenv,(eval),local+unset] v: (unset)
-# [global,tempenv,(eval),local+unlocal] v: tempenv
-
-# always-value-unset x init.unset
-[global] v: global
-[global,local] v: (unset)
-[global,local+unset] v: (unset)
-[global,local+unlocal] v: (unset)
-[global,tempenv] v: tempenv
-[global,tempenv,local] v: tempenv
-[global,tempenv,local+unset] v: (unset)
-[global,tempenv,local+unlocal] v: (unset)
-[global,tempenv,(eval)] v: tempenv
-[global,tempenv,(eval),local] v: (unset)
-[global,tempenv,(eval),local+unset] v: (unset)
-[global,tempenv,(eval),local+unlocal] v: (unset)
-
-# always-value-unset x init.empty
-[global] v: global
-[global,local] v: 
-[global,local+unset] v: (unset)
-[global,local+unlocal] v: (unset)
-[global,tempenv] v: tempenv
-[global,tempenv,local] v: 
-[global,tempenv,local+unset] v: (unset)
-[global,tempenv,local+unlocal] v: (unset)
-[global,tempenv,(eval)] v: tempenv
-[global,tempenv,(eval),local] v: 
-[global,tempenv,(eval),local+unset] v: (unset)
-[global,tempenv,(eval),local+unlocal] v: (unset)
-
-# always-value-unset x init.inherit
-[global] v: global
-[global,local] v: global
-[global,local+unset] v: (unset)
-[global,local+unlocal] v: (unset)
-[global,tempenv] v: tempenv
-[global,tempenv,local] v: tempenv
-[global,tempenv,local+unset] v: (unset)
-[global,tempenv,local+unlocal] v: (unset)
-[global,tempenv,(eval)] v: tempenv
-[global,tempenv,(eval),local] v: tempenv
-[global,tempenv,(eval),local+unset] v: (unset)
-[global,tempenv,(eval),local+unlocal] v: (unset)
 ## STDOUT:
 [global] v: global
 [global,local] v: (unset)
@@ -181,7 +104,7 @@ v=tempenv eval 'f5 "global,tempenv,(eval)"'
 [global,tempenv,(eval),local+unset] v: (unset)
 [global,tempenv,(eval),local+unlocal] v: tempenv
 ## END
-## status: 2
+## status: 0
 ## timeout: 10
 
 #### [bash_unset] localvar-inherit from tempenv
@@ -207,35 +130,6 @@ v=tempenv f2 'global,tempenv'
 (export v=global; f2 'xglobal')
 
 f3 'global'
-
-
-
-# init.unset x tempenv-in-localctx
-[global,(local)] v: (unset)
-[global,tempenv,(local)] v: tempenv
-[xglobal,(local)] v: (unset)
-[global,(func),(local)] v: (unset)
-[global,tempenv,(func),(local)] v: (unset)
-[xglobal,(func),(local)] v: (unset)
-[global,local,(func),(local)] v: (unset)
-
-# init.empty
-[global,(local)] v: 
-[global,tempenv,(local)] v: 
-[xglobal,(local)] v: 
-[global,(func),(local)] v: 
-[global,tempenv,(func),(local)] v: 
-[xglobal,(func),(local)] v: 
-[global,local,(func),(local)] v: 
-
-# init.inherit
-[global,(local)] v: global
-[global,tempenv,(local)] v: tempenv
-[xglobal,(local)] v: global
-[global,(func),(local)] v: global
-[global,tempenv,(func),(local)] v: tempenv
-[xglobal,(func),(local)] v: global
-[global,local,(func),(local)] v: local
 ## STDOUT:
 [global,(local)] v: (unset)
 [global,tempenv,(local)] v: tempenv
@@ -245,7 +139,7 @@ f3 'global'
 [xglobal,(func),(local)] v: (unset)
 [global,local,(func),(local)] v: (unset)
 ## END
-## status: 2
+## status: 0
 ## timeout: 10
 
 #### [compat_array] ${arr} is ${arr[0]}

@@ -15,16 +15,14 @@ namespace PsBash.Shell.Tests;
 [Trait("Category", "Integration")]
 public class ProcessLifecycleTests
 {
-    private static readonly string PsBashExe = Path.GetFullPath(
-        Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..",
-            "src", "PsBash.Shell", "bin", "Debug", "net10.0", "ps-bash.exe"));
-
-    private static bool CanRun => OperatingSystem.IsWindows() && File.Exists(PsBashExe);
+    // The launcher of the build under test. REGRESSION: the path said Debug, so in a Release run (CI) all of these skipped.
+    private static string PsBashExe => InteractiveShellHarness.FindPsBashBinary()
+        ?? throw new FileNotFoundException("no ps-bash.exe of this build: build src/PsBash.Shell first");
 
     [SkippableFact]
     public async Task ClosedStdinPipeWithEmptyCommand_ExitsImmediately()
     {
-        Skip.IfNot(CanRun, "Windows + built ps-bash.exe required");
+        Skip.IfNot(OperatingSystem.IsWindows(), "Windows-only");
 
         // Launch ps-bash with stdin redirected then close it immediately.
         // With no -c arg and closed stdin, the process must exit 0 without hanging.
@@ -63,7 +61,7 @@ public class ProcessLifecycleTests
     [SkippableFact]
     public async Task LauncherTreeKilledMidCommand_SharedHostItStartedSurvives()
     {
-        Skip.IfNot(CanRun, "Windows + built ps-bash.exe required");
+        Skip.IfNot(OperatingSystem.IsWindows(), "Windows-only");
 
         // An agent harness stops a timed-out command with a process-tree kill (taskkill /T /F). The host that
         // launcher started is a shared daemon other commands run on; it used to be the launcher's child, died
@@ -110,7 +108,7 @@ public class ProcessLifecycleTests
     [SkippableFact]
     public async Task ShortCommand_ExitsPromptly_WithNoLingeringWorker()
     {
-        Skip.IfNot(CanRun, "Windows + built ps-bash.exe required");
+        Skip.IfNot(OperatingSystem.IsWindows(), "Windows-only");
 
         // Acceptance: `ps-bash -c "exit 0"` must exit within a couple seconds
         // and leave no orphaned host process whose command-line references our
@@ -181,7 +179,7 @@ public class ProcessLifecycleTests
     [SkippableFact]
     public async Task ParentProcessDies_ChildPsBashExitsPromptly()
     {
-        Skip.IfNot(CanRun, "Windows + built ps-bash.exe required");
+        Skip.IfNot(OperatingSystem.IsWindows(), "Windows-only");
 
         // Spawn an intermediate cmd.exe which in turn spawns ps-bash -c "Start-Sleep 30".
         // Kill cmd.exe (the parent). The Job Object chain + parent-death watcher in
@@ -288,7 +286,7 @@ public class ProcessLifecycleTests
     [SkippableFact]
     public async Task IdleDaemon_AfterBackgroundJob_ExitsInsteadOfLingering()
     {
-        Skip.IfNot(CanRun, "Windows + built ps-bash.exe required");
+        Skip.IfNot(OperatingSystem.IsWindows(), "Windows-only");
 
         // A background job (`&`) runs in the psm1's lazily created runspace pool,
         // whose pipeline threads are FOREGROUND threads and are never closed. The
@@ -366,7 +364,7 @@ public class ProcessLifecycleTests
     [SkippableFact]
     public async Task SequentialCalls_FromOneParent_ReuseOneHost()
     {
-        Skip.IfNot(CanRun, "Windows + built ps-bash.exe required");
+        Skip.IfNot(OperatingSystem.IsWindows(), "Windows-only");
 
         // R07 acceptance: N sequential Bash-tool-style calls from ONE logical
         // session must reuse ONE warm daemon. Here the test process is the stable

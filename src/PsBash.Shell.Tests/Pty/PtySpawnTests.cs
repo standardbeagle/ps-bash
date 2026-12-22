@@ -76,6 +76,9 @@ public class PtySpawnTests
             Assert.Contains("IsOutputRedirected=False", probeOutput);
             // Hand-off env var: host should observe PSBASH_PTY_ATTACHED=1.
             Assert.Contains("PSBASH_PTY_ATTACHED=1", probeOutput);
+            // The terminal is also the session's controlling terminal, or Ctrl+C, Ctrl+Z and a resize signal nobody.
+            // REGRESSION: macOS opens the slave before the child's setsid(), so the open did not make it one.
+            Assert.Contains("ControllingTerminal=True", probeOutput);
 
             using var waitCts = new CancellationTokenSource(HangGuard.Limit);
             int exitCode = await spawner.WaitForExitAsync(waitCts.Token);
@@ -419,8 +422,14 @@ public class PtySpawnTests
         var hostBinDir = Path.Combine(dir.FullName, "PsBash.Host", "bin");
         if (!Directory.Exists(hostBinDir)) return null;
 
-        var debugHost = Path.Combine(hostBinDir, "Debug", "net10.0", name);
-        if (File.Exists(debugHost)) return debugHost;
+        // The host of the configuration under test first (bin/Release/net10.0 in CI), then a Debug one.
+        var separator = Path.DirectorySeparatorChar;
+        foreach (var configuration in asmDir.Contains($"{separator}Release{separator}", StringComparison.OrdinalIgnoreCase)
+                     ? new[] { "Release", "Debug" } : ["Debug"])
+        {
+            var built = Path.Combine(hostBinDir, configuration, "net10.0", name);
+            if (File.Exists(built)) return built;
+        }
 
         // On Linux only Linux-rid builds run; same for macOS. Windows-only
         // builds (win-x64) only run when OS is Windows. Filter accordingly so

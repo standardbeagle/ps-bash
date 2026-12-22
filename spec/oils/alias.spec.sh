@@ -8,7 +8,6 @@ echo status=$?
 foo x
 unalias -- foo
 foo x
-# dash doesn't accept --
 ## STDOUT:
 status=0
 x

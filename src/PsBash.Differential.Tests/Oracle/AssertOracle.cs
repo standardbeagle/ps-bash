@@ -57,6 +57,9 @@ public static class AssertOracle
     /// <summary>Test seam: the differential fixture's warm-host endpoint.</summary>
     internal static string DifferentialEndpointForTest => Fixture.EndpointForTest;
 
+    /// <summary>The ps-bash launcher the tests run, or null when it is not built.</summary>
+    internal static string? PsBashPath => Fixture.PsBashPath;
+
     /// <summary>
     /// ps-bash only (no bash oracle) on the SHARED warm host. A test that asserts a property bash cannot
     /// reproduce (exit status of `bash -c`, a ps-bash-specific message) uses this instead of

@@ -77,7 +77,8 @@ foo=$(/bin/echo -e 'a\nb\x01c'\'d)
 case $SH in dash|mksh|zsh) return ;; esac
 
 
-set | grep -A1 foo
+# ps-bash guard: grep -A1 also printed whatever variable the machine has after foo (npm_config_prefix, windir).
+set | grep '^foo='
 
 # Will print multi-line and binary data literally!
 #declare -p foo
@@ -91,7 +92,9 @@ pf  $'a\nb\001c\'d'
 @Q  $'a\nb\001c\'d'
 ## END
 ## status: 0
-## XFAIL ps-bash platform-windows-unix-bin expects /bin/echo, which Windows does not have, so foo is empty; and even with foo set, Windows' lowercase windir variable follows foo in set, so grep -A1 foo prints it too (intentional-differences.md, Platform)
+## XFAIL ps-bash@macos,windows platform-bin-echo owner=standardbeagle macOS' /bin/echo does not know -e, and Windows has no /bin/echo
+## NOW ps-bash@macos {"status":0,"stdout":"foo='-e a\\nb\\x01c'\\''d'\npf  -e\\ a\\\\nb\\\\x01c\\'d\n@Q  '-e a\\nb\\x01c'\\''d'\n"}
+## NOW ps-bash@windows {"status":0,"stdout":"foo=\npf  ''\n@Q  ''\n"}
 ## timeout: 10
 ## real-launcher
 
@@ -103,7 +106,8 @@ case $SH in dash|zsh) return ;; esac
 
 foo=spam
 
-set | grep -A1 foo
+# ps-bash guard: grep -A1 also printed whatever variable the machine has after foo (npm_config_prefix, windir).
+set | grep '^foo='
 
 # Will print multi-line and binary data literally!
 typeset -p foo

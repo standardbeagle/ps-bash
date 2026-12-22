@@ -71,18 +71,16 @@ public class PipeStageUpstreamStopTests : IClassFixture<SharedPwshFixture>
 
     /// <summary>
     /// Every host of a steppable pipeline must turn an inner command's raw stop request into its own (as
-    /// InvokeBashPipeStageCommand does), or the outer pipeline ends nothing. The native-command wrapper and a job's
-    /// program stand-in (JobProgramLookup, <c>Invoke-BashNative</c>) step a native program only, which never asks for
-    /// that stop.
+    /// InvokeBashPipeStageCommand does), or the outer pipeline ends nothing. The native-command wrapper steps a program
+    /// PowerShell starts, which never asks for that stop; the stand-ins that step <c>Invoke-BashNative</c> share one text
+    /// (<c>PsBuild.SteppedProgram</c>), which asks as itself.
     /// </summary>
     [Fact]
     public void Cmdlets_HostASteppablePipelineOnlyWhereTheUpstreamStopIsHandled()
     {
         var allowed = new HashSet<string>(StringComparer.Ordinal)
         {
-            "InvokeBashPipeStageCommand.cs", "InvokeBashNativeCommand.cs", "JobProgramLookup.cs",
-            // A stand-in like JobProgramLookup's: the steppable pipeline it hosts is Invoke-BashNative, which handles the stop.
-            "HostTerminalLookup.cs",
+            "InvokeBashPipeStageCommand.cs", "InvokeBashNativeCommand.cs",
         };
         var dir = Path.Combine(RepoRoot(), "src", "PsBash.Cmdlets");
         var offenders = new List<string>();

@@ -431,9 +431,6 @@ x=$( false; echo command sub )
 
 false
 echo ok
-
-
-# ash doesn't reject errtrace, but doesn't implement it
 ## STDOUT:
 line=6
 subshell
@@ -488,9 +485,6 @@ trap - ERR  # disable trap
 
 echo F | grep zz
 echo ok
-
-
-# we don't set PIPESTATUS unless we get a pipeline
 ## STDOUT:
 A
 err [] status=1 [1]

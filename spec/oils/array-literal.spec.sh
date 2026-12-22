@@ -109,7 +109,6 @@ printf 'vals: '; argv.py "${a[@]}"
 a+=([hello]+=:34 [hello]+=:56)
 printf 'keys: '; argv.py "${!a[@]}"
 printf 'vals: '; argv.py "${a[@]}"
-# Bash >= 5.1 has a bug. Bash <= 5.0 is OK.
 ## stdout-json: "keys: vals: keys: vals: "
 ## status: 127
 ## timeout: 10
@@ -120,7 +119,6 @@ a=([j]=1 2 3 4)
 echo "status=$?"
 printf 'keys: '; argv.py "${!a[@]}"
 printf 'vals: '; argv.py "${a[@]}"
-# Bash outputs warning messages and succeeds (exit status 0)
 ## stdout-json: "status=0\nkeys: vals: "
 ## status: 127
 ## timeout: 10
@@ -219,7 +217,8 @@ status=1
 status=1
 ## END
 ## status: 127
-## XFAIL ps-bash platform-windows-env-case variables a and A collide (PowerShell variable names are case-insensitive): "A: cannot convert indexed to associative array"
+## XFAIL ps-bash arch-names-differ-only-in-case owner=standardbeagle EXCEPTION, 0.15.7 does the same: array names that differ only in case are one array on every system, on Windows plain variables too, so a later FILES=(c) changes files; a store of its own after 0.15.13 (intentional-differences.md)
+## NOW ps-bash@linux,macos,windows {"status":127,"stdout":"status=1\nstatus=0\n"}
 ## timeout: 10
 
 #### (strict_array) s+=()

@@ -45,6 +45,7 @@ public class PathMappingGuardTests
     {
         ["BashPath.cs"] = "the outbound helper itself",
         ["WindowsPath.cs"] = "the inbound mapper itself (and its /tmp text inverse)",
+        ["RmRootPolicy.cs"] = "compares an operand's text with the spellings of a root; the result is never opened or shown",
         ["TarMemberFilter.cs"] = "archive member names: a tar written on Windows may carry '\\' separators on any OS",
         ["InvokeBashTarCommand.cs"] = "archive member names read from an archive (same reason)",
     };

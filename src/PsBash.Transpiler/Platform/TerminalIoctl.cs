@@ -4,7 +4,8 @@ namespace PsBash.Core.Platform;
 
 /// <summary>
 /// The ONLY declaration of <c>ioctl(2)</c> in ps-bash (guard <c>PlatformProbeGuardTests</c>): read and set a terminal's
-/// window size (<c>TIOCGWINSZ</c> / <c>TIOCSWINSZ</c>). POSIX only.
+/// window size (<c>TIOCGWINSZ</c> / <c>TIOCSWINSZ</c>), and take a terminal as controlling terminal (<c>TIOCSCTTY</c>).
+/// POSIX only.
 /// <para>
 /// <b>Why one helper.</b> <c>ioctl</c> is variadic — <c>int ioctl(int fd, unsigned long request, ...)</c> — and a
 /// P/Invoke declaration is always a fixed-argument call. On Linux (x86-64 SysV and standard AAPCS64) and on macOS
@@ -63,6 +64,30 @@ public static partial class TerminalIoctl
     {
         var ws = new Winsize { ws_row = rows, ws_col = cols };
         return Call(fd, TIOCSWINSZ, ref ws, out errno) == 0;
+    }
+
+    /// <summary><c>TIOCSCTTY</c> on macOS/BSD: 0x20007461 (<c>_IO('t', 97)</c>).</summary>
+    private const ulong TIOCSCTTY = 0x20007461UL;
+
+    /// <summary>
+    /// macOS: make the terminal on stdin this session's controlling terminal, when this process leads a session that has
+    /// none. Call it at the start of a program that <c>PosixPtySpawner</c> starts, before it reads the terminal.
+    /// <para>
+    /// The terminal's Ctrl+C, Ctrl+Z and resize signals go to the foreground group of the session it controls. A session
+    /// leader gets that by opening the terminal, and on Linux the spawned child does. macOS's <c>posix_spawn</c> opens the
+    /// files first and calls <c>setsid</c> after (xnu kern_exec.c), so the child was no session leader when it opened the
+    /// terminal: it had none, and Ctrl+C reached nobody.
+    /// </para>
+    /// <para>
+    /// The kernel decides and never takes a terminal away: it refuses (EPERM) a process that leads no session, a session
+    /// that has a terminal, and a terminal that belongs to another session. So the answer needs no check here.
+    /// </para>
+    /// </summary>
+    public static void TakeControllingTerminal()
+    {
+        if (!OperatingSystem.IsMacOS()) return;
+        var none = default(Winsize); // TIOCSCTTY reads no argument
+        Call(0, TIOCSCTTY, ref none, out _);
     }
 
     private static int Call(int fd, ulong request, ref Winsize ws, out int errno)

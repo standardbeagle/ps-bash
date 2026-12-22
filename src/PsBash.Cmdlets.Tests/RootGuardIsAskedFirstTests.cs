@@ -100,6 +100,22 @@ public class RootGuardIsAskedFirstTests : IDisposable, IClassFixture<SharedPwshF
         Run("Invoke-BashChmod '-R' 'u+w'").AssertSuccess(); // so that the clean-up can delete it
     }
 
+    /// <summary>mv asks before it copies or renames anything, and does move the folder when it is no root.</summary>
+    [Fact]
+    public void Mv_OfTheRoot_AsksBeforeItTouchesAnything()
+    {
+        var dest = Path.Combine(_own, "dest");
+        Directory.CreateDirectory(dest);
+        Assert.DoesNotContain('\'', dest);
+        RmRootPolicyResolver.TestRoot = _standIn;
+        Run($"Invoke-BashMv '-t' '{dest}'").AssertFailed(1, "it is the root of a file system");
+        AssertUntouched();
+        Assert.Empty(Directory.EnumerateFileSystemEntries(dest));
+        RmRootPolicyResolver.TestRoot = null;
+        Run($"Invoke-BashMv '-t' '{dest}'").AssertSuccess();
+        Assert.True(File.Exists(Path.Combine(dest, "stand-in", "d", "marker")));
+    }
+
     /// <summary>The settings add a protected folder and never replace one. Asked in words; nothing is started.</summary>
     [Fact]
     public void Settings_LeaveTheRealRootAndHomeProtected()

@@ -104,8 +104,6 @@ echo "\$ \\ \\ \p \q"
 # mksh and dash implement POSIX incompatible extensions.  $ ` " \ <newline>
 # are the only special ones
 echo "\a \b"
-
-# BUG
 ## stdout: \a \b
 ## status: 0
 ## timeout: 10
@@ -169,12 +167,6 @@ c3	c4
 # Same with $$, etc.  OSH won't do this because $? is a single token.
 echo $\
 ?
-
-#
-# Bad quotes
-#
-
-# TODO: Also test unterminated quotes inside ${} and $()
 ## stdout: 0
 ## status: 0
 ## timeout: 10
@@ -197,10 +189,6 @@ echo $\
 
 #### Semicolon
 echo separated; echo by semi-colon
-
-#
-# TODO: Variable substitution operators.
-#
 ## STDOUT:
 separated
 by semi-colon
@@ -214,9 +202,6 @@ by semi-colon
 # literal value of each character within the single-quotes. A single-quote
 # cannot occur within single-quotes"
 echo 'a\tb'
-
-# See if it supports ANSI C escapes.  Bash supports this, but dash does NOT.  I
-# guess dash you would do IFS=$(printf '\n\t')
 ## stdout: a\tb
 ## status: 0
 ## timeout: 10
@@ -235,7 +220,6 @@ echo $'single \' double \"'
 
 #### $'' with newlines
 echo $'col1\ncol2\ncol3'
-# In dash, \n is special within single quotes
 ## STDOUT:
 col1
 col2

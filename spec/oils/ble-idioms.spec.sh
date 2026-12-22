@@ -169,8 +169,6 @@ f4() { command return 3;  echo unexpected; return 0; }
 f2; echo "status=$?"
 f3; echo "status=$?"
 f4; echo "status=$?"
-# Note: zsh does not allow calling builtin through command
-# Note: ash does not have "builtin"
 ## STDOUT:
 status=3
 status=3
@@ -274,11 +272,6 @@ echo ---
 # doesn't work in zsh!
 ble/array#reverse a
 echo "${a[@]}"
-
-
-
-
-# Note: yash does not support calling function name with '#'
 ## STDOUT:
 1 2 3 4 5 6
 2 3 4 5 6
@@ -315,7 +308,6 @@ a=(typeset v=1)
 v=x
 "${a[@]}"
 echo "v=$v"
-# Note: ash/dash does not have arrays
 ## stdout: v=1
 ## status: 0
 ## timeout: 10
@@ -341,7 +333,6 @@ mksh) f1() { \builtin typeset v=1; echo "l:v=$v"; } ;;
 esac
 f1
 echo "g:v=$v"
-# Note: ash/dash/yash does not have "builtin"
 ## STDOUT:
 l:v=1
 g:v=x
@@ -365,8 +356,6 @@ echo "status=$?, a[2]=${a[2]}"
 a[3]=x
 eval 'a[1|2]=hello'
 echo "status=$?, a[3]=${a[3]}"
-# Note: ash/dash does not have arrays
-# Note: yash does not support a[index]=value
 ## STDOUT:
 status=0, a[1]=hello
 status=0, a[2]=hello
@@ -423,7 +412,6 @@ case $SH in ash|dash) exit 99 ;; esac
 a=(1 2 3)
 a=v
 argv.py "${a[@]}"
-# Note: ash/dash does not have arrays
 ## stdout:
 ## status: 127
 ## timeout: 10
@@ -444,6 +432,7 @@ declare -a a=([0]="99" [1]="2" [2]="3")
 declare -A A=([0]="99" [k]="v" )
 ## END
 ## status: 0
-## XFAIL ps-bash platform-windows-env-case variables a and A collide (PowerShell variable names are case-insensitive): "A: cannot convert indexed to associative array"
+## XFAIL ps-bash arch-names-differ-only-in-case owner=standardbeagle EXCEPTION, 0.15.7 does the same: array names that differ only in case are one array on every system, on Windows plain variables too, so a later FILES=(c) changes files; a store of its own after 0.15.13 (intentional-differences.md)
+## NOW ps-bash@linux,macos,windows {"status":0,"stdout":"declare -a a=([0]=\"99\" [1]=\"2\" [2]=\"3\")\ndeclare -a A=([0]=\"99\" [1]=\"2\" [2]=\"3\")\n"}
 ## timeout: 10
 ## real-launcher

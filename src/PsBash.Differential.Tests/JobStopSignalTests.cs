@@ -46,9 +46,12 @@ public class JobStopSignalTests
     {
         Skip.IfNot(OperatingSystem.IsLinux(), "reads the job's state from /proc");
         var r = await RunAsync(
-            "sleep 30 & p=$!; kill -STOP $p; s=$(cut -d' ' -f3 /proc/$p/stat); echo \"state=$s\"; " +
-            "kill -CONT $p; s=$(cut -d' ' -f3 /proc/$p/stat); echo \"state=$s\"; kill -9 $p; wait $p; echo \"wait=$?\"");
-        Assert.Equal("state=T\nstate=S\nwait=137\n", Out(r));
+            "sleep 30 & p=$!; sleep 31 & q=$!; kill -STOP $p; echo \"p=$(cut -d' ' -f3 /proc/$p/stat) q=$(cut -d' ' -f3 /proc/$q/stat)\"; " +
+            "kill -CONT $p; echo \"p=$(cut -d' ' -f3 /proc/$p/stat) q=$(cut -d' ' -f3 /proc/$q/stat)\"; kill -9 $p $q; wait $p; echo \"wait=$?\"");
+        // A process that is not stopped sleeps or runs from one moment to the next (S, R; D while it reads a page), so only
+        // T can be required, or ruled out. REGRESSION: the test wanted S after CONT and failed when it saw R.
+        // The second job shows that the signal reached the named job and no other.
+        Assert.Matches(@"\Ap=T q=[SRD]\np=[SRD] q=[SRD]\nwait=137\n\z", Out(r));
     }
 
     [SkippableFact]

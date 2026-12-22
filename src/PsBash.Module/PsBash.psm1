@@ -510,6 +510,7 @@ if ($__bw.Count -eq 0) { return }
 $__bn = [string]$__bw[0]
 $__bc = Resolve-BashCommand -Name $__bn -LoopMode $__blm
 $__bargs = @($__bw | Select-Object -Skip 1)
+if ($__bc -is [string]) { $__bc = Resolve-BashProgram $__bc $__bargs }
 if ($__bfed -and $__bc -is [string] -and $__bc -ceq $__bn -and $__bn -ne '' -and
         (Get-Command -Name ([WildcardPattern]::Escape($__bn)) -CommandType Function -ErrorAction Ignore)) {
     # A function is not piped to: its readers take from the scope's cursor themselves, a line at a time, as when it is
@@ -1179,6 +1180,8 @@ function Resolve-BashGlob {
     param([string[]]$Paths)
     $resolved = [System.Collections.Generic.List[string]]::new()
     foreach ($p in $Paths) {
+        # `\*` names no drive root: a name that begins with a backslash matches nothing (one rule, in C#).
+        if ($p -match '[*?[]' -and [PsBash.Cmdlets.BashGlobText]::BeginsNameWithBackslash($p)) { $resolved.Add($p); continue }
         # Runtime safety net: on Windows, map unix-style drive paths
         # (/c/.., /mnt/c/..) and native drive variants (c:/..) to a native
         # Windows path via the SAME shared mapper the transpiler uses, so a

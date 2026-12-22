@@ -22,6 +22,17 @@ internal static class WordShapes
         "$(echo c)", "\"$(echo c d)\"", "`echo c`", "$((1+2))",
     ];
 
+    /// <summary>
+    /// A literal backslash before a pattern, alone and where a variable in front is empty: in bash it begins a file name. On
+    /// Windows <c>\\*</c> and <c>$dir\\*</c> listed the root of the current drive.
+    /// </summary>
+    private static readonly string[] Backslashes =
+    [
+        @"$e\\*", @"""$e""\\*", @"$e\\*/x", @"""$e""\\*/x", @"\\\\*", @"$e\\\\*", @"$e\\?", @"$e\\[a-z]*", @"\\**", @"$e$e\\*", @"$(echo)\\*",
+        @"\\\\srv\\share\\*", @"$e\\\\srv\\share\\*", @"""\\\\srv\\share\\""*", @"'\\srv\share\'*", @"""$e\\""*", @"'\'*", @"$e'\'*",
+        @"/\\*", @"$e/\\*", @"./\\*", @"a/\\*", @"$x\\*", @"a\\b\\*", @"~\\*", @"$e\*", @"{\\*,$e\\*}", @"{}\\*", "{}/x", @"$e\\*{}/x",
+    ];
+
     /// <summary>Words that are no word, or whose value is not the same twice.</summary>
     private static readonly (string Pattern, string Why)[] Left =
     [
@@ -32,7 +43,7 @@ internal static class WordShapes
     ];
 
     internal static IReadOnlyList<string> All { get; } =
-        Pieces.Concat(Pieces.SelectMany(a => Pieces, (a, b) => a + b))
+        Pieces.Concat(Pieces.SelectMany(a => Pieces, (a, b) => a + b)).Concat(Backslashes)
             .Where(w => !Left.Any(l => Regex.IsMatch(w, l.Pattern))).Distinct().ToList();
 
     // -- the script and its answers -------------------------------------------------------------

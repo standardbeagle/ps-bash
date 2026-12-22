@@ -30,12 +30,7 @@ echo status=$?
 if test $? -eq 0; then
   echo fail
 fi
-
-
-
-status=1
-fail
 ## stdout:
-## status: 127
+## status: 0
 ## timeout: 10
 ## real-launcher

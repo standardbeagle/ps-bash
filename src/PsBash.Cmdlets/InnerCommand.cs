@@ -107,10 +107,11 @@ internal static class InnerCommand
         // `command prog 2>&1`: a program gets ONE pipe for stdout and stderr (docs/specs/stdio-messaging.md §4). In a
         // background job or a session holding secrets always through RunMerged: `& $c` would give it the process
         // environment, not the job's scalars or the session's granted secrets (no lookup hook sees a CommandInfo run
-        // directly). A batch file always: PowerShell's launcher passes its arguments to cmd.exe unescaped (BatchFile).
+        // directly). A batch file always: PowerShell's launcher passes its arguments to cmd.exe unescaped (BatchFile). And when
+        // PowerShell would expand an argument again (`env prog '*'`, ProgramArguments).
         if (invokeTarget is ApplicationInfo app
             && (StderrMerge.JoinsStdout(cmdlet) || InvokeBashNativeCommand.OwnsEnvironment
-                || InvokeBashNativeCommand.IsBatchFile(app.Path)))
+                || InvokeBashNativeCommand.IsBatchFile(app.Path) || ProgramArguments.Rewritten(cmdlet, argv.Skip(1))))
         {
             try
             {

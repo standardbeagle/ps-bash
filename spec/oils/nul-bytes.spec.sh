@@ -307,13 +307,6 @@ printf '.\001.' | show_string
 printf '.\000.' | show_string
 
 printf '\000' | show_string
-
-
-len=3
- 2e 01 2e
-len=1
- 2e
-len=0
 ## STDOUT:
 len=3
  2e 01 2e

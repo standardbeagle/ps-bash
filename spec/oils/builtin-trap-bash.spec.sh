@@ -109,10 +109,6 @@ echo A
 echo status=$?
 echo B
 echo status=$?
-
-
-
-# OSH doesn't ignore this
 ## STDOUT:
   [8]
 status=0
@@ -236,9 +232,6 @@ date | cat | wc -l
 date |
   cat |
   wc -l
-
-
-# Marking OK due to lastpipe execution difference
 ## STDOUT:
   [7]
 a
@@ -333,13 +326,6 @@ for x in 1 2; do
 done
 
 echo ok
-
-
-# NOT matching bash right now because 'while' loops don't have it
-# And we have MORE LOOPS
-#
-# What we really need is a trap that runs in the main loop and TELLS you what
-# kind of node it is?
 ## STDOUT:
   [7]
   [8]

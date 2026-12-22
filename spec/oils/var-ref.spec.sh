@@ -35,16 +35,6 @@ set -u
 echo NOUNSET
 echo undef=${!undef-'default'}
 echo undef=${!undef}
-
-
-# Bash 4.4 had been generating an empty string, but it was fixed in Bash 5.0.
-#
-# ## BUG bash STDOUT:
-# undef=default
-# undef=
-# NOUNSET
-# undef=default
-# ## END
 ## stdout: NOUNSET
 ## status: 1
 ## timeout: 10
@@ -90,16 +80,6 @@ echo status=$?
 a=(x y z)
 (argv.py "${!a[@]-default}")
 echo status=$?
-
-# Bash 4.4 had been generating an empty string for ${!undef[@]-}, but this was
-# fixed in Bash 5.0.
-#
-# ## BUG bash status: 0
-# ## BUG bash STDOUT:
-# ['default']
-# status=0
-# status=1
-# ## END
 ## STDOUT:
 status=1
 status=1
@@ -395,14 +375,6 @@ test-op0 'a2[0]'
 
 a3=(1 2 3)
 test-op0 'a3[@]'
-
-
-# Bash 4.4 had a bug in the section "==== a3[@] ====":
-#
-# ==== a3[@] ====
-# []
-# []
-# []
 ## STDOUT:
 ==== v1 ====
 ==== v2 ====
@@ -538,13 +510,6 @@ a=(x y)
 PWD=1
 ref='a[~+]'
 echo ${!ref}
-
-# Bash 4.4 had a bug, which was fixed in Bash 5.0.
-#
-# ## BUG bash status: 0
-# ## BUG bash STDOUT:
-# y
-# ## END
 ## stdout:
 ## status: 1
 ## timeout: 10

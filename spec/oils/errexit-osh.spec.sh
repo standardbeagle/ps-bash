@@ -13,7 +13,6 @@
 set -o errexit
 echo $(echo one; false; echo two)  # bash/ash keep going
 echo parent status=$?
-# dash and mksh: inner shell aborts, but outer one keeps going!
 ## STDOUT:
 one two
 parent status=0
@@ -119,9 +118,6 @@ fi
 if ! myfunc; then
   echo A
 fi
-
-
-# POSIX shell behavior:
 ## STDOUT:
 failing
 should not get here
@@ -220,7 +216,6 @@ status=0
 set -o errexit
 s=$(echo one; false; echo two;)
 echo "$s"
-# dash and mksh: whole thing aborts!
 ## STDOUT:
 one
 two
@@ -245,7 +240,6 @@ f() {
   echo $x
 }
 f
-# for dash and mksh, the INNER shell aborts, but the outer one keeps going!
 ## STDOUT:
 good
 status=0

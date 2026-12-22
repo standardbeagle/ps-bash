@@ -306,7 +306,7 @@ public sealed class InvokeBashRmCommand : BashCmdlet
             }
 
             // GNU never removes `.` / `..` (or `dir/.`), even with -rf.
-            if (RmRootPolicyResolver.IsDotOrDotDot(display))
+            if (RmRootPolicyResolver.IsDotOrDotDot(display, isWindows))
             {
                 FileSystemHelpers.WriteBashError(this,
                     $"rm: refusing to remove '.' or '..' directory: skipping '{display}'");
@@ -317,18 +317,14 @@ public sealed class InvokeBashRmCommand : BashCmdlet
             // Protected-path guard: refuse to delete the drive root or the
             // current user's home directory. Mirrors the psm1 oracle's
             // "refusing to remove: protected path" branch.
-            string? resolvedFull = null;
-            try
+            // Asked for a missing operand too: its text can name a root the lookup does not find (`\\`).
+            if (!RmRootPolicyResolver.TryFullPath(target, out var resolvedFull, out var unknown))
             {
-                if (File.Exists(target) || Directory.Exists(target))
-                {
-                    resolvedFull = Path.GetFullPath(target);
-                }
+                FileSystemHelpers.WriteBashError(this, $"rm: cannot remove '{display}': {unknown}");
+                hadError = true;
+                continue;
             }
-            catch { /* fall through */ }
-
-            if (resolvedFull is not null
-                && RmRootPolicyResolver.Refusal(display, resolvedFull, homeDir, recursive, rootPolicy, isWindows) is { } refusal)
+            if (RmRootPolicyResolver.Refusal(display, resolvedFull, homeDir, recursive, rootPolicy, isWindows) is { } refusal)
             {
                 FileSystemHelpers.WriteBashError(this, refusal);
                 hadError = true;

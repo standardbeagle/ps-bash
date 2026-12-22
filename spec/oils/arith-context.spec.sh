@@ -128,19 +128,6 @@ echo ${a[@]}
 
 echo ${a[]}
 echo status=$?
-
-
-
-# runtime failures
-
-
-
-
-# Others 
-# [ 1+2 -eq 3 ]
-# [[ 1+2 -eq 3 ]]
-# unset a[]
-# printf -v a[]
 ## STDOUT:
 status=1
 1 2 3

@@ -125,6 +125,24 @@ by command word in the host). Importing the module installs the
 running `npm`) gets the same start. Only a runspace that never imported it (a bare SDK runspace with the cmdlets alone)
 runs `& tool.cmd` through PowerShell's launcher.
 
+## Arguments PowerShell would expand
+
+PowerShell's native-command binder expands `*`, `?`, `[ ]` (Linux, macOS) and a leading `~` in every argument that is not
+written in quotes in the PowerShell text: a splatted array, a variable, a parenthesised value. Bash expanded the word
+already, so `prog "$@"` with an argument `*` named every file. Nothing in the text of a splatted element can switch this
+off, so ps-bash starts such a program itself:
+
+- One-word operands are emitted as a quoted string (`PsEmitter.KeepFromExpansion`), which the binder leaves alone.
+- Splatted operands: `& (Resolve-BashProgram prog $__bashsplat0) @__bashsplat0`. The cmdlet returns the name unchanged unless it
+  is a program and the binder would replace an argument (`ProgramArguments.Rewritten` asks the provider the same question);
+  then it returns `PsBuild.NativeProgramStandIn`. The usual call therefore runs exactly as before.
+- `Invoke-BashNative`, `InnerCommand` and `MergedProgramPath` (`xargs`, `find -exec`, `time`) ask the same question.
+
+Limit: a program started this way writes through ps-bash's pipe unless the host registered a terminal
+(`host-terminal.md`), so a full-screen program given such an argument has no terminal for its output.
+
+Guard: `Differential.Tests/ProgramArgumentsTests`, and the program half of `WordShapeTests`.
+
 ## Cost
 
 A `#!` sh script costs one nested ps-bash launcher, a new process plus a host start, exactly like `bash FILE`. The spec

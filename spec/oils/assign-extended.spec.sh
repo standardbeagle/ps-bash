@@ -187,7 +187,6 @@ code='x=(1 2 3)'
 typeset -a "$code"  # note: -a flag is required
 echo status=$?
 argv.py "$x"
-# bash allows it
 ## stdout: status=0
 ## status: 127
 ## timeout: 10
@@ -235,11 +234,6 @@ echo r=$r
 
 r=r3
 echo r=$r
-
-
-# mksh doesn't allow you to unset
-
-# bash doesn't allow you to unset
 ## STDOUT:
 r=r1
 r=r1

@@ -75,11 +75,11 @@ internal static class RmRootPolicyResolver
     /// Whether an operand is a filesystem root: <c>/</c>, a drive root <c>C:\</c>, a share root <c>\\srv\share</c>.
     /// <paramref name="typed"/> is the operand as written, <paramref name="fullPath"/> its full path (so <c>/usr/..</c> is
     /// already <c>/</c>), <paramref name="windows"/> which system's paths they are. The one root decision of rm's guards
-    /// and of chmod's <c>--preserve-root</c>. It works on the text alone and looks nothing up, so every system's
+    /// and mv's guards and of chmod's <c>--preserve-root</c>. It works on the text alone and looks nothing up, so every system's
     /// spellings are tested on every system, and no test needs a command aimed at a real root.
     /// </summary>
     public static bool IsRootOperand(string typed, string fullPath, bool windows)
-        => IsAllSlashes(typed) || IsRootText(fullPath, windows) || SamePath(fullPath, TestRoot, windows);
+        => NamesRoot(typed, windows) || NamesRoot(fullPath, windows) || SamePath(fullPath, TestRoot, windows);
 
     /// <summary>Whether <paramref name="fullPath"/> is the home folder <paramref name="home"/>, by the text alone.</summary>
     public static bool IsHomeOperand(string fullPath, string? home, bool windows)
@@ -117,43 +117,96 @@ internal static class RmRootPolicyResolver
 
     private static string TrimSeparators(string path, bool windows) => windows ? path.TrimEnd('\\', '/') : path.TrimEnd('/');
 
-    private static bool IsRootText(string fullPath, bool windows)
+    /// <summary>
+    /// Whether <paramref name="path"/> names a root once <c>.</c> and <c>..</c> are taken away. On Windows also the
+    /// spellings only Windows knows: <c>\</c>, <c>/c</c>, <c>/mnt/c</c>, <c>C:</c>, <c>\\</c> and anything up to
+    /// <c>\\srv\share</c>, and the volume names behind <c>\\?\</c>, <c>\\.\</c> and <c>\??\</c> (<c>C:</c>, <c>Volume{…}</c>,
+    /// <c>UNC\srv\share</c>, <c>GLOBALROOT\Device\HarddiskVolume1</c>).
+    /// </summary>
+    private static bool NamesRoot(string path, bool windows)
     {
-        int root = windows ? WindowsRootLength(fullPath) : fullPath.StartsWith('/') ? 1 : 0;
-        return root > 0 && TrimSeparators(fullPath, windows).Length <= TrimSeparators(fullPath[..root], windows).Length;
+        if (path.Length == 0) return false;
+        if (!windows) return path[0] == '/' && NothingLeft(path.Split('/'), 0, windows);
+        if (PsBash.Core.WindowsPath.TryMapUnixDrivePath(path, out var drive)) path = drive;
+        string p = path.Replace('/', '\\');
+        foreach (var device in new[] { @"\\?\", @"\\.\", @"\??\" })
+        {
+            if (!p.StartsWith(device, StringComparison.Ordinal)) continue;
+            var names = p[device.Length..].Split('\\', StringSplitOptions.RemoveEmptyEntries);
+            int volume = names.Length > 0 && names[0].ToUpperInvariant() is "UNC" or "GLOBALROOT" ? 3 : 1;
+            // GLOBALROOT\Device\Harddisk0\Partition1 is a volume too, named by two parts.
+            if (names.Length > 3 && names[2].StartsWith("Harddisk", StringComparison.OrdinalIgnoreCase)
+                && names[3].StartsWith("Partition", StringComparison.OrdinalIgnoreCase) && names[2][8..].All(char.IsAsciiDigit)) volume = 4;
+            return NothingLeft(names, volume, windows);
+        }
+        if (p.StartsWith(@"\\", StringComparison.Ordinal))
+            return NothingLeft(p.Split('\\', StringSplitOptions.RemoveEmptyEntries), 2, windows);
+        if (p[0] == '\\') return NothingLeft(p.Split('\\'), 0, windows);
+        if (!HasDrive(p)) return false;
+        return p.Length == 2 || p[2] == '\\' && NothingLeft(p[3..].Split('\\'), 0, windows);
     }
 
-    /// <summary>The length of a Windows path's root, as <see cref="Path.GetPathRoot(string)"/> gives it there: <c>C:\</c>,
-    /// <c>C:</c>, <c>\</c>, <c>\\srv\share</c>, each also behind <c>\\?\</c> or <c>\\.\</c>.</summary>
-    private static int WindowsRootLength(string path)
-    {
-        static bool Sep(char c) => c is '\\' or '/';
-        int Drive(int at) => path.Length > at + 1 && char.IsAsciiLetter(path[at]) && path[at + 1] == ':'
-            ? at + (path.Length > at + 2 && Sep(path[at + 2]) ? 3 : 2) : 0;
-        int NextSeparator(int at) { while (at < path.Length && !Sep(path[at])) at++; return at; }
-        // server and share: two names
-        int Share(int at) { int server = NextSeparator(at); return server >= path.Length ? path.Length : NextSeparator(server + 1); }
+    private static bool HasDrive(string path) => path.Length >= 2 && path[1] == ':' && char.IsAsciiLetter(path[0]);
 
-        if (path.Length == 0) return 0;
-        if (!Sep(path[0])) return Drive(0);
-        if (path.Length == 1 || !Sep(path[1])) return 1;
-        if (path.Length >= 4 && (path[2] == '?' || path[2] == '.') && Sep(path[3]))
+    /// <summary><c>C:</c>, <c>C:foo</c>: from that drive's current folder.</summary>
+    private static bool IsDriveRelative(string path) => HasDrive(path) && (path.Length == 2 || path[2] is not ('/' or '\\'));
+
+    /// <summary>No name is left after the first <paramref name="volume"/> parts. <c>..</c> of the root is the root, and
+    /// Windows drops a part of only dots and blanks.</summary>
+    private static bool NothingLeft(string[] parts, int volume, bool windows)
+    {
+        int depth = 0;
+        for (int i = volume; i < parts.Length; i++)
         {
-            if (path.Length >= 8 && path.AsSpan(4, 3).Equals("UNC", StringComparison.OrdinalIgnoreCase) && Sep(path[7])) return Share(8);
-            return Drive(4) is > 0 and var drive ? drive : Math.Min(path.Length, NextSeparator(4) + 1);
+            if (parts[i] == "..") depth = Math.Max(0, depth - 1);
+            else if (parts[i].Length > 0 && parts[i] != "." && !(windows && parts[i].Trim('.', ' ').Length == 0)) depth++;
         }
-        return Share(2);
+        return depth == 0;
     }
 
     /// <summary>The refusal of <c>--preserve-root=all</c> for a directory on another device.</summary>
     public static string DifferentDeviceMessage(string display) =>
         $"rm: skipping '{display}', since it's on a different device\nrm: and --preserve-root=all is in effect";
 
-    /// <summary>GNU never removes <c>.</c> / <c>..</c> (or <c>dir/.</c>): the last path component decides.</summary>
-    public static bool IsDotOrDotDot(string typed)
+    /// <summary>
+    /// GNU never removes <c>.</c> / <c>..</c> (or <c>dir/.</c>): the last path component decides. On Windows <c>C:</c>, <c>C:.</c>
+    /// and <c>C:..</c> are that drive's current folder and its parent, and a name of only dots and blanks (<c>...</c>) is
+    /// dropped, so it is the folder before it. <c>C:foo</c> is an ordinary name.
+    /// </summary>
+    public static bool IsDotOrDotDot(string typed, bool windows)
     {
-        var trimmed = typed.TrimEnd('/', '\\');
-        var leaf = trimmed.Length == 0 ? "" : trimmed[(trimmed.LastIndexOfAny(new[] { '/', '\\' }) + 1)..];
-        return leaf is "." or "..";
+        if (windows && IsDriveRelative(typed))
+        {
+            typed = typed[2..];
+            if (typed.Length == 0) return true;
+        }
+        var trimmed = windows ? typed.TrimEnd('/', '\\') : typed.TrimEnd('/');
+        var leaf = trimmed.Length == 0 ? "" : trimmed[((windows ? trimmed.LastIndexOfAny(['/', '\\']) : trimmed.LastIndexOf('/')) + 1)..];
+        return leaf is "." or ".." || windows && leaf.Length > 0 && leaf.Trim('.', ' ').Length == 0;
     }
+
+    /// <summary>
+    /// The full path the guards are asked about. False, with the reason, when it cannot be told: the command must then refuse
+    /// the operand, for nobody knows whether it is a root. It looks nothing up, so a file that does not exist has a full path
+    /// and keeps its ordinary answer; so does an empty operand.
+    /// </summary>
+    public static bool TryFullPath(string path, out string fullPath, out string reason)
+    {
+        fullPath = path;
+        reason = "";
+        if (path.Length == 0) return true;
+        try { fullPath = Path.GetFullPath(path); return true; }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or IOException or UnauthorizedAccessException or System.Security.SecurityException)
+        {
+            reason = "its full path cannot be told: " + ex.Message;
+            return false;
+        }
+    }
+
+    /// <summary>What mv says instead of moving <paramref name="typed"/>, or null when it may go on. It asks before it touches
+    /// anything: between two drives a move is a copy and then a removal, so <c>mv $dir\\ D:/x</c> with an empty dir would
+    /// have emptied the drive.</summary>
+    public static string? MoveRefusal(string typed, string fullPath, bool windows)
+        => windows && IsDriveRelative(typed) && IsDotOrDotDot(typed, windows) ? $"mv: cannot move '{typed}': it is the drive's current folder or its parent"
+            : IsRootOperand(typed, fullPath, windows) ? $"mv: cannot move '{typed}': it is the root of a file system" : null;
 }

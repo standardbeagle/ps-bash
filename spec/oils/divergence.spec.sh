@@ -104,5 +104,6 @@ status=0
 141
 ## END
 ## status: 0
-## XFAIL ps-bash wontfix-sigpipe no SIGPIPE: cat /dev/zero | head never gets 141 (also cat /dev/zero operand and /usr/bin/cat are not found on Windows)
+## XFAIL ps-bash wontfix-sigpipe owner=standardbeagle no SIGPIPE: cat /dev/zero | head never gets 141 (also cat /dev/zero operand and /usr/bin/cat are not found on Windows)
+## NOW ps-bash@linux,macos,windows {"status":124,"stdout":""}
 ## timeout: 10

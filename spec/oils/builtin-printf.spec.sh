@@ -197,7 +197,6 @@ printf '(%6s)\n' -42
 printf '(%06s)\n' 42
 printf '(%06s)\n' -42
 echo status=$?
-# mksh is stricter
 ## STDOUT:
 (    42)
 (   -42)
@@ -394,9 +393,6 @@ echo status=$?
 
 printf '[%X]\n' -42
 echo status=$?
-
-
-# osh DISALLOWS this because the output depends on the machine architecture.
 ## STDOUT:
 [18446744073709551574]
 status=0
@@ -525,7 +521,6 @@ printf '%z' 42
 echo status=$?
 printf '%-z' 42
 echo status=$?
-# osh emits parse errors
 ## STDOUT:
 status=1
 status=1
@@ -577,12 +572,6 @@ printf '[%i] ' ' -42z'
 echo status=$?
 
 exit 0  # ok
-
-# zsh is LESS STRICT
-
-# osh is like zsh but has a hard failure (TODO: could be an option?)
-
-# ash is MORE STRICT
 ## STDOUT:
 [-42] status=0
 [-42] status=0
@@ -639,9 +628,6 @@ printf '%d\n' $x
 echo status=$?
 printf '%d\n' xyz
 echo status=$?
-# zsh should exit 1 in both cases
-# fails but also prints 0 instead of 3abc
-# osh doesn't print anything invalid
 ## STDOUT:
 3
 status=1
@@ -669,13 +655,14 @@ status=0
 
 #### %(strftime format)T doesn't respect TZ if not exported
 
+# ps-bash guard: Europe/Lisbon, not its legacy alias Portugal, which needs tzdata-legacy (Ubuntu 24.04 leaves it out; bash then uses UTC).
 # note: this test leaks!  It assumes that /etc/localtime is NOT Portugal.
 
-TZ=Portugal  # NOT exported
+TZ=Europe/Lisbon  # NOT exported
 localtime=$(printf '%(%Y-%m-%d %H:%M:%S)T\n' 1557978599)
 
 # TZ is respected
-export TZ=Portugal
+export TZ=Europe/Lisbon
 tz=$(printf '%(%Y-%m-%d %H:%M:%S)T\n' 1557978599)
 
 #echo $localtime
@@ -690,10 +677,11 @@ fi
 
 #### %(strftime format)T TZ in environ but not in shell's memory
 
+# ps-bash guard: Europe/Lisbon, not its legacy alias Portugal, which needs tzdata-legacy (Ubuntu 24.04 leaves it out; bash then uses UTC).
 # note: this test leaks!  It assumes that /etc/localtime is NOT Portugal.
 
 # TZ is respected
-export TZ=Portugal
+export TZ=Europe/Lisbon
 tz=$(printf '%(%Y-%m-%d %H:%M:%S)T\n' 1557978599)
 
 unset TZ  # unset in the shell, but still in the environment
@@ -976,11 +964,6 @@ printf '%x\n' \'$too_large
 printf '%u\n' \'$too_large
 printf '%o\n' \'$too_large
 echo
-
-
-
-
-# osh rejects code points that are too large for a DIFFERENT reason
 ## STDOUT:
 too large
 0

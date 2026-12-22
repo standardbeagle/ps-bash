@@ -19,13 +19,6 @@ echo $(trap)
 
 echo 'trap | cat'
 trap | cat
-
-1 traps.txt
-( )
-$(trap)
-trap -- 'echo bye' EXIT
-trap | cat
-bye
 ## STDOUT:
 1 traps.txt
 ( )
@@ -36,7 +29,7 @@ trap | cat
 trap -- 'echo bye' EXIT
 bye
 ## END
-## status: 2
+## status: 0
 ## timeout: 10
 
 #### trap accepts/ignores --

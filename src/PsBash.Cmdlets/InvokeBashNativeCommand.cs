@@ -19,7 +19,8 @@ namespace PsBash.Cmdlets;
 /// <para>
 /// It also starts the program itself, merged or not, in a background job and in a session that holds secrets
 /// (<see cref="OwnsEnvironment"/>), and for a Windows batch file, which PowerShell's launcher hands to <c>cmd.exe</c>
-/// with its arguments unescaped (<see cref="PsBash.Core.Runtime.Processes.BatchFile"/>).
+/// with its arguments unescaped (<see cref="PsBash.Core.Runtime.Processes.BatchFile"/>), and when PowerShell would
+/// expand one of the arguments again (<see cref="ProgramArguments"/>).
 /// </para>
 /// <para>
 /// Otherwise — NAME is a function, alias, cmdlet or script, or the stage downstream splits stderr off again
@@ -50,6 +51,13 @@ public sealed class InvokeBashNativeCommand : BashCmdlet
     [Parameter]
     public SwitchParameter HostTerminal { get; set; }
 
+    /// <summary>
+    /// Set by a stand-in that steps this cmdlet (<see cref="PsBash.Core.Parser.PsBuild.SteppedProgram"/>): it is told that the program
+    /// reads no more, and asks the stages before it to stop itself. Without one the cmdlet asks.
+    /// </summary>
+    [Parameter]
+    public SteppedProgram? Stepped { get; set; }
+
     private StreamingChildProcess? _child;
     // The shell's stdin, fed to the program in place of the process stdin (JobStdin).
     private PsBash.Core.StdinCursor? _shellStdin;
@@ -76,7 +84,7 @@ public sealed class InvokeBashNativeCommand : BashCmdlet
         if (standIn is null && info is ApplicationInfo onTerminal && TryRunOnHostTerminal(onTerminal.Path, args, merge))
             return;
         // A batch file always: PowerShell's launcher passes its arguments to cmd.exe unescaped (PsBash.Core.Runtime.Processes.BatchFile).
-        if (standIn is null && info is ApplicationInfo app && (merge || OwnsEnvironment || IsBatchFile(app.Path)))
+        if (standIn is null && info is ApplicationInfo app && (merge || OwnsEnvironment || IsBatchFile(app.Path) || ProgramArguments.Rewritten(this, args)))
         {
             StartProgram(app.Path, args, merge);
             return;
@@ -109,7 +117,8 @@ public sealed class InvokeBashNativeCommand : BashCmdlet
         {
             // The program stopped reading: bash's producer dies of SIGPIPE.
             Finish();
-            UpstreamStop.Throw(this);
+            if (Stepped is { } standIn) standIn.Stopped(this);
+            else UpstreamStop.Throw(this);
             return;
         }
         _child.PumpAvailable(this);
@@ -232,16 +241,17 @@ public sealed class InvokeBashNativeCommand : BashCmdlet
     /// For a cmdlet that runs a command by name (<c>env</c>, <c>xargs</c>, <c>find -exec</c>, <c>command</c>): the program
     /// path to run through <see cref="RunMerged"/> when the cmdlet's stderr goes down the pipeline
     /// (<see cref="StderrMerge.Redirected"/>: merged, or split off to a file or <c>/dev/null</c>), the cmdlet runs in a
-    /// background job or a session holding secrets (<see cref="OwnsEnvironment"/>), or the program is a batch file
+    /// background job or a session holding secrets (<see cref="OwnsEnvironment"/>), PowerShell would rewrite one of
+    /// <paramref name="args"/> (<see cref="ProgramArguments"/>), or the program is a batch file
     /// (<see cref="PsBash.Core.Runtime.Processes.BatchFile"/>), and
     /// <paramref name="name"/> is a program the OS starts as it is; null otherwise (run it by name as before, where the
     /// lookup hook gives a <c>#!</c> script or a document <see cref="PsBash.Core.ProgramFile"/>'s stand-in).
     /// </summary>
-    internal static string? MergedProgramPath(PSCmdlet cmdlet, string name)
+    internal static string? MergedProgramPath(PSCmdlet cmdlet, string name, IEnumerable<string> args)
     {
         // In a background job always: PowerShell would start it with the process environment, not the job's scalars.
         if (string.IsNullOrEmpty(name)) return null;
-        bool ours = StderrMerge.Redirected(cmdlet) || OwnsEnvironment;
+        bool ours = StderrMerge.Redirected(cmdlet) || OwnsEnvironment || ProgramArguments.Rewritten(cmdlet, args);
         // Off Windows there is no batch file: no lookup unless the program is ours to start anyway.
         if (!ours && !OperatingSystem.IsWindows()) return null;
         try

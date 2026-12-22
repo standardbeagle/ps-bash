@@ -1,0 +1,126 @@
+name: Suites
+
+# Every xUnit suite, to its end, once, on every system, in a blocking step of its own. Build (pull requests, main) and
+# Publish (releases) both call this file, so a release is gated on exactly what a pull request is.
+#
+# A suite never gets a time limit that a healthy run can reach: a suite that is cut off reports nothing about the tests
+# it did not get to. The limits below are at least twice the slowest run seen (2026-12-22: Differential 20 min and Shell
+# 22 min, both on Windows). --blame-hang-timeout is above HangGuard.Limit (5 min, the tests' own guard), so a hung test
+# fails by itself with its transcript instead of the whole run being aborted.
+
+on:
+  # No input for the commit: it is always the one that started the calling workflow (Publish makes sure that this is the tag's).
+  workflow_call:
+
+permissions:
+  contents: read
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+  # Replay the recorded bash oracle; the live one is cassette-audit.yml's.
+  UPDATE_GOLDENS: '0'
+  PSBASH_ORACLE_LIVE: '0'
+  PSBASH_ORACLE_RECORD: '0'
+
+jobs:
+  suite:
+    name: ${{ matrix.suite }} (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest, macos-latest]
+        suite: [Units, Shell, Differential, Spec]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      # The whole solution: the suites start the launcher and the host built here.
+      - name: Build
+        id: build
+        run: dotnet build ps-bash.sln -c Release
+
+      # Test scripts write /tmp/... paths. In a variable assignment the path is not translated on Windows, so it names
+      # \tmp on the current drive, which a runner does not have. See task #26.
+      - name: Ensure /tmp exists (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          foreach ($drive in 'C:', (Split-Path -Qualifier $PWD.Path)) { New-Item -ItemType Directory -Force -Path "$drive\tmp" | Out-Null }
+
+      # fnm: used by the `fnm --use-on-cd` tests, which skip where it is absent.
+      - name: Install fnm (Linux)
+        if: matrix.suite == 'Units' && runner.os == 'Linux'
+        run: |
+          curl -fsSL https://fnm.vercel.app/install | bash -s -- --install-dir "$HOME/.fnm" --skip-shell
+          echo "$HOME/.fnm" >> "$GITHUB_PATH"
+
+      # Each of the four runs even when an earlier one failed, so one red suite does not hide another.
+      - name: Core.Tests
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.suite == 'Units' }}
+        timeout-minutes: 20
+        run: ./scripts/ci-suite.sh Core
+
+      - name: Escalation.Tests (security probes)
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.suite == 'Units' }}
+        timeout-minutes: 20
+        run: ./scripts/ci-suite.sh Escalation
+
+      - name: Cmdlets.Tests without a launcher on the PATH
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.suite == 'Units' && runner.os != 'Windows' }}
+        timeout-minutes: 10
+        # One test needs that; it skips in the step below. A skip here is a failure.
+        run: |
+          dotnet test src/PsBash.Cmdlets.Tests/PsBash.Cmdlets.Tests.csproj --no-build -c Release \
+            --filter 'FullyQualifiedName~Bash_WithNoLauncher_RunsTheHostShell' \
+            --logger 'trx;LogFileName=NoLauncher.trx' --results-directory TestResults/NoLauncher
+          grep -q 'outcome="Passed"' TestResults/NoLauncher/NoLauncher.trx || { echo "::error::the test did not run"; exit 1; }
+
+      - name: Cmdlets.Tests
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.suite == 'Units' }}
+        timeout-minutes: 25
+        # The `bash -c` tests start the launcher from the PATH and skip without it. It is this commit's, by its full path.
+        run: |
+          launcher="$PWD/src/PsBash.Shell/bin/Release/net10.0/ps-bash"
+          if [ "$RUNNER_OS" = Windows ]; then launcher="$launcher.exe"; fi
+          [ -x "$launcher" ] || { echo "::error::no launcher at $launcher"; exit 1; }
+          export PATH="$(dirname "$launcher"):$PATH"
+          found="$(command -v ps-bash)"
+          echo "ps-bash under test: $found"
+          [ "$found" -ef "$launcher" ] || { echo "::error::the PATH finds $found, not $launcher"; exit 1; }
+          ./scripts/ci-suite.sh Cmdlets
+
+      - name: Host.Tests
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.suite == 'Units' }}
+        timeout-minutes: 20
+        run: ./scripts/ci-suite.sh Host
+
+      - name: fzf for FzfInputTests
+        if: matrix.suite == 'Differential' && runner.os == 'Linux'
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq fzf && fzf --version
+
+      - name: ${{ matrix.suite }}.Tests
+        if: matrix.suite != 'Units'
+        timeout-minutes: 75
+        run: ./scripts/ci-suite.sh ${{ matrix.suite }}
+
+      - name: Skip report
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: python3 scripts/skip-report.py TestResults "${{ matrix.suite }} (${{ matrix.os }})"
+
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: test-results-${{ matrix.suite }}-${{ matrix.os }}
+          path: |
+            TestResults/**/*.trx
+            TestResults/**/*Sequence*.xml
+            src/PsBash.Differential.Tests/Goldens/*.received.txt
+          if-no-files-found: ignore

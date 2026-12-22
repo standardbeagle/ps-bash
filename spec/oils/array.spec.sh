@@ -431,9 +431,6 @@ echo ${array[1+2]}
 
 code='1+2'
 echo ${array[$code]}
-
-
-# it still dynamically parses
 ## STDOUT:
 three
 three
@@ -572,10 +569,6 @@ two=1
 #### Regression: Assigning with out-of-range negative index
 a=()
 a[-1]=1
-
-
-
-# Note: mksh interprets -1 as 0xFFFFFFFF
 ## stdout:
 ## status: 1
 ## timeout: 10

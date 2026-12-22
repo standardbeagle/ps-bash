@@ -2188,13 +2188,26 @@ public static class PsBuild
     public static string NativeProgramStandIn(string path)
     {
         var p = SingleQuote(path);
-        return "begin { " + ArgvLiterals
-               + "; if ($MyInvocation.ExpectingInput) { $__psbtS = { Invoke-BashNative -- " + p
-               + " " + ArgvSplat + " }.GetSteppablePipeline(); $__psbtS.Begin($true) } }\n"
-               + "process { if ($__psbtS) { $__psbtS.Process($_) } }\n"
-               + "end { if ($__psbtS) { $__psbtS.End() } else { Invoke-BashNative -HostTerminal -- " + p + " " + ArgvSplat + " }\n"
+        return SteppedProgram(path)
+               + "end { if ($__psbtS) { if (-not $__psbtR.StoppedReading) { $__psbtS.End() } } else { Invoke-BashNative -HostTerminal -- " + p + " " + ArgvSplat + " }\n"
                + "  if ($global:LASTEXITCODE -is [int] -and $global:LASTEXITCODE -ne 0) { [PsBash.Cmdlets.HostTerminalLookup]::FailCommand($ExecutionContext) } }";
     }
+
+    /// <summary>
+    /// The <c>begin</c> and <c>process</c> blocks of a stand-in that steps <c>Invoke-BashNative</c> for the program at
+    /// <paramref name="path"/> when input is piped to it (<c>$__psbtS</c>; the caller's <c>end</c> ends it).
+    /// <para>
+    /// <b>Invariant:</b> a request to stop the stages before the program comes from the stand-in, never out of the
+    /// steppable pipeline. Thrown in there it skipped the return of <c>Process</c>, and with it everything the program had
+    /// printed, and it named a command the outer pipeline does not have, so the stages after it never ended. The cmdlet
+    /// says through <c>-Stepped</c> that the program reads no more, and <c>SteppedProgram.StopUpstream</c> asks here.
+    /// </para>
+    /// </summary>
+    public static string SteppedProgram(string path) =>
+        "begin { " + ArgvLiterals
+        + "; if ($MyInvocation.ExpectingInput) { $__psbtR = [PsBash.Cmdlets.SteppedProgram]::new(); $__psbtS = { Invoke-BashNative -Stepped $__psbtR -- "
+        + SingleQuote(path) + " " + ArgvSplat + " }.GetSteppablePipeline(); $__psbtS.Begin($true) } }\n"
+        + "process { if ($__psbtS -and -not $__psbtR.StoppedReading) { $__psbtS.Process($_); if ($__psbtR.StoppedReading) { $__psbtR.StopUpstream($__psbtS, $ExecutionContext) } } }\n";
 
     public static string ForwardStageInputIfAny(string command) => ForwardStageInputIfAny(command, "");
 

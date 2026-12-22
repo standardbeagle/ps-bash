@@ -99,12 +99,6 @@ false
 # - 1 and == need space seprating them, but ! and ( don't.
 # - [[ needs whitesapce after it, but ]] doesn't need whitespace before it!
 [[ ''||! (1 == 2)&&(2 == 2)]] && echo true
-
-# NOTE on the two cases below.  We're comparing
-#   (a || b) && c   vs.   a || (b && c)
-#
-# a = true, b = false, c = false is an example where they are different.
-# && and || have precedence inside
 ## stdout: true
 ## status: 0
 ## timeout: 10
@@ -121,8 +115,6 @@ if test True || test '' && test ''; then
 else
   echo "NO precedence"
 fi
-
-# http://tldp.org/LDP/abs/html/testconstructs.html#DBLBRACKETS
 ## stdout: NO precedence
 ## status: 0
 ## timeout: 10
@@ -133,7 +125,6 @@ decimal=15
 octal=017   # = 15 (decimal)
 [[ $decimal -eq $octal ]] && echo true
 [[ $decimal -eq ZZZ$octal ]] || echo false
-# mksh doesn't implement this syntax for literals.
 ## STDOUT:
 true
 false
@@ -147,11 +138,6 @@ decimal=15
 hex=0x0f    # = 15 (decimal)
 [[ $decimal -eq $hex ]] && echo true
 [[ $decimal -eq ZZZ$hex ]] || echo false
-
-# TODO: Add tests for this
-# https://www.gnu.org/software/bash/manual/bash.html#Bash-Conditional-Expressions
-# When used with [[, the ‘<’ and ‘>’ operators sort lexicographically using the
-# current locale. The test command uses ASCII ordering.
 ## STDOUT:
 true
 false
@@ -273,8 +259,6 @@ echo status=$?
 echo status=$?
 [[ a 3> b ]]
 echo status=$?
-
-# Hm these shells use the same redirect trick that OSH used to!
 ## stdout:
 ## status: 2
 ## timeout: 10

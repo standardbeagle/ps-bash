@@ -8282,7 +8282,7 @@ public static partial class PsEmitter
         // nothing no command runs and the status is the substitution's (+""+"true"+""+, $(false), $(exit 42)).
         if (cmd.EnvPairs.IsEmpty && cmd.Words.Length == 1 && cmd.Words[0].Parts.Length == 1
             && cmd.Words[0].Parts[0] is WordPart.CommandSub)
-            return "$__psbash_cs = " + EmitAssignmentValue(cmd.Words[0]) + "; if ($__psbash_cs) { $__psbash_cw = @(ConvertTo-BashWords $__psbash_cs); & (Resolve-BashCommand $__psbash_cw[0]" + RunTimeNameLoopModeArg() + ") @($__psbash_cw | Select-Object -Skip 1) }";
+            return "$__psbash_cs = " + EmitAssignmentValue(cmd.Words[0]) + "; if ($__psbash_cs) { $__psbash_cw = @(ConvertTo-BashWords $__psbash_cs); $__psbash_cr = @($__psbash_cw | Select-Object -Skip 1); & (Resolve-BashProgram (Resolve-BashCommand $__psbash_cw[0]" + RunTimeNameLoopModeArg() + ") $__psbash_cr) @__psbash_cr }";
 
         // Env-var prefix: VAR=value cmd — set VAR only for the duration of cmd,
         // then restore to its previous value to prevent leaking into the shell.
@@ -8390,12 +8390,13 @@ public static partial class PsEmitter
 
         if (arrayName || braceName)
         {
-            // `"$@" extra`: the first element is the command, the rest of the array and the operands its arguments.
+            // `"$@" extra`: the operands join the array, whose first element is the command (the first operand when the array is
+            // empty). Resolve-BashProgram so sees every argument (`"$@" $v`).
             var extra = new StringBuilder();
             for (int i = 1; i < cmd.Words.Length; i++)
-                extra.Append(' ').Append(OrderedArgDashLiteral(cmd.Words[i]) is { } dash ? PsBuild.SingleQuote(dash) : EmitArgWord(cmd.Words[i]));
+                extra.Append("; $__dyn += @(").Append(OperandValues(cmd.Words[i])).Append(')').Append(StopIfExpansionFailed(cmd.Words[i]));
             string wordsExpr = braceName ? "@(" + EmitArgWord(cmd.Words[0]) + ")" : EmitUnquotedSplitWordArray(cmd.Words[0]);
-            sb.Append("& { $__dyn = " + wordsExpr + "; if ($__dyn.Count -gt 0) { $__dynrest = @($__dyn | Select-Object -Skip 1); & (Resolve-BashCommand $__dyn[0]" + RunTimeNameLoopModeArg() + ") @__dynrest" + extra + " } else { $global:LASTEXITCODE = 0 } }");
+            sb.Append("& { $__dyn = " + wordsExpr + extra + "; if ($__dyn.Count -gt 0) { $__dynrest = @($__dyn | Select-Object -Skip 1); & (Resolve-BashProgram (Resolve-BashCommand $__dyn[0]" + RunTimeNameLoopModeArg() + ") $__dynrest) @__dynrest } else { $global:LASTEXITCODE = 0 } }");
             AppendRedirectTail(sb, cmd.Redirects);
             if (!cmd.EnvPairs.IsEmpty)
             {
@@ -8448,8 +8449,12 @@ public static partial class PsEmitter
         // through Invoke-BashNative, which starts it with ONE pipe for both (PowerShell reads two and interleaves them
         // in whatever order its readers ran). Its dash operands are quoted: `-foo:bar` is one argument.
         bool mergeRunner = !dynamicName && !needsCallOperator && !isScriptCommand && leading.Length == 0 && cmd.Words.Length > 0
-            && NativeMergeRunner(cmd);
+            && (NativeMergeRunner(cmd) || PassesStopParsing(cmd));
         if (mergeRunner) leading = "Invoke-BashNative -- ";
+
+        // A program's operands: PowerShell expands `*` and a leading `~` in every one that is not written in quotes.
+        bool programCall = !mergeRunner && !isScriptCommand && commandWordText.Length > 0
+            && (dynamicName || needsCallOperator || MayBeProgram(cmd) && !IsPowerShellCommandName(GetLiteralValue(cmd.Words[0])!));
 
         // An operand PowerShell's binder would rewrite: every dash word for a run-time name or a merged-stderr run, else
         // the words no PowerShell callee receives intact (QuotedDashOperand). A Verb-Noun command keeps its syntax.
@@ -8472,8 +8477,10 @@ public static partial class PsEmitter
                 commandArgs,
                 argIndex => DashOperand(commandArgs[argIndex]) is { } dynDash
                     ? PsBuild.SingleQuote(dynDash)
+                    : programCall ? KeepFromExpansion(commandArgs[argIndex], EmitArgWord(commandArgs[argIndex]))
                     : EmitArgWord(commandArgs[argIndex]),
-                headPrelude: dynamicName ? "$__bashhead = " + leading[2..] + commandWordText + "; " : ""));
+                headPrelude: dynamicName ? "$__bashhead = " + leading[2..] + commandWordText + "; " : "",
+                programHead: !programCall ? null : dynamicName ? "$__bashhead" : commandWordText));
         }
         else
         {
@@ -8491,9 +8498,10 @@ public static partial class PsEmitter
                     }
                     var emittedArg = EmitWord(cmd.Words[i]);
                     var quotedArg = QuoteGeneralArgIfNeeded(emittedArg);
-                    sb.Append(GuardArgument(cmd.Words[i], ReferenceEquals(quotedArg, emittedArg)
+                    var argText = GuardArgument(cmd.Words[i], ReferenceEquals(quotedArg, emittedArg)
                         ? QuoteCommaLiteralWord(cmd.Words[i], emittedArg)
-                        : quotedArg));
+                        : quotedArg);
+                    sb.Append(programCall ? KeepFromExpansion(cmd.Words[i], argText) : argText);
                     continue;
                 }
                 sb.Append(leading);
@@ -9084,8 +9092,8 @@ public static partial class PsEmitter
                 return false;
             if (head.Length > 0) parts = parts.Insert(0, new WordPart.Literal(head));
             // bash 5.2 leaves a tilde on the right of an associative `[key]=value` literal (an indexed one expands it).
-            if (parts.Any(p => p is WordPart.TildeSub))
-                parts = parts.Select(p => p is WordPart.TildeSub ts ? (WordPart)new WordPart.Literal("~" + ts.User + (ts.SlashConsumed ? "/" : "")) : p).ToImmutableArray();
+            if (parts.Any(p => p is WordPart.TildeSub or WordPart.SingleQuoted { Tilde: not null }))
+                parts = parts.Select(p => p is WordPart.SingleQuoted { Tilde: { } written } ? new WordPart.Literal(written) : p is WordPart.TildeSub ts ? (WordPart)new WordPart.Literal("~" + ts.User + (ts.SlashConsumed ? "/" : "")) : p).ToImmutableArray();
             string valueExpr = "(" + EmitAssignmentValue(new CompoundWord(parts)) + ")";
             entries.Add(keyExpr + ", " + valueExpr);
             indexedEntries.Add("[string](Invoke-BashArith ([string]" + keyExpr + ")), " + valueExpr);
@@ -10082,7 +10090,7 @@ public static partial class PsEmitter
         int slash = s.IndexOf('/');
         string prefix = slash < 0 ? s : s[..(slash + 1)];
         var head = BashParser.DecomposeWord(prefix, braceExpansion: false);
-        if (head.IsDefaultOrEmpty || head[0] is not WordPart.TildeSub) return word;
+        if (head.IsDefaultOrEmpty || head[0] is not (WordPart.TildeSub or WordPart.SingleQuoted { Tilde: not null })) return word;
         if (slash >= 0 && slash + 1 < s.Length) head = head.Add(new WordPart.Literal(s[(slash + 1)..]));
         return head.AddRange(word.RemoveRange(0, n));
     }
@@ -11786,17 +11794,22 @@ public static partial class PsEmitter
         Func<int, string> emitPlainArg,
         string leadingTokens = "",
         string trailingTokens = "",
-        string headPrelude = "")
+        string headPrelude = "",
+        string? programHead = null)
     {
         var prelude = new StringBuilder(headPrelude);
         var call = new StringBuilder();
+        var splats = new StringBuilder();
         // The block below is a script block: the stage's pipeline input reaches its `$input`, not the
         // command inside. Forward it (see _pipeStageFeedsInput). Read before the args are emitted, which
         // may recurse (a nested substitution clears the flag for its own body).
         if (_pipeStageFeedsInput) call.Append(PsBuild.ForwardedStageInput);
         call.Append(leadingTokens);
+        int nameAt = call.Length;
         call.Append(commandName);
 
+        // One value; a program must not get it as a bare variable, which PowerShell expands (KeepFromExpansion).
+        string Hoisted(string variable) => programHead is null ? variable : "\"" + variable + "\"";
         int splatCounter = 0;
         // A word that assigns (`$((n+=2))`, `${w=q}`) must run BEFORE a later word reads the variable, but the
         // hoisted splat temps all run first. Such a word is evaluated in order into the prelude as well, so
@@ -11808,7 +11821,7 @@ public static partial class PsEmitter
             {
                 string v = $"$__bashsplat{splatCounter++}";
                 prelude.Append(v).Append(" = ").Append(emitPlainArg(i)).Append("; ");
-                call.Append(v);
+                call.Append(Hoisted(v));
             }
             else if (IsUnquotedSplitWord(args[i]))
             {
@@ -11818,27 +11831,40 @@ public static partial class PsEmitter
                        .Append(" = ")
                        .Append(emitted)
                        .Append("; ");
-                // failglob: the expansion error ends only its own statement, so stop before the command runs.
+                if (IsGlobWord(args[i]) || IsBraceGlobWord(args[i])) prelude.Append(FailglobStop);
                 // An invalid indirect reference (`${!a}`, a=/) abandons the command too.
-                if (IsGlobWord(args[i]) || IsBraceGlobWord(args[i])) prelude.Append("if (-not $?) { return }; ");
                 else if (emitted.Contains("Get-BashIndirectValue") || emitted.Contains(PsBuild.ExpansionErrorFunction)) prelude.Append(PsBuild.AbandonIfExpansionFailed);
                 call.Append('@').Append(tempVar.AsSpan(1));
+                splats.Append(' ').Append(tempVar);
             }
             else
             {
                 string plain = emitPlainArg(i);
+                // `prog "$@" "$(cmd)"`: cmd runs before Resolve-BashProgram looks at the arguments, for it can make a file
+                // that one of them matches.
+                if (programHead is not null && ContainsCommandSub(args[i].Parts))
+                {
+                    string v = $"$__bashsplat{splatCounter++}";
+                    prelude.Append(v).Append(" = ").Append(PsBuild.ArgValue(plain)).Append("; ");
+                    if (plain.Contains(PsBuild.ExpansionErrorFunction, StringComparison.Ordinal) || plain.Contains("Get-BashIndirectValue", StringComparison.Ordinal)) prelude.Append(PsBuild.AbandonIfExpansionFailed);
+                    call.Append(Hoisted(v));
+                    continue;
+                }
                 // A quoted word with a failing indirect reference (`"${!a[@]-d}"`, a=(x y)) abandons the command as
                 // well: evaluate it first, so the command never runs (it ran with the word empty).
                 if (plain.Contains("Get-BashIndirectValue", StringComparison.Ordinal) || plain.Contains(PsBuild.ExpansionErrorFunction, StringComparison.Ordinal))
                 {
                     string v = $"$__bashsplat{splatCounter++}";
                     prelude.Append(v).Append(" = ").Append(PsBuild.ArgValue(plain)).Append("; ").Append(PsBuild.AbandonIfExpansionFailed);
-                    call.Append(v);
+                    call.Append(Hoisted(v));
                 }
                 else call.Append(plain);
             }
         }
         call.Append(trailingTokens);
+        // A program's splatted arguments: PowerShell would expand them once more (Resolve-BashProgram).
+        if (programHead is not null && splats.Length > 0)
+            call.Remove(nameAt, commandName.Length).Insert(nameAt, "& (Resolve-BashProgram " + programHead + splats + ")");
 
         return $"& {{ {prelude}{call} }}";
     }
@@ -12592,18 +12618,25 @@ public static partial class PsEmitter
         if (suffix.StartsWith("/") && !suffix.StartsWith("//"))
         {
             var (find, replace) = SplitPatsubOperands(suffix[1..]);
-            return SubstituteExpr(open, varRef, TildeFind(find), replace, first: true);
+            return SubstituteExpr(open, varRef, TildeFind(find), TildeUser(replace), first: true);
         }
         // Replace all: ${VAR//find/replace} — escape find literally; 2-arg overload = all.
         if (suffix.StartsWith("//"))
         {
             var (find, replace) = SplitPatsubOperands(suffix[2..]);
-            return SubstituteExpr(open, varRef, TildeFind(find), replace, first: false);
+            return SubstituteExpr(open, varRef, TildeFind(find), TildeUser(replace), first: false);
         }
 
         // A leading unquoted `~` / `~/` of the pattern is the home directory (matched literally).
         static string TildeFind(string find)
             => find == "~" || find.StartsWith("~/", StringComparison.Ordinal) ? "\"$HOME\"" + find[1..] : find;
+
+        // A leading unquoted `~user` of the replacement is that user's home folder.
+        static string TildeUser(string replace)
+        {
+            var m = System.Text.RegularExpressions.Regex.Match(replace, @"^~([A-Za-z0-9_][\w.-]*)(?=/|$)");
+            return m.Success && PsBash.Core.Platform.AccountNames.TryHomeFolder(m.Groups[1].Value, out var home) ? home + replace[m.Length..] : replace;
+        }
 
         // A quoted / variable operand (`$'\n'`, `$nl`, `'x'`) is the quote-removed VALUE, matched literally; `$` in the
         // replacement is doubled because .NET reads `$1` / `$&` there.
@@ -14779,13 +14812,23 @@ public static partial class PsEmitter
     /// </summary>
     private static bool NativeMergeRunner(Command.Simple cmd)
     {
-        if (GetLiteralValue(cmd.Words[0]) is not { Length: > 0 } name) return false;
         if (_stderrMergeDepth == 0 && !RedirectsMergeStderr(cmd.Redirects)) return false;
-        return StdinReaders.Classify(name) == StdinReaders.Kind.Native
-            && !IsMappedCommandName(name)
-            && _definedFunctions?.Contains(name) != true && _unitFunctions?.Contains(name) != true
-            && !PsStatementKeywordCommands.Contains(name) && !PsKeywordCommandNames.Contains(name);
+        return IsProgramName(cmd);
     }
+
+    /// <summary>True when the command word is a literal name that only a program (or a function or command defined elsewhere)
+    /// answers to: not a ps-bash command, builtin, keyword or function of this script.</summary>
+    private static bool IsProgramName(Command.Simple cmd)
+        => MayBeProgram(cmd) && GetLiteralValue(cmd.Words[0]) is { } name
+            && StdinReaders.Classify(name) == StdinReaders.Kind.Native && !PsAliasNames.Contains(name)
+            && _definedFunctions?.Contains(name) != true && _unitFunctions?.Contains(name) != true;
+
+    /// <summary>True when a program can answer to the literal command word. A function of this script counts, as its definition may
+    /// never run (<c>command -v x || x() { ...; }</c>), and so does a name PowerShell has an alias for on Windows (<c>man</c>).</summary>
+    private static bool MayBeProgram(Command.Simple cmd)
+        => !cmd.Words.IsDefaultOrEmpty && GetLiteralValue(cmd.Words[0]) is { Length: > 0 } name
+            && !IsMappedCommandName(name, aliases: false)
+            && !PsStatementKeywordCommands.Contains(name) && !PsKeywordCommandNames.Contains(name);
 
     /// <summary>A compound command's own redirects (none for a simple command, a list, a pipeline...).</summary>
     private static ImmutableArray<Redirect> CompoundRedirects(Command cmd) => cmd switch
@@ -14848,9 +14891,9 @@ public static partial class PsEmitter
     private static bool IsAliasedCommandName(string name) => ModuleAliases.Names.Contains(name) || IsMappedCommandName(name);
 
     /// <summary>True when <paramref name="name"/> is a command the emitter maps to an <c>Invoke-Bash*</c> cmdlet (ignoring script-defined functions).</summary>
-    private static bool IsMappedCommandName(string name)
+    private static bool IsMappedCommandName(string name, bool aliases = true)
     {
-        if (_stateBuiltins.Contains(name) || PsAliasNames.Contains(name)) return true;
+        if (_stateBuiltins.Contains(name) || aliases && PsAliasNames.Contains(name)) return true;
         var prior = _definedFunctions;
         _definedFunctions = null;
         try { return TryEmitMappedCommand(new Command.Simple([new CompoundWord([new WordPart.Literal(name)])], [], []), out _); }
