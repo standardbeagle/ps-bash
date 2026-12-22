@@ -62,8 +62,8 @@ public static class BashLexer
                 if (end >= pos + 4 && input[end - 1] == ')' && input[end - 2] == ')') arithEnd = end;
             }
 
-            // Comments: skip to end of line.
-            if (c == '#')
+            // Comments: skip to end of line. Only a word starts one: the `#` of `!#` is text.
+            if (c == '#' && !AfterBang(tokens, pos))
             {
                 while (pos < len && input[pos] != '\n')
                     pos++;
@@ -118,24 +118,15 @@ public static class BashLexer
                 }
             }
 
-            // Process substitution: <(...) or >(...) — consume as a word.
-            // Quote-aware so a ')' inside a string in the producer does not
-            // close the region early.
-            if (c is '<' or '>' && pos + 1 < len && input[pos + 1] == '(')
-            {
-                int psStart = pos;
-                pos = ScanBalancedParens(input, pos + 2, 1); // skip <( or >(
-                string psText = input[psStart..pos];
-                tokens.Add(new BashToken(BashTokenKind.Word, psText, psStart));
-                continue;
-            }
+            // Process substitution `<(…)` / `>(…)` is word text, scanned below with whatever is glued to it (`<(a)b`).
+            bool procSub = StartsProcessSub(input, pos);
 
             // Two- and three-character operators. Probe with direct char reads
             // (no per-position Substring allocation) and emit interned string
             // literals as token text (no per-token allocation). Behaviour mirrors
             // the previous Substring(pos,2) switch exactly, including which forms
             // reclassify a preceding IO-number.
-            if (pos + 1 < len)
+            if (!procSub && pos + 1 < len)
             {
                 char c2 = input[pos + 1];
                 char c3 = pos + 2 < len ? input[pos + 2] : '\0';
@@ -227,46 +218,16 @@ public static class BashLexer
                 }
             }
 
-            // Empty braces {} — literal word (find -exec, xargs -I{}, etc.)
-            if (c == '{' && pos + 1 < len && input[pos + 1] == '}')
-            {
-                tokens.Add(new BashToken(BashTokenKind.Word, "{}", pos));
-                pos += 2;
-                continue;
-            }
-
-            // Brace expansion: {a,b,c} or {1..10} — treat as a word, not LBrace.
-            if (c == '{' && IsBraceExpansion(input, pos))
-            {
-                int braceStart = pos;
-                pos = ScanWord(input, pos);
-                string braceText = input[braceStart..pos];
-                tokens.Add(new BashToken(BashTokenKind.Word, braceText, braceStart));
-                continue;
-            }
-
-            // `{` / `}` glued to more word text (`}_{a,b}`, `{x}_a`, `{1.3}`) are ordinary characters of a word:
-            // they are reserved only as a standalone token.
-            if ((c == '{' || c == '}') && pos + 1 < len && !IsBlankOrOperatorChar(input[pos + 1])
-                && !(c == '{' && TryScanNamedFd(input, pos, out _)))
-            {
-                int glued = pos;
-                pos = ScanWord(input, pos + 1);
-                tokens.Add(new BashToken(BashTokenKind.Word, input[glued..pos], glued));
-                continue;
-            }
-
-            // Named-fd redirect prefix: {name}>file / {name}<file (bash allocates
-            // a free fd into $name). Emit {name} as a Word so it is NOT lexed as
-            // LBrace — otherwise the parser tries to parse a brace group and throws
-            // on the common `exec {fd}>file` idiom. The fd allocation has no
-            // PowerShell equivalent; the parser drops the prefix (documented degrade).
-            if (c == '{' && TryScanNamedFd(input, pos, out int nfdEnd))
-            {
-                tokens.Add(new BashToken(BashTokenKind.Word, input[pos..nfdEnd], pos));
-                pos = nfdEnd;
-                continue;
-            }
+            // A brace is reserved only as a token of its own. Glued to more text (`{a,b}`, `{x}_a`, `}_{a,b}`, `{fd}>f`,
+            // `{}`, `{}.bak`) it is an ordinary character of a word, scanned below like any other: a word cut after `{}`
+            // made `xargs -I{} rm -rf {}/build` run `rm -rf x /build`.
+            // So is one glued to a `!` (`!{`). A redirect's target or delimiter is always a word: `<<{`, `<<!`, `> !x`.
+            bool wordChar = c is '{' or '}' && pos + 1 < len
+                    && (!IsBlankOrOperatorChar(input[pos + 1]) || StartsProcessSub(input, pos + 1))
+                || c is '{' or '}' && AfterBang(tokens, pos)
+                // `!rm x` runs a command named `!rm` (not found); only a `!` of its own negates.
+                || c == '!' && ContinuesWord(input, pos + 1) && MayStartCommand(tokens)
+                || c is '{' or '}' or '!' && tokens.Count > 0 && IsRedirectOperator(tokens[^1].Kind);
 
             // `!(` is the extglob NEGATION in argument / pattern position (`[[ x == !(*.log) ]]`,
             // `case $f in !(*.o))`), but at command position `!(false)` is `!` + a subshell
@@ -279,7 +240,7 @@ public static class BashLexer
 
             // Single-character operators. Interned literal token text avoids the
             // per-token c.ToString() allocation.
-            (BashTokenKind Kind, string Text)? one = extGlobBang ? null : c switch
+            (BashTokenKind Kind, string Text)? one = extGlobBang || wordChar || procSub ? null : c switch
             {
                 '|' => (BashTokenKind.Pipe, "|"),
                 ';' => (BashTokenKind.Semi, ";"),
@@ -336,7 +297,7 @@ public static class BashLexer
                 forLine = 0;
             if (value == "for" && (tokens.Count == 0 || !(tokens[^1].Kind == BashTokenKind.Word && !IsReservedWord(tokens[^1].Value))))
                 forLine = LineAt(input, wordStart);
-            if (value.Contains("LINENO", StringComparison.Ordinal))
+            if (heredocDelimPending == 0 && value.Contains("LINENO", StringComparison.Ordinal)) // a delimiter is not expanded
                 value = SubstituteLineNumber(value, input, wordStart, forLine > 0 ? forLine : 0);
             BashTokenKind wordKind = ClassifyWord(value);
             tokens.Add(new BashToken(wordKind, value, wordStart));
@@ -546,7 +507,8 @@ public static class BashLexer
             if (c == '\'') { pos = ScanSingleQuoted(input, pos); continue; }
             if (c == '"') { pos = ScanDoubleQuoted(input, pos); continue; }
             if (c == '\\' && pos + 1 < len) { pos += 2; continue; }
-            if (char.IsWhiteSpace(c) || c is ';' or '&' or '|' or '<' or '>' or '(' or ')') break;
+            if (StartsProcessSub(input, pos)) { pos = ScanBalancedParens(input, pos + 2, 1); continue; }
+            if (c is ' ' or '\t' or '\n' or '\r' or ';' or '&' or '|' or '<' or '>' or '(' or ')') break;
             pos++;
         }
         rawDelim = input[start..pos];
@@ -621,32 +583,36 @@ public static class BashLexer
     /// <c>{</c> followed by content containing <c>,</c> or <c>..</c>, ending with <c>}</c>,
     /// with no unquoted whitespace inside.
     /// </summary>
-    /// <summary>
-    /// Detect a named-fd redirect prefix <c>{varname}</c> immediately followed
-    /// (no gap) by a redirect operator (<c>&lt;</c> or <c>&gt;</c>), e.g.
-    /// <c>{fd}&gt;file</c>. On success <paramref name="end"/> is the position of
-    /// the redirect operator (so the caller emits <c>{varname}</c> as one Word).
-    /// </summary>
-    private static bool TryScanNamedFd(string input, int pos, out int end)
-    {
-        end = pos;
-        int len = input.Length;
-        int p = pos + 1; // after '{'
-        if (p >= len || !(char.IsLetter(input[p]) || input[p] == '_'))
-            return false;
-        while (p < len && (char.IsLetterOrDigit(input[p]) || input[p] == '_'))
-            p++;
-        if (p >= len || input[p] != '}')
-            return false;
-        p++; // after '}'
-        if (p >= len || (input[p] != '>' && input[p] != '<'))
-            return false;
-        end = p; // Word spans {name}; redirect operator starts here.
-        return true;
-    }
-
     /// <summary>A CR that ends a line: CRLF (Windows scripts) or the last character of the input.</summary>
     private static bool IsLineEndCr(string input, int pos) => pos + 1 >= input.Length || input[pos + 1] == '\n';
+
+    /// <summary>True when <paramref name="pos"/> touches a <c>!</c> token: bash reads <c>!x</c> as one word (the parser joins them).</summary>
+    private static bool AfterBang(List<BashToken> tokens, int pos)
+        => tokens.Count > 0 && tokens[^1] is { Kind: BashTokenKind.Bang } bang && bang.Position + 1 == pos;
+
+    /// <summary>True when the text at <paramref name="pos"/> belongs to the word before it, line continuations skipped.</summary>
+    private static bool ContinuesWord(string input, int pos)
+    {
+        while (pos + 1 < input.Length && input[pos] == '\\' && input[pos + 1] is '\n' or '\r')
+            pos += input[pos + 1] == '\r' && pos + 2 < input.Length && input[pos + 2] == '\n' ? 3 : 2;
+        return pos < input.Length && (!IsBlankOrOperatorChar(input[pos]) || StartsProcessSub(input, pos));
+    }
+
+    /// <summary>
+    /// <see cref="IsCommandWordPosition"/>, and the places only the parser tells from an argument: after <c>time [-p]</c>, and
+    /// after the <c>)</c> of a case pattern.
+    /// </summary>
+    private static bool MayStartCommand(List<BashToken> tokens)
+    {
+        int n = tokens.Count;
+        if (IsCommandWordPosition(tokens, n)) return true;
+        if (tokens[n - 1].Kind == BashTokenKind.RParen) return true;
+        if (tokens[n - 1] is { Kind: BashTokenKind.Word, Value: "-p" }) n--;
+        return n > 0 && tokens[n - 1] is { Kind: BashTokenKind.Word, Value: "time" } && IsCommandWordPosition(tokens, n - 1);
+    }
+
+    private static bool StartsProcessSub(string input, int pos)
+        => input[pos] is '<' or '>' && pos + 1 < input.Length && input[pos + 1] == '(';
 
     private static bool IsBlankOrOperatorChar(char c)
         => c is ' ' or '\t' or '\n' or '\r' or '|' or '&' or ';' or '(' or ')' or '<' or '>';
@@ -731,6 +697,14 @@ public static class BashLexer
             if ((c is '+' or '*' or '?' or '!' or '@') && pos + 1 < len && input[pos + 1] == '(')
             {
                 pos = ScanExtGlob(input, pos + 2);
+                continue;
+            }
+
+            // Process substitution is part of the word it is glued to (`--rcfile=<(cmd)`), like `$(cmd)`.
+            // Quote-aware: a ')' inside a string in the producer does not close it.
+            if (StartsProcessSub(input, pos))
+            {
+                pos = ScanBalancedParens(input, pos + 2, 1);
                 continue;
             }
 
@@ -1244,6 +1218,9 @@ public static class BashLexer
 
         tokens[^1] = last with { Kind = BashTokenKind.IoNumber };
     }
+
+    private static bool IsRedirectOperator(BashTokenKind kind) =>
+        IsRedirectKind(kind) || kind is BashTokenKind.TLess or BashTokenKind.AmpGreat or BashTokenKind.AmpDGreat;
 
     private static bool IsRedirectKind(BashTokenKind kind) =>
         kind is BashTokenKind.Less or BashTokenKind.Great

@@ -17,6 +17,8 @@ public abstract record Command : BashNode
     /// the <c>BASH_LINENO</c> of a function it calls: the line where the token after its first word ENDS, because bash
     /// numbers the command when it reads that token (<c>x \&lt;nl&gt; arg</c> on 2 is line 3, <c>x 'a&lt;nl&gt;b'</c> on 9
     /// is 10, <c>x a \&lt;nl&gt; b</c> on 4 stays 4). 0 when not computed: use <see cref="Line"/>.
+    /// <see cref="SplitWord"/> is the text of a word the lexer handed over in pieces, which only a lexer bug can do:
+    /// a command that deletes or overwrites is then not run (<c>PsEmitter.WordGuard</c>).
     /// </summary>
     public sealed record Simple(
         ImmutableArray<CompoundWord> Words,
@@ -24,7 +26,8 @@ public abstract record Command : BashNode
         ImmutableArray<Redirect> Redirects,
         ImmutableArray<HereDoc> HereDocs = default,
         int Line = 0,
-        int ReportLine = 0) : Command;
+        int ReportLine = 0,
+        string? SplitWord = null) : Command;
 
     /// <summary>
     /// A pipeline of commands connected by <c>|</c> or <c>|&amp;</c>.

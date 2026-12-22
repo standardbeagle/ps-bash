@@ -1829,7 +1829,7 @@ public static partial class PsEmitter
         _emptyStdinDepth = 0; _context = default; _captureDepth = 0; _subshellDepth = 0; _andOrChainDepth = 0;
         _errexitMode = false; _errexitSetMode = false; _errexitExemptDepth = 0; _negatedDepth = 0; _negationGuardedAtRuntime = false;
         _errtraceMode = false; _lineBase = 0; _priorTrapLine = 0; _redirectLine = 0; _scriptRoot = false;
-        _loopReachesPastLine1 = false; _statementLine = 0; _bashLinenoMode = false; _debugSuppress = 0; _dqNestDepth = 0;
+        _loopReachesPastLine1 = false; _statementLine = 0; _bashLinenoMode = false; _debugSuppress = 0; _dqNestDepth = 0; _splitWord = null;
         _captureBody = null; _pipeStageFeedsInput = false; _loopLabels = null; _loopBarrier = default;
         _evalAtScriptTop = false; _runsDynamicCode = false; _canSetTrap = false; _functionDepth = 0;
         _evalStdinSeq = 0; _lastpipeStageDepth = 0; _unitFunctions = null; t_testGroupDepth = 0;
@@ -6122,7 +6122,7 @@ public static partial class PsEmitter
         return sb.ToString();
     }
 
-    private static string EmitSimple(Command.Simple cmd)
+    private static string EmitSimpleCore(Command.Simple cmd)
     {
         cmd = ExpandAliases(cmd);
         cmd = UnquoteBuiltinName(cmd);
@@ -8393,7 +8393,7 @@ public static partial class PsEmitter
             // `"$@" extra`: the first element is the command, the rest of the array and the operands its arguments.
             var extra = new StringBuilder();
             for (int i = 1; i < cmd.Words.Length; i++)
-                extra.Append(' ').Append(QuoteGeneralArgIfNeeded(EmitWord(cmd.Words[i])));
+                extra.Append(' ').Append(OrderedArgDashLiteral(cmd.Words[i]) is { } dash ? PsBuild.SingleQuote(dash) : EmitArgWord(cmd.Words[i]));
             string wordsExpr = braceName ? "@(" + EmitArgWord(cmd.Words[0]) + ")" : EmitUnquotedSplitWordArray(cmd.Words[0]);
             sb.Append("& { $__dyn = " + wordsExpr + "; if ($__dyn.Count -gt 0) { $__dynrest = @($__dyn | Select-Object -Skip 1); & (Resolve-BashCommand $__dyn[0]" + RunTimeNameLoopModeArg() + ") @__dynrest" + extra + " } else { $global:LASTEXITCODE = 0 } }");
             AppendRedirectTail(sb, cmd.Redirects);
@@ -8472,7 +8472,7 @@ public static partial class PsEmitter
                 commandArgs,
                 argIndex => DashOperand(commandArgs[argIndex]) is { } dynDash
                     ? PsBuild.SingleQuote(dynDash)
-                    : QuoteCommaLiteralWord(commandArgs[argIndex], EmitWord(commandArgs[argIndex])),
+                    : EmitArgWord(commandArgs[argIndex]),
                 headPrelude: dynamicName ? "$__bashhead = " + leading[2..] + commandWordText + "; " : ""));
         }
         else
@@ -8491,9 +8491,9 @@ public static partial class PsEmitter
                     }
                     var emittedArg = EmitWord(cmd.Words[i]);
                     var quotedArg = QuoteGeneralArgIfNeeded(emittedArg);
-                    sb.Append(ReferenceEquals(quotedArg, emittedArg)
+                    sb.Append(GuardArgument(cmd.Words[i], ReferenceEquals(quotedArg, emittedArg)
                         ? QuoteCommaLiteralWord(cmd.Words[i], emittedArg)
-                        : quotedArg);
+                        : quotedArg));
                     continue;
                 }
                 sb.Append(leading);
@@ -8680,7 +8680,7 @@ public static partial class PsEmitter
         // `> a-{one,two}`: brace expansion gives several words, also an ambiguous redirect (the array reached -Path).
         if (!word.Parts.IsDefaultOrEmpty && word.Parts.Any(p => p is WordPart.BracedTuple or WordPart.BracedRange))
             return OneWordOrAmbiguous(EmitArgWord(word), word);
-        return TransformRedirectTarget(EmitArgWord(word));
+        return EmitGuardedTarget(word);
     }
 
     /// <summary>The single word <paramref name="words"/> expands to, else the ambiguous-redirect stand-in naming <paramref name="word"/>.</summary>
@@ -9370,6 +9370,11 @@ public static partial class PsEmitter
         if (word.Parts is [WordPart.EscapedLiteral { Value: " " or "\t" }, ..])
             return FlattenPartsToDoubleQuotedString(word.Parts);
 
+        if (LiteralNeedsQuotes(word.Parts))
+            return TransformWordPath(TryGetPureLiteralText(word.Parts, out var plain)
+                ? PsBuild.SingleQuote(plain)
+                : FlattenPartsToDoubleQuotedString(word.Parts));
+
         if (word.Parts.Length == 1)
             return EscapeLeadingSplatSigil(
                 word, TransformWordPath(EmitBarewordPart(word.Parts[0], wholeWord: true)));
@@ -9437,6 +9442,33 @@ public static partial class PsEmitter
             ? "`" + emitted
             : emitted;
 
+    /// <summary>
+    /// True for a word whose literal text PowerShell would read as something else in an unquoted argument, so that it must be
+    /// one string: a brace or a blank only PowerShell knows beside other parts (escaped, <c>`{`}"$x"</c> still fails: the
+    /// braces are taken for a format item); a <c>$</c> that bash found no name after (<c>$\u00e9</c> reads a variable); an escaped
+    /// <c>\\*</c> or <c>\\~</c>, which PowerShell expands for a program (<c>sudo rm -r \\~</c> named the home directory).
+    /// </summary>
+    private static bool LiteralNeedsQuotes(ImmutableArray<WordPart> parts)
+    {
+        bool needs = false;
+        foreach (var p in parts)
+        {
+            switch (p)
+            {
+                case WordPart.GlobPart or WordPart.ProcessSub or WordPart.BracedTuple or WordPart.BracedRange:
+                    return false;
+                case WordPart.Literal { Value: var v }:
+                    needs |= parts.Length > 1 && PsBuild.BarewordNeedsEscape(v, atWordStart: false) || v.Length > 1 && v.Contains('$')
+                        || parts.Length > 1 && v == "$";
+                    break;
+                case WordPart.EscapedLiteral { Value: var e }:
+                    needs |= e is "*" or "?" or "[" or "~" || parts.Length > 1 && PsBuild.BarewordNeedsEscape(e, atWordStart: false);
+                    break;
+            }
+        }
+        return needs;
+    }
+
     /// <summary>True for a word holding an expandable tilde (~, ~+, ~-) that can render as one string: no glob, brace or process-substitution part (those keep their dedicated emitters).</summary>
     private static bool NeedsTildeFlatten(ImmutableArray<WordPart> parts)
     {
@@ -9471,6 +9503,14 @@ public static partial class PsEmitter
         if (parts[0] is WordPart.SingleQuoted or WordPart.DoubleQuoted
                      or WordPart.AnsiCQuoted or WordPart.CommandSub)
             return true;
+        // `-j$((n+1))`, `-x${a[0]}`: PowerShell reads `-j` as a parameter name, which ends at the first `(`, `.` or `[`.
+        if (parts[0] is WordPart.Literal { Value: ['-', var letter, ..] } && char.IsLetter(letter))
+            return true;
+        // Two quoted parts in a row: `a"$x""$y"` holds a doubled quote, which is ONE quote mark inside a PowerShell string.
+        for (int i = 0; i + 1 < parts.Length; i++)
+            if (parts[i] is WordPart.SingleQuoted or WordPart.DoubleQuoted or WordPart.AnsiCQuoted
+                && parts[i + 1] is WordPart.SingleQuoted or WordPart.DoubleQuoted or WordPart.AnsiCQuoted)
+                return true;
         // An expansion followed by more text (`$f.txt`, `$f[0]`, `${f}:x`, `$f,x`, `$((n)).x`).
         // Glued in a PowerShell argument-mode bareword, the text folds into the variable token:
         // `.txt` is MEMBER ACCESS (even on `${env:f}`), `[0]` indexing, `,` an array — so
@@ -9589,6 +9629,8 @@ public static partial class PsEmitter
                 // Glued to other text (`[$(cmd)]`), an unquoted $( ) is emitted inside a PS
                 // argument-mode bareword, whose $( ) end is found by the same naive paren count.
                 case WordPart.CommandSub when parts.Length > 1: return true;
+                // `--rcfile=<(cmd)`: PowerShell would read the file name's parenthesised expression as another argument.
+                case WordPart.ProcessSub when parts.Length > 1: return true;
                 case WordPart.DoubleQuoted dq when EmbedsCommandSubInString(dq.Parts, inDq: true): return true;
                 case WordPart.BracedVarSub bv when inDq && BracedVarLeavesString(bv): return true;
             }
@@ -9700,6 +9742,19 @@ public static partial class PsEmitter
                     // lines space-joined, as the glued bareword's $OFS join gave before (its bash
                     // word-splitting is not modelled here).
                     segs.Add(inDq ? EmitCommandSubString(cs, nested: false) : $"(@{EmitCommandSub(cs)[1..]} -join ' ')");
+                    break;
+                case WordPart.ProcessSub ps:
+                    FlushRun();
+                    segs.Add(EmitProcessSub(ps));
+                    break;
+                // `*<(cmd)`: no file name matches a pattern that ends in a temp file's path, so bash passes the pattern as
+                // text. PowerShell would read the glued parenthesised expression as another argument.
+                case WordPart.GlobPart gp when !inDq && parts.Any(q => q is WordPart.ProcessSub):
+                    segs.Add(PsBuild.SingleQuote(gp.Pattern));
+                    break;
+                case WordPart.TildeSub ts when !inDq && parts.Any(q => q is WordPart.ProcessSub):
+                    segs.Add(ts.User is null or "+" or "-" ? EmitWordPart(ts) : PsBuild.SingleQuote("~" + ts.User));
+                    if (ts.SlashConsumed) segs.Add("'/'");
                     break;
                 case WordPart.BracedVarSub bvs when inDq && BracedVarLeavesString(bvs):
                     FlushRun();
@@ -10160,7 +10215,8 @@ public static partial class PsEmitter
         {
             null => "$HOME",
             "+" => "$env:PWD",      // ~+  -> $PWD (the shell form, docs/specs/paths.md)
-            "-" => "$env:OLDPWD",   // ~-  -> $OLDPWD
+            // Unset, bash leaves the text: `rm -rf ~-/x` must not become `/x`.
+            "-" => "$($env:OLDPWD ?? '~-')",   // ~-  -> $OLDPWD
             // ~user / ~N (dirstack) have no faithful PowerShell equivalent; keep
             // the literal `~user` (degrade) rather than emitting a bogus var.
             _ => $"~{ts.User}",
@@ -12964,16 +13020,17 @@ public static partial class PsEmitter
         // at the closing brace, so `"${f}x"` / `"${f}_bak"` / `x="${f}1"` emitted `$env:fx` (another,
         // unset variable) and printed "" silently. A `$f` (no braces) is never followed by a name
         // char — the parser takes it into the name — but `$f?` is.
-        static bool Folds(char c) => c is ':' or '.' or '_' or '?' || char.IsAsciiLetterOrDigit(c);
+        static bool Folds(char c) => c is ':' or '.' or '_' or '?' || char.IsLetterOrDigit(c);
         // Quoted text glued after the variable folds the same way once flattened into one string:
         // `$y'x'`, `$y"x"`, `"$y""x"`.
         return part switch
         {
             WordPart.Literal lit => lit.Value.Length > 0 && Folds(lit.Value[0]),
             WordPart.EscapedLiteral el => el.Value.Length > 0 && Folds(el.Value[0]),
-            WordPart.SingleQuoted sq => sq.Value.Length > 0 && Folds(sq.Value[0]),
-            WordPart.AnsiCQuoted aq => ExpandAnsiCEscapes(aq.Value) is { Length: > 0 } s && Folds(s[0]),
-            WordPart.DoubleQuoted dq => dq.Parts.Length > 0 && NextPartNeedsBracing(dq.Parts[0]),
+            // An empty quoted part adds nothing, so what follows IT touches the name (`"$x"""b`): brace.
+            WordPart.SingleQuoted sq => sq.Value.Length == 0 || Folds(sq.Value[0]),
+            WordPart.AnsiCQuoted aq => ExpandAnsiCEscapes(aq.Value) is not { Length: > 0 } s || Folds(s[0]),
+            WordPart.DoubleQuoted dq => dq.Parts.Length == 0 || NextPartNeedsBracing(dq.Parts[0]),
             _ => false,
         };
     }
@@ -15820,13 +15877,13 @@ public static partial class PsEmitter
     /// </summary>
     /// <summary>
     /// A static operand (from <see cref="OrderedArgDashLiteral"/>) that a PowerShell callee never receives as written: a
-    /// bare <c>--</c> is consumed as end-of-parameters, <c>--%</c> stops parsing, and <c>-x:y</c> is split into <c>-x:</c>
-    /// and <c>y</c>. A bash function, and a stand-in for a program (a <c>#!</c> file, a background job's program), is
+    /// bare <c>--</c> is consumed as end-of-parameters, <c>--%</c> stops parsing, <c>-x:y</c> is split into <c>-x:</c>
+    /// and <c>y</c>, and <c>-x.y</c> into <c>-x</c> and <c>.y</c> (<c>-x[y</c> too). A bash function, and a stand-in for a program (a <c>#!</c> file, a background job's program), is
     /// PowerShell code, so these are single-quoted for every unmapped command; a program gets the same text either way.
     /// A plain <c>-e</c> stays bare (it reaches <c>$args</c> as <c>-e</c>; stand-ins pass it on through PsBuild.ArgvSplat).
     /// </summary>
     internal static bool BinderRewritesOperand(string dashLiteral)
-        => dashLiteral == "--" || dashLiteral.StartsWith("--%", StringComparison.Ordinal) || dashLiteral.IndexOf(':') > 0;
+        => dashLiteral == "--" || dashLiteral.StartsWith("--%", StringComparison.Ordinal) || dashLiteral.AsSpan().IndexOfAny(':', '.', '[') > 0;
 
     /// <summary>A PowerShell command name, Verb-Noun (<c>Get-ChildItem</c>): its operands keep PowerShell's parameter syntax.</summary>
     internal static bool IsPowerShellCommandName(string name)
@@ -15891,7 +15948,9 @@ public static partial class PsEmitter
         // else through EmitWord with passthrough quoting applied.
         bool orderedArgs = IsOrderedArgCmdlet(cmdlet);
 
-        string EmitPlainArg(int i)
+        string EmitPlainArg(int i) => GuardArgument(args[i], EmitPlainArgText(i));
+
+        string EmitPlainArgText(int i)
         {
             // Ordered-parser commands: EVERY dash-leading literal (and `--`) is a single-quoted
             // string, so no flag is ever a PowerShell parameter token. See OrderedArgCommands.
@@ -16029,7 +16088,7 @@ public static partial class PsEmitter
 
     /// <summary>An argument word, emitted and comma-quoted (<see cref="QuoteCommaLiteralWord"/>).</summary>
     private static string EmitArgWord(CompoundWord word)
-        => QuoteCommaLiteralWord(word, EmitWord(word));
+        => GuardArgument(word, QuoteCommaLiteralWord(word, EmitWord(word)));
 
     /// <summary>
     /// Quote a command ARGUMENT word that carries a bare, unquoted <c>,</c> literal.

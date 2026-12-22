@@ -1,0 +1,15 @@
+PSBASH-ORACLE-CASSETTE v1
+bash-version: 5.3.9(1)-release
+exit-code: 0
+script-length: 160
+stdout-length: 11
+stderr-length: 0
+==== SCRIPT ====
+n() { echo $#; }; n {<(: a,b)} {$(echo a,b)} {<(: a,b),c}; printf '<%s>' {$(echo {a,b} | wc -w),c}; echo; n --rcfile=<(:) a<(:)b <(:)x {}<(:) {<(:) *<(:) ~/<(:)
+==== STDOUT ====
+4
+<2><c>
+7
+
+==== STDERR ====
+

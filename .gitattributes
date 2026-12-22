@@ -9,3 +9,4 @@
 *.cs text eol=lf
 *.sh text eol=lf
 *.cassette text eol=lf
+src/PsBash.Differential.Tests/WordShapes/*.txt text eol=lf

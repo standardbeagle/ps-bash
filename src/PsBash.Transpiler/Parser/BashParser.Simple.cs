@@ -250,9 +250,11 @@ public sealed partial class BashParser
         var hereDocs = ImmutableArray.CreateBuilder<HereDoc>();
         var pendingHeredocs = new List<(string Delimiter, bool Expand, bool StripTabs, string? FdVar, int BodyStart, int BodyEnd, int Fd)>();
 
+        string? splitWord = null;
         while (true)
         {
             var kind = Peek().Kind;
+            splitWord ??= SplitWordAtCursor();
 
             if (kind == BashTokenKind.Word)
             {
@@ -294,6 +296,8 @@ public sealed partial class BashParser
 
                 var token = Advance();
                 var parts = DecomposeWord(token.Value);
+                if (token.Value.Contains("\\\n", StringComparison.Ordinal) || token.Value.Contains("\\\r", StringComparison.Ordinal))
+                    parts = JoinLiterals(parts);
                 words.Add(new CompoundWord(parts));
             }
             else if (kind == BashTokenKind.AssignmentWord)
@@ -344,7 +348,7 @@ public sealed partial class BashParser
                 var token = Advance();
                 // `!=` / `!x` / `!!` is ONE word when the text is adjacent (`test a != b`, `echo a !=b`, `echo !!`).
                 string bangText = token.Value;
-                while (Peek().Kind is BashTokenKind.Word or BashTokenKind.Bang && Peek().Position == token.Position + bangText.Length)
+                while (Peek().Kind is BashTokenKind.Word or BashTokenKind.AssignmentWord or BashTokenKind.Bang && Peek().Position == token.Position + bangText.Length)
                     bangText += Advance().Value;
                 words.Add(new CompoundWord(DecomposeWord(bangText)));
             }
@@ -412,7 +416,39 @@ public sealed partial class BashParser
             redirects.ToImmutable(),
             hereDocs.ToImmutable(),
             simpleLine,
-            reportLine);
+            reportLine,
+            splitWord);
+    }
+
+    /// <summary>
+    /// Neighbouring literal parts as one: a line continuation cuts a literal in two (<c>!\</c>, newline, <c>rm x</c>), and a command
+    /// name in pieces is not looked up as a name.
+    /// </summary>
+    private static ImmutableArray<WordPart> JoinLiterals(ImmutableArray<WordPart> parts)
+    {
+        var joined = ImmutableArray.CreateBuilder<WordPart>(parts.Length);
+        foreach (var part in parts)
+        {
+            if (part is WordPart.Literal next && joined.Count > 0 && joined[^1] is WordPart.Literal last)
+                joined[^1] = new WordPart.Literal(last.Value + next.Value);
+            else
+                joined.Add(part);
+        }
+        return joined.ToImmutable();
+    }
+
+    /// <summary>
+    /// The two halves of a word when the token at the cursor starts right where a word ended, else null.
+    /// In bash only a blank, a newline or an operator ends a word, so two word tokens never touch, nor does
+    /// a word touch the <c>!</c> before it (<c>!rm</c> is one name).
+    /// </summary>
+    private string? SplitWordAtCursor()
+    {
+        if (_pos == 0 || Peek().Kind is not (BashTokenKind.Word or BashTokenKind.AssignmentWord)) return null;
+        var before = _tokens[_pos - 1];
+        return before.Kind is BashTokenKind.Word or BashTokenKind.AssignmentWord or BashTokenKind.Bang && before.Position + before.Value.Length == Peek().Position
+            ? before.Value + Peek().Value
+            : null;
     }
 
     /// <summary>

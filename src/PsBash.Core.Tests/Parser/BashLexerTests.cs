@@ -797,6 +797,73 @@ public class BashLexerTests
             (BashTokenKind.Word, "+"));
     }
 
+    // REGRESSION: the word ended after `{}`, so `{}/build` was two arguments and `xargs -I{} rm -rf {}/build` got `/build`.
+    [Theory]
+    [InlineData("{}.bak")]
+    [InlineData("{}/build")]
+    [InlineData("{}{}")]
+    [InlineData("{}\"q r\".x")]
+    [InlineData("{}$x")]
+    [InlineData("{},a")]
+    [InlineData("{}{a,b}")]
+    [InlineData("x{}y")]
+    [InlineData("{}}")]
+    [InlineData("{}<(b c)")]
+    [InlineData("--rcfile=<(b c)")]
+    [InlineData("<(b c)x")]
+    [InlineData("a>(b c)/d")]
+    [InlineData("{<(b c)")]
+    [InlineData("a\u00a0b")]
+    public void Tokenize_GluedText_StaysOneWord(string word)
+    {
+        AssertTokens(Tokenize($"cp {word} z"),
+            (BashTokenKind.Word, "cp"),
+            (BashTokenKind.Word, word),
+            (BashTokenKind.Word, "z"));
+    }
+
+    // REGRESSION: a delimiter that starts with a glued brace was never registered, and the body lines ran as commands.
+    [Theory]
+    [InlineData("{}.end")]
+    [InlineData("{a,b}")]
+    [InlineData("{x}y")]
+    [InlineData("}x")]
+    [InlineData("<(a b)x")]
+    [InlineData("{")]
+    [InlineData("}")]
+    [InlineData("!")]
+    [InlineData("!{}.end")]
+    [InlineData("{}$LINENO")]
+    public void Tokenize_OddHeredocDelimiter_SkipsTheBody(string delimiter)
+    {
+        AssertTokens(Tokenize($"cat << {delimiter}\necho marker\n{delimiter}\nz"),
+            (BashTokenKind.Word, "cat"),
+            (BashTokenKind.DLess, "<<"),
+            (BashTokenKind.Word, delimiter),
+            (BashTokenKind.Newline, "\n"),
+            (BashTokenKind.Word, "z"));
+    }
+
+    [Theory]
+    [InlineData("> !x", BashTokenKind.Great, ">", "!x")]
+    [InlineData(">> {", BashTokenKind.DGreat, ">>", "{")]
+    [InlineData("&> }x", BashTokenKind.AmpGreat, "&>", "}x")]
+    [InlineData("<<< !", BashTokenKind.TLess, "<<<", "!")]
+    public void Tokenize_RedirectTarget_IsAWord(string redirect, BashTokenKind op, string opText, string target)
+    {
+        AssertTokens(Tokenize("echo " + redirect), (BashTokenKind.Word, "echo"), (op, opText), (BashTokenKind.Word, target));
+    }
+
+    [Theory]
+    [InlineData("echo {};", BashTokenKind.Semi, ";")]
+    [InlineData("echo {}|", BashTokenKind.Pipe, "|")]
+    [InlineData("echo {}>", BashTokenKind.Great, ">")]
+    [InlineData("echo {})", BashTokenKind.RParen, ")")]
+    public void Tokenize_EmptyBraces_EndAtAnOperator(string input, BashTokenKind kind, string text)
+    {
+        AssertTokens(Tokenize(input), (BashTokenKind.Word, "echo"), (BashTokenKind.Word, "{}"), (kind, text));
+    }
+
     [Fact]
     public void Tokenize_EmptyBracesInXargs_LexesAsWord()
     {
