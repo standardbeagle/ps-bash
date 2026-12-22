@@ -8394,7 +8394,7 @@ public static partial class PsEmitter
             // the array, so that Resolve-BashProgram sees every argument (`"$@" $v`).
             var extra = new StringBuilder();
             for (int i = 1; i < cmd.Words.Length; i++)
-                extra.Append(" + @(").Append(OperandValues(cmd.Words[i])).Append(')');
+                extra.Append("; $__dynrest += @(").Append(OperandValues(cmd.Words[i])).Append(')').Append(StopIfExpansionFailed(cmd.Words[i]));
             string wordsExpr = braceName ? "@(" + EmitArgWord(cmd.Words[0]) + ")" : EmitUnquotedSplitWordArray(cmd.Words[0]);
             sb.Append("& { $__dyn = " + wordsExpr + "; if ($__dyn.Count -gt 0) { $__dynrest = @($__dyn | Select-Object -Skip 1)" + extra + "; & (Resolve-BashProgram (Resolve-BashCommand $__dyn[0]" + RunTimeNameLoopModeArg() + ") $__dynrest) @__dynrest } else { $global:LASTEXITCODE = 0 } }");
             AppendRedirectTail(sb, cmd.Redirects);
@@ -8454,7 +8454,7 @@ public static partial class PsEmitter
 
         // A program's operands: PowerShell expands `*` and a leading `~` in every one that is not written in quotes.
         bool programCall = !mergeRunner && !isScriptCommand && commandWordText.Length > 0
-            && (dynamicName || needsCallOperator || IsProgramName(cmd, orFunction: true) && !IsPowerShellCommandName(GetLiteralValue(cmd.Words[0])!));
+            && (dynamicName || needsCallOperator || MayBeProgram(cmd) && !IsPowerShellCommandName(GetLiteralValue(cmd.Words[0])!));
 
         // An operand PowerShell's binder would rewrite: every dash word for a run-time name or a merged-stderr run, else
         // the words no PowerShell callee receives intact (QuotedDashOperand). A Verb-Noun command keeps its syntax.
@@ -11831,9 +11831,8 @@ public static partial class PsEmitter
                        .Append(" = ")
                        .Append(emitted)
                        .Append("; ");
-                // failglob: the expansion error ends only its own statement, so stop before the command runs.
+                if (IsGlobWord(args[i]) || IsBraceGlobWord(args[i])) prelude.Append(FailglobStop);
                 // An invalid indirect reference (`${!a}`, a=/) abandons the command too.
-                if (IsGlobWord(args[i]) || IsBraceGlobWord(args[i])) prelude.Append("if (-not $?) { return }; ");
                 else if (emitted.Contains("Get-BashIndirectValue") || emitted.Contains(PsBuild.ExpansionErrorFunction)) prelude.Append(PsBuild.AbandonIfExpansionFailed);
                 call.Append('@').Append(tempVar.AsSpan(1));
                 splats.Append(' ').Append(tempVar);
@@ -14801,16 +14800,18 @@ public static partial class PsEmitter
     }
 
     /// <summary>True when the command word is a literal name that only a program (or a function or command defined elsewhere)
-    /// answers to: not a ps-bash command, builtin or keyword, nor a function of this script. With <paramref name="orFunction"/>
-    /// such a function counts: its definition may never run (<c>command -v x || x() { ...; }</c>).</summary>
-    private static bool IsProgramName(Command.Simple cmd, bool orFunction = false)
-    {
-        if (cmd.Words.IsDefaultOrEmpty || GetLiteralValue(cmd.Words[0]) is not { Length: > 0 } name) return false;
-        return StdinReaders.Classify(name) == StdinReaders.Kind.Native
-            && !IsMappedCommandName(name)
-            && (orFunction || _definedFunctions?.Contains(name) != true && _unitFunctions?.Contains(name) != true)
+    /// answers to: not a ps-bash command, builtin, keyword or function of this script.</summary>
+    private static bool IsProgramName(Command.Simple cmd)
+        => MayBeProgram(cmd) && GetLiteralValue(cmd.Words[0]) is { } name
+            && StdinReaders.Classify(name) == StdinReaders.Kind.Native && !PsAliasNames.Contains(name)
+            && _definedFunctions?.Contains(name) != true && _unitFunctions?.Contains(name) != true;
+
+    /// <summary>True when a program can answer to the literal command word. A function of this script counts, as its definition may
+    /// never run (<c>command -v x || x() { ...; }</c>), and so does a name PowerShell has an alias for on Windows (<c>man</c>).</summary>
+    private static bool MayBeProgram(Command.Simple cmd)
+        => !cmd.Words.IsDefaultOrEmpty && GetLiteralValue(cmd.Words[0]) is { Length: > 0 } name
+            && !IsMappedCommandName(name, aliases: false)
             && !PsStatementKeywordCommands.Contains(name) && !PsKeywordCommandNames.Contains(name);
-    }
 
     /// <summary>A compound command's own redirects (none for a simple command, a list, a pipeline...).</summary>
     private static ImmutableArray<Redirect> CompoundRedirects(Command cmd) => cmd switch
@@ -14873,9 +14874,9 @@ public static partial class PsEmitter
     private static bool IsAliasedCommandName(string name) => ModuleAliases.Names.Contains(name) || IsMappedCommandName(name);
 
     /// <summary>True when <paramref name="name"/> is a command the emitter maps to an <c>Invoke-Bash*</c> cmdlet (ignoring script-defined functions).</summary>
-    private static bool IsMappedCommandName(string name)
+    private static bool IsMappedCommandName(string name, bool aliases = true)
     {
-        if (_stateBuiltins.Contains(name) || PsAliasNames.Contains(name)) return true;
+        if (_stateBuiltins.Contains(name) || aliases && PsAliasNames.Contains(name)) return true;
         var prior = _definedFunctions;
         _definedFunctions = null;
         try { return TryEmitMappedCommand(new Command.Simple([new CompoundWord([new WordPart.Literal(name)])], [], []), out _); }

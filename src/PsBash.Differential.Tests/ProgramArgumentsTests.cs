@@ -60,8 +60,15 @@ public class ProgramArgumentsTests
     // A fallback that is defined only when the program is missing: the program runs.
     [SkippableFact]
     public Task FunctionThatIsNeverDefined_DoesNotHideTheProgram()
-        => Eq("command -v expand >/dev/null; if false; then xargs() { echo f; }; tsort() { echo f; }; fi; set -- '*' '~'; tsort() { echo $# \"$@\"; }; tsort \"$@\"; unset -f tsort; "
-            + "env() { echo e; }; unset -f env; /usr/bin/env /usr/bin/printf '<%s>' \"$@\"");
+        => Eq("printf 'b a\\n' > '*'; set -- '*'; if false; then tsort() { echo f; }; fi; tsort \"$@\"; tsort() { echo $# \"$@\"; }; tsort \"$@\"; unset -f tsort; tsort \"$@\"");
+
+    [SkippableFact]
+    public Task PatternThatMatchesNothingUnderFailglob_StopsACommandInAnArray()
+        => Eq("shopt -s failglob; set -- /usr/bin/printf 'ran %s\\n'\n{ \"$@\" nosuchfile*; } 2>/dev/null\n\"$@\" f*");
+
+    [SkippableFact]
+    public Task PreviousDirectoryThatHoldsAPattern_IsText()
+        => Eq("OLDPWD=\"$PWD/f?\"; /usr/bin/printf '%s\\n' ~- | sed 's,.*/,,'");
 
     [SkippableFact]
     public Task TextBesideAProcessSubstitution_StaysText()

@@ -20,6 +20,13 @@ public static partial class PsEmitter
         return "\"$(" + PsBuild.ArgValue(emitted) + ")\"";
     }
 
+    /// <summary>failglob: the expansion error ends only its own statement, so stop before the command runs.</summary>
+    private const string FailglobStop = "if (-not $?) { return }; ";
+
+    /// <summary>The statement after a hoisted operand of an array command: a failed pattern abandons the command.</summary>
+    private static string StopIfExpansionFailed(CompoundWord word)
+        => IsGlobWord(word) || IsBraceGlobWord(word) ? "; if (-not $?) { return }" : "";
+
     /// <summary>The operand's arguments as the elements of an array: a split word's fields, a brace list's items, else one string.</summary>
     private static string OperandValues(CompoundWord word)
     {
@@ -39,7 +46,7 @@ public static partial class PsEmitter
                 WordPart.Literal l => l.Value,
                 WordPart.EscapedLiteral e => e.Value,
                 WordPart.SingleQuoted q => q.Value,
-                WordPart.ArithSub or WordPart.TildeSub or WordPart.ProcessSub or WordPart.SimpleVarSub { Name: "?" or "#" or "$" or "!" } => "",
+                WordPart.ArithSub or WordPart.TildeSub { User: not ("+" or "-") } or WordPart.ProcessSub or WordPart.SimpleVarSub { Name: "?" or "#" or "$" or "!" } => "",
                 WordPart.DoubleQuoted d when !MayHoldPattern(d.Parts, atStart && i == 0) => "",
                 _ => null,
             };

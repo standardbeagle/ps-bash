@@ -1,0 +1,16 @@
+PSBASH-ORACLE-CASSETTE v1
+bash-version: 5.3.9(1)-release
+exit-code: 0
+script-length: 229
+stdout-length: 14
+stderr-length: 0
+==== SCRIPT ====
+cd "$(mktemp -d)" || exit 1; : > f1; : > f2; : > '*'; P=/usr/bin/printf; set -- '*' '~' '~/x' 'f?' '[f]1' 'a b' '' -x:y -- '\*'; shopt -s failglob; set -- /usr/bin/printf 'ran %s\n'
+{ "$@" nosuchfile*; } 2>/dev/null
+"$@" f*; echo
+==== STDOUT ====
+ran f1
+ran f2
+
+==== STDERR ====
+
