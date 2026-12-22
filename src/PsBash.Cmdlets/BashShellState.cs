@@ -415,10 +415,10 @@ public static class BashShellState
     }
 
     /// <summary>The working directory a subshell must put back (see <see cref="SaveWorkingDirectory"/>).</summary>
-    internal sealed record WorkingDirectory(string Location, string ProviderPath, string ProcessCwd, string[] Stack);
+    internal sealed record WorkingDirectory(string Location, string ProviderPath, string Folder, string? Logical, string[] Stack);
 
     /// <summary>
-    /// Reads only: the location, the process cwd, and the <c>pushd</c> stack paths (top first; empty when
+    /// Reads only: the location, the session's folder (<see cref="SessionDirectory"/>), and the <c>pushd</c> stack paths (top first; empty when
     /// nothing is pushed). PowerShell's location cmdlets are expensive on Linux. Each <c>Set-Location</c> /
     /// <c>Push-Location</c> / <c>Pop-Location</c> takes time proportional to the entries in the location's
     /// parent directory: ~47 ms per call under a <c>/tmp</c> with 39k entries. So a subshell must not call
@@ -432,7 +432,7 @@ public static class BashShellState
         var paths = stack.Count == 0 ? [] : new string[stack.Count];
         int i = 0;
         foreach (var entry in stack) paths[i++] = entry.Path;
-        return new WorkingDirectory(here.Path, here.ProviderPath, Environment.CurrentDirectory, paths);
+        return new WorkingDirectory(here.Path, here.ProviderPath, SessionDirectory.Of(session), SessionDirectory.LogicalOf(session), paths);
     }
 
     /// <summary>
@@ -466,13 +466,23 @@ public static class BashShellState
         }
         catch (Exception) { /* a removed directory: see the summary */ }
 
-        if (!moved && string.Equals(Environment.CurrentDirectory, saved.ProcessCwd, StringComparison.Ordinal)) return;
+        if (!moved)
+        {
+            // The body did not move this session. That the PROCESS is elsewhere says nothing: another shell of it may have
+            // moved it. A `cd` PowerShell's location could not follow (SessionDirectory) shows in the logical folder only.
+            if (string.Equals(SessionDirectory.LogicalOf(session), saved.Logical, StringComparison.Ordinal)) return;
+            SessionDirectory.Enter(saved.Folder, session);
+            session.PSVariable.Set("global:__PsBashCwd", saved.Logical);
+            return;
+        }
+        // The folder PowerShell's location stands for, or the one it could not follow `cd` into.
+        var folder = ProviderPaths.FoldsBackslash(saved.Folder) ? saved.Folder : saved.ProviderPath;
         // A non-filesystem location (a registry drive) has no process working directory to give back.
-        if (!Directory.Exists(saved.ProviderPath)) return;
-        try { Environment.CurrentDirectory = saved.ProviderPath; } catch (Exception) { return; }
-        session.PSVariable.Set("global:__PsBashCwd", saved.ProviderPath);
+        if (!Directory.Exists(folder)) return;
+        if (SessionDirectory.Enter(folder, session) is not null) return;
+        session.PSVariable.Set("global:__PsBashCwd", folder);
         // $PWD is the script-visible shell form (C:/x, docs/specs/paths.md), as every cd writes it.
-        BashVariableStore.Set("PWD", BashRuntime.ToShellPath(saved.ProviderPath));
+        BashVariableStore.Set("PWD", BashRuntime.ToShellPath(folder));
     }
 
     private static bool SameStack(PathInfoStack now, string[] saved)

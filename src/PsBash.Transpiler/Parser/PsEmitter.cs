@@ -14653,7 +14653,7 @@ public static partial class PsEmitter
             "$__psbash_cd_resolved = [System.IO.Path]::GetFullPath(" + PsBuild.RuntimeMapPath("[string]$__psbash_cd_target") + ", $__psbash_cd_base); " +
             "if ([System.IO.Directory]::Exists($__psbash_cd_resolved) -and [PsBash.Cmdlets.BashRuntime]::CdPathWalkExists(" + PsBuild.RuntimeMapPath("[string]$__psbash_cd_target") + ", $__psbash_cd_base)) { " +
             // The process moves first: the OS can refuse a directory that exists, and then nothing else may move.
-            "$__psbash_cd_why = [PsBash.Cmdlets.BashRuntime]::EnterDirectory($__psbash_cd_resolved); " +
+            "$__psbash_cd_why = [PsBash.Cmdlets.BashRuntime]::EnterDirectory($__psbash_cd_resolved, $ExecutionContext.SessionState); " +
             "if ($null -eq $__psbash_cd_why) { " +
             // $PWD / $OLDPWD and the echoed directory are the script-visible shell form (C:/x, docs/specs/paths.md);
             // the process cwd and the PowerShell location stay native.
@@ -14666,7 +14666,7 @@ public static partial class PsEmitter
             "} else { " + PsBuild.ShellDiagnosticLine("'cd: ' + $__psbash_cd_target + ': ' + $__psbash_cd_why") + "; $global:LASTEXITCODE = 1 } " +
             "} else { " + PsBuild.ShellDiagnosticLine("'cd: ' + $__psbash_cd_target + ': No such file or directory'") + "; $global:LASTEXITCODE = 1 }";
 
-        // Relative targets resolve against bash's logical $PWD (BashRuntime.CdBase), not getcwd: on macOS that is physical.
+        // Relative targets resolve against the session's own folder, bash's logical $PWD (BashRuntime.CdBase), never the process's.
         var prefix = "$__psbash_cd_target = " + targetExpr + "; $__psbash_cd_base = [PsBash.Cmdlets.BashRuntime]::CdBase($ExecutionContext.SessionState); " + (useCdPath
             ? "$__psbash_cd_via = [PsBash.Cmdlets.BashRuntime]::CdPathLookup([string]$__psbash_cd_target, $__psbash_cd_base); "
               + "if ($__psbash_cd_via) { $__psbash_cd_target = $__psbash_cd_via }; "

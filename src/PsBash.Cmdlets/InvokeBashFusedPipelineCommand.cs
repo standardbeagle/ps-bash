@@ -223,7 +223,7 @@ public sealed class InvokeBashFusedPipelineCommand : BashCmdlet
         }
         catch
         {
-            return System.IO.Path.GetFullPath(operand);
+            return SessionDirectory.FullPath(SessionState, operand);
         }
     }
 

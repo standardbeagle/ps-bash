@@ -108,13 +108,14 @@ public sealed class InvokeBashPushdCommand : BashCmdlet
         var path = args.Length > 0 ? args[0] : ".";
         // A bare `/tmp` (or `/tmp/x` built at run time) is the temp dir, as for `cd`; the emitter only rewrites literal `/tmp/…` words.
         string target = path.StartsWith('/') ? BashRuntime.MapPath(path) : path;
-        if (!System.IO.Directory.Exists(System.IO.Path.GetFullPath(target, Environment.CurrentDirectory)))
+        string full = System.IO.Path.GetFullPath(target, SessionDirectory.Of(SessionState));
+        if (!System.IO.Directory.Exists(full))
         {
-            FileSystemHelpers.WriteBashError(this, $"pushd: {path}: " + (System.IO.File.Exists(System.IO.Path.GetFullPath(target, Environment.CurrentDirectory)) ? "Not a directory" : "No such file or directory"));
+            FileSystemHelpers.WriteBashError(this, $"pushd: {path}: " + (System.IO.File.Exists(full) ? "Not a directory" : "No such file or directory"));
             FileSystemHelpers.SetLastExitCode(this, 1);
             return;
         }
-        if (WorkingDirectory.TryEnter(System.IO.Path.GetFullPath(target, Environment.CurrentDirectory)) is { } refused)
+        if (WorkingDirectory.TryEnter(full) is { } refused)
         {
             FileSystemHelpers.WriteBashError(this, $"pushd: {path}: {refused}");
             FileSystemHelpers.SetLastExitCode(this, 1);
@@ -199,14 +200,13 @@ public sealed class InvokeBashPushdCommand : BashCmdlet
             var path = cmdlet.SessionState.Path.CurrentFileSystemLocation?.Path;
             if (!string.IsNullOrEmpty(path) && Directory.Exists(path))
             {
-                var previous = string.IsNullOrEmpty(previousLocation) ? Environment.CurrentDirectory : previousLocation;
                 Environment.CurrentDirectory = path;
                 // The same three writes the emitter's `cd` makes: `pwd` reads __PsBashCwd, `$PWD`/`$OLDPWD` read the env store
                 // and hold the script-visible shell form (C:/x, docs/specs/paths.md).
                 cmdlet.SessionState.PSVariable.Set("global:__PsBashCwd", path);
-                if (!string.Equals(previous, path, StringComparison.Ordinal))
+                if (!string.IsNullOrEmpty(previousLocation) && !string.Equals(previousLocation, path, StringComparison.Ordinal))
                 {
-                    BashVariableStore.Set("OLDPWD", PsBash.Core.BashPath.ToShell(previous));
+                    BashVariableStore.Set("OLDPWD", PsBash.Core.BashPath.ToShell(previousLocation));
                 }
                 BashVariableStore.Set("PWD", PsBash.Core.BashPath.ToShell(path));
             }

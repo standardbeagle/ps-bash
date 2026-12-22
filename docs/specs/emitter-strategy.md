@@ -888,7 +888,8 @@ The `$global:__BashErrexit` guard variable prevents strict-mode crashes when che
 
 ### `cd`
 
-`EmitCd` resolves the target against `[System.Environment]::CurrentDirectory` and, on success,
+`EmitCd` resolves the target against the session's own folder (`BashRuntime.CdBase` -> `SessionDirectory.Of`: the path
+`cd` went by while it names the session's PowerShell location, else that location) and, on success,
 updates `$global:__PsBashCwd`, `CurrentDirectory`, `$env:PWD`, and `Set-Location`. Every
 successful `cd` first records the directory it is leaving into `$env:OLDPWD` (captured before
 `CurrentDirectory` is overwritten) — this is what makes `cd -` work.
@@ -896,6 +897,9 @@ successful `cd` first records the directory it is leaving into `$env:OLDPWD` (ca
 - `cd` (no args) / `cd ~` -> `$HOME`
 - `cd -` -> `$env:OLDPWD`, and like bash echoes the directory it lands in (`Write-Output`).
   When `$OLDPWD` is unset it fails with `cd: OLDPWD not set` instead of resolving an empty path.
+- The process's current folder is written when a shell moves and never read back as the shell's: one process can hold
+  several sessions, and a job is a runspace of the same process. `pushd`, redirects and a subshell's restore follow the
+  same rule (guard: `SessionDirectoryGuardTests`).
 - The process moves first (`BashRuntime.EnterDirectory` -> `WorkingDirectory.TryEnter`). When the OS refuses a directory that
   exists (`Permission denied`, on Windows `File name too long`), `cd` reports it, sets status 1, and changes nothing else.
 - A missing directory emits `cd: <target>: No such file or directory` and sets `$LASTEXITCODE = 1`.

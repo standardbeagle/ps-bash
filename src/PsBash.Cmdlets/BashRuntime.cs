@@ -676,15 +676,14 @@ public static class BashRuntime
     }
 
     /// <summary>
-    /// The directory a relative <c>cd</c> target resolves against, and the <c>$OLDPWD</c> it leaves: bash's logical
-    /// <c>$PWD</c> — the path <c>cd</c> went by, links kept (<c>$global:__PsBashCwd</c>) — while it still names the
-    /// process cwd, else the process cwd. REGRESSION (macOS): the process cwd is getcwd(3), physical, so after
-    /// <c>cd /var/folders/x</c> a <c>cd sub</c> landed in <c>/private/var/folders/x/sub</c> and <c>pwd</c> printed that.
+    /// The directory a relative <c>cd</c> target resolves against, and the <c>$OLDPWD</c> it leaves: the session's own
+    /// (<see cref="SessionDirectory.Of"/>), as bash's logical <c>$PWD</c> — the path <c>cd</c> went by, links kept.
+    /// REGRESSION (macOS): a physical path here (getcwd(3)) made <c>cd sub</c> after <c>cd /var/folders/x</c> land in
+    /// <c>/private/var/folders/x/sub</c>, and <c>pwd</c> printed that.
     /// </summary>
-    public static string CdBase(SessionState? state)
-        => CdBase(state?.PSVariable.GetValue("global:__PsBashCwd") as string, Environment.CurrentDirectory);
+    public static string CdBase(SessionState? state) => SessionDirectory.Of(state);
 
-    /// <summary>The decision of <see cref="CdBase(SessionState?)"/> on given logical and physical directories.</summary>
+    /// <summary>The logical directory while it names <paramref name="physical"/> (the session's location), else that.</summary>
     public static string CdBase(string? logical, string physical)
     {
         if (string.IsNullOrEmpty(logical) || !Path.IsPathRooted(logical)) return physical;
@@ -698,8 +697,8 @@ public static class BashRuntime
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException) { return physical; }
     }
 
-    /// <summary>For the emitted <c>cd</c>: <see cref="WorkingDirectory.TryEnter"/>.</summary>
-    public static string? EnterDirectory(string path) => WorkingDirectory.TryEnter(path);
+    /// <summary>For the emitted <c>cd</c>: <see cref="SessionDirectory.Enter"/>.</summary>
+    public static string? EnterDirectory(string path, SessionState session) => SessionDirectory.Enter(path, session);
 
     /// <summary>
     /// bash's logical <c>cd</c> checks each directory it walks through before applying a <c>..</c>:

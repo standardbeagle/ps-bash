@@ -80,7 +80,7 @@ public static class CanonicalPath
         // gnulib makes a relative operand absolute with getcwd(3): the PHYSICAL directory. It matters only without link
         // following: REGRESSION (macOS, cwd reached as /var/…): `realpath -s f` printed /var/…/f, GNU /private/var/…/f.
         try { cwd = PsBash.Core.PhysicalPath.Of(cmdlet.SessionState.Path.CurrentFileSystemLocation.ProviderPath); }
-        catch (InvalidOperationException) { cwd = Environment.CurrentDirectory; }
+        catch (InvalidOperationException) { cwd = SessionDirectory.Of(cmdlet.SessionState); }
         return Absolute(FileSystemHelpers.NormalizeOperandPath(operand), cwd, OperatingSystem.IsWindows());
     }
 

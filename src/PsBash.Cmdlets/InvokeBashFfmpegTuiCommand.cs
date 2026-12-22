@@ -45,8 +45,8 @@ public sealed class InvokeBashFfmpegTuiCommand : BashCmdlet
 
         var operand = args.FirstOrDefault(a => !a.StartsWith('-'));
         var target = operand is null
-            ? cwd ?? Directory.GetCurrentDirectory()
-            : Path.IsPathRooted(operand) ? operand : Path.Combine(cwd ?? Directory.GetCurrentDirectory(), operand);
+            ? cwd ?? SessionDirectory.Of(SessionState)
+            : Path.IsPathRooted(operand) ? operand : Path.Combine(cwd ?? SessionDirectory.Of(SessionState), operand);
 
         if (!File.Exists(target) && !Directory.Exists(target))
         {

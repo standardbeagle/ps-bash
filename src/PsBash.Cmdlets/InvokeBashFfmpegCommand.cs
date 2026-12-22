@@ -566,7 +566,7 @@ public sealed class InvokeBashFfmpegCommand : BashCmdlet
         }
         catch
         {
-            return Path.GetFullPath(path);
+            return SessionDirectory.FullPath(SessionState, path);
         }
     }
 
