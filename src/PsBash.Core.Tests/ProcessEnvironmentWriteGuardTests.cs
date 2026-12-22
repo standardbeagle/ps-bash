@@ -31,6 +31,9 @@ public class ProcessEnvironmentWriteGuardTests
         ("PsBash.Host/Runtime/UsableHome.cs", 1,
             "startup, before the first runspace opens: PowerShell reads HOME of the process and cannot start with one it "
             + "cannot create; every command gets the launcher's HOME (SdkWorker)"),
+        ("PsBash.Host/Runtime/HostFolders.cs", 1,
+            "the host's own home and temporary folders come back when a command ends, still under the execution lease, so that "
+            + "no runspace opens with a caller's"),
         ("PsBash.Host/TerminalCommand.cs", 1,
             "startup of a one-command terminal host, before anything runs: consuming the command variable so nothing "
             + "the command starts inherits it (TerminalCommandProtocol)"),

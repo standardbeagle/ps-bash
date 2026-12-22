@@ -196,6 +196,7 @@ internal sealed class Program
         var stateful = Environment.GetEnvironmentVariable(IpcTransportFactory.StatefulEnvVar) == "1";
         Environment.SetEnvironmentVariable(IpcTransportFactory.StatefulEnvVar, null);
         SdkWorker.StatefulSession = stateful;
+        if (!stateful) HostFolders.Keep(); // every runspace opens with these, not with a caller's
         // A spill slot (endpoint -x{k}) serves bursts of parallel or nested commands and runs one at a time: one warm
         // runspace, not two (its launcher passes --idle-secs=60, HostIdleWindow.NestedHostArgument).
         bool slotHost = IsSlotHost(args);
