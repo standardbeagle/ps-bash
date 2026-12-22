@@ -3723,3 +3723,5 @@
 "~\\\\*"	"\u00ABS\u00BB\u00AB~\\*\u00BB"
 "{\\\\*,$e\\\\*}"	"\u00ABS\u00BB\u00AB\\*\u00BB\u00AB\\*\u00BB"
 "{}\\\\*"	"\u00ABS\u00BB\u00AB{}\\*\u00BB"
+"{}/x"	"\u00ABS\u00BB\u00AB{}/x\u00BB"
+"$e\\\\*{}/x"	"\u00ABS\u00BB\u00AB\\*{}/x\u00BB"
