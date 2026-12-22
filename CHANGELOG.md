@@ -14,6 +14,8 @@ https://github.com/standardbeagle/ps-bash/releases
 its shared host used the `HOME` of whoever had called it before, or none at all: `env -u HOME ps-bash -c 'echo ~/x'` printed the
 earlier caller's `~/x`, or `/x`. So `rm -rf ~/x` could remove another folder than the one meant. 0.15.7 to 0.15.10 do this in every
 call checked on Linux. It is now your own home folder, as in bash. **Update from 0.15.10 or earlier**, and set `HOME` until you have.
+In 0.15.7, `~` in a background job (`echo ~/x &`) could be another caller's even with `HOME` set, when two callers of one user had
+different `HOME`s; there, write the path in full.
 
 **One caller's `HOME` and `TMPDIR` no longer reach the next caller.** The shared host opens its next sessions ahead of time and gave
 them the folders of the command that ran at that moment. After a few commands with a `HOME` that can't be created, everybody's commands
