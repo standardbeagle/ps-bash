@@ -28,7 +28,7 @@ public class DeviceChokePointTests : IClassFixture<SharedPwshFixture>, IDisposab
 
     public void Dispose()
     {
-        BashFdTable.CloseAll();
+        BashFdTable.Current.CloseAll();
         try { Directory.Delete(_root, recursive: true); } catch { /* best-effort */ }
     }
 
@@ -153,9 +153,9 @@ public class DeviceChokePointTests : IClassFixture<SharedPwshFixture>, IDisposab
                      ? new[] { name, Path.GetFullPath(name) }
                      : new[] { name })
         {
-            Assert.Null(BashFdTable.Open(10, path, ">"));
-            Assert.Equal(std, BashFdTable.Write(10, "x\n"));   // "send it down the shell's own stream", as after `exec 10>&1`
-            Assert.True(BashFdTable.Close(10));
+            Assert.Null(BashFdTable.Current.Open(10, path, ">"));
+            Assert.Equal(std, BashFdTable.Current.Write(10, "x\n"));   // "send it down the shell's own stream", as after `exec 10>&1`
+            Assert.True(BashFdTable.Current.Close(10));
         }
         Assert.Equal(before, Snapshot());
     }
@@ -163,24 +163,24 @@ public class DeviceChokePointTests : IClassFixture<SharedPwshFixture>, IDisposab
     [Fact]
     public void FdTable_NullDevice_OpensForWritingAndReading()
     {
-        Assert.Null(BashFdTable.Open(11, "/dev/null", ">"));
-        Assert.Equal(0, BashFdTable.Write(11, "gone\n"));
-        Assert.Null(BashFdTable.Open(12, "/dev/null", "<"));
-        Assert.Null(BashFdTable.ReadLine(12));
-        BashFdTable.CloseAll();
+        Assert.Null(BashFdTable.Current.Open(11, "/dev/null", ">"));
+        Assert.Equal(0, BashFdTable.Current.Write(11, "gone\n"));
+        Assert.Null(BashFdTable.Current.Open(12, "/dev/null", "<"));
+        Assert.Null(BashFdTable.Current.ReadLine(12));
+        BashFdTable.Current.CloseAll();
     }
 
     [Fact]
     public void FdTable_DevFdN_NamesTheOpenDescriptor()
     {
         string file = Path.Combine(_root, "out3");
-        Assert.Null(BashFdTable.Open(13, file, ">"));
+        Assert.Null(BashFdTable.Current.Open(13, file, ">"));
         using (var viaName = RedirectFileWriter.OpenFile("/dev/fd/13", append: false)) viaName.Write("to13\n"u8.ToArray());
-        Assert.Null(BashFdTable.Open(14, "/dev/fd/13", ">"));      // a dup, as `exec 14>&13`
-        Assert.Equal(0, BashFdTable.Write(14, "dup\n"));
-        BashFdTable.CloseAll();
+        Assert.Null(BashFdTable.Current.Open(14, "/dev/fd/13", ">"));      // a dup, as `exec 14>&13`
+        Assert.Equal(0, BashFdTable.Current.Write(14, "dup\n"));
+        BashFdTable.Current.CloseAll();
         Assert.Equal("to13\ndup\n", File.ReadAllText(file));
-        Assert.NotNull(BashFdTable.Open(15, "/dev/fd/9", ">"));    // not open: Bad file descriptor
+        Assert.NotNull(BashFdTable.Current.Open(15, "/dev/fd/9", ">"));    // not open: Bad file descriptor
     }
 
     /// <summary>
@@ -194,14 +194,10 @@ public class DeviceChokePointTests : IClassFixture<SharedPwshFixture>, IDisposab
     public void FdTable_ABurstOfWrites_IsInTheFileWhenTheCommandEnds()
     {
         string file = Path.Combine(_root, "burst");
-        Assert.Null(BashFdTable.Open(41, file, ">"));
-        try
-        {
-            var r = CmdResult.Run(_fixture.AcquireFresh(),
-                $"1..1000 | ForEach-Object {{ \"$_\" }} | Write-BashFd 41; [System.IO.FileInfo]::new('{Q(file)}').Length").AssertSuccess();
-            Assert.Equal("3893", r.Lines[^1]);
-        }
-        finally { BashFdTable.Close(41); }
+        // Opened in the script: the table is the session's own.
+        var r = CmdResult.Run(_fixture.AcquireFresh(),
+            $"Invoke-BashExecFd -Descriptor 41 -Operator '>' -Target '{Q(file)}'; try {{ 1..1000 | ForEach-Object {{ \"$_\" }} | Write-BashFd 41; [System.IO.FileInfo]::new('{Q(file)}').Length }} finally {{ Clear-BashFd }}").AssertSuccess();
+        Assert.Equal("3893", r.Lines[^1]);
     }
 
     private static string Q(string s) => s.Replace("'", "''");

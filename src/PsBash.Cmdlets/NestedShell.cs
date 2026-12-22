@@ -230,6 +230,7 @@ public sealed class NestedShell : IDisposable
             });
             var rs = ps.Runspace;
             store.Attach(rs);
+            BashFdTable.ShareWith(rs);
             tables = BashShellState.ShellNameTables.Own(rs);
             ownPid = BashRuntime.OwnShellPid(rs, pid);
             VarFrameStack.ResetFor(rs);
@@ -284,6 +285,7 @@ public sealed class NestedShell : IDisposable
         {
             tables?.Dispose();
             ownPid?.Dispose();
+            if (ps.Runspace is { } bound) BashFdTable.Release(bound);
             shell.Dispose();
             throw;
         }

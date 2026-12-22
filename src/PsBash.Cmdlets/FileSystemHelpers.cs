@@ -1091,7 +1091,7 @@ internal static class FileSystemHelpers
     public static bool IsDevicePresent(string? path)
     {
         var kind = DevicePath.Classify(path, out int fd);
-        return kind == DeviceKind.Fd ? BashFdTable.IsOpen(fd) : kind != DeviceKind.None;
+        return kind == DeviceKind.Fd ? BashFdTable.Current.IsOpen(fd) : kind != DeviceKind.None;
     }
 
     /// <summary>

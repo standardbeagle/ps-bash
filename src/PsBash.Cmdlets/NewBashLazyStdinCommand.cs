@@ -34,6 +34,7 @@ public sealed class NewBashLazyStdinCommand : BashCmdlet
 #pragma warning restore IL3000
         var runspace = RunspaceFactory.CreateRunspace(iss);
         runspace.Open();
+        BashFdTable.ShareWith(runspace);
 
         var ps = PowerShell.Create();
         ps.Runspace = runspace;

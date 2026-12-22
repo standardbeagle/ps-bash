@@ -30,6 +30,8 @@ public sealed class SessionDirectoryTests : IClassFixture<TwoSessionsFixture>, I
     public SessionDirectoryTests(TwoSessionsFixture sessions)
     {
         (_one, _two) = (sessions.A, sessions.B);
+        // The fixture runs the psm1 as a script body, so it cannot name itself for the job runspaces to import.
+        BashJobRunspaces.WarmAhead(Path.Combine(AppContext.BaseDirectory, "PsBash.psm1"));
         _root = Path.Combine(Path.GetTempPath(), "psbash-two-" + Guid.NewGuid().ToString("N")[..8]);
         (_a, _b) = (Path.Combine(_root, "a"), Path.Combine(_root, "b"));
         foreach (var (dir, who) in new[] { (_a, "a"), (_b, "b") })
@@ -231,9 +233,60 @@ public sealed class SessionDirectoryTests : IClassFixture<TwoSessionsFixture>, I
                 Assert.Equal(Enumerable.Repeat(who, 10), File.ReadAllLines(Path.Combine(dir, log)));
     }
 
+    // ---- descriptors: a table per session, shared with what the session starts ----
+
+    /// <summary>The same number is a different file in each session, and closing it in one leaves the other's open.</summary>
+    [Fact]
+    public void Descriptors_EachSessionHasItsOwn()
+    {
+        A("exec 3> zo; echo one >&3");
+        Bash(_two, "exec 3> zo; echo other >&3");
+        A("echo two >&3");
+        Bash(_two, "exec 3>&-");
+        A("echo three >&3; exec 3>&-");
+        Assert.Equal("one\ntwo\nthree\n", File.ReadAllText(Path.Combine(_a, "zo")).ReplaceLineEndings("\n"));
+        Assert.Equal("other\n", File.ReadAllText(Path.Combine(_b, "zo")).ReplaceLineEndings("\n"));
+        Assert.Equal("1\n", A("echo x 2>/dev/null >&3; echo $?"));
+    }
+
+    [Fact]
+    public void Descriptors_AVariableTakesTheLowestFreeOfItsOwnSession()
+    {
+        Bash(_two, "exec {fd}> zo");
+        Assert.Equal("10\n", A("exec {fd}> zo; echo $fd; exec {fd}>&-"));
+    }
+
+    [Theory]
+    [InlineData("exec 3> zo; { echo in >&3; } & wait; echo out >&3; exec 3>&-")]
+    [InlineData("exec 3> zo; bash -c 'echo in >&3'; echo out >&3; exec 3>&-")]
+    [InlineData("exec 3> zo; ( echo in >&3 ); echo out >&3; exec 3>&-")]
+    [InlineData("exec 3> zo; echo in | while read x; do echo $x >&3; done; echo out >&3; exec 3>&-")]
+    public void Descriptors_WhatTheSessionStartsUsesTheSessionsOwn(string bash)
+    {
+        Bash(_two, "exec 3> zo");
+        A(bash);
+        Assert.Equal("in\nout\n", File.ReadAllText(Path.Combine(_a, "zo")).ReplaceLineEndings("\n"));
+        Bash(_two, "exec 3>&-");   // Windows: a file open for writing cannot be read here
+        Assert.Equal("", File.ReadAllText(Path.Combine(_b, "zo")));
+    }
+
+    [Fact]
+    public void Descriptors_AreClosedWhenTheSessionEnds()
+    {
+        var file = Path.Combine(_a, "zo");
+        using (var ps = PwshTestFixture.Create())
+        {
+            Move(ps, _a);
+            Bash(ps, "exec 3> zo; echo x >&3");
+            ps.Runspace.Dispose();
+        }
+        using var alone = new FileStream(file, FileMode.Open, FileAccess.ReadWrite, FileShare.None);   // refused while a writer holds it
+        Assert.Equal(2, alone.Length);
+    }
+
     /// <summary>
     /// One session, off Windows: PowerShell's location cannot enter a folder whose name holds a <c>\</c>, so <c>cd</c> moves
-    /// without it. A redirect and a further <c>cd</c> go by the folder <c>cd</c> entered (as before this rule), not the stale location.
+    /// without it. A redirect and a further <c>cd</c> go by the folder <c>cd</c> entered, also after a subshell, not by the stale location.
     /// </summary>
     [SkippableFact]
     public void Cd_IntoAFolderNamedWithABackslash_RedirectAndCdStartThere()
