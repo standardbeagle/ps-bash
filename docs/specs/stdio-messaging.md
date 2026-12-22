@@ -277,7 +277,7 @@ the CR, and whether the last line ended, are gone before any ps-bash code sees t
 or to a descriptor above 2, on the command or on an enclosing `{ }`, `( )`, `if` or loop (`_exactOutputDepth`), or a next stage
 that takes bytes (`TakesOutputAsBytes`: another program, `cat`, `tee`, `od`, `base64`, the checksums, ...). It writes
 `Invoke-BashNative -ExactOutput -- prog args`. For a name known only at run time the word is
-`(Resolve-BashCommand ... -ExactOutput)`, which gives a program's path and the words that lead its operands. When the name turns
+`(Resolve-BashCommand ... -ForRunner)`, which gives a program's path and the words that lead its operands. When the name turns
 out to be a function, a cmdlet or a `#!` file, `Invoke-BashNative` runs it as it does under `2>&1` (section 4). The cmdlet is
 the pipe stage itself, not a block around it: a steppable pipeline inside a script block loses the marks beside a record.
 `command`, `env`, `xargs`, `find -exec`, `time` and `flock` look at the stage they feed instead (`ChildOutputForm.WrittenAsBytes`).
@@ -295,3 +295,16 @@ its interpreter on Windows does too.
 
 **Guard.** `Differential.Tests/FileBytesTests`: every form that ends in a file, with CRLF text, no final line end, binary data,
 nothing, more than a pipe holds, and a program that fails half way, against bash's bytes.
+
+## 6. A program's piped input (implemented)
+
+**Rule.** A program that ends, or closes its stdin, before it read everything keeps what it printed and its status, and the
+stages before it stop, as bash's producer dies of SIGPIPE: `yes | prog`, `seq 20000 | prog > f`, `prog < big`.
+
+**Why ps-bash feeds the program.** PowerShell's native-command processor writes the pipeline's records to the program from the
+pipeline thread. When that write fails it reports `Broken pipe`, and on Linux and macOS what the program printed is dropped.
+
+**How.** A program in a later pipe stage or with a `< f` is started by `Invoke-BashNative -PipedInput`. Its stdin is written by a
+thread of its own (`StreamingChildProcess.WriteStdin`), many short records in one write, at most 64 KB waiting. When a write
+fails the cmdlet finishes the program, emits all its output and asks the stages before it to stop (`UpstreamStop`). In a
+console host a last stage stays with PowerShell, which gives the program the terminal.

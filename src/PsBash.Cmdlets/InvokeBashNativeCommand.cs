@@ -72,7 +72,15 @@ public sealed class InvokeBashNativeCommand : BashCmdlet
     [Parameter]
     public SwitchParameter ExactOutput { get; set; }
 
-    /// <summary>The input is the stage before's records, not yet text (<see cref="PsBash.Core.Parser.PsBuild.ExactOutputOfRecordsRunner"/>).</summary>
+    /// <summary>
+    /// A pipe stage or <c>prog &lt; f</c>: started here so that it is fed here. PowerShell's own stdin writer reports a broken pipe
+    /// and drops what the program printed when it ends before it read everything (<c>yes | prog</c>). Not where its output
+    /// would go to a console: there PowerShell gives the program the terminal.
+    /// </summary>
+    [Parameter]
+    public SwitchParameter PipedInput { get; set; }
+
+    /// <summary>The input is the stage before's records, not yet text (<see cref="PsBash.Core.Parser.PsBuild.ProgramRunner"/>).</summary>
     [Parameter]
     public SwitchParameter Records { get; set; }
 
@@ -125,7 +133,7 @@ public sealed class InvokeBashNativeCommand : BashCmdlet
             return;
         // A batch file always: PowerShell's launcher passes its arguments to cmd.exe unescaped (PsBash.Core.Runtime.Processes.BatchFile).
         if (standIn is null && program is not null
-            && (own is not null || merge || ExactOutput || OwnsLaunch(SessionState) || IsBatchFile(program) || ProgramArguments.Rewritten(this, args)))
+            && (own is not null || merge || ExactOutput || FeedsProgram || OwnsLaunch(SessionState) || IsBatchFile(program) || ProgramArguments.Rewritten(this, args)))
         {
             StartProgram(program, args, merge);
             return;
@@ -139,6 +147,8 @@ public sealed class InvokeBashNativeCommand : BashCmdlet
         if (info is null && standIn is null) FileSystemHelpers.SetLastExitCode(this, 127);
         BeginFallback(target, args);
     }
+
+    private bool FeedsProgram => PipedInput && MyInvocation.ExpectingInput && !StderrMerge.OutputGoesToConsole(this);
 
     private void BeginFallback(object target, List<string> args)
     {
@@ -232,7 +242,7 @@ public sealed class InvokeBashNativeCommand : BashCmdlet
             bool feeds = piped || _shellStdin is not null;
             _child = BashRuntime.StartChildProcessStreaming(psi, keepStdinOpen: feeds,
                 new ChildStdioMode(MergeStderr: merge, InheritStdin: !feeds,
-                    InheritStderr: ExactOutput && !merge && StderrMerge.ErrorsGoToConsole(this)),
+                    InheritStderr: (ExactOutput || PipedInput) && !merge && StderrMerge.ErrorsGoToConsole(this)),
                 ChildOutputForm.For(this, ExactOutput));
         }
         catch (Exception ex) when (!FileSystemHelpers.IsPipelineStop(ex))

@@ -82,12 +82,20 @@ public static class StderrMerge
     /// </summary>
     internal static bool ErrorsGoToConsole(Cmdlet cmdlet)
     {
-        if (s_accessors.Value is not { } a || Redirected(cmdlet)) return false;
+        return s_accessors.Value is { } a && !Redirected(cmdlet) && FeedsOutDefault(cmdlet, a, a.ErrorOutputPipe);
+    }
+
+    /// <summary>True when <paramref name="cmdlet"/>'s stdout goes to a console host's own output (<c>Out-Default</c>).</summary>
+    internal static bool OutputGoesToConsole(Cmdlet cmdlet)
+        => s_accessors.Value is { } a && FeedsOutDefault(cmdlet, a, a.OutputPipe);
+
+    private static bool FeedsOutDefault(Cmdlet cmdlet, Accessors a, PropertyInfo pipe)
+    {
         try
         {
             var runtime = cmdlet.CommandRuntime;
             return runtime is not null && a.RuntimeType.IsInstanceOfType(runtime)
-                   && a.ErrorOutputPipe.GetValue(runtime) is { } errors && a.Downstream.GetValue(errors) is { } processor
+                   && pipe.GetValue(runtime) is { } output && a.Downstream.GetValue(output) is { } processor
                    && a.Command.GetValue(processor) is Microsoft.PowerShell.Commands.OutDefaultCommand;
         }
         catch (Exception)

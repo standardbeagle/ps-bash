@@ -374,7 +374,7 @@ function Write-BashXtrace {
 # function, then a builtin / ps-bash command (`false`, `true`, `echo`, `test` are not PowerShell commands of
 # those names), then whatever PowerShell can find (a program on PATH). Returns something `&` can call.
 function Resolve-BashCommand {
-    param([string]$Name, [object[]]$Words, [switch]$Fed, [switch]$Piped, [switch]$KeepStatus, [int]$LoopMode = -1, [switch]$ExactOutput)
+    param([string]$Name, [object[]]$Words, [switch]$Fed, [switch]$Piped, [switch]$KeepStatus, [int]$LoopMode = -1, [switch]$ForRunner)
     # A stale eval-return flag (an `eval return` at the top level leaves it) must not make the command about to run
     # look like a `return` to the check after it (PsEmitter.EmitStatement).
     $global:__BashEvalReturn = $false
@@ -389,16 +389,16 @@ function Resolve-BashCommand {
         # expand (their substitutions set it after); -KeepStatus: the words came from a substitution that already did.
         if ($w.Count -eq 0 -and -not $KeepStatus) { $global:LASTEXITCODE = 0 }
         if (-not $Fed -and -not $Piped -and $w.Count -eq 1) { return Resolve-BashCommand -Name ([string]$w[0]) -LoopMode $LoopMode }
-        # -ExactOutput: the caller is Invoke-BashNative, which starts a program itself and takes its output byte for byte. It
+        # -ForRunner: the caller is Invoke-BashNative (PsBuild.ProgramRunner), which starts a program itself. It
         # is given the program and the words that lead its operands, not a block.
-        if ($ExactOutput -and -not $Fed -and $w.Count -gt 0) {
+        if ($ForRunner -and -not $Fed -and $w.Count -gt 0) {
             $c = Resolve-BashCommand -Name ([string]$w[0]) -LoopMode $LoopMode
             if ($c -is [string] -and (Get-Command -Name ([WildcardPattern]::Escape($c)) -ErrorAction Ignore | Select-Object -First 1) -is [System.Management.Automation.ApplicationInfo]) {
                 return , @(@($c) + @($w | Select-Object -Skip 1))
             }
         }
         # -Fed: the block feeds the command, and starts a program the same way.
-        $body = if ($ExactOutput -and $Fed) { $script:BashDynamicCommandBody.Replace('& $__bc @__bargs', 'Invoke-BashNative -ExactOutput -- $__bc @__bargs') } else { $script:BashDynamicCommandBody }
+        $body = if ($ForRunner -and $Fed) { $script:BashDynamicCommandBody.Replace('& $__bc @__bargs', 'Invoke-BashNative -ExactOutput -- $__bc @__bargs') } else { $script:BashDynamicCommandBody }
         $pre = foreach ($x in $w) { "'" + ([string]$x).Replace("'", "''") + "'" }
         return [scriptblock]::Create('$__bw = @(' + ($pre -join ', ') + ') + @($args); $__blm = ' + $LoopMode + '; $__bfed = ' + $(if ($Fed) { '$true' } else { '$false' }) + "`n" + $body)
     }
@@ -546,7 +546,7 @@ if ($__bfed -and $__bc -is [string] -and $__bc -ceq $__bn -and $__bn -ne '' -and
 } elseif ($__bfed) {
     $__bread = $(if ($__bsr = 'PsBash.Core.Parser.StdinReaders' -as [type]) { $__bsr::ShouldFeed($__bn, [string[]]$__bargs) } else { $true })
     if ($__bread) {
-        & { $__psbash_q = $global:__BashStdIn; $__psbash_r = $null; while ($__psbash_q -and $__psbash_q.TryDequeue([ref]$__psbash_r)) { $__psbash_r } } | & $__bc @__bargs
+        & { $__psbash_q = $global:__BashStdIn; $__psbash_r = $null; while ($__psbash_q -and $__psbash_q.TryDequeue([ref]$__psbash_r)) { $__psbash_r } } | Invoke-BashNative -PipedInput -- $__bc @__bargs
     } else { & $__bc @__bargs }
 } elseif ($MyInvocation.ExpectingInput) {
     # Piped (`echo x | $c`): the same StdinReaders rule. A command that does not read stdin drains it and runs; piped a

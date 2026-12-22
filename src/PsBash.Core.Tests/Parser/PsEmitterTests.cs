@@ -722,7 +722,7 @@ public class PsEmitterTests
     {
         var result = PsEmitter.Transpile("cmd |& other");
 
-        Assert.Equal("Invoke-BashNative -- cmd 2>&1 | Invoke-BashRedirect -MergeErrors | ConvertTo-BashNativeStdin 'other' | other", result);
+        Assert.Equal("Invoke-BashNative -- cmd 2>&1 | Invoke-BashRedirect -MergeErrors | ConvertTo-BashNativeStdin 'other' | Invoke-BashNative -PipedInput -- other", result);
     }
 
     [Fact]
@@ -1321,7 +1321,7 @@ public class PsEmitterTests
         // non-mapped pipe target carries the shared native-stdin conversion.
         var result = PsEmitter.Transpile("! ! cmd1 | cmd2");
 
-        Assert.Equal("Invoke-BashNative -ExactOutput -- cmd1 | ConvertTo-BashNativeStdin 'cmd2' | cmd2", result);
+        Assert.Equal("Invoke-BashNative -ExactOutput -- cmd1 | ConvertTo-BashNativeStdin 'cmd2' | Invoke-BashNative -PipedInput -- cmd2", result);
     }
 
     [Fact]
@@ -1341,7 +1341,7 @@ public class PsEmitterTests
 
         // Negation checks $global:LASTEXITCODE (bash exit code) not PowerShell's $?.
         Assert.Equal(
-            "Invoke-BashNative -ExactOutput -- cmd1 | ConvertTo-BashNativeStdin 'cmd2' | cmd2; $global:LASTEXITCODE = if ($global:LASTEXITCODE -eq 0) { 1 } else { 0 }",
+            "Invoke-BashNative -ExactOutput -- cmd1 | ConvertTo-BashNativeStdin 'cmd2' | Invoke-BashNative -PipedInput -- cmd2; $global:LASTEXITCODE = if ($global:LASTEXITCODE -eq 0) { 1 } else { 0 }",
             result);
     }
 
@@ -1947,7 +1947,7 @@ public class PsEmitterTests
 
         // Exact records (no CRLF/BOM rewrite, invalid bytes kept), handed to the program as the bytes bash would
         // write — not as text, which PowerShell's native binder ends with `\r\n` per record.
-        Assert.Contains("Invoke-BashCat input.txt -RawStdinBytes | ConvertTo-BashNativeStdin 'cmd' | cmd", result);
+        Assert.Contains("Invoke-BashCat input.txt -RawStdinBytes | ConvertTo-BashNativeStdin 'cmd' | Invoke-BashNative -PipedInput -- cmd", result);
     }
 
     [Fact]
@@ -3425,7 +3425,7 @@ public class PsEmitterTests
     {
         var result = PsEmitter.Transpile("echo x | FOO=1 python3");
 
-        Assert.Contains("try { $env:FOO = \"1\"; $input | ConvertTo-BashNativeStdin 'python3' | python3 }", result);
+        Assert.Contains("try { $env:FOO = \"1\"; $input | ConvertTo-BashNativeStdin 'python3' | Invoke-BashNative -PipedInput -- python3 }", result);
     }
 
     [Fact]
@@ -8445,7 +8445,7 @@ public class PsEmitterTests
         // function or alias of that name the text — either way never the formatted object.
         var result = PsEmitter.Transpile("printf 'a\\n' | sed s/a/b/ | xxd -c 4")!;
 
-        Assert.Contains("| ConvertTo-BashNativeStdin 'xxd' | xxd -c 4", result);
+        Assert.Contains("| ConvertTo-BashNativeStdin 'xxd' | Invoke-BashNative -PipedInput -- xxd '-c' 4", result);
     }
 
     [Fact]

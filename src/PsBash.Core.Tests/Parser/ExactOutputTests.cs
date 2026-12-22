@@ -13,7 +13,7 @@ public class ExactOutputTests
     [InlineData("prog a > f", "Invoke-BashNative -ExactOutput -- prog a | Invoke-BashRedirect")]
     [InlineData("prog \"$@\" > f", "Invoke-BashNative -ExactOutput -- prog @__bashsplat0")]
     [InlineData("prog | tee f", "Invoke-BashNative -ExactOutput -- prog | Invoke-BashTee")]
-    [InlineData("prog | prog2", "Invoke-BashNative -ExactOutput -- prog | ConvertTo-BashNativeStdin 'prog2' | prog2")]
+    [InlineData("prog | prog2", "Invoke-BashNative -ExactOutput -- prog | ConvertTo-BashNativeStdin 'prog2' | Invoke-BashNative -PipedInput -- prog2")]
     [InlineData("cat f | prog > g", "| Invoke-BashNative -ExactOutput -- prog | Invoke-BashRedirect")]
     [InlineData("{ echo a; prog; } > f", "Invoke-BashNative -ExactOutput -- prog")]
     [InlineData("for i in 1 2; do prog $i; done 2>> f", "Invoke-BashNative -ExactOutput -- prog")]
@@ -26,6 +26,16 @@ public class ExactOutputTests
     [InlineData("{ $cmd a > f; } < in", "& (Resolve-BashCommand -Fed ")]
     [InlineData("\"$@\" > f", "Invoke-BashNative -ExactOutput -- (Resolve-BashCommand")]
     public void OutputWrittenAsBytes_IsTakenFromTheProgramByPsBash(string bash, string expected)
+        => Assert.Contains(expected, PsEmitter.Transpile(bash));
+
+    /// <summary>ps-bash feeds a program its piped input (stdio-messaging.md section 6).</summary>
+    [Theory]
+    [InlineData("yes | prog -x", "| Invoke-BashNative -PipedInput -- prog '-x'")]
+    [InlineData("yes | $cmd -x", "| Invoke-BashNative -PipedInput -Records -- (Resolve-BashCommand -Piped -Words ")]
+    [InlineData("yes | \"$@\"", "| Invoke-BashNative -PipedInput -Records -- (Resolve-BashCommand -Piped $__dyn[0]")]
+    [InlineData("prog < f", "| Invoke-BashNative -PipedInput -- prog")]
+    [InlineData("yes | \"$dir/prog\"", "| Invoke-BashNative -PipedInput -- ")]
+    public void PipedInput_IsFedToTheProgramByPsBash(string bash, string expected)
         => Assert.Contains(expected, PsEmitter.Transpile(bash));
 
     [Theory]

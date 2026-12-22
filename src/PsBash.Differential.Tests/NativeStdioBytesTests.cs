@@ -162,15 +162,14 @@ public class NativeStdioBytesTests
     [SkippableFact]
     public async Task NativeStdin_ProgramThatIgnoresStdin_DoesNotWaitForAnEndlessProducer()
     {
-        // Intermittent on the Ubuntu CI runner only (empty stdout after ~1 s; never reproduced locally or in WSL
-        // under a 4-core pin), so a failure must carry what the plain stdout comparison hides.
-        Skip.IfNot(OperatingSystem.IsWindows(), "known gap: PowerShell reports Broken pipe and drops the child output on Unix; docs/bugs/native-stdin-endless-producer-broken-pipe.md");
+        // REGRESSION: PowerShell wrote the program's stdin, reported "Broken pipe" and on Unix dropped the output
+        // (stdio-messaging.md section 6). A failure shows what the plain stdout comparison hides.
         var runner = PsBashRunner.Create().WithTimeout(20);
         Skip.If(runner.TryResolveBinary() is null, "ps-bash binary not found -- build PsBash.Shell first");
         Skip.IfNot(PwshOnPath(), "pwsh not on PATH");
         var r = await runner.RunScriptAsync("yes | pwsh -NoProfile -c 'Write-Output ok'");
         var stdout = r.Stdout.ReplaceLineEndings("\n").TrimEnd('\n');
-        Assert.True(stdout == "ok",
+        Assert.True(stdout == "ok" && r.Stderr.Length == 0,
             $"stdout='{stdout}' exit={r.ExitCode} wallMs={r.WallMs}\n--- stderr ---\n{r.Stderr}");
     }
 

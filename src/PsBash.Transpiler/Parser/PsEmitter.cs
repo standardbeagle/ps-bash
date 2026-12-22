@@ -3497,7 +3497,7 @@ public static partial class PsEmitter
         // unconditionally, `printf`/`test` never ran on an empty queue and failed to bind a queued line.
         const string dynPrefix = "& (Resolve-BashCommand ";
         if (_inStdinScope && simple.EnvPairs.IsEmpty && simple.HereDocs.IsDefaultOrEmpty && !HasOwnStdin(simple.Redirects)
-            && (text.StartsWith(dynPrefix, StringComparison.Ordinal) || text.StartsWith(PsBuild.ExactOutputRunner + dynPrefix[2..], StringComparison.Ordinal))
+            && (text.StartsWith(dynPrefix, StringComparison.Ordinal) || text.StartsWith(PsBuild.ProgramRunner(exactOutput: true, pipedInput: false, records: true) + dynPrefix[2..], StringComparison.Ordinal))
             && !PsBuild.IsStatementList(text))
             return dynPrefix + "-Fed " + text.Substring(text.IndexOf(dynPrefix[2..], StringComparison.Ordinal) + dynPrefix.Length - 2);
         // The same with a splatted operand (`f() { $SH --norc "$@"; }`): the head is resolved first inside `& { ... }`.
@@ -8393,8 +8393,11 @@ public static partial class PsEmitter
             for (int i = 1; i < cmd.Words.Length; i++)
                 extra.Append("; $__dyn += @(").Append(OperandValues(cmd.Words[i])).Append(')').Append(StopIfExpansionFailed(cmd.Words[i]));
             string wordsExpr = braceName ? "@(" + EmitArgWord(cmd.Words[0]) + ")" : EmitUnquotedSplitWordArray(cmd.Words[0]);
-            sb.Append("& { $__dyn = " + wordsExpr + extra + "; if ($__dyn.Count -gt 0) { $__dynrest = @($__dyn | Select-Object -Skip 1); " + (WantsExactOutput(cmd)
-                ? PsBuild.ExactOutputRunner + "(Resolve-BashCommand $__dyn[0]" + RunTimeNameLoopModeArg() + ")"
+            sb.Append("& { $__dyn = " + wordsExpr + extra + "; if ($__dyn.Count -gt 0) { $__dynrest = @($__dyn | Select-Object -Skip 1); " + (_pipeStageFeedsInput
+                // `printf a | "$@"`: the block's input is the command's. REGRESSION: it was given none.
+                ? PsBuild.ForwardedStageInput + PsBuild.ProgramRunner(WantsExactOutput(cmd), pipedInput: true, records: true) + "(Resolve-BashCommand -Piped $__dyn[0]" + RunTimeNameLoopModeArg() + " -ForRunner)"
+                : WantsExactOutput(cmd)
+                ? PsBuild.ProgramRunner(exactOutput: true, pipedInput: false, records: false) + "(Resolve-BashCommand $__dyn[0]" + RunTimeNameLoopModeArg() + ")"
                 : "& (Resolve-BashProgram (Resolve-BashCommand $__dyn[0]" + RunTimeNameLoopModeArg() + ") $__dynrest)") + " @__dynrest } else { $global:LASTEXITCODE = 0 } }");
             AppendRedirectTail(sb, cmd.Redirects);
             if (!cmd.EnvPairs.IsEmpty)
@@ -8409,18 +8412,22 @@ public static partial class PsEmitter
         }
         // `prog > f`, `prog | tee f`, `prog | prog2`: ps-bash starts the program and takes its output byte for byte
         // (stdio-messaging.md section 5). Whether the word names a program is decided at run time.
-        bool exactOutput = !isScriptCommand && cmd.Words.Length > 0 && WantsExactOutput(cmd)
+        // `producer | prog`, `prog < f`: ps-bash starts it as well, and feeds it: PowerShell loses a program's output when the
+        // program ends before it read everything (UpstreamStop).
+        bool program = !isScriptCommand && cmd.Words.Length > 0
             && (needsCallOperator || IsProgramName(cmd) && !IsPowerShellCommandName(GetLiteralValue(cmd.Words[0])!));
+        bool exactOutput = program && WantsExactOutput(cmd);
+        string? runner = program ? PsBuild.ProgramRunner(exactOutput, _pipeStageFeedsInput, records: dynamicName) : null;
         string callRunTimeName = "& ";
         if (dynamicName)
         {
             // A pipe stage (`echo x | $c`): -Piped makes the run-time command take its input only when it reads stdin
             // (StdinReaders.ShouldFeed); piped a record, a cmdlet with no pipeline-input parameter failed to bind it.
-            callRunTimeName = !exactOutput ? "& " : _pipeStageFeedsInput ? PsBuild.ExactOutputOfRecordsRunner : PsBuild.ExactOutputRunner;
+            callRunTimeName = runner ?? "& ";
             leading = callRunTimeName + (_pipeStageFeedsInput ? "(Resolve-BashCommand -Piped " : "(Resolve-BashCommand ");
             // `$SUDO rm f` / `CC='gcc -O2'; $CC -c x.c`: an unquoted name splits first. No word leaves the next one the
             // command (none at all: nothing runs, status 0); more than one makes the rest leading operands.
-            string loopArg = RunTimeNameLoopModeArg() + (exactOutput ? " -ExactOutput" : "");
+            string loopArg = RunTimeNameLoopModeArg() + (runner is not null ? " -ForRunner" : "");
             commandWordText = cmdSubName
                 ? "-Words " + EmitUnquotedSplitWordArray(cmd.Words[0]) + " -KeepStatus" + loopArg + ")"
                 : affixName
@@ -8456,9 +8463,9 @@ public static partial class PsEmitter
         bool mergeRunner = !dynamicName && !needsCallOperator && !isScriptCommand && leading.Length == 0 && cmd.Words.Length > 0
             && (NativeMergeRunner(cmd) || PassesStopParsing(cmd));
         if (mergeRunner) leading = "Invoke-BashNative -- ";
-        if (exactOutput && !dynamicName && !NativeMergeRunner(cmd) && (mergeRunner || leading is "" or "& "))
+        if (runner is not null && !dynamicName && !NativeMergeRunner(cmd) && (mergeRunner || leading is "" or "& "))
         {
-            leading = PsBuild.ExactOutputRunner;
+            leading = runner;
             mergeRunner = true;
         }
 
@@ -8491,7 +8498,7 @@ public static partial class PsEmitter
                     : programCall ? KeepFromExpansion(commandArgs[argIndex], EmitArgWord(commandArgs[argIndex]))
                     : EmitArgWord(commandArgs[argIndex]),
                 headPrelude: dynamicName ? "$__bashhead = " + leading[leading.IndexOf('(')..] + commandWordText + "; " : "",
-                programHead: !programCall || exactOutput ? null : dynamicName ? "$__bashhead" : commandWordText));
+                programHead: !programCall || runner is not null ? null : dynamicName ? "$__bashhead" : commandWordText));
         }
         else
         {
@@ -14141,10 +14148,10 @@ public static partial class PsEmitter
     /// Anything else (a builtin, a computed command word) keeps the plain text conversion.
     /// The result ends in <c>| </c>, ready to be followed by the command.
     /// </summary>
-    /// <remarks>None when <paramref name="emitted"/> takes the records themselves (<see cref="PsBuild.ExactOutputOfRecordsRunner"/>).</remarks>
+    /// <remarks>None when <paramref name="emitted"/> takes the records themselves (<see cref="PsBuild.ProgramRunner"/>).</remarks>
     private static string NativeStdinFeedStage(Command.Simple simple, string emitted) =>
         NativeStdinFeedOrNull(simple)
-        ?? (emitted.Contains(PsBuild.ExactOutputOfRecordsRunner, StringComparison.Ordinal) ? "" : "ForEach-Object { Get-BashText $_ } | ");
+        ?? (emitted.Contains(PsBuild.RunnerTakesRecords, StringComparison.Ordinal) ? "" : "ForEach-Object { Get-BashText $_ } | ");
 
     /// <summary><see cref="NativeStdinFeedStage"/>'s converter stage, or null when the command is not a native candidate.</summary>
     private static string? NativeStdinFeedOrNull(Command.Simple simple) =>
