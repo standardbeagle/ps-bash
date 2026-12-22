@@ -217,7 +217,8 @@ status=1
 status=1
 ## END
 ## status: 127
-## XFAIL ps-bash@windows platform-windows-env-case owner=standardbeagle variables a and A collide (PowerShell variable names are case-insensitive): "A: cannot convert indexed to associative array"
+## XFAIL ps-bash arch-names-differ-only-in-case owner=standardbeagle EXCEPTION, 0.15.7 does the same: array names that differ only in case are one array on every system, on Windows plain variables too, so a later FILES=(c) changes files; a store of its own after 0.15.13 (intentional-differences.md)
+## NOW ps-bash@linux,macos,windows {"status":127,"stdout":"status=1\nstatus=0\n"}
 ## timeout: 10
 
 #### (strict_array) s+=()

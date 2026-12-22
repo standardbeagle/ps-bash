@@ -392,12 +392,12 @@ public class InvokeBashJqCommandTests : IDisposable, IClassFixture<SharedPwshFix
     [Fact]
     public void Jq_FilterAndValueWithInjectionChars_AreLiteral()
     {
-        // The value contains $(whoami) ; rm -rf / -style injection bait. It must
+        // The value contains $(whoami) ; echo INJECTED -style injection bait. It must
         // be treated as a literal string, not executed by the PS layer.
         var lines = RunText(
-            "'{\"x\":\"$(whoami); rm -rf /\"}' | Invoke-BashJq -r '.x'");
+            "'{\"x\":\"$(whoami); echo INJECTED\"}' | Invoke-BashJq -r '.x'");
         Assert.Single(lines);
-        Assert.Equal("$(whoami); rm -rf /", lines[0]);
+        Assert.Equal("$(whoami); echo INJECTED", lines[0]);
     }
 
     [Fact]

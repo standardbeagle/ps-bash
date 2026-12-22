@@ -28,6 +28,7 @@ echo _tmp/\"*.py\"
 ## stdout: _tmp/"quoted.py"
 ## status: 0
 ## XFAIL ps-bash@windows platform-windows-filenames owner=standardbeagle Windows file names cannot hold " * ? | < > :, lose a trailing dot, and are case-insensitive (intentional-differences.md, Platform: file names)
+## NOW ps-bash@windows {"status":0,"stdout":"_tmp/\"*.py\"\n"}
 ## timeout: 10
 
 #### glob escaped

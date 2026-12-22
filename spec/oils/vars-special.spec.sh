@@ -256,6 +256,8 @@ test "$HOSTNAME" = "$(hostname)"
 echo status=$?
 ## stdout: status=0
 ## status: 0
+## XFAIL ps-bash@macos platform-macos-hostname owner=standardbeagle the host name is taken from .NET (no domain), and `hostname` prints another form of it on macOS
+## NOW ps-bash@macos {"status":0,"stdout":"status=1\n"}
 ## timeout: 10
 
 #### $LINENO is the current line, not line of function call

@@ -432,6 +432,7 @@ declare -a a=([0]="99" [1]="2" [2]="3")
 declare -A A=([0]="99" [k]="v" )
 ## END
 ## status: 0
-## XFAIL ps-bash@windows platform-windows-env-case owner=standardbeagle variables a and A collide (PowerShell variable names are case-insensitive): "A: cannot convert indexed to associative array"
+## XFAIL ps-bash arch-names-differ-only-in-case owner=standardbeagle EXCEPTION, 0.15.7 does the same: array names that differ only in case are one array on every system, on Windows plain variables too, so a later FILES=(c) changes files; a store of its own after 0.15.13 (intentional-differences.md)
+## NOW ps-bash@linux,macos,windows {"status":0,"stdout":"declare -a a=([0]=\"99\" [1]=\"2\" [2]=\"3\")\ndeclare -a A=([0]=\"99\" [1]=\"2\" [2]=\"3\")\n"}
 ## timeout: 10
 ## real-launcher

@@ -180,6 +180,7 @@ echo ${PIPESTATUS[@]}
 ## stdout: 141 0
 ## status: 0
 ## XFAIL ps-bash wontfix-sigpipe owner=standardbeagle no SIGPIPE: the writer is not killed with 141 when the reader exits (and /dev/urandom does not exist on Windows)
+## NOW ps-bash@linux,macos,windows {"status":124,"stdout":""}
 ## timeout: 10
 
 #### Nested pipelines

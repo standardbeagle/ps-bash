@@ -38,7 +38,8 @@ FOO=foo\<foo printenv.py FOO
 FOO=foo echo "[$foo]"
 ## stdout: []
 ## status: 0
-## XFAIL ps-bash@windows platform-windows-env-case owner=standardbeagle Windows environment is case-insensitive: $foo reads FOO (intentional-differences.md, Platform: variable names differing only in case)
+## XFAIL ps-bash@windows arch-names-differ-only-in-case owner=standardbeagle EXCEPTION, 0.15.7 does the same: array names that differ only in case are one array on every system, on Windows plain variables too, so a later FILES=(c) changes files; a store of its own after 0.15.13 (intentional-differences.md)
+## NOW ps-bash@windows {"status":0,"stdout":"[foo]\n"}
 ## timeout: 10
 
 #### FOO=foo fun
@@ -71,7 +72,8 @@ f [] [A]
 --- f() ---
 ## END
 ## status: 127
-## XFAIL ps-bash@windows platform-windows-env-case owner=standardbeagle Windows environment is case-insensitive: $foo reads FOO (intentional-differences.md, Platform: variable names differing only in case)
+## XFAIL ps-bash@windows arch-names-differ-only-in-case owner=standardbeagle EXCEPTION, 0.15.7 does the same: array names that differ only in case are one array on every system, on Windows plain variables too, so a later FILES=(c) changes files; a store of its own after 0.15.13 (intentional-differences.md)
+## NOW ps-bash@windows {"status":127,"stdout":"f [f] [A]\n--- g() ---\n--- f() ---\n"}
 ## timeout: 10
 
 #### Escaped = in command name

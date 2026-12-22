@@ -379,6 +379,7 @@ status=0
 status=1
 ## END
 ## status: 0
-## XFAIL ps-bash@windows platform-windows-no-fd-limit owner=standardbeagle Windows has no per-process descriptor limit, so ulimit -n 0 does not make the next open fail
+## XFAIL ps-bash gap-ulimit-n owner=standardbeagle ulimit -n is not applied to the shell's own redirections, so with 0 the next open still works
+## NOW ps-bash@linux,macos,windows {"status":0,"stdout":"status=0\nstatus=0\n"}
 ## timeout: 10
 ## real-launcher

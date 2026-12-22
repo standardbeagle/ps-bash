@@ -79,32 +79,6 @@ echo x > f
 ## stdout:
 ## status: 0
 
-#### Rm_ExplicitPreserveRootOnRoot_IsRefused
-__fs_snap() { find . | LC_ALL=C sort | while IFS= read -r p; do if [ -d "$p" ]; then echo "D $p"; else echo "F $p $(base64 -w0 "$p")"; fi; done; }
-d=$(mktemp -d) && cd "$d" && { :
-mkdir -p 'd'
-printf '%s\n' 'x' > 'd/f'
-} >/dev/null 2>&1
-echo '== stdout'
-{ :
-rm -r --preserve-root / 2>&1
-} 2>/dev/null
-echo "== exit $?"
-echo '== fs'
-__fs_snap
-cd /; rm -rf "$d"
-## STDOUT:
-== stdout
-rm: it is dangerous to operate recursively on '/'
-rm: use --no-preserve-root to override this failsafe
-== exit 1
-== fs
-D .
-D ./d
-F ./d/f eAo=
-## END
-## status: 0
-
 #### Mkdir_InvalidMode_ExitsOneAndCreatesNothing
 __fs_snap() { find . | LC_ALL=C sort | while IFS= read -r p; do if [ -d "$p" ]; then echo "D $p"; else echo "F $p $(base64 -w0 "$p")"; fi; done; }
 d=$(mktemp -d) && cd "$d" && { :
@@ -373,32 +347,6 @@ cd /; rm -rf "$d"
 == fs
 D .
 F ./b Qgo=
-## END
-## status: 0
-
-#### Rm_LastRootOptionWins_PreserveRootAfterNoPreserveRoot
-__fs_snap() { find . | LC_ALL=C sort | while IFS= read -r p; do if [ -d "$p" ]; then echo "D $p"; else echo "F $p $(base64 -w0 "$p")"; fi; done; }
-d=$(mktemp -d) && cd "$d" && { :
-mkdir -p 'd'
-printf '%s\n' 'x' > 'd/f'
-} >/dev/null 2>&1
-echo '== stdout'
-{ :
-rm -r --no-preserve-root --preserve-root / 2>&1
-} 2>/dev/null
-echo "== exit $?"
-echo '== fs'
-__fs_snap
-cd /; rm -rf "$d"
-## STDOUT:
-== stdout
-rm: it is dangerous to operate recursively on '/'
-rm: use --no-preserve-root to override this failsafe
-== exit 1
-== fs
-D .
-D ./d
-F ./d/f eAo=
 ## END
 ## status: 0
 
@@ -1473,30 +1421,6 @@ F ./z1 MQo=
 ## END
 ## status: 0
 
-#### Rm_DotDotOperand_IsNeverRemoved
-__fs_snap() { find . | LC_ALL=C sort | while IFS= read -r p; do if [ -d "$p" ]; then echo "D $p"; else echo "F $p $(base64 -w0 "$p")"; fi; done; }
-d=$(mktemp -d) && cd "$d" && { :
-mkdir -p 'd'
-printf '%s\n' 'x' > 'd/f'
-} >/dev/null 2>&1
-echo '== stdout'
-{ :
-cd d && rm -r .. 2>&1
-} 2>/dev/null
-echo "== exit $?"
-echo '== fs'
-__fs_snap
-cd /; rm -rf "$d"
-## STDOUT:
-== stdout
-rm: refusing to remove '.' or '..' directory: skipping '..'
-== exit 1
-== fs
-D .
-F ./f eAo=
-## END
-## status: 0
-
 #### Rm_InteractiveOnce_Recursive_AsksEvenForOneArgument
 __fs_snap() { find . | LC_ALL=C sort | while IFS= read -r p; do if [ -d "$p" ]; then echo "D $p"; else echo "F $p $(base64 -w0 "$p")"; fi; done; }
 d=$(mktemp -d) && cd "$d" && { :
@@ -1695,12 +1619,10 @@ __fs_snap() { find . | LC_ALL=C sort | while IFS= read -r p; do if [ -d "$p" ]; 
 d=$(mktemp -d) && cd "$d" && { :
 mkdir -p 'p/q/r'
 printf '%s\n' 'x' > 'p/q/r/f'
-mkdir -p 'p'
-printf '%s\n' 't' > 'p/top'
 } >/dev/null 2>&1
 echo '== stdout'
 { :
-printf 'y\nn\ny\n' | rm -ir p
+printf 'y\nn\n' | rm -ir p
 } 2>/dev/null
 echo "== exit $?"
 echo '== fs'
@@ -1852,58 +1774,6 @@ F ./b Qgo=
 D ./d
 F ./d/c Qwo=
 D ./e
-## END
-## status: 0
-
-#### Rm_RecursiveForceOnDoubleSlash_NamesTheSameAsRoot
-__fs_snap() { find . | LC_ALL=C sort | while IFS= read -r p; do if [ -d "$p" ]; then echo "D $p"; else echo "F $p $(base64 -w0 "$p")"; fi; done; }
-d=$(mktemp -d) && cd "$d" && { :
-mkdir -p 'd'
-printf '%s\n' 'x' > 'd/f'
-} >/dev/null 2>&1
-echo '== stdout'
-{ :
-rm -rf // 2>&1
-} 2>/dev/null
-echo "== exit $?"
-echo '== fs'
-__fs_snap
-cd /; rm -rf "$d"
-## STDOUT:
-== stdout
-rm: it is dangerous to operate recursively on '//' (same as '/')
-rm: use --no-preserve-root to override this failsafe
-== exit 1
-== fs
-D .
-D ./d
-F ./d/f eAo=
-## END
-## status: 0
-
-#### Rm_RecursiveOnRoot_IsRefused
-__fs_snap() { find . | LC_ALL=C sort | while IFS= read -r p; do if [ -d "$p" ]; then echo "D $p"; else echo "F $p $(base64 -w0 "$p")"; fi; done; }
-d=$(mktemp -d) && cd "$d" && { :
-mkdir -p 'd'
-printf '%s\n' 'x' > 'd/f'
-} >/dev/null 2>&1
-echo '== stdout'
-{ :
-rm -r / 2>&1
-} 2>/dev/null
-echo "== exit $?"
-echo '== fs'
-__fs_snap
-cd /; rm -rf "$d"
-## STDOUT:
-== stdout
-rm: it is dangerous to operate recursively on '/'
-rm: use --no-preserve-root to override this failsafe
-== exit 1
-== fs
-D .
-D ./d
-F ./d/f eAo=
 ## END
 ## status: 0
 

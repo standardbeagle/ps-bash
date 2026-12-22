@@ -67,6 +67,8 @@ printf '%q\n' "$unprintable"
 # bash and zsh agree
 ## stdout: $'\377'
 ## status: 0
+## XFAIL ps-bash@linux,macos arch-raw-byte-in-variable owner=standardbeagle EXCEPTION, 0.15.7 does the same: a byte that is not valid UTF-8 becomes U+FFFD in a variable, because variables live in the process environment; 0.15.13 (intentional-differences.md, Raw byte in a variable)
+## NOW ps-bash@linux,macos {"status":0,"stdout":"�\n"}
 ## timeout: 10
 ## real-launcher
 
@@ -112,6 +114,8 @@ $'\316a'
 $'a\316'
 ## END
 ## status: 0
+## XFAIL ps-bash@linux,macos arch-raw-byte-in-variable owner=standardbeagle EXCEPTION, 0.15.7 does the same: a byte that is not valid UTF-8 becomes U+FFFD in a variable, because variables live in the process environment; 0.15.13 (intentional-differences.md, Raw byte in a variable)
+## NOW ps-bash@linux,macos {"status":0,"stdout":"�\n�μ\nμ�\n�a\na�\n"}
 ## timeout: 10
 ## real-launcher
 

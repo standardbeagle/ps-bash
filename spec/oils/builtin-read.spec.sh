@@ -618,6 +618,7 @@ find . -type f -a -print0 | { read -r -d ''; echo "[$REPLY]"; }
 ## stdout: [./a\b\c\d]
 ## status: 0
 ## XFAIL ps-bash@windows platform-windows-paths owner=standardbeagle a file name with backslashes (a\b\c\d) is a path on Windows, so touch cannot create it (intentional-differences.md, Platform: paths)
+## NOW ps-bash@windows {"status":0,"stdout":"[]\n"}
 ## timeout: 10
 ## real-launcher
 

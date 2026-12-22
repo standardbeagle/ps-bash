@@ -7,7 +7,8 @@ PATH=/bin
 { which ls; }
 ## stdout: /bin/ls
 ## status: 0
-## XFAIL ps-bash@windows platform-windows-unix-bin owner=standardbeagle expects /bin/ls, which Windows does not have (intentional-differences.md, Platform)
+## XFAIL ps-bash intentional-psbash-command owner=standardbeagle a ps-bash command runs ahead of a program on PATH, so type, command -v, which and hash name the command and not the file (intentional-differences.md, command lookup)
+## NOW ps-bash@linux,macos,windows {"status":0,"stdout":"ls\n"}
 ## timeout: 10
 
 #### Name too long
@@ -44,7 +45,8 @@ two
 status=0
 ## END
 ## status: 0
-## XFAIL ps-bash@windows platform-windows-exec-bit owner=standardbeagle Windows has no execute bit: a file without chmod +x earlier on PATH is still taken as the command (intentional-differences.md, Platform)
+## XFAIL ps-bash gap-nonexecutable-file-on-path owner=standardbeagle the first file of that name on PATH is taken even when it is not executable: status 126, nothing runs, where bash goes on to the next one (Windows has no execute bit at all)
+## NOW ps-bash@linux,macos,windows {"status":0,"stdout":"status=126\n"}
 ## timeout: 10
 
 #### hash without args prints the cache
@@ -57,7 +59,8 @@ hits	command
 status=0
 ## END
 ## status: 0
-## XFAIL ps-bash@windows platform-windows-unix-bin owner=standardbeagle expects /usr/bin/whoami: on Windows whoami is ps-bash's own command, which hash treats like a builtin (never hashed), and the PATH program is C:\Windows\System32\whoami.exe (intentional-differences.md, Platform)
+## XFAIL ps-bash intentional-psbash-command owner=standardbeagle a ps-bash command runs ahead of a program on PATH, so type, command -v, which and hash name the command and not the file (intentional-differences.md, command lookup)
+## NOW ps-bash@linux,macos,windows {"status":0,"stdout":"hash: hash table empty\nstatus=0\n"}
 ## timeout: 10
 
 #### hash with args
@@ -72,7 +75,8 @@ status=0
 status=1
 ## END
 ## status: 0
-## XFAIL ps-bash@windows platform-windows-unix-bin owner=standardbeagle expects /usr/bin/whoami: on Windows whoami is ps-bash's own command, which hash treats like a builtin (never hashed), and the PATH program is C:\Windows\System32\whoami.exe (intentional-differences.md, Platform)
+## XFAIL ps-bash intentional-psbash-command owner=standardbeagle a ps-bash command runs ahead of a program on PATH, so type, command -v, which and hash name the command and not the file (intentional-differences.md, command lookup)
+## NOW ps-bash@linux,macos,windows {"status":0,"stdout":"status=0\nstatus=1\n"}
 ## timeout: 10
 
 #### hash -r doesn't allow additional args
@@ -132,4 +136,6 @@ hi
 status=0
 ## END
 ## status: 0
+## XFAIL ps-bash@linux,macos gap-nonexecutable-file-on-path owner=standardbeagle the first file of that name on PATH is taken even when it is not executable: status 126, nothing runs, where bash goes on to the next one
+## NOW ps-bash@linux,macos {"status":0,"stdout":"hi\nstatus=0\nhi\nstatus=0\nstatus=126\n"}
 ## timeout: 30
