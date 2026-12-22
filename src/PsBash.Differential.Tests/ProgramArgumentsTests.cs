@@ -7,7 +7,7 @@ namespace PsBash.Differential.Tests;
 /// A program gets the arguments bash made, not what PowerShell makes of them. On Linux and macOS its native-command binder
 /// expands <c>*</c>, <c>?</c>, <c>[ ]</c> and a leading <c>~</c> in arguments that arrive by splatting, so
 /// <c>prog "$@"</c> with an argument <c>*</c> named every file of the directory, and <c>~</c> the home directory. Each case
-/// prints the arguments in a fresh temp directory that holds files a pattern would match; none hands them to a command that
+/// prints the arguments, on lines of their own (PowerShell ends a program's unterminated output with a newline), in a fresh temp directory that holds files a pattern would match; none hands them to a command that
 /// deletes or overwrites.
 /// </summary>
 public class ProgramArgumentsTests
@@ -29,7 +29,7 @@ public class ProgramArgumentsTests
 
     // Bash expands the pattern once: the file called `*` is one argument, not every file again.
     [SkippableFact]
-    public Task ExpandedNames_AreNotExpandedAgain() => Eq("/usr/bin/printf '<%s>' * [*] '*'*; for i in *; do /usr/bin/printf '[%s]' $((1))\"$i\" \"$i\"; done");
+    public Task ExpandedNames_AreNotExpandedAgain() => Eq("/usr/bin/printf '<%s>' * [*] '*'*; for i in *; do /usr/bin/printf '[%s]\\n' $((1))\"$i\" \"$i\"; done");
 
     [SkippableFact]
     public Task WordsBesideAnEmptyValue_ReachAProgramAsText()
@@ -41,14 +41,14 @@ public class ProgramArgumentsTests
 
     [SkippableFact]
     public Task CommandsThatRunAProgram_PassThemUnchanged()
-        => Eq("env $P '<%s>' '*' \"$@\"; command $P '<%s>' '*' \"$@\"; timeout 20 $P '<%s>' '*' '~'; (exec $P '<%s>' '*' \"$@\"); printf '%s\\n' '*' '~' | xargs /usr/bin/printf '<%s>'; "
-            + "find . -name '[*]' -exec /usr/bin/printf '<%s>' {} '~' \\;; find . -name '[*]' -exec /usr/bin/printf '<%s>' '*' {} +; { time /usr/bin/printf '<%s>' '*' \"$@\"; } 2>/dev/null");
+        => Eq("env $P '<%s>\\n' '*' \"$@\"; command $P '<%s>\\n' '*' \"$@\"; timeout 20 $P '<%s>\\n' '*' '~'; (exec $P '<%s>\\n' '*' \"$@\"); printf '%s\\n' '*' '~' | xargs /usr/bin/printf '<%s>\\n'; "
+            + "find . -name '[*]' -exec /usr/bin/printf '<%s>\\n' {} '~' \\;; find . -name '[*]' -exec /usr/bin/printf '<%s>\\n' '*' {} +; { time /usr/bin/printf '<%s>\\n' '*' \"$@\"; } 2>/dev/null");
 
     [SkippableFact]
     public Task InputOutputAndStatus_StayTheCommands()
         => Eq("printf 'l1\\nl2' | /usr/bin/xargs /usr/bin/printf '<%s>' \"$@\"; x=$(/usr/bin/printf '<%s>\\n' \"$@\"); echo \"$x\"; /usr/bin/printf '<%s>\\n' \"$@\" | wc -l | tr -d ' '; "
             + "/usr/bin/env false \"$@\"; echo $?; /usr/bin/printf '<%s>' \"$@\" > out && cat out; /usr/bin/printf '<%s>' \"$@\" 2>&1; /usr/bin/printf '<%s>' \"$@\" & wait; "
-            + "/usr/bin/printf '\\377\\n%s' '*' \"$1\" | od -An -tx1 | tr -d ' \\n'; e=(); /usr/bin/printf 'none%s' \"${e[@]}\"");
+            + "/usr/bin/printf '\\377%s\\n' '*' \"$1\" | od -An -tx1 | tr -d ' \\n'; e=(); /usr/bin/printf 'none%s' \"${e[@]}\"");
 
     [SkippableFact]
     public Task AFunction_GetsThemUnchanged() => Eq("f() { echo $#; /usr/bin/printf '<%s>' \"$@\"; }; f \"$@\"; g=f; $g \"$@\"; printf 'in' | f \"$1\"");

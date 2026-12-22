@@ -11,7 +11,7 @@ namespace PsBash.Cmdlets;
 /// </summary>
 [Cmdlet(VerbsDiagnostic.Resolve, "BashProgram")]
 [OutputType(typeof(object))]
-public sealed class ResolveBashProgramCommand : PSCmdlet
+public sealed class ResolveBashProgramCommand : BashCmdlet
 {
     [Parameter(Mandatory = true, Position = 0)]
     [AllowNull]
