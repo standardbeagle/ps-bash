@@ -1,0 +1,133 @@
+PSBASH-ORACLE-CASSETTE v1
+bash-version: 5.3.9(1)-release
+exit-code: 0
+script-length: 2554
+stdout-length: 522
+stderr-length: 0
+==== SCRIPT ====
+cd "$(mktemp -d)" || exit 1; mkdir dir; echo old > old; touch -t 200001010000 old; for i in abc "a c" dir/abc; do echo "$i" > "$i"; done; x=b; x0=a; xc=c; n=abc; d=dir; sp=" "
+y() { if [ $? = 0 ]; then printf y; else printf n; fi; }
+for i in a'b'c; do echo "[$i]"; done; for i in a'b'c z; do echo "[$i]"; done; cat <<< a'b'c
+for i in a"b"c; do echo "[$i]"; done; for i in a"b"c z; do echo "[$i]"; done; cat <<< a"b"c
+for i in 'a'bc; do echo "[$i]"; done; for i in 'a'bc z; do echo "[$i]"; done; cat <<< 'a'bc
+for i in ab'c'; do echo "[$i]"; done; for i in ab'c' z; do echo "[$i]"; done; cat <<< ab'c'
+for i in a\bc; do echo "[$i]"; done; for i in a\bc z; do echo "[$i]"; done; cat <<< a\bc
+for i in a"$x"c; do echo "[$i]"; done; for i in a"$x"c z; do echo "[$i]"; done; cat <<< a"$x"c
+for i in "$x0"bc; do echo "[$i]"; done; for i in "$x0"bc z; do echo "[$i]"; done; cat <<< "$x0"bc
+for i in ab"$xc"; do echo "[$i]"; done; for i in ab"$xc" z; do echo "[$i]"; done; cat <<< ab"$xc"
+for i in ./"$n"; do echo "[$i]"; done; for i in ./"$n" z; do echo "[$i]"; done; cat <<< ./"$n"
+for i in ./'abc'; do echo "[$i]"; done; for i in ./'abc' z; do echo "[$i]"; done; cat <<< ./'abc'
+for i in $x0"b"c; do echo "[$i]"; done; for i in $x0"b"c z; do echo "[$i]"; done; cat <<< $x0"b"c
+for i in ab$xc; do echo "[$i]"; done; for i in ab$xc z; do echo "[$i]"; done; cat <<< ab$xc
+for i in "$d"/'abc'; do echo "[$i]"; done; for i in "$d"/'abc' z; do echo "[$i]"; done; cat <<< "$d"/'abc'
+for i in $d/"$n"; do echo "[$i]"; done; for i in $d/"$n" z; do echo "[$i]"; done; cat <<< $d/"$n"
+for i in a"$(echo b)"c; do echo "[$i]"; done; for i in a"$(echo b)"c z; do echo "[$i]"; done; cat <<< a"$(echo b)"c
+for i in a$(echo b)'c'; do echo "[$i]"; done; for i in a$(echo b)'c' z; do echo "[$i]"; done; cat <<< a$(echo b)'c'
+for i in a$'b'c; do echo "[$i]"; done; for i in a$'b'c z; do echo "[$i]"; done; cat <<< a$'b'c
+for i in abc''; do echo "[$i]"; done; for i in abc'' z; do echo "[$i]"; done; cat <<< abc''
+for i in a' 'c; do echo "[$i]"; done; for i in a' 'c z; do echo "[$i]"; done; cat <<< a' 'c
+for i in a\ c; do echo "[$i]"; done; for i in a\ c z; do echo "[$i]"; done; cat <<< a\ c
+for i in 'a c'; do echo "[$i]"; done; for i in 'a c' z; do echo "[$i]"; done; cat <<< 'a c'
+for i in ./'a c'; do echo "[$i]"; done; for i in ./'a c' z; do echo "[$i]"; done; cat <<< ./'a c'
+for i in a"$sp"c; do echo "[$i]"; done; for i in a"$sp"c z; do echo "[$i]"; done; cat <<< a"$sp"c
+for i in 'a '"c"; do echo "[$i]"; done; for i in 'a '"c" z; do echo "[$i]"; done; cat <<< 'a '"c"
+==== STDOUT ====
+[abc]
+[abc]
+[z]
+abc
+[abc]
+[abc]
+[z]
+abc
+[abc]
+[abc]
+[z]
+abc
+[abc]
+[abc]
+[z]
+abc
+[abc]
+[abc]
+[z]
+abc
+[abc]
+[abc]
+[z]
+abc
+[abc]
+[abc]
+[z]
+abc
+[abc]
+[abc]
+[z]
+abc
+[./abc]
+[./abc]
+[z]
+./abc
+[./abc]
+[./abc]
+[z]
+./abc
+[abc]
+[abc]
+[z]
+abc
+[abc]
+[abc]
+[z]
+abc
+[dir/abc]
+[dir/abc]
+[z]
+dir/abc
+[dir/abc]
+[dir/abc]
+[z]
+dir/abc
+[abc]
+[abc]
+[z]
+abc
+[abc]
+[abc]
+[z]
+abc
+[abc]
+[abc]
+[z]
+abc
+[abc]
+[abc]
+[z]
+abc
+[a c]
+[a c]
+[z]
+a c
+[a c]
+[a c]
+[z]
+a c
+[a c]
+[a c]
+[z]
+a c
+[./a c]
+[./a c]
+[z]
+./a c
+[a c]
+[a c]
+[z]
+a c
+[a c]
+[a c]
+[z]
+a c
+
+==== STDERR ====
+
