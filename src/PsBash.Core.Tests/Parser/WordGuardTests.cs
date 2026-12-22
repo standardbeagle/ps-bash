@@ -71,6 +71,10 @@ public class WordGuardTests
     [InlineData("sed", "--in-place", "s/a/b/", "x", "/b")]
     [InlineData("xargs", "sed", "-ni", "p", "x", "/b")]
     [InlineData("tee", "x", "/b")]
+    [InlineData("git", "clean", "-fd", "x", "/b")]
+    [InlineData("chmod", "-R", "0", "x", "/b")]
+    [InlineData("tar", "-xf", "x", "/b")]
+    [InlineData("sudo", "chown", "-R", "u", "x", "/b")]
     public void ACutWord_StopsACommandThatDeletesOrOverwrites(params string[] words)
     {
         var ps = PsEmitter.Emit(Cut("x/build", words));
@@ -89,12 +93,14 @@ public class WordGuardTests
     public void ACutWord_LeavesOtherCommandsAlone(params string[] words) =>
         Assert.DoesNotContain(Refusal, PsEmitter.Emit(Cut("x/build", words)));
 
-    /// <summary>A quoted command name is the same command.</summary>
+    /// <summary>A quoted command name is the same command, and one known only at run time may be any command.</summary>
     [Fact]
-    public void ACutWord_StopsAQuotedCommandName()
+    public void ACutWord_StopsAQuotedOrRunTimeCommandName()
     {
         var cut = Cut("x/build", "rm", "x", "/build");
-        Assert.Contains(Refusal, PsEmitter.Emit(cut with { Words = cut.Words.SetItem(0, new CompoundWord([new WordPart.SingleQuoted("rm")])) }));
+        WordPart[] names = [new WordPart.SingleQuoted("rm"), new WordPart.SimpleVarSub("RM"), new WordPart.DoubleQuoted([new WordPart.SimpleVarSub("cmd")])];
+        foreach (var name in names)
+            Assert.Contains(Refusal, PsEmitter.Emit(cut with { Words = cut.Words.SetItem(0, new CompoundWord([name])) }));
     }
 
     /// <summary>No ordinary word meets the guard: every pair of word pieces, as an operand and as a redirect target.</summary>

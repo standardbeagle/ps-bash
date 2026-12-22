@@ -16,9 +16,14 @@ public static partial class PsEmitter
     [ThreadStatic]
     private static string? _splitWord;
 
+    /// <summary>
+    /// Commands that can delete, overwrite or change what a wrong operand names. Whole names, no options: only a proven split
+    /// is refused, so a harmless form (<c>tar -t</c>, <c>git log</c>) loses nothing by being on the list.
+    /// </summary>
     private static readonly HashSet<string> OverwritingCommands = new(StringComparer.Ordinal)
     {
-        "rm", "rmdir", "unlink", "shred", "mv", "cp", "ln", "install", "dd", "truncate", "tee", "rsync",
+        "rm", "rmdir", "unlink", "shred", "mv", "cp", "ln", "install", "dd", "truncate", "tee", "rsync", "split",
+        "chmod", "chown", "chgrp", "tar", "unzip", "git",
     };
 
     /// <summary>Commands whose operands name another command to run.</summary>
@@ -69,8 +74,8 @@ public static partial class PsEmitter
     }
 
     /// <summary>
-    /// True when the command, or a command it carries (<c>xargs rm</c>, <c>find -exec mv</c>, <c>$SUDO rm</c>), deletes or
-    /// overwrites files. Redirects have their own guard (<see cref="EmitGuardedTarget"/>).
+    /// True when the command, or a command it carries (<c>xargs rm</c>, <c>find -exec mv</c>), deletes or overwrites files. A
+    /// name known only at run time (<c>$RM x</c>, <c>"$cmd" x</c>) may be any of them, so it counts too. Redirects have their own guard (<see cref="EmitGuardedTarget"/>).
     /// </summary>
     internal static bool MayOverwrite(Command.Simple cmd)
     {
@@ -78,9 +83,9 @@ public static partial class PsEmitter
         if (cmd.SplitWord is not null && !cmd.Redirects.IsDefaultOrEmpty && cmd.Redirects.Any(r => r.Op is ">" or ">|" or "&>")) return true;
         if (cmd.Words.IsDefaultOrEmpty) return false;
         string? name = CommandBaseName(cmd.Words[0]);
-        if (name is not null && OverwritingCommands.Contains(name)) return true;
+        if (name is null || OverwritingCommands.Contains(name)) return true;
         if (name == "sed") return cmd.Words.Skip(1).Any(IsSedInPlace);
-        if (name is not null && !CommandCarriers.Contains(name)) return false;
+        if (!CommandCarriers.Contains(name)) return false;
         for (int i = 1; i < cmd.Words.Length; i++)
         {
             if (TryGetStaticArgValue(cmd.Words[i]) == "-delete") return true;
