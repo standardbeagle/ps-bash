@@ -517,9 +517,11 @@ its caller's (section 3). A spare that opens for the next caller must not see it
 
 1. the host remembers its own values at start (`HostFolders.Keep`; not in a stateful session, whose environment is its user's);
 2. when a command ends, still under the execution lease, `HostFolders.Restore` counts up and then puts them back;
-3. `WorkerPool` starts a spare only while they are in place, and throws one away when the count or the folders changed while it opened.
+3. `WorkerPool` starts a spare only while they are in place, and throws one away when the count or the folders changed while it opened;
+4. what PowerShell prints while a runspace opens goes to the host's own error output (`ExitTrackingHostUI.BeginOpening`): `Console.Error`
+   is the running command's, so a script that set `TMPDIR` to a missing folder saw the message of the spare that opened beside it.
 
 Model: `models/races/host-spares.kdl` (`statewalk check`), with variants in `unprotected/` that lack one step each and break
-(`models/races/expect-violations.sh`). Tests: `Host.Tests/Runtime/HostFoldersTests`, `Shell.Tests/HostRobustnessTests`
+(`models/races/expect-violations.sh`). Tests: `Host.Tests/Runtime/HostFoldersTests`, `RunspaceOpeningOutputTests`, `Shell.Tests/HostRobustnessTests`
 (`ACallersUnusableHome_…`, `ACallersTempFolder_…`). Not covered: a command that sets one of these folders and puts it back itself, both
 while a spare opens; job runspaces, which open while their own caller's command runs.
