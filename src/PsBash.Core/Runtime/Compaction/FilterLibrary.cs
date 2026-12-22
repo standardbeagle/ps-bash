@@ -81,8 +81,7 @@ public sealed class FilterLibrary
 
         try
         {
-            var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-            var userDir = string.IsNullOrEmpty(home)
+            var userDir = SettingsPaths.UserFolder() is not { } home
                 ? null
                 : Path.Combine(home, ".config", "ps-bash", "filters");
             var projectDir = Path.Combine(Directory.GetCurrentDirectory(), ".ps-bash", "filters");

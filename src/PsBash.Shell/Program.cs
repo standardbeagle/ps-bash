@@ -19,6 +19,9 @@ if (OperatingSystem.IsWindows())
     PsBash.Core.Runtime.Ipc.WindowsHostSpawn.DetachTrampoline = Environment.ProcessPath;
 }
 
+// A setting that names a relative file or folder means the one it names here, for the host and nested shells too.
+SettingsPaths.MakeAbsolute();
+
 // Reliability watchdog: on Windows, attach the current process to a Job Object
 // with KILL_ON_JOB_CLOSE so the SDK host (and any other descendants) die
 // atomically with ps-bash itself. This is a no-op on Linux/macOS where the
@@ -374,7 +377,7 @@ if (shellArgs.Interactive && shellArgs.Command is null && shellArgs.ScriptPath i
     }
     var inheritedHistFile = Environment.GetEnvironmentVariable("HISTFILE");
     var defaultHistFile = ShellArgs.DefaultHistFile(true, null,
-        Environment.GetEnvironmentVariable("HOME") ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile));
+        HistoryHome());
     shellArgs = shellArgs with
     {
         Command = PipedInteractive.BuildScript(piped, loadHistory: !string.IsNullOrEmpty(inheritedHistFile),
@@ -506,7 +509,7 @@ if (compactOutput && !shellArgs.RawPowerShell)
 // `bash -i -c 'cmd'` is an interactive shell: it has a history file (`${HISTFILE:+yes}` is yes); `bash -c` has none.
 if (ShellArgs.DefaultHistFile(shellArgs.Interactive && shellArgs.Command is not null,
         Environment.GetEnvironmentVariable("HISTFILE"),
-        Environment.GetEnvironmentVariable("HOME") ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)) is { } histFile)
+        HistoryHome()) is { } histFile)
     Environment.SetEnvironmentVariable("HISTFILE", histFile);
 // An interactive shell also has its default prompts (bash: PS1='\s-\v\$ ', PS2='> ') unless they are inherited.
 if (shellArgs.Interactive && shellArgs.Command is not null)
@@ -863,6 +866,10 @@ static async Task<int> RunOnTerminalHostAsync(string hostBinary, string pwshComm
     await host.WaitForExitAsync();
     return host.ExitCode;
 }
+
+// HOME as the user wrote it; a relative one is no home, and an unset one the account's.
+static string? HistoryHome()
+    => Environment.GetEnvironmentVariable("HOME") is { } home ? (Path.IsPathRooted(home) ? home : null) : SettingsPaths.UserFolder();
 
 static string? ResolveHostBinary()
 {

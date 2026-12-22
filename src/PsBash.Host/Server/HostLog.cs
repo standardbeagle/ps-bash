@@ -38,10 +38,13 @@ internal static class HostLog
     internal static void ResetExitReasonForTest() => Volatile.Write(ref _exitReason, null);
 
     internal static string FilePath =>
-        PathOverride ??
-        (Environment.GetEnvironmentVariable("PSBASH_HOST_LOG") is { Length: > 0 } p
-            ? p
-            : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".psbash", "host.log"));
+        PathOverride ?? NamedPath() ??
+        Path.Combine(PsBash.Core.Runtime.SettingsPaths.UserFolder() ?? throw new IOException("no home folder for the log"),
+            ".psbash", "host.log");
+
+    // Relative to nothing by now (SettingsPaths.MakeAbsolute ran first), so a relative one is not a path to write to.
+    private static string? NamedPath()
+        => Environment.GetEnvironmentVariable("PSBASH_HOST_LOG") is { } p && Path.IsPathFullyQualified(p) ? p : null;
 
     /// <summary>The endpoint this host serves, stamped on every later line.</summary>
     public static void SetEndpoint(string scheme, string endpoint) => _endpoint = scheme + ":" + endpoint;
@@ -67,7 +70,7 @@ internal static class HostLog
                 // The log quotes errors and stuck commands: the user's alone. ~/.psbash itself is narrowed to 0700; a
                 // directory PSBASH_HOST_LOG names is the user's choice and only created.
                 var dir = Path.GetDirectoryName(path)!;
-                if (PathOverride is null && Environment.GetEnvironmentVariable("PSBASH_HOST_LOG") is not { Length: > 0 })
+                if (PathOverride is null && NamedPath() is null)
                     PsBash.Core.Runtime.PrivateUserFiles.EnsureDirectory(dir);
                 else
                     Directory.CreateDirectory(dir);

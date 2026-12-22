@@ -76,8 +76,7 @@ public static class InteractiveShell
         string? psbashDir = null;
         try
         {
-            var historyHomeDir = Environment.GetEnvironmentVariable("PSBASH_HOME")
-                ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            var historyHomeDir = PsBash.Core.Runtime.SettingsPaths.HomeFolder() ?? throw new IOException("no home folder: set HOME");
             psbashDir = Path.Combine(historyHomeDir, ".psbash");
             // 0700: the history, frecency and host log inside are the user's alone (PrivateUserFiles).
             PsBash.Core.Runtime.PrivateUserFiles.EnsureDirectory(psbashDir);
@@ -1439,8 +1438,8 @@ public static class InteractiveShell
         // PSBASH_HOME overrides the home directory used to locate .psbashrc.
         // This is used by tests to isolate the rc file without touching the real
         // user profile.  In production this env var is unset and the real home is used.
-        var homeDir = Environment.GetEnvironmentVariable("PSBASH_HOME")
-            ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        if (PsBash.Core.Runtime.SettingsPaths.HomeFolder() is not { } homeDir)
+            return true;
         var rcPath = Path.Combine(homeDir, ".psbashrc");
         if (!File.Exists(rcPath))
             return true;

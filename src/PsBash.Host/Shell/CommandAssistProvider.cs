@@ -18,8 +18,7 @@ internal sealed record CommandAssistConfig
         var path = Environment.GetEnvironmentVariable("PSBASH_AI_CONFIG");
         if (string.IsNullOrWhiteSpace(path))
         {
-            var home = Environment.GetEnvironmentVariable("PSBASH_HOME")
-                ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            if (PsBash.Core.Runtime.SettingsPaths.HomeFolder() is not { } home) return new CommandAssistConfig();
             path = Path.Combine(home, ".psbash", "ai-providers.json");
         }
 

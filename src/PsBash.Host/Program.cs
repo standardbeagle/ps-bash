@@ -10,6 +10,8 @@ internal sealed class Program
 {
     static async Task<int> Main(string[] args)
     {
+        // A relative setting is relative to the folder the host was started in; the log's own path is one of them.
+        SettingsPaths.MakeAbsolute();
         // Before anything that can fail: every exit (and unhandled crash) is logged with its reason.
         HostLog.InstallProcessHandlers();
         StartupTrace.Mark("main");
