@@ -48,7 +48,11 @@ public sealed class PsBashRunner
         _timeout = timeout;
         _mode = mode;
         _canonicalizeEnv = canonicalizeEnv;
-        _env = env;
+        // A warning about the machine's own settings is shown once per user: on a new macOS runner, whose TMPDIR is always
+        // long, the first test that started ps-bash found it in its stderr (CanonicalEnv hides it too).
+        var withDefaults = new Dictionary<string, string>(StringComparer.Ordinal) { ["PSBASH_NO_WARN"] = "1" };
+        foreach (var (name, value) in env ?? new Dictionary<string, string>()) withDefaults[name] = value;
+        _env = withDefaults;
     }
 
     /// <summary>

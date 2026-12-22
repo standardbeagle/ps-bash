@@ -266,6 +266,9 @@ public sealed class BashOracleFixture
             merged ??= new Dictionary<string, string>();
             if (!merged.ContainsKey("PSBASH_PER_INVOCATION"))
                 merged["PSBASH_PER_INVOCATION"] = "1";
+            // A warning about the machine's own settings is shown once per user: on a new macOS runner, whose TMPDIR is
+            // always long, the first test compared it with bash's empty stderr (PsBashRunner, CanonicalEnv hide it too).
+            merged.TryAdd("PSBASH_NO_WARN", "1");
         }
 
         try
