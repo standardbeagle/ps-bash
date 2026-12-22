@@ -171,7 +171,7 @@ f() {
   local __mylocal=L
   local __OTHERLOCAL=L
   __GLOBAL=mutated
-  set | grep '^__'
+  set | grep '^__[a-zA-Z]' | grep -v '^__CF_USER_TEXT_ENCODING='
 }
 g() {
   local __var_in_parent_scope=D
@@ -190,7 +190,7 @@ __var_in_parent_scope=D
 #### set without args and array variables
 declare -a __array
 __array=(1 2 '3 4')
-set | grep '^__'
+set | grep '^__[a-zA-Z]' | grep -v '^__CF_USER_TEXT_ENCODING='
 ## stdout: __array=([0]="1" [1]="2" [2]="3 4")
 ## status: 0
 ## timeout: 10
@@ -199,7 +199,7 @@ set | grep '^__'
 typeset -A __assoc
 __assoc['k e y']='v a l'
 __assoc[a]=b
-set | grep '^__'
+set | grep '^__[a-zA-Z]' | grep -v '^__CF_USER_TEXT_ENCODING='
 ## stdout: __assoc=([a]="b" ["k e y"]="v a l" )
 ## status: 0
 ## timeout: 10

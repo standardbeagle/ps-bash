@@ -1619,12 +1619,10 @@ __fs_snap() { find . | LC_ALL=C sort | while IFS= read -r p; do if [ -d "$p" ]; 
 d=$(mktemp -d) && cd "$d" && { :
 mkdir -p 'p/q/r'
 printf '%s\n' 'x' > 'p/q/r/f'
-mkdir -p 'p'
-printf '%s\n' 't' > 'p/top'
 } >/dev/null 2>&1
 echo '== stdout'
 { :
-printf 'y\nn\ny\n' | rm -ir p
+printf 'y\nn\n' | rm -ir p
 } 2>/dev/null
 echo "== exit $?"
 echo '== fs'

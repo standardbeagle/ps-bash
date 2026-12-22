@@ -107,6 +107,7 @@ echo ${x:-$(ls -d /bin)}
 ## stdout: /bin
 ## status: 0
 ## XFAIL ps-bash@windows platform-windows-unix-bin owner=standardbeagle expects /bin, which Windows does not have (intentional-differences.md, Platform)
+## NOW ps-bash@windows {"status":0,"stdout":"\n"}
 ## timeout: 10
 
 #### Arithmetic expansion

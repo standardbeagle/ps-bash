@@ -32,7 +32,7 @@ public class SpecCorpusHygieneTests
 
     // The families of a reasoned XFAIL id (intentional-differences.md, spec-gaps.md). `triage` is what
     // PSBASH_SPEC_TRIAGE writes for a failing case: a note to investigate, never a committed verdict.
-    private static readonly Regex KnownId = new(@"^(platform-windows|wontfix|intentional|arch|gap)-[a-z0-9-]+$", RegexOptions.Compiled);
+    private static readonly Regex KnownId = new(@"^(platform|wontfix|intentional|arch|gap)-[a-z0-9-]+$", RegexOptions.Compiled);
 
     [Fact]
     public void EveryXfail_HasAReasonedId_NotATriageNote()
@@ -44,7 +44,7 @@ public class SpecCorpusHygieneTests
             if (string.IsNullOrWhiteSpace(x.Owner)) offenders.Add($"{file} '{c.Name}': no owner; write owner=NAME before the reason");
             if (x.Reason.Trim().Length < 10) offenders.Add($"{file} '{c.Name}': no reason");
             if (!KnownId.IsMatch(x.Id))
-                offenders.Add($"{file} '{c.Name}': id '{x.Id}' is not platform-windows-*/wontfix-*/intentional-*/arch-*/gap-*");
+                offenders.Add($"{file} '{c.Name}': id '{x.Id}' is not platform-*/wontfix-*/intentional-*/arch-*/gap-*");
             if (x.Reason.Contains("differs from bash 5.2", StringComparison.Ordinal) || x.Reason.Contains("auto-marked", StringComparison.Ordinal))
                 offenders.Add($"{file} '{c.Name}': reason is the triage placeholder ('{x.Reason}'); say what differs and why");
         }

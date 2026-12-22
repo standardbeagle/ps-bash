@@ -42,6 +42,7 @@ date is _tmp/date
 ## END
 ## status: 0
 ## XFAIL ps-bash intentional-psbash-command owner=standardbeagle a ps-bash command (date) runs ahead of a PATH file, so type prints its name, not _tmp/date (intentional-differences.md, command lookup)
+## NOW ps-bash@linux,macos,windows {"status":0,"stdout":"ll is an alias for ls -l\ndate is date\n"}
 ## timeout: 10
 
 #### type of relative path
@@ -57,6 +58,7 @@ type _tmp/file _tmp/ex
 ## stdout: _tmp/ex is _tmp/ex
 ## status: 1
 ## XFAIL ps-bash@windows platform-windows-exec-bit owner=standardbeagle Windows has no execute bit: chmod +x leaves no mark, so type finds _tmp/file as well as _tmp/ex (intentional-differences.md, Platform)
+## NOW ps-bash@windows {"status":0,"stdout":"_tmp/file is _tmp/file\n_tmp/ex is _tmp/ex\n"}
 ## timeout: 10
 
 #### type -> not found

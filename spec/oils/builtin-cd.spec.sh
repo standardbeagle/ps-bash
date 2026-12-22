@@ -7,6 +7,7 @@ echo $PWD
 ## stdout: /
 ## status: 0
 ## XFAIL ps-bash@windows platform-windows-paths owner=standardbeagle Windows paths: / is C:/ and /tmp is a Windows directory, so pwd, $PWD and dirs print C:/... where bash prints /... (intentional-differences.md, Platform: paths)
+## NOW ps-bash@windows {"status":0,"stdout":"C:/\n"}
 ## timeout: 10
 
 #### cd BAD/..
@@ -69,6 +70,7 @@ pwd
 ## stdout: /
 ## status: 0
 ## XFAIL ps-bash@windows platform-windows-paths owner=standardbeagle Windows paths: / is C:/ and /tmp is a Windows directory, so pwd, $PWD and dirs print C:/... where bash prints /... (intentional-differences.md, Platform: paths)
+## NOW ps-bash@windows {"status":0,"stdout":"C:/\n"}
 ## timeout: 10
 
 #### setting $PWD doesn't affect the value of 'pwd' builtin
@@ -87,6 +89,7 @@ after foo
 ## END
 ## status: 0
 ## XFAIL ps-bash@windows platform-windows-paths owner=standardbeagle Windows paths: pwd prints C:/... where bash prints /tmp/... (intentional-differences.md, Platform: paths); PWD=foo itself now matches (before foo / after foo)
+## NOW ps-bash@windows {"status":0,"stdout":"before foo\n{HOME}/AppData/Local/Temp/oil-spec-test/pwd\nafter foo\n"}
 ## timeout: 10
 
 #### unset PWD; then pwd
@@ -104,7 +107,9 @@ PWD=
 PWD=
 ## END
 ## status: 0
-## XFAIL ps-bash@windows platform-windows-paths owner=standardbeagle Windows paths: / is C:/ and /tmp is a Windows directory, so pwd, $PWD and dirs print C:/... where bash prints /... (intentional-differences.md, Platform: paths)
+## XFAIL ps-bash gap-unset-pwd owner=standardbeagle unset PWD leaves PWD set (on Windows the path is also a Windows one)
+## NOW ps-bash@linux,macos {"status":0,"stdout":"PWD=/tmp/oil-spec-test/pwd\n/tmp/oil-spec-test/pwd\nPWD=/tmp/oil-spec-test/pwd\n"}
+## NOW ps-bash@windows {"status":0,"stdout":"PWD={HOME}/AppData/Local/Temp/oil-spec-test/pwd\n{HOME}/AppData/Local/Temp/oil-spec-test/pwd\nPWD={HOME}/AppData/Local/Temp/oil-spec-test/pwd\n"}
 ## timeout: 10
 
 #### remove pwd dir
@@ -124,6 +129,7 @@ status=0
 ## END
 ## status: 0
 ## XFAIL ps-bash@windows platform-windows-cwd-lock owner=standardbeagle Windows cannot remove a process's current directory (rmdir of $PWD fails; Linux allows it) (intentional-differences.md, Platform)
+## NOW ps-bash@windows {"status":0,"stdout":"{HOME}/AppData/Local/Temp/oil-spec-test/pwd\nstatus=1\n{HOME}/AppData/Local/Temp/oil-spec-test/pwd\nstatus=0\n"}
 ## timeout: 10
 
 #### cd to nonexistent dir
@@ -139,6 +145,7 @@ echo $PWD
 ## stdout: /
 ## status: 0
 ## XFAIL ps-bash@windows platform-windows-paths owner=standardbeagle Windows paths: / is C:/ and /tmp is a Windows directory, so pwd, $PWD and dirs print C:/... where bash prints /... (intentional-differences.md, Platform: paths)
+## NOW ps-bash@windows {"status":0,"stdout":"C:/\n"}
 ## timeout: 10
 
 #### unset PWD; cd /tmp is allowed (regression)
@@ -148,6 +155,7 @@ pwd
 ## stdout: /tmp
 ## status: 0
 ## XFAIL ps-bash@windows platform-windows-paths owner=standardbeagle Windows paths: / is C:/ and /tmp is a Windows directory, so pwd, $PWD and dirs print C:/... where bash prints /... (intentional-differences.md, Platform: paths)
+## NOW ps-bash@windows {"status":0,"stdout":"{HOME}/AppData/Local/Temp\n"}
 ## timeout: 10
 
 #### CDPATH is respected
@@ -166,6 +174,7 @@ status=0
 ## END
 ## status: 0
 ## XFAIL ps-bash@windows platform-windows-paths owner=standardbeagle Windows paths: / is C:/ and /tmp is a Windows directory, so pwd, $PWD and dirs print C:/... where bash prints /... (intentional-differences.md, Platform: paths)
+## NOW ps-bash@windows {"status":0,"stdout":"{HOME}/AppData/Local/Temp/spam/foo\nstatus=0\n{HOME}/AppData/Local/Temp/spam/foo\n"}
 ## timeout: 10
 
 #### chdir is a synonym for cd - busybox ash

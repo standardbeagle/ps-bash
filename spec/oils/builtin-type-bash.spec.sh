@@ -92,6 +92,8 @@ type -P mv tar grep
 ## END
 ## status: 0
 ## XFAIL ps-bash intentional-psbash-command owner=standardbeagle a ps-bash command (mv, grep) runs ahead of a PATH file, so type -p/-f print its name, not /tmp/mv (intentional-differences.md: command -v ls / type ls)
+## NOW ps-bash@linux {"status":0,"stdout":"mv\ntar\ngrep\n--\n{TMP}/mv\n{TMP}/tar\n{TMP}/grep\n"}
+## NOW ps-bash@macos,windows {"status":0,"stdout":"mv\ntar\ngrep\n--\n/tmp/mv\n/tmp/tar\n/tmp/grep\n"}
 ## timeout: 10
 
 #### type -a -P gives multiple files
@@ -107,6 +109,7 @@ _tmp/pwd
 ## END
 ## status: 0
 ## XFAIL ps-bash@windows platform-windows-unix-bin owner=standardbeagle expects /bin/date, /bin/pwd or /usr/bin/cat, which Windows does not have (intentional-differences.md, Platform)
+## NOW ps-bash@windows {"status":0,"stdout":"_tmp/pwd\n"}
 ## timeout: 10
 
 #### type -p builtin -> not found
@@ -131,6 +134,8 @@ type -P FOO BAR NOT_FOUND
 type -P cd type builtin command
 ## stdout:
 ## status: 1
+## XFAIL ps-bash@macos platform-macos-builtin-programs owner=standardbeagle macOS ships cd, type and command as programs in /usr/bin, so there is a file to find
+## NOW ps-bash@macos {"status":1,"stdout":"/usr/bin/cd\n/usr/bin/type\n/usr/bin/command\n"}
 ## timeout: 10
 
 #### type -P builtin -> not a file but file found
@@ -148,6 +153,8 @@ _tmp/tar
 _tmp/grep
 ## END
 ## status: 1
+## XFAIL ps-bash@macos platform-macos-builtin-programs owner=standardbeagle macOS ships cd, type and command as programs in /usr/bin, so there is a file to find
+## NOW ps-bash@macos {"status":1,"stdout":"_tmp/mv\n_tmp/tar\n_tmp/grep\n/usr/bin/cd\n/usr/bin/command\n/usr/bin/type\n"}
 ## timeout: 10
 
 #### type -f builtin -> not found
@@ -172,6 +179,7 @@ grep is /tmp/grep
 ## END
 ## status: 0
 ## XFAIL ps-bash intentional-psbash-command owner=standardbeagle a ps-bash command (mv, grep) runs ahead of a PATH file, so type -p/-f print its name, not /tmp/mv (intentional-differences.md: command -v ls / type ls)
+## NOW ps-bash@linux,macos,windows {"status":0,"stdout":"mv is mv\ntar is tar\ngrep is grep\n"}
 ## timeout: 10
 
 #### type prints function source code
@@ -223,12 +231,16 @@ type -ap ll
 type -a cd
 ## stdout: cd is a shell builtin
 ## status: 0
+## XFAIL ps-bash@macos platform-macos-builtin-programs owner=standardbeagle macOS ships cd as a program in /usr/bin, so type -a finds it too
+## NOW ps-bash@macos {"status":0,"stdout":"cd is a shell builtin\ncd is /usr/bin/cd\n"}
 ## timeout: 10
 
 #### type -ap -> builtin
 type -ap cd
 ## stdout:
 ## status: 0
+## XFAIL ps-bash@macos platform-macos-builtin-programs owner=standardbeagle macOS ships cd as a program in /usr/bin, so type -ap finds it
+## NOW ps-bash@macos {"status":0,"stdout":"/usr/bin/cd\n"}
 ## timeout: 10
 
 #### type -a -> keyword
@@ -248,7 +260,9 @@ date is /bin/date
 date is _tmp/date
 ## END
 ## status: 0
-## XFAIL ps-bash@windows platform-windows-unix-bin owner=standardbeagle expects /bin/date, /bin/pwd or /usr/bin/cat, which Windows does not have (intentional-differences.md, Platform)
+## XFAIL ps-bash intentional-psbash-command owner=standardbeagle a ps-bash command runs ahead of a program on PATH, so type, command -v, which and hash name the command and not the file (intentional-differences.md, command lookup)
+## NOW ps-bash@linux,macos {"status":0,"stdout":"date is date\ndate is /bin/date\ndate is _tmp/date\n"}
+## NOW ps-bash@windows {"status":0,"stdout":"date is date\ndate is _tmp/date\n"}
 ## timeout: 10
 
 #### type -ap -> file; abbreviated
@@ -262,7 +276,9 @@ type -ap date
 _tmp/date
 ## END
 ## status: 0
-## XFAIL ps-bash@windows platform-windows-unix-bin owner=standardbeagle expects /bin/date, /bin/pwd or /usr/bin/cat, which Windows does not have (intentional-differences.md, Platform)
+## XFAIL ps-bash intentional-psbash-command owner=standardbeagle a ps-bash command runs ahead of a program on PATH, so type, command -v, which and hash name the command and not the file (intentional-differences.md, command lookup)
+## NOW ps-bash@linux,macos {"status":0,"stdout":"date\n/bin/date\n_tmp/date\n"}
+## NOW ps-bash@windows {"status":0,"stdout":"date\n_tmp/date\n"}
 ## timeout: 10
 
 #### type -a -> builtin and file
@@ -278,6 +294,7 @@ pwd is _tmp/pwd
 ## END
 ## status: 0
 ## XFAIL ps-bash@windows platform-windows-unix-bin owner=standardbeagle expects /bin/date, /bin/pwd or /usr/bin/cat, which Windows does not have (intentional-differences.md, Platform)
+## NOW ps-bash@windows {"status":0,"stdout":"pwd is a shell builtin\npwd is _tmp/pwd\n"}
 ## timeout: 10
 
 #### type -a -> builtin and file and shell function
@@ -321,6 +338,7 @@ pwd is _tmp/pwd
 ## END
 ## status: 0
 ## XFAIL ps-bash@windows platform-windows-unix-bin owner=standardbeagle expects /bin/date, /bin/pwd or /usr/bin/cat, which Windows does not have (intentional-differences.md, Platform)
+## NOW ps-bash@windows {"status":0,"stdout":"pwd is a shell builtin\npwd is _tmp/pwd\n---\npwd is a function\npwd () \n{ \n    echo function-too\n}\npwd is a shell builtin\npwd is _tmp/pwd\n---\npwd is a shell builtin\npwd is _tmp/pwd\n"}
 ## timeout: 10
 
 #### type -ap -> builtin and file; doesn't print builtin or function
@@ -342,6 +360,7 @@ _tmp/pwd
 ## END
 ## status: 0
 ## XFAIL ps-bash@windows platform-windows-unix-bin owner=standardbeagle expects /bin/date, /bin/pwd or /usr/bin/cat, which Windows does not have (intentional-differences.md, Platform)
+## NOW ps-bash@windows {"status":0,"stdout":"_tmp/pwd\n---\n"}
 ## timeout: 10
 
 #### type -a -> executable not in PATH
@@ -368,5 +387,7 @@ status=1
 status=0
 ## END
 ## status: 0
-## XFAIL ps-bash@windows platform-windows-unix-bin owner=standardbeagle expects /bin/date, /bin/pwd or /usr/bin/cat, which Windows does not have (intentional-differences.md, Platform)
+## XFAIL ps-bash@macos,windows platform-program-location owner=standardbeagle cat is not /usr/bin/cat there: /bin/cat on macOS, Git for Windows' cat.exe on Windows
+## NOW ps-bash@macos {"status":0,"stdout":"status=1\n/bin/cat\nstatus=0\n"}
+## NOW ps-bash@windows {"status":0,"stdout":"status=1\nC:/Program Files/Git/usr/bin/cat.EXE\nstatus=0\n"}
 ## timeout: 10

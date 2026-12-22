@@ -10,6 +10,8 @@ one JSON object per case; --write puts the new one into the file. The bash versi
 import json, os, re, shutil, signal, subprocess, sys, tempfile
 
 TOOLS = "bash sh cat chmod cut date echo egrep env fgrep grep head ls mkdir od printf ps rmdir sed seq sleep sort tail tee touch tr true false uname wc".split()
+# Only on the PATH of a case whose script names them.
+ON_REQUEST = "base64 find mktemp rm".split()
 SPEC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "spec")
 
 def read(path):
@@ -53,13 +55,16 @@ def default_signals():
 
 def run(script, top):
     d = tempfile.mkdtemp(dir=top); case = os.path.join(d, "case"); os.mkdir(case)
+    tools = os.path.join(d, "bin"); os.mkdir(tools)
+    for t in TOOLS + [t for t in ON_REQUEST if re.search(rf"\b{t}\b", script)]:
+        if shutil.which(t): os.symlink(shutil.which(t), os.path.join(tools, t))
     if "_tmp" in script: os.mkdir(os.path.join(case, "_tmp"))
     f = os.path.join(d, "case.sh")
     with open(f, "w", encoding="utf-8", errors="surrogateescape", newline="") as h:
         h.write(("SH=bash; " if "$SH" in script or "${SH}" in script else "") + script)
-    env = {"PATH": os.path.join(top, "bin"), "HOME": d, "TMPDIR": d, "LANG": "C.UTF-8", "TERM": "dumb", "OLDPWD": case}
+    env = {"PATH": tools, "HOME": d, "TMPDIR": d, "LANG": "C.UTF-8", "TERM": "dumb", "OLDPWD": case}
     p = subprocess.Popen(["bash", f], cwd=case, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                         stderr=subprocess.PIPE, start_new_session=True, preexec_fn=default_signals, executable=os.path.join(top, "bin", "bash"))
+                         stderr=subprocess.PIPE, start_new_session=True, preexec_fn=default_signals, executable=os.path.join(tools, "bash"))
     try:
         out, err = p.communicate(timeout=60)
     except subprocess.TimeoutExpired:
@@ -72,9 +77,6 @@ def main():
     write = "--write" in sys.argv
     top = tempfile.mkdtemp(prefix="spec-record.")
     try:
-        os.mkdir(os.path.join(top, "bin"))
-        for t in TOOLS:
-            if shutil.which(t): os.symlink(shutil.which(t), os.path.join(top, "bin", t))
         for row in read(sys.argv[1]).splitlines():
             file, name = row.split("\t"); path = os.path.join(SPEC, file); lines = read(path).split("\n")
             s, body, end = find(lines, name)
@@ -86,7 +88,8 @@ def main():
                                   new=dict(stdout=out, status=status), stderr=err[:400], repeatable=same)))
             if write and same:
                 rest = [l for i, l in enumerate(lines[body:end]) if i not in used]
-                lines[body:end] = written(out, status) + rest
+                while not lines[body - 1].strip(): body -= 1 # the answer goes right under the script
+                lines[body:end] = written(out, status) + rest + ([] if rest or end == len(lines) else [""])
                 with open(path, "w", encoding="utf-8", errors="surrogateescape", newline="") as h: h.write("\n".join(lines))
     finally:
         shutil.rmtree(top)

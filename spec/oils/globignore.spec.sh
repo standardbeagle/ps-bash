@@ -84,7 +84,8 @@ D a b c d
 a b
 ## END
 ## status: 0
-## XFAIL ps-bash@windows platform-windows-filenames owner=standardbeagle Windows file names cannot hold " * ? | < > :, lose a trailing dot, and are case-insensitive (intentional-differences.md, Platform: file names)
+## XFAIL ps-bash@macos,windows platform-case-insensitive-files owner=standardbeagle file names are case-insensitive there, so `touch a A` makes one file (intentional-differences.md, Platform: file names)
+## NOW ps-bash@macos,windows {"status":0,"stdout":"c d\na b c d\na b\n"}
 ## timeout: 10
 
 #### Ignore globs with char classes like [[:alnum:]]

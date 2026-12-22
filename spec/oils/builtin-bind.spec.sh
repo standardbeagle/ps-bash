@@ -15,6 +15,7 @@ vi-subst is not bound to any keys
 ## END
 ## status: 0
 ## XFAIL ps-bash wontfix-interactive-bind owner=standardbeagle bind lists and edits GNU readline's keymaps; ps-bash's line editor is not readline (intentional-differences.md, Interactive shell)
+## NOW ps-bash@linux,macos,windows {"status":1,"stdout":"\n"}
 ## timeout: 10
 
 #### bind -s -S accepted
@@ -41,6 +42,7 @@ blink-matching-paren is set to 'off'
 ## END
 ## status: 0
 ## XFAIL ps-bash wontfix-interactive-bind owner=standardbeagle bind lists and edits GNU readline's keymaps; ps-bash's line editor is not readline (intentional-differences.md, Interactive shell)
+## NOW ps-bash@linux,macos,windows {"status":0,"stdout":"\n"}
 ## timeout: 10
 
 #### bind -q
@@ -64,6 +66,7 @@ status=0
 ## END
 ## status: 0
 ## XFAIL ps-bash wontfix-interactive-bind owner=standardbeagle bind lists and edits GNU readline's keymaps; ps-bash's line editor is not readline (intentional-differences.md, Interactive shell)
+## NOW ps-bash@linux,macos,windows {"status":0,"stdout":"status=0\nstatus=0\nstatus=0\n"}
 ## timeout: 10
 
 #### bind -X
@@ -82,6 +85,7 @@ status=0
 ## END
 ## status: 0
 ## XFAIL ps-bash wontfix-interactive-bind owner=standardbeagle bind lists and edits GNU readline's keymaps; ps-bash's line editor is not readline (intentional-differences.md, Interactive shell)
+## NOW ps-bash@linux,macos,windows {"status":0,"stdout":"status=1\nstatus=1\n"}
 ## timeout: 10
 
 #### bind -m with bind -x/-X
@@ -104,6 +108,7 @@ status=0
 ## END
 ## status: 0
 ## XFAIL ps-bash wontfix-interactive-bind owner=standardbeagle bind lists and edits GNU readline's keymaps; ps-bash's line editor is not readline (intentional-differences.md, Interactive shell)
+## NOW ps-bash@linux,macos,windows {"status":0,"stdout":"status=1\nstatus=1\nstatus=1\n"}
 ## timeout: 10
 
 #### bind -r
@@ -125,6 +130,7 @@ status=1
 ## END
 ## status: 0
 ## XFAIL ps-bash wontfix-interactive-bind owner=standardbeagle bind lists and edits GNU readline's keymaps; ps-bash's line editor is not readline (intentional-differences.md, Interactive shell)
+## NOW ps-bash@linux,macos,windows {"status":0,"stdout":"status=1\nstatus=1\nstatus=1\n"}
 ## timeout: 10
 
 #### bind -r of bind -x commands
@@ -146,4 +152,5 @@ status=1
 ## END
 ## status: 0
 ## XFAIL ps-bash wontfix-interactive-bind owner=standardbeagle bind lists and edits GNU readline's keymaps; ps-bash's line editor is not readline (intentional-differences.md, Interactive shell)
+## NOW ps-bash@linux,macos,windows {"status":0,"stdout":"status=1\nstatus=1\nstatus=1\n"}
 ## timeout: 10

@@ -375,7 +375,8 @@ done
 == /root
 ## END
 ## status: 0
-## XFAIL ps-bash@windows platform-windows-tilde-user owner=standardbeagle ~root stays literal on Windows: no passwd database to find another user's home (intentional-differences.md, Platform: ~user)
+## XFAIL ps-bash@windows platform-windows-tilde-user owner=standardbeagle ~root stays text on Windows: no user database to find another user's home (intentional-differences.md, ~user)
+## NOW ps-bash@windows {"status":0,"stdout":"/home/bob/src ~root\n-- /home/bob/src\n-- ~root\n== /home/bob/src\n== ~root\n"}
 ## timeout: 10
 
 #### Tilde expansion come before var expansion

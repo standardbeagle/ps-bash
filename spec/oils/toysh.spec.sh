@@ -74,7 +74,8 @@ echo ""{~,~root}/pwd
 ~/pwd ~root/pwd
 ## END
 ## status: 0
-## XFAIL ps-bash@windows platform-windows-tilde-user owner=standardbeagle ~root stays literal on Windows: no passwd database to find another user's home (intentional-differences.md, Platform: ~user)
+## XFAIL ps-bash@windows platform-windows-tilde-user owner=standardbeagle ~root stays text on Windows: no user database to find another user's home (intentional-differences.md, ~user)
+## NOW ps-bash@windows {"status":0,"stdout":"/home/foo/pwd ~root/pwd\n{~,~root}/pwd\n~/pwd ~root/pwd\n"}
 ## timeout: 10
 
 #### {abc}<<< - http://landley.net/notes-2019.html#09-12-2019
