@@ -9,17 +9,17 @@ https://github.com/standardbeagle/ps-bash/releases
 ## v0.15.12
 
 **On Windows, `\\*` no longer lists the root of the drive.** A word that begins with a literal backslash was read as a path from
-the root of the current drive. So `rm -rf $dir\\*` with an empty `dir` named everything on the drive, where bash passes the text
-`\*`. Every version from 0.14.3 to 0.15.10 has this fault. A backslash now separates only after a name or a drive letter
+the root of the current drive. So `rm -rf $dir\\*` with an empty `dir` got the name of everything there, where bash passes the text
+`\*`. The fault came with 0.14.3; 0.15.7 was checked. A backslash now separates only after a name or a drive letter
 (`dir\\*`, `C:\\dir\\*`); one that begins a name stays text, as in bash. This holds for every command, `for` lists, arrays,
 `set --`, redirect targets and `eval`. `\\\\server\\share\\*` stays text too.
 
 **A program gets the arguments bash made.** On Linux and macOS, ps-bash's words to external programs were expanded a second time, by
-PowerShell, which also reads a backslash as a slash. So `sudo rm -rf $dir\\*` with an empty `dir` named everything in the root,
-`git rm -- "$@"` with an argument `*` named every file, and `~` became the home directory. Earlier versions do this too; 0.15.7 was
-checked. This covers `prog "$@"`,
-`prog "${a[@]}"`, `prog $v`, `prog *` with a file whose own name is a pattern, a command named by a variable, and `xargs`,
-`find -exec`, `env`, `command` and `time` in front of a program. ps-bash's own commands (`rm`, `mv`, `cp`, …) were not affected.
+PowerShell, which also reads a backslash as a slash. So `sudo rm -rf $dir\\*` with an empty `dir` gave `rm` the name of everything in
+the root, `git rm -- "$@"` with an argument `*` the name of every file, and `~` became the home directory. Earlier versions do this
+too; 0.15.7 was checked. This covers `prog "$@"`, `prog "${a[@]}"`, `prog $v`, `prog *` with a file whose own name is a pattern, a
+program named by a variable, and `xargs`, `find -exec`, `command` and `time` in front of a program. ps-bash's own commands get the
+right words in earlier versions too.
 
 **On Windows, `rm` and `mv` refuse a drive root in every spelling.** `C:`, `C:.` and `C:..` are the current folder of that drive and
 its parent: `rm -rf C:` could remove that folder, and is now refused like `rm -rf .`. The device names of a volume
@@ -31,21 +31,21 @@ a variable: a Latin-1 file read with `$(cat file)` and written back is damaged. 
 0.15.13.
 
 **Known issue, also in 0.15.7: array names that differ only in case** are one array, on Windows plain variables too. After
-`files=(a b)` and later `FILES=(c)`, `rm "${files[@]}"` removes `c`. Until this is fixed, give such variables different names.
+`files=(a b)` and later `FILES=(c)`, `rm "${files[@]}"` gets `c`. Until this is fixed, give such variables different names.
 
 This version also brings everything below, which was prepared as v0.15.11 and never published.
 
 **One bash word is always one argument.** Several words became two arguments, so a command could act on a name the script
 never wrote:
 
-- `{}` glued to text: `xargs -I{} rm -rf {}/build` ran `rm -rf x /build`, and `find -exec cp {} {}.bak \;` failed.
-- A no-break space (or another blank only PowerShell knows) in a name: `rm` of one such file removed the two files named by its
-  halves.
+- `{}` glued to text: `xargs -I{} rm -rf {}/build` ran `rm -rf x /build`, and `find -exec cp {} {}.bak \;` gave `cp` three names.
+- A no-break space (or another blank only PowerShell knows) in a name: a command got the two
+  halves as two names.
 - `"$dir"é/x` read a variable called `diré` and became `/x`; `~-/x` with no `OLDPWD` became `/x`; `~{}`, `!{`, `!#x`.
 - `--rcfile=<(cmd)`, `-x.y`, `-x[y` and `-j$((n))` to a program; `\*` and `\~` to a program were expanded.
-- A here-document delimiter that is no plain name (`<<!`, `<<{}.end`): its body lines ran as commands.
+- A here-document delimiter that is no plain name: with `<<!` the body lines ran as commands, and `<<{}.end` failed.
 
-About 3,400 joined words are now compared with bash's own answers in the test suite.
+About 3,700 joined words are now compared with bash's own answers in the test suite.
 
 **A deleting or overwriting command is never run on a word that was cut.** When ps-bash finds that a word of `rm`, `mv`, `cp`,
 `git`, `chmod`, `tar`, `tee`, `sed -i`, `find -delete`, `xargs rm` … or of a command named by a variable did not stay one
@@ -55,8 +55,7 @@ argument, it prints why and returns 2 instead of running it. No known command li
 negates.
 
 **`rg` and `grep -r` allocate far less.** Files that cannot match are ruled out from their bytes, before a string is made per
-line; a search of 12,000 small files went from 1,134 MB of garbage to 24 MB, and from 631 to 144 ms on Linux. Small files
-in memory are decoded into pooled buffers, for every command that reads lines.
+line. Small files in memory are decoded into pooled buffers, for every command that reads lines.
 
 **Faster tree searches, and `--no-index`.** `rg` and `grep -r` list directories and read files on several threads, open each
 file once instead of two or three times, and on Windows take sizes and times from the directory listing. NTFS can update
