@@ -32,6 +32,10 @@ public sealed class InvokeBashUmaskCommand : BashCmdlet
     /// <summary>The current session's mask (as <c>umask</c> would print it); a subshell puts its parent's back (BashShellState).</summary>
     internal static int ShellMask { get => Mask; set => Mask = value; }
 
+    /// <summary><see cref="SessionTables"/>: every child has the calling shell's mask.</summary>
+    internal static void StartFor(System.Management.Automation.Runspaces.Runspace session) =>
+        PerRunspace.AddOrUpdate(session, new System.Runtime.CompilerServices.StrongBox<int>(Mask));
+
     // Decoy for a direct `Invoke-BashUmask -p` (an ambiguous common-parameter prefix otherwise). The emitter
     // single-quotes umask's dash words, so transpiled calls always reach Arguments.
     [Parameter] public SwitchParameter p { get; set; }

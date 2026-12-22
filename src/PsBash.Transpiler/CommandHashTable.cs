@@ -47,6 +47,9 @@ public sealed class CommandHashTable
     /// <summary>The table of the shell <paramref name="owner"/> (its runspace).</summary>
     public static CommandHashTable For(object owner) => Tables.GetValue(owner, _ => new CommandHashTable());
 
+    /// <summary>A new shell uses <paramref name="owner"/> from now on: its table is empty, as a new bash's.</summary>
+    public static void StartFor(object owner) => Tables.Remove(owner);
+
     private int IndexOf(string name)
     {
         for (int i = 0; i < _entries.Count; i++)

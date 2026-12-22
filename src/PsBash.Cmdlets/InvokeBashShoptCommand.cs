@@ -104,6 +104,19 @@ public sealed class InvokeBashShoptCommand : BashCmdlet
     private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<
         System.Management.Automation.Runspaces.Runspace, Dictionary<string, bool>> PerRunspace = new();
 
+    /// <summary><see cref="SessionTables"/>: the defaults, and for a job the calling shell's <c>shopt</c> options.</summary>
+    internal static void StartFor(System.Management.Automation.Runspaces.Runspace session, bool nestedShell)
+    {
+        var options = NewDefaults();
+        if (!nestedShell)
+        {
+            var caller = Options;
+            foreach (var (name, _) in ShoptTable)
+                if (caller.TryGetValue(name, out var on)) options[name] = on;
+        }
+        PerRunspace.AddOrUpdate(session, options);
+    }
+
     private static Dictionary<string, bool> Options =>
         System.Management.Automation.Runspaces.Runspace.DefaultRunspace is { } rs
             ? PerRunspace.GetValue(rs, _ => NewDefaults())

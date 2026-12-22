@@ -22,6 +22,9 @@ public static class ShellReader
 
     private static State Current => Runspace.DefaultRunspace is { } rs ? PerRunspace.GetValue(rs, _ => new State()) : NoRunspace;
 
+    /// <summary><see cref="SessionTables"/>: a child counts from its own start.</summary>
+    internal static void StartFor(Runspace session) => PerRunspace.Remove(session);
+
     /// <summary><c>bash -c</c> (the launcher's mark): bash runs the string without its reader loop, so <c>\#</c> stays 0.</summary>
     internal static bool DashC => BashVariableStore.Get("PSBASH_DASH_C") == "1";
 
