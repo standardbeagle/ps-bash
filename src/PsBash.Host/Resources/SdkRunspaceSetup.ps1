@@ -245,7 +245,7 @@ $ExecutionContext.InvokeCommand.CommandNotFoundAction = {
     $msg = "${prefix}${name}: command not found"; $notFoundStatus = 127
     if ($name.IndexOfAny([char[]]'/\') -ge 0) {
         try {
-            $report = [PsBash.Cmdlets.CommandNotFoundReport]::DescribeIn($name, $ExecutionContext.SessionState.Path.CurrentFileSystemLocation.ProviderPath)
+            $report = [PsBash.Cmdlets.CommandNotFoundReport]::DescribeIn($name, [PsBash.Cmdlets.BashRuntime]::StartFolder($ExecutionContext.SessionState))
             $msg = $prefix + [string]$report[0]; $notFoundStatus = [int]$report[1]
         } catch { }   # the cmdlets assembly not loaded yet: keep "command not found"
     }

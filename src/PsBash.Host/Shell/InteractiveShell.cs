@@ -784,7 +784,7 @@ public static class InteractiveShell
     {
         try
         {
-            var pwd = await worker.QueryAsync("(Get-Location).Path");
+            var pwd = await worker.QueryAsync("[PsBash.Cmdlets.BashRuntime]::ShownFolder($ExecutionContext.SessionState)");
             if (!string.IsNullOrWhiteSpace(pwd))
             {
                 // Only fold '/'→'\' on Windows. On Linux/macOS native paths use '/',

@@ -2543,7 +2543,7 @@ public static class PsBuild
     // ───────────────────────────── Special-variable mapping ────────────────────────────
 
     /// <summary>A bare <c>$PWD</c>: the shell variable, else PowerShell's location.</summary>
-    public const string PwdRead = "$(if ($null -ne $env:PWD) { $env:PWD } else { [PsBash.Cmdlets.BashRuntime]::ToShellPath([string]($ExecutionContext.SessionState.Path.CurrentFileSystemLocation.ProviderPath)) })";
+    public const string PwdRead = "$(if ($null -ne $env:PWD) { $env:PWD } else { [PsBash.Cmdlets.BashRuntime]::ToShellPath([PsBash.Cmdlets.BashRuntime]::StartFolder($ExecutionContext.SessionState)) })";
 
     /// <summary><c>$BASHPID</c>. A <c>$( )</c> whose text reads it must take the subshell scope that sets it.</summary>
     /// <summary><c>$$</c>: the shell's pid, a nested shell's own (BashRuntime.ShellPid; PowerShell's <c>$PID</c> is a constant).</summary>

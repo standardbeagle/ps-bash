@@ -191,6 +191,14 @@ internal sealed class SdkRunspace : IAsyncDisposable
             ps.Commands.Clear();
         }
 
+        // A host started in a folder the location cannot enter (SetLocation above went elsewhere). Last: its lookup hooks
+        // run after the guard's.
+        if (!OperatingSystem.IsWindows() && Environment.CurrentDirectory is var startedIn && startedIn.Contains('\\'))
+        {
+            ps.AddScript("param($d) [PsBash.Cmdlets.BashRuntime]::StandIn($ExecutionContext.SessionState, $d)").AddArgument(startedIn).Invoke();
+            ps.Commands.Clear();
+        }
+
         Interlocked.Increment(ref ModuleLoadCount);
         if (FlowModuleLoads.Value is { } flowLoads) Interlocked.Increment(ref flowLoads.Value);
         Trace("startup-complete");
