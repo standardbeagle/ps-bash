@@ -483,13 +483,20 @@ internal sealed partial class PtyHarness : IAsyncDisposable
         _readerCts.Cancel();
         await _writeStream.DisposeAsync().ConfigureAwait(false);
         await _pty.DisposeAsync().ConfigureAwait(false);
+        // The shell and its host are gone and our handles are closed: the reader must see the end now. If it does not,
+        // some other program still holds this terminal, and could read it and write to it. (This used to be swallowed:
+        // the test then passed, five minutes late.)
+        bool readerEnded = true;
         try { await _readerLoop.WaitAsync(HangGuard.Limit).ConfigureAwait(false); }
-        catch { /* reader already gone, or stuck on a closed fd — let it fall off */ }
+        catch (TimeoutException) { readerEnded = false; }
+        catch { /* the read ended with an error: ended */ }
 
         _readerCts.Dispose();
 
         // 4) Drop the isolated HOME.
         try { Directory.Delete(_tempHome, recursive: true); } catch { /* best effort */ }
+        if (!readerEnded)
+            throw new InvalidOperationException("the terminal did not end with its shell: another program still holds its handles");
     }
 
     /// <summary>
