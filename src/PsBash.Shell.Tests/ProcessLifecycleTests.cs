@@ -326,6 +326,9 @@ public class ProcessLifecycleTests
                     hostPid = HostMetadata.TryRead(scheme, name)?.Pid;
                     if (hostPid is null) await Task.Delay(50);
                 }
+                // Under load this loop has paused for five seconds, past the launcher's exit. The host keeps the
+                // sidecar for its idle window after that, so one more look tells "looked too late" from "never written".
+                hostPid ??= HostMetadata.TryRead(scheme, name)?.Pid;
                 using var cts = new CancellationTokenSource(HangGuard.Limit);
                 await launcher.WaitForExitAsync(cts.Token);
                 Assert.Contains("bgdone", await stdoutTask);
