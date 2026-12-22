@@ -22,6 +22,7 @@ ENVIRONMENT = [
     "file name character elsewhere", "directories of their own elsewhere",  # Windows path rules
     "case-insensitive filesystems only", "allows long working directories",
     "native tput on path overrides",
+    "launcher is on path, so the fallback",  # suites.yml runs that one test before the launcher is on the PATH
 ]
 NOT_BUILT = re.compile(r"(launcher|binary|ps-bash|host)\b.*\b(not found|not built|required|not next to|not on path)|build \S+ first", re.I)
 _OWNER = "standardbeagle"

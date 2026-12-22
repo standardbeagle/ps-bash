@@ -79,6 +79,16 @@ jobs:
         timeout-minutes: 20
         run: ./scripts/ci-suite.sh Escalation
 
+      - name: Cmdlets.Tests without a launcher on the PATH
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.suite == 'Units' && runner.os != 'Windows' }}
+        timeout-minutes: 10
+        # One test needs that; it skips in the step below. A skip here is a failure.
+        run: |
+          dotnet test src/PsBash.Cmdlets.Tests/PsBash.Cmdlets.Tests.csproj --no-build -c Release \
+            --filter 'FullyQualifiedName~Bash_WithNoLauncher_RunsTheHostShell' \
+            --logger 'trx;LogFileName=NoLauncher.trx' --results-directory TestResults/NoLauncher
+          grep -q 'outcome="Passed"' TestResults/NoLauncher/NoLauncher.trx || { echo "::error::the test did not run"; exit 1; }
+
       - name: Cmdlets.Tests
         if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.suite == 'Units' }}
         timeout-minutes: 25

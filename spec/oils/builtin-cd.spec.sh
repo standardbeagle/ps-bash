@@ -108,7 +108,8 @@ PWD=
 ## END
 ## status: 0
 ## XFAIL ps-bash gap-unset-pwd owner=standardbeagle unset PWD leaves PWD set (on Windows the path is also a Windows one)
-## NOW ps-bash@linux,macos {"status":0,"stdout":"PWD=/tmp/oil-spec-test/pwd\n/tmp/oil-spec-test/pwd\nPWD=/tmp/oil-spec-test/pwd\n"}
+## NOW ps-bash@linux {"status":0,"stdout":"PWD={TMP}/oil-spec-test/pwd\n{TMP}/oil-spec-test/pwd\nPWD={TMP}/oil-spec-test/pwd\n"}
+## NOW ps-bash@macos {"status":0,"stdout":"PWD=/tmp/oil-spec-test/pwd\n/tmp/oil-spec-test/pwd\nPWD=/tmp/oil-spec-test/pwd\n"}
 ## NOW ps-bash@windows {"status":0,"stdout":"PWD={HOME}/AppData/Local/Temp/oil-spec-test/pwd\n{HOME}/AppData/Local/Temp/oil-spec-test/pwd\nPWD={HOME}/AppData/Local/Temp/oil-spec-test/pwd\n"}
 ## timeout: 10
 
