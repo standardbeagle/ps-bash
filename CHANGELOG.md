@@ -21,10 +21,10 @@ checked. This covers `prog "$@"`,
 `prog "${a[@]}"`, `prog $v`, `prog *` with a file whose own name is a pattern, a command named by a variable, and `xargs`,
 `find -exec`, `env`, `command` and `time` in front of a program. ps-bash's own commands (`rm`, `mv`, `cp`, …) were not affected.
 
-**On Windows, `rm` and `mv` refuse a drive root in every spelling.** `rm -rf C:` removed the current folder of that drive, and
-`rm -rf C:..` its parent; they are now refused like `.` and `..`. The device names of a volume (`\\?\GLOBALROOT\Device\…`) and
-`\\` count as the root too. `mv` had no such check at all: between two drives it copies and then removes, so `mv C:\\ D:/x` would have
-emptied the drive. `C:foo` stays an ordinary name.
+**On Windows, `rm` and `mv` refuse a drive root in every spelling.** `C:`, `C:.` and `C:..` are the current folder of that drive and
+its parent: `rm -rf C:` could remove that folder, and is now refused like `rm -rf .`. The device names of a volume
+(`\\?\GLOBALROOT\Device\…`) and `\\` count as the root too. `mv` refuses a root as its source before it copies anything. `C:foo`
+stays an ordinary name.
 
 **Known issue, also in 0.15.7: text that isn't UTF-8.** On Linux and macOS, text that isn't valid UTF-8 is changed when it is kept in
 a variable: a Latin-1 file read with `$(cat file)` and written back is damaged. Copy such files with `cp`. The fix comes in
