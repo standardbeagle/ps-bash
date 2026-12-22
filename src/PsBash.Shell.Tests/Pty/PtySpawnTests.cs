@@ -76,6 +76,9 @@ public class PtySpawnTests
             Assert.Contains("IsOutputRedirected=False", probeOutput);
             // Hand-off env var: host should observe PSBASH_PTY_ATTACHED=1.
             Assert.Contains("PSBASH_PTY_ATTACHED=1", probeOutput);
+            // The terminal is also the session's controlling terminal, or Ctrl+C, Ctrl+Z and a resize signal nobody.
+            // REGRESSION: macOS opens the slave before the child's setsid(), so the open did not make it one.
+            Assert.Contains("ControllingTerminal=True", probeOutput);
 
             using var waitCts = new CancellationTokenSource(HangGuard.Limit);
             int exitCode = await spawner.WaitForExitAsync(waitCts.Token);

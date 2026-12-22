@@ -189,7 +189,7 @@ above remain valid once the SDK is provisioned.
 
 | Task   | Owns                                                                |
 |--------|---------------------------------------------------------------------|
-| PTY-2  | Spawning the host child with the slave attached (`STARTUPINFOEX` on Windows; `fork+exec` + `dup2` + `ioctl(TIOCSCTTY)` on POSIX) — **done** |
+| PTY-2  | Spawning the host child with the slave attached (`STARTUPINFOEX` on Windows; `posix_spawn` with `SETSID` on POSIX: on Linux the slave becomes the controlling terminal when the child opens it; macOS opens it before `setsid`, so there the launcher and the host take it themselves at an interactive start, `TerminalIoctl.TakeControllingTerminal`) — **done** |
 | PTY-3  | tty mode switching (raw vs cooked) on the launcher-side stdio — **done; see §7** |
 | PTY-4  | Decoupling the IPC channel from the PTY data path                   |
 
