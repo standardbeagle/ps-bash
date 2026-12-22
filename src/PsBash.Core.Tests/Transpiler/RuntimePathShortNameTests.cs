@@ -1,5 +1,3 @@
-using System.Runtime.InteropServices;
-using System.Text;
 using PsBash.Core;
 using PsBash.Testing;
 using Xunit;
@@ -14,9 +12,6 @@ namespace PsBash.Core.Tests.Transpiler;
 [Collection(ProcessEnvironmentCollection.Name)]
 public class RuntimePathShortNameTests
 {
-    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, EntryPoint = "GetShortPathNameW")]
-    private static extern uint GetShortPathName(string longPath, StringBuilder shortPath, uint cch);
-
     [SkippableFact]
     public void TryUnmapTmp_ShortSpelledTemp_MatchesTheLongSpelledWorkingDirectory()
     {
@@ -24,10 +19,9 @@ public class RuntimePathShortNameTests
         var root = Directory.CreateTempSubdirectory("ps-bash-a-rather-long-name-").FullName;
         try
         {
-            var sb = new StringBuilder(1024);
-            Skip.If(GetShortPathName(root, sb, (uint)sb.Capacity) == 0 || sb.ToString().Equals(root, StringComparison.OrdinalIgnoreCase),
-                "8.3 short names are disabled on this volume");
-            using var env = ProcessEnv.Set("TEMP", sb.ToString());
+            var shortName = ShortPath.Of(root);
+            Skip.If(shortName is null, ShortPath.None);
+            using var env = ProcessEnv.Set("TEMP", shortName);
 
             Assert.True(RuntimePath.TryUnmapTmp(root, out var bash), "long spelling of the short TEMP");
             Assert.Equal("/tmp", bash);
@@ -40,6 +34,34 @@ public class RuntimePathShortNameTests
         finally
         {
             try { Directory.Delete(root, recursive: true); } catch { }
+        }
+    }
+
+    // One spelling for /tmp, mktemp and pwd: the long one, which the OS answers with once a command stands in the folder.
+    // A folder that is not there yet has no short name of its own; the one above it has.
+    [SkippableTheory]
+    [InlineData("")]
+    [InlineData(@"\not there yet")]
+    public void AShortSpelledTemp_IsTheLongSpelledFolder(string below)
+    {
+        Skip.IfNot(OperatingSystem.IsWindows(), "8.3 names are Windows-only");
+        var root = Directory.CreateTempSubdirectory("ps-bash-a-rather-long-name-").FullName;
+        var (tmp, scratch) = (ShellTmp.TryDir(), ShellTmp.TryScratch());
+        try
+        {
+            var shortName = ShortPath.Of(root);
+            Skip.If(shortName is null, ShortPath.None);
+            string? Get(string name) => name == "TEMP" ? shortName + below : null;
+
+            Assert.Equal(root + below, TempFolder.Find(Get));
+            ShellTmp.Fix(Get);
+            Assert.Equal(root + below + @"\f", RuntimePath.Map("/tmp/f"));
+            Assert.Equal(root + below, ShellTmp.Scratch());
+        }
+        finally
+        {
+            ShellTmp.Adopt(tmp, scratch);
+            try { Directory.Delete(root, recursive: true); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* best effort */ }
         }
     }
 }

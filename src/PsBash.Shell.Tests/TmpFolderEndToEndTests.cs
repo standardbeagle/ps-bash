@@ -158,6 +158,29 @@ public sealed class TmpFolderEndToEndTests : IDisposable
         Assert.Equal("", stderr);
     }
 
+    // TEMP in its 8.3 spelling, as on GitHub's machines: once the shell stands in the folder, pwd answers with the long one.
+    // /tmp and mktemp say the same, so a script can compare them. The second folder is not there yet: mktemp makes it.
+    [SkippableFact]
+    public async Task AShortSpelledTemp_HasOneSpelling_ForTmpMktempAndPwd()
+    {
+        NeedsWindows();
+        var folder = Folder("a rather long name");
+        var shortName = PsBash.Testing.ShortPath.Of(folder);
+        Skip.If(shortName is null, PsBash.Testing.ShortPath.None);
+
+        foreach (var below in new[] { "", @"\not there yet" })
+        {
+            var temp = shortName + below;
+            var lines = (await Prints("d=$(mktemp -d); cd \"$d\"; [ \"$(pwd)\" = \"$d\" ] && echo same; echo \"$d\"; echo /tmp/x",
+                Env(("TEMP", temp), ("TMP", temp)))).Replace('\\', '/').Split('\n');
+
+            var expected = (folder + below).Replace('\\', '/');
+            Assert.Equal("same", lines[0]);
+            Assert.StartsWith(expected + "/", lines[1]);
+            Assert.Equal(expected + "/x", lines[2]);
+        }
+    }
+
     // Two callers of one host: /tmp, mktemp and <( ) are each caller's own, not the first caller's.
     [SkippableFact]
     public async Task TwoCallersOfOneHost_EachHaveTheirOwnTmp()
