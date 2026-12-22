@@ -115,6 +115,7 @@ an error for the command that needs it.
 | `/tmp`, `mktemp`, `<( )`, scratch files of a command | `ShellTmp` | The caller's folder, fixed when its command starts. `TEMP=`, `unset TEMP` or `export TEMP=...` in the script changes what a child program is given, not where `/tmp` is. `mktemp -t` and `-p` still read `TMPDIR` at that moment, as in GNU. Off Windows `/tmp` is `/tmp`, and only the scratch files follow `TMPDIR`. |
 | files that outlive a command (module copies, sockets, `less` pages) | `HostTempPath` | The host's own folder, fixed when it starts. |
 | `~`, `$HOME` | `SdkWorker.SyncHomeToEnvironment`, `PsBuild.Home` | The caller's `HOME` (`USERPROFILE` on Windows, when it is a whole path), else the account's home folder, else nothing: `$HOME` is empty and `~` is an error. Never the home of the caller before. |
+| the history file (`HISTFILE` of `bash -i -c`, `history` without a `HISTFILE`) | `ShellArgs.HistoryHome`, `InvokeBashHistoryCommand.DefaultFile` | In `HOME`. On Windows only when that is a full path or `/tmp` and below (`WindowsPath.IsFullOrBelowTmp`); otherwise there is no history file, and never the account's own. |
 | settings (`PSBASH_TRACE`, `PSBASH_HOST_LOG`, `PSBASH_STYLE_PATH`, ...) | `SettingsPaths` | A relative path is made absolute once, against the folder the process starts in. `PSBASH_HOME` must be absolute; otherwise the default folder is used. |
 
 `/tmp` belongs to the caller, so two callers of one host with different `TEMP`s each get their own. `sh -c`, `bash -c` and

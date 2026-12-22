@@ -30,6 +30,9 @@ a folder below the current one or an earlier caller's home. It is now the home f
 `~+/x` stays as typed when `PWD` is unset, as in bash. It used to become `/x`. At the prompt,
 `source ~/file` after `HOME=...` reads the file in the new home. It took one of that name in the old home first.
 
+**On Windows, a `HOME` that is no full path no longer puts a history file on the current drive.** `HOME=/home/x` gives no history file
+now. A folder below `/tmp` still does.
+
 **Settings paths must be absolute, or are made so once.** A relative `PSBASH_TRACE` or `PSBASH_HOST_LOG` named another file in each
 folder a command moved to. Such a path now counts from the folder ps-bash was started in. A `PSBASH_HOME` that is not absolute is
 passed over for the default folder.

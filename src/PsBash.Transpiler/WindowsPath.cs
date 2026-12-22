@@ -107,6 +107,30 @@ public static class WindowsPath
             && (path.Length == 4 || path[4] is '/' or '\\');
 
     /// <summary>
+    /// True for a path that names one folder whatever drive and folder are current: a full Windows path in any spelling
+    /// <see cref="Normalize"/> knows, a share, or <c>/tmp</c> and what is below it. False for <c>/x</c>, <c>\x</c>,
+    /// <c>C:x</c>, a relative path, and a <c>/tmp</c> path that <c>..</c> leads out of.
+    /// </summary>
+    public static bool IsFullOrBelowTmp(string? path)
+    {
+        if (IsTmpRooted(path))
+        {
+            var depth = 0;
+            foreach (var part in path!.Substring(4).Split('/', '\\'))
+            {
+                if (part == "..") depth--;
+                else if (part.Length > 0 && part != ".") depth++;
+                if (depth < 0) return false;
+            }
+            return true;
+        }
+
+        var full = Normalize(path);
+        return full.Length > 2 && (full[1] == ':' && IsAsciiLetter(full[0]) && full[2] == '\\'
+            || full[0] is '/' or '\\' && full[1] is '/' or '\\');
+    }
+
+    /// <summary>
     /// Map a <b>/tmp-rooted path</b> (<c>/tmp</c>, <c>/tmp/x</c>, <c>/tmp\x</c>) onto
     /// <paramref name="tempDir"/> — the RUNTIME twin of the emitter's literal rewrite
     /// (<c>PsBuild.TempDirExpr</c>), for a path that
