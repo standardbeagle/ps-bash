@@ -1553,6 +1553,7 @@ public sealed partial class BashParser
         int braceStart = -1;
         for (int i = 0; i < item.Length; i++)
         {
+            if (OpensBraceItemSpan(item, i)) { i = SkipBraceItemSpan(item, i) - 1; continue; }
             if (item[i] == '{' && IsBraceExpansionStart(item, i))
             {
                 braceStart = i;

@@ -112,10 +112,14 @@ public class WordGuardTests
     [InlineData("!rm x", "!rm")]
     [InlineData("!\\\nrm x", "!rm")]
     [InlineData("true; !x={}/b rm x", "!x={}/b")]
+    [InlineData("time !rm x", "!rm")]
+    [InlineData("time -p !rm x", "!rm")]
+    [InlineData("case a in a) !rm x;; esac", "!rm")]
+    [InlineData("if !rm x; then :; fi", "!rm")]
     public void ANameGluedToABang_IsTheCommandsName(string bash, string name)
     {
         var ps = PsEmitter.Transpile(bash)!;
-        Assert.True(ps.Contains($"& '{name}' ") || ps.Contains($"& \"{name}\" "), ps);
+        Assert.Contains($"& '{name}' ", ps);
         Assert.DoesNotContain("Invoke-BashRm", ps);
     }
 
@@ -123,6 +127,8 @@ public class WordGuardTests
     [InlineData("! rm x")]
     [InlineData("!\\\n rm x")]
     [InlineData("!(rm x)")]
+    [InlineData("time ! rm x")]
+    [InlineData("case a in a) ! rm x;; esac")]
     public void ABangOfItsOwn_Negates(string bash) => Assert.Contains("Invoke-BashRm x", PsEmitter.Transpile(bash));
 
     /// <summary>Operands of a command named by <c>"$@"</c> go the same way as any other's: a comma is no array.</summary>

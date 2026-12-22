@@ -48,7 +48,7 @@ public class WordStaysOneArgumentTests
 
     [SkippableFact]
     public Task ProcessSubstitution_StaysInItsWord()
-        => Eq("n() { echo $#; }; n {<(: a,b)} {$(echo a,b)} {<(: a,b),c}; n --rcfile=<(:) a<(:)b <(:)x {}<(:) {<(:) *<(:) ~/<(:)");
+        => Eq("n() { echo $#; }; n {<(: a,b)} {$(echo a,b)} {<(: a,b),c}; printf '<%s>' {$(echo {a,b} | wc -w),c}; echo; n --rcfile=<(:) a<(:)b <(:)x {}<(:) {<(:) *<(:) ~/<(:)");
 
     [SkippableFact]
     public Task HereDocDelimiterThatIsNoPlainName_EndsItsBody()
@@ -59,6 +59,7 @@ public class WordStaysOneArgumentTests
     [SkippableFact]
     public Task NameGluedToABang_IsTheCommandsName()
         => Eq("!echo no 2>/dev/null; echo $?; !\\\necho no 2>/dev/null; echo $?; !x={}/b echo no 2>/dev/null; echo $?; ! echo yes; echo $?; !\\\n echo yes; echo $?; !(echo yes); echo $?; "
+            + "case a in a) !echo no 2>/dev/null;; esac; echo $?; [[ a != b ]] && echo ne; "
             + "set -- printf; \"$@\" '<%s>' a,b -x[abc; echo");
 
     [SkippableFact]

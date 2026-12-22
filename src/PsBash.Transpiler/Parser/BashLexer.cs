@@ -226,7 +226,7 @@ public static class BashLexer
                     && (!IsBlankOrOperatorChar(input[pos + 1]) || StartsProcessSub(input, pos + 1))
                 || c is '{' or '}' && AfterBang(tokens, pos)
                 // `!rm x` runs a command named `!rm` (not found); only a `!` of its own negates.
-                || c == '!' && IsCommandWordPosition(tokens, tokens.Count) && ContinuesWord(input, pos + 1)
+                || c == '!' && ContinuesWord(input, pos + 1) && MayStartCommand(tokens)
                 || c is '{' or '}' or '!' && tokens.Count > 0 && IsRedirectOperator(tokens[^1].Kind);
 
             // `!(` is the extglob NEGATION in argument / pattern position (`[[ x == !(*.log) ]]`,
@@ -595,7 +595,20 @@ public static class BashLexer
     {
         while (pos + 1 < input.Length && input[pos] == '\\' && input[pos + 1] is '\n' or '\r')
             pos += input[pos + 1] == '\r' && pos + 2 < input.Length && input[pos + 2] == '\n' ? 3 : 2;
-        return pos < input.Length && !IsBlankOrOperatorChar(input[pos]);
+        return pos < input.Length && (!IsBlankOrOperatorChar(input[pos]) || StartsProcessSub(input, pos));
+    }
+
+    /// <summary>
+    /// <see cref="IsCommandWordPosition"/>, and the places only the parser tells from an argument: after <c>time [-p]</c>, and
+    /// after the <c>)</c> of a case pattern.
+    /// </summary>
+    private static bool MayStartCommand(List<BashToken> tokens)
+    {
+        int n = tokens.Count;
+        if (IsCommandWordPosition(tokens, n)) return true;
+        if (tokens[n - 1].Kind == BashTokenKind.RParen) return true;
+        if (tokens[n - 1] is { Kind: BashTokenKind.Word, Value: "-p" }) n--;
+        return n > 0 && tokens[n - 1] is { Kind: BashTokenKind.Word, Value: "time" } && IsCommandWordPosition(tokens, n - 1);
     }
 
     private static bool StartsProcessSub(string input, int pos)
