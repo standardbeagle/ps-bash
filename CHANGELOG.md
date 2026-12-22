@@ -37,7 +37,9 @@ passed over for the default folder.
 end with an error that names the variable.
 
 **`rm` protects both home folders.** It refuses the folder `HOME` names now and the home folder of your account. It used to know only
-one of them when the two differ.
+one of them when the two differ. On Windows a script that points `HOME` at its own temporary folder and then removes that folder
+(`HOME=$d; ...; rm -rf "$d"`) is therefore refused now, as it already was on Linux and macOS. Use a folder inside it as the home:
+`mkdir "$d/home"; HOME=$d/home; ...; rm -rf "$d"`.
 
 ## v0.15.13
 

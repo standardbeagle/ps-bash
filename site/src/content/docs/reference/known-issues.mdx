@@ -186,6 +186,11 @@ ps-bash prints `declare -A m=(["a]b"]="3" )`. Bash takes the whole word `[a]b]=3
 
 ps-bash prints `      0       0       0`. GNU `wc` sees a regular file on its stdin and prints `0 0 0`.
 
+#### `cd` without `HOME` goes to the home folder on Windows
+
+`unset HOME; cd` goes to your home folder with status 0. Bash prints `cd: HOME not set`, returns 1 and stays where it
+is. Linux and macOS were not compared.
+
 #### `date` ignores `$TZ`
 
 ```bash
