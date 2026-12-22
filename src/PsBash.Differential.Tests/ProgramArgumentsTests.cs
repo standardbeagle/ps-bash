@@ -33,7 +33,7 @@ public class ProgramArgumentsTests
 
     [SkippableFact]
     public Task WordsBesideAnEmptyValue_ReachAProgramAsText()
-        => Eq("e=; s='*'; /usr/bin/printf '<%s>' ~\"$e\" \"$e\"~ ~'' \"$e\"~/x \"$e\"\"$s\" $((0))~ \"${e:-*}\"");
+        => Eq("e=; s='*'; /usr/bin/printf '<%s>' ~\"$e\" \"$e\"~ ~'' \"$e\"~/x \"$e\"\"$s\" $((0))~ \"${e:-*}\" \"${w:=*}\" \"$w\" $e; r=s; /usr/bin/printf '<%s>' \"${!r}\" \"${!r-d}\" $e");
 
     [SkippableFact]
     public Task ProgramNamedAtRunTime_GetsThemUnchanged()

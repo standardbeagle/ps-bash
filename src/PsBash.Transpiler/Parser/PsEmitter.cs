@@ -11807,6 +11807,8 @@ public static partial class PsEmitter
         int nameAt = call.Length;
         call.Append(commandName);
 
+        // One value; a program must not get it as a bare variable, which PowerShell expands (KeepFromExpansion).
+        string Hoisted(string variable) => programHead is null ? variable : "\"" + variable + "\"";
         int splatCounter = 0;
         // A word that assigns (`$((n+=2))`, `${w=q}`) must run BEFORE a later word reads the variable, but the
         // hoisted splat temps all run first. Such a word is evaluated in order into the prelude as well, so
@@ -11818,7 +11820,7 @@ public static partial class PsEmitter
             {
                 string v = $"$__bashsplat{splatCounter++}";
                 prelude.Append(v).Append(" = ").Append(emitPlainArg(i)).Append("; ");
-                call.Append(v);
+                call.Append(Hoisted(v));
             }
             else if (IsUnquotedSplitWord(args[i]))
             {
@@ -11844,7 +11846,7 @@ public static partial class PsEmitter
                 {
                     string v = $"$__bashsplat{splatCounter++}";
                     prelude.Append(v).Append(" = ").Append(PsBuild.ArgValue(plain)).Append("; ").Append(PsBuild.AbandonIfExpansionFailed);
-                    call.Append(v);
+                    call.Append(Hoisted(v));
                 }
                 else call.Append(plain);
             }
