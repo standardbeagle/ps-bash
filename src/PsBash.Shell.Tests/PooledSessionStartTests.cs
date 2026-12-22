@@ -57,6 +57,57 @@ public class PooledSessionStartTests
         finally { Stop(endpoint, temp); }
     }
 
+    /// <summary>
+    /// Everything else a shell has: options (<c>shopt</c>, <c>set -o</c>) and their effect on patterns, traps, aliases,
+    /// functions, the hash table, the mask, descriptors, parameters, locale and time zone. What a child sees after other children
+    /// changed all of it is what it saw on a new host. The words <c>umask</c>, <c>trap</c> and <c>exec</c> are put together
+    /// at run time, because a script that spells them out does not use a pooled session.
+    /// </summary>
+    [SkippableFact]
+    public async Task EverythingElse_IsAsOnANewHost()
+    {
+        const string look =
+            "N='echo \"== $W\"; shopt -p; set -o; alias; type -t g; eval \"um\"\"ask\"; eval \"tr\"\"ap\"; hash 2>&1; echo \"$# $*\"; "
+            + "echo \"${LC_ALL-unset} ${TZ-unset}\"; { : >&7; } 2>/dev/null && echo fd7 open; cd \"$FILES\"; echo * x* A*'; export N; "
+            + "W=sh sh -c \"$N\"; W=bash bash -c \"$N\"; W=deep bash -c 'sh -c \"$N\"'; { W=job; eval \"$N\"; } & wait";
+        const string change =
+            "shopt -s nullglob dotglob nocaseglob failglob extglob globstar nocasematch expand_aliases; set -f; set -u; set -o pipefail; "
+            + "alias zz=ls; g() { :; }; eval \"um\"\"ask 077\"; eval \"tr\"\"ap : INT\"; eval \"ex\"\"ec 7>\\\"$FILES/../seven\\\"\"; "
+            + "ls >/dev/null; set -- q r; export LC_ALL=C TZ=Asia/Tokyo; cd /; ";
+        var endpoint = Start(out var temp);
+        try
+        {
+            var files = Path.Combine(temp, "files");
+            Directory.CreateDirectory(files);
+            foreach (var name in new[] { "a", ".b", "c d" }) File.WriteAllText(Path.Combine(files, name), "");
+            var setup = "export FILES='" + files.Replace('\\', '/') + "'; ";
+            var fresh = await Run(endpoint, temp, null, setup + look);
+            Assert.Contains("a c d x* A*", fresh);
+            Assert.DoesNotContain("fd7 open", fresh);
+            Assert.DoesNotContain("== own", fresh);
+            for (int round = 0; round < 2; round++)
+            {
+                await Run(endpoint, temp, null, setup + "bash -c '" + change + "true'; { " + change + "true; } & wait; true");
+                Assert.Equal(fresh, await Run(endpoint, temp, null, setup + look));
+            }
+        }
+        finally { Stop(endpoint, temp); }
+    }
+
+    /// <summary>A job is a copy of its shell, options and mask included; a nested shell starts with the default options.</summary>
+    [SkippableFact]
+    public async Task AJobHasItsShellsOptions_ANestedShellTheDefaults()
+    {
+        const string script = "touch a .b; shopt -s nullglob dotglob; { echo job * x*; } & wait; bash -c 'echo child * x*'; echo own * x*";
+        var endpoint = Start(out var temp);
+        try
+        {
+            var files = Path.Combine(temp, "files").Replace('\\', '/');
+            Assert.Equal("job .b a\nchild a x*\nown .b a", (await Run(endpoint, temp, null, $"mkdir '{files}'; cd '{files}'; export LC_ALL=C; " + script)));
+        }
+        finally { Stop(endpoint, temp); }
+    }
+
     /// <summary>A subshell and a command substitution that set HOME change nothing for the shell that runs them.</summary>
     [SkippableFact]
     public async Task HomeSetInASubshell_EndsWithTheSubshell()

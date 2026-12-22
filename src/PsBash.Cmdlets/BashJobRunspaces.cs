@@ -163,7 +163,7 @@ public static class BashJobRunspaces
         Bind(ps, modulePath, null, home, beforeRelease);
 
     /// <summary>
-    /// The one place a runspace is handed out. It starts at its baseline (<see cref="Baseline.Restore"/>, or it was just
+    /// The one place a runspace is handed out (what is kept beside it: <see cref="SessionTables"/>). It starts at its baseline (<see cref="Baseline.Restore"/>, or it was just
     /// opened), but <c>$HOME</c>, which <c>~</c> also is, is part of no baseline: PowerShell takes it from the process
     /// environment when the runspace opens, whoever's command that environment belongs to then. So the calling shell's
     /// <paramref name="home"/> is set here, every time.
@@ -180,6 +180,7 @@ public static class BashJobRunspaces
         }
         try
         {
+            SessionTables.StartFor(rs, nestedShell: beforeRelease is not null);
             ShellHome.HandOver(rs, home);
         }
         catch
