@@ -95,8 +95,119 @@ public class RmRootPolicyTests : IDisposable, IClassFixture<SharedPwshFixture>
     [InlineData("d/.x", false)]
     public void IsDotOrDotDot_LooksAtTheLastComponent(string typed, bool expected)
     {
-        Assert.Equal(expected, RmRootPolicyResolver.IsDotOrDotDot(typed));
+        foreach (var windows in new[] { false, true })
+            Assert.Equal(expected, RmRootPolicyResolver.IsDotOrDotDot(typed, windows));
     }
+
+    // Windows only. `rm -rf C:` removed the current folder and `rm -rf C:..` its parent.
+    [Theory]
+    [InlineData("C:", true)]
+    [InlineData("c:.", true)]
+    [InlineData("C:..", true)]
+    [InlineData(@"C:.\", true)]
+    [InlineData("C:../", true)]
+    [InlineData(@"C:..\..", true)]
+    [InlineData(@"C:foo\..", true)]
+    [InlineData("...", true)]
+    [InlineData(@"d\. .", true)]
+    [InlineData(@"d\.", true)]
+    [InlineData("C:foo", false)]
+    [InlineData("C:.x", false)]
+    [InlineData(@"C:\a", false)]
+    public void IsDotOrDotDot_WindowsSpellings(string typed, bool expected)
+    {
+        Assert.Equal(expected, RmRootPolicyResolver.IsDotOrDotDot(typed, windows: true));
+    }
+
+    // Every spelling of a root that Windows accepts, as typed and with a full path that says nothing.
+    [Theory]
+    [InlineData(@"\")]
+    [InlineData(@"\\")]
+    [InlineData(@"\.")]
+    [InlineData(@"\..\")]
+    [InlineData("/")]
+    [InlineData("//")]
+    [InlineData("/.")]
+    [InlineData(@"C:\")]
+    [InlineData("C:/")]
+    [InlineData(@"C:\.")]
+    [InlineData(@"C:\...")]
+    [InlineData(@"c:\x\..")]
+    [InlineData(@"c:\x\y/../..\")]
+    [InlineData("/c")]
+    [InlineData("/c/")]
+    [InlineData("/C/x/..")]
+    [InlineData("/mnt/c")]
+    [InlineData("/mnt/c/.")]
+    [InlineData(@"\\?\C:\")]
+    [InlineData(@"\\?\C:")]
+    [InlineData("//?/C:/")]
+    [InlineData(@"\\.\c:\")]
+    [InlineData(@"\??\C:\")]
+    [InlineData(@"\\?\")]
+    [InlineData(@"\\?\Volume{0b1c2d3e-0000-0000-0000-100000000000}\")]
+    [InlineData(@"\\?\GLOBALROOT\Device\HarddiskVolume3\")]
+    [InlineData(@"\\.\HarddiskVolume3\")]
+    [InlineData(@"\\srv")]
+    [InlineData(@"\\localhost\C$")]
+    [InlineData(@"\\localhost\C$\x\..")]
+    [InlineData(@"\\?\UNC\srv\share\")]
+    public void IsRootOperand_KnowsEveryWindowsSpelling(string typed)
+    {
+        Assert.True(RmRootPolicyResolver.IsRootOperand(typed, @"C:\some\folder", windows: true));
+        Assert.True(RmRootPolicyResolver.IsRootOperand("x", typed, windows: true));
+        Assert.NotNull(RmRootPolicyResolver.Refusal(typed, @"C:\some\folder", null, recursive: true, RmRootPolicy.None, windows: true));
+        Assert.NotNull(RmRootPolicyResolver.MoveRefusal(typed, @"C:\some\folder", windows: true));
+    }
+
+    [Theory]
+    [InlineData(@"\foo")]
+    [InlineData("foo")]
+    [InlineData("C:foo")]
+    [InlineData(@"C:\foo\")]
+    [InlineData("/c/foo")]
+    [InlineData("/cd")]
+    [InlineData("/mnt/cd")]
+    [InlineData("/mnt")]
+    [InlineData("/tmp/x")]
+    [InlineData(@"\\?\C:\foo")]
+    [InlineData(@"\\?\GLOBALROOT\Device\HarddiskVolume3\foo")]
+    [InlineData(@"\\srv\share\foo")]
+    [InlineData(@"C:\foo\..\bar")]
+    [InlineData("")]
+    public void AnOrdinaryWindowsOperand_IsNoRoot(string typed)
+    {
+        Assert.False(RmRootPolicyResolver.IsRootOperand(typed, @"C:\some\folder", windows: true));
+        Assert.Null(RmRootPolicyResolver.Refusal(typed, @"C:\some\folder", null, recursive: true, RmRootPolicy.Root, windows: true));
+        Assert.Null(RmRootPolicyResolver.MoveRefusal(typed, @"C:\some\folder", windows: true));
+    }
+
+    // Off Windows these are names of files.
+    [Theory]
+    [InlineData("C:")]
+    [InlineData(@"C:\")]
+    [InlineData(@"\")]
+    [InlineData("/c")]
+    [InlineData("/mnt/c")]
+    public void AWindowsSpelling_IsAnOrdinaryNameElsewhere(string typed)
+    {
+        Assert.False(RmRootPolicyResolver.IsRootOperand(typed, "/some/folder", windows: false));
+        Assert.Null(RmRootPolicyResolver.MoveRefusal(typed, "/some/folder", windows: false));
+    }
+
+    [Theory]
+    [InlineData("C:")]
+    [InlineData("C:.")]
+    [InlineData("C:..")]
+    public void MoveRefusal_ADrivesCurrentFolder(string typed)
+        => Assert.StartsWith($"mv: cannot move '{typed}'", RmRootPolicyResolver.MoveRefusal(typed, @"C:\some\folder", windows: true));
+
+    [Theory]
+    [InlineData("/")]
+    [InlineData("//")]
+    [InlineData("/usr/..")]
+    public void MoveRefusal_TheRoot(string typed)
+        => Assert.Equal($"mv: cannot move '{typed}': it is the root of a file system", RmRootPolicyResolver.MoveRefusal(typed, "/", windows: false));
 
     [Theory]
     [InlineData("/", true)]

@@ -306,7 +306,7 @@ public sealed class InvokeBashRmCommand : BashCmdlet
             }
 
             // GNU never removes `.` / `..` (or `dir/.`), even with -rf.
-            if (RmRootPolicyResolver.IsDotOrDotDot(display))
+            if (RmRootPolicyResolver.IsDotOrDotDot(display, isWindows))
             {
                 FileSystemHelpers.WriteBashError(this,
                     $"rm: refusing to remove '.' or '..' directory: skipping '{display}'");
@@ -327,8 +327,8 @@ public sealed class InvokeBashRmCommand : BashCmdlet
             }
             catch { /* fall through */ }
 
-            if (resolvedFull is not null
-                && RmRootPolicyResolver.Refusal(display, resolvedFull, homeDir, recursive, rootPolicy, isWindows) is { } refusal)
+            // Asked for a missing operand too: its text can name a root the lookup does not find (`\\`).
+            if (RmRootPolicyResolver.Refusal(display, resolvedFull ?? target, homeDir, recursive, rootPolicy, isWindows) is { } refusal)
             {
                 FileSystemHelpers.WriteBashError(this, refusal);
                 hadError = true;

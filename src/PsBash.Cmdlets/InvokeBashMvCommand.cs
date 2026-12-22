@@ -276,6 +276,15 @@ public sealed class InvokeBashMvCommand : BashCmdlet
         {
             var src = operand.Path;
             var srcDisplay = operand.Display;
+            // Before anything is looked at or copied: a root is never moved, in any spelling.
+            string srcFull = src;
+            try { if (src.Length > 0) srcFull = Path.GetFullPath(src); } catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException) { }
+            if (RmRootPolicyResolver.MoveRefusal(srcDisplay, srcFull, OperatingSystem.IsWindows()) is { } refusal)
+            {
+                FileSystemHelpers.WriteBashError(this, refusal);
+                hadError = true;
+                continue;
+            }
             bool srcIsFile = File.Exists(src);
             bool srcIsDir = !srcIsFile && Directory.Exists(src);
 
