@@ -107,9 +107,55 @@ jobs:
         run: sudo apt-get update -qq && sudo apt-get install -y -qq fzf && fzf --version
 
       - name: ${{ matrix.suite }}.Tests
-        if: matrix.suite != 'Units'
+        if: matrix.suite != 'Units' && runner.os != 'macOS'
         timeout-minutes: 75
         run: ./scripts/ci-suite.sh ${{ matrix.suite }}
+
+      # macOS: in the background, and every four minutes the job uploads what the suite has written so far. A macOS machine
+      # once went silent in the middle of a suite, and nothing was left of it (scripts/ci-suite-watched.sh).
+      - name: Start ${{ matrix.suite }}.Tests (macOS)
+        if: matrix.suite != 'Units' && runner.os == 'macOS'
+        run: ./scripts/ci-suite-watched.sh start ${{ matrix.suite }}
+      - uses: ./.github/actions/suite-part
+        if: ${{ runner.os == 'macOS' && matrix.suite != 'Units' && env.SUITE_DONE != '1' }}
+        with: { part: '01', suite: '${{ matrix.suite }}-${{ matrix.os }}' }
+      - uses: ./.github/actions/suite-part
+        if: ${{ runner.os == 'macOS' && matrix.suite != 'Units' && env.SUITE_DONE != '1' }}
+        with: { part: '02', suite: '${{ matrix.suite }}-${{ matrix.os }}' }
+      - uses: ./.github/actions/suite-part
+        if: ${{ runner.os == 'macOS' && matrix.suite != 'Units' && env.SUITE_DONE != '1' }}
+        with: { part: '03', suite: '${{ matrix.suite }}-${{ matrix.os }}' }
+      - uses: ./.github/actions/suite-part
+        if: ${{ runner.os == 'macOS' && matrix.suite != 'Units' && env.SUITE_DONE != '1' }}
+        with: { part: '04', suite: '${{ matrix.suite }}-${{ matrix.os }}' }
+      - uses: ./.github/actions/suite-part
+        if: ${{ runner.os == 'macOS' && matrix.suite != 'Units' && env.SUITE_DONE != '1' }}
+        with: { part: '05', suite: '${{ matrix.suite }}-${{ matrix.os }}' }
+      - uses: ./.github/actions/suite-part
+        if: ${{ runner.os == 'macOS' && matrix.suite != 'Units' && env.SUITE_DONE != '1' }}
+        with: { part: '06', suite: '${{ matrix.suite }}-${{ matrix.os }}' }
+      - uses: ./.github/actions/suite-part
+        if: ${{ runner.os == 'macOS' && matrix.suite != 'Units' && env.SUITE_DONE != '1' }}
+        with: { part: '07', suite: '${{ matrix.suite }}-${{ matrix.os }}' }
+      - uses: ./.github/actions/suite-part
+        if: ${{ runner.os == 'macOS' && matrix.suite != 'Units' && env.SUITE_DONE != '1' }}
+        with: { part: '08', suite: '${{ matrix.suite }}-${{ matrix.os }}' }
+      - uses: ./.github/actions/suite-part
+        if: ${{ runner.os == 'macOS' && matrix.suite != 'Units' && env.SUITE_DONE != '1' }}
+        with: { part: '09', suite: '${{ matrix.suite }}-${{ matrix.os }}' }
+      - uses: ./.github/actions/suite-part
+        if: ${{ runner.os == 'macOS' && matrix.suite != 'Units' && env.SUITE_DONE != '1' }}
+        with: { part: '10', suite: '${{ matrix.suite }}-${{ matrix.os }}' }
+      - uses: ./.github/actions/suite-part
+        if: ${{ runner.os == 'macOS' && matrix.suite != 'Units' && env.SUITE_DONE != '1' }}
+        with: { part: '11', suite: '${{ matrix.suite }}-${{ matrix.os }}' }
+      - uses: ./.github/actions/suite-part
+        if: ${{ runner.os == 'macOS' && matrix.suite != 'Units' && env.SUITE_DONE != '1' }}
+        with: { part: '12', suite: '${{ matrix.suite }}-${{ matrix.os }}' }
+      - name: ${{ matrix.suite }}.Tests (macOS)
+        if: matrix.suite != 'Units' && runner.os == 'macOS'
+        timeout-minutes: 30
+        run: ./scripts/ci-suite-watched.sh finish
 
       - name: Skip report
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
@@ -122,5 +168,6 @@ jobs:
           path: |
             TestResults/**/*.trx
             TestResults/**/*Sequence*.xml
+            TestResults/diag/**
             src/PsBash.Differential.Tests/Goldens/*.received.txt
           if-no-files-found: ignore
