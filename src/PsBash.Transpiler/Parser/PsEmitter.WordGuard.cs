@@ -40,7 +40,7 @@ public static partial class PsEmitter
     }
 
     /// <summary>
-    /// A redirect target whose <paramref name="emitted"/> text is split names no file: its open fails as an ambiguous redirect
+    /// A redirect target whose emitted text is split names no file: its open fails as an ambiguous redirect
     /// does (status 1, the command does not run), instead of emptying a file named by the first piece.
     /// </summary>
     private static string EmitGuardedTarget(CompoundWord word)
