@@ -134,7 +134,9 @@ public class PtyTuiParityTests
         await using var harness = await PtyHarness.StartAsync(psBash!, cols: 120, rows: 40);
         var target = Path.Combine(harness.TempHome, "vimresize.txt");
 
-        await harness.WriteKeysAsync($"vim {target}\n");
+        // `ruler` is what puts the position on the last line. Debian's vim has it on; Apple's (/usr/share/vim/vimrc) does
+        // not, so there this test waited for a line that vim never draws.
+        await harness.WriteKeysAsync($"vim -c 'set ruler' {target}\n");
         // At 40 rows vim's status/position line is on row 40 — wait for the
         // cursor-position escape that places it there (raw: escape bytes kept).
         // This proves vim owns the screen before the resize.

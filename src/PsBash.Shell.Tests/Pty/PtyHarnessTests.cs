@@ -136,8 +136,8 @@ public class PtyHarnessTests
 
     /// <summary>
     /// A shell started while another terminal is open gets none of that terminal's handles, and neither sees the other's
-    /// text. REGRESSION: the handles were inherited, so the second shell held the first terminal: it could have read its
-    /// input and written into it, and the first terminal never ended when its own shell did.
+    /// text. The handles used to be inherited: a program that opens several terminals (this test; ps-bash itself opens one
+    /// per process) gave the second shell the first terminal, and every shell its own controlling end.
     /// </summary>
     [SkippableFact]
     [Trait("Platform", "Posix")]
@@ -150,18 +150,16 @@ public class PtyHarnessTests
         await using var first = await PtyHarness.StartAsync(psBash!);
         await using var second = await PtyHarness.StartAsync(psBash!);
 
-        // What each shell and everything it started has open: its own terminal, and only that. Never the controlling end
-        // (ptmx) of one either, its own included: who holds that end types into the terminal and reads what it shows.
-        var owned = new List<string>();
-        foreach (var shell in new[] { first, second })
-        {
-            var terminals = PsBash.Core.Platform.ProcessInfo.Descendants(shell.Pid).Prepend(shell.Pid)
-                .SelectMany(OpenTerminals).Distinct().ToList();
-            Assert.True(terminals.Count == 1 && !terminals[0].Contains("ptmx", StringComparison.Ordinal),
-                $"shell {shell.Pid} holds: " + string.Join(", ", terminals));
-            owned.Add(terminals[0]);
-        }
-        Assert.NotEqual(owned[0], owned[1]);
+        // What each shell and everything it started has open. Two faults to tell apart: a shell that holds the OTHER
+        // terminal (seen by that terminal's name), and one that holds a controlling end (ptmx), its own included: who holds
+        // that end types into the terminal, reads what it shows, and keeps it alive.
+        var firstHolds = Holds(first);
+        var secondHolds = Holds(second);
+        var seen = $"first (pid {first.Pid}): {string.Join(", ", firstHolds)}; second (pid {second.Pid}): {string.Join(", ", secondHolds)}";
+        var firstsOwn = Assert.Single(firstHolds, t => !IsControllingEnd(t));  // started when no other was open
+        Assert.False(secondHolds.Contains(firstsOwn), "the second shell holds the first terminal. " + seen);
+        Assert.Single(secondHolds, t => !IsControllingEnd(t));
+        Assert.False(firstHolds.Concat(secondHolds).Any(IsControllingEnd), "a shell holds a controlling end. " + seen);
 
         // Both talk at once, each with a word of its own.
         await Task.WhenAll(
@@ -177,6 +175,11 @@ public class PtyHarnessTests
         Assert.DoesNotContain("bbb", first.ReadOutput());
         Assert.DoesNotContain("aaa", second.ReadOutput());
     }
+
+    private static List<string> Holds(PtyHarness shell)
+        => PsBash.Core.Platform.ProcessInfo.Descendants(shell.Pid).Prepend(shell.Pid).SelectMany(OpenTerminals).Distinct().ToList();
+
+    private static bool IsControllingEnd(string terminal) => terminal.Contains("ptmx", StringComparison.Ordinal);
 
     /// <summary>The terminals <paramref name="pid"/> has open, by name: Linux from /proc, macOS from lsof.</summary>
     private static IEnumerable<string> OpenTerminals(int pid)

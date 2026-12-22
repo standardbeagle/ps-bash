@@ -181,12 +181,13 @@ public class HostRobustnessTests
             Assert.Equal(new[] { file + "/home", file + "/home" }, stdout.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
             Assert.Equal("a file, not a folder", await File.ReadAllTextAsync(file));
 
-            // While the host runs, its folder is the user's alone; when the host ends, the folder goes.
+            // While a host runs, its folder is the user's alone; when the host ends, the folder goes.
             int host = ReadHostPid(endpoint);
 #pragma warning disable CA1416 // skipped on Windows above
-            var home = Assert.Single(PrivateHomes());
-            Assert.Equal("home-" + host, Path.GetFileName(home));
-            Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute, File.GetUnixFileMode(home));
+            var homes = PrivateHomes(); // the nested shell may have started a host of its own, with a folder of its own
+            Assert.Contains("home-" + host, homes.Select(Path.GetFileName));
+            foreach (var home in homes)
+                Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute, File.GetUnixFileMode(home));
 #pragma warning restore CA1416
             Assert.True(PsBash.Testing.HangGuard.SpinUntil(() => !IsAlive(host)), "the idle host did not end");
             Assert.True(PsBash.Testing.HangGuard.SpinUntil(() => PrivateHomes().Length == 0), "left behind: " + string.Join(", ", PrivateHomes()));

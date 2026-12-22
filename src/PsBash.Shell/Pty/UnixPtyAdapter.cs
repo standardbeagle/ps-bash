@@ -186,9 +186,8 @@ internal sealed partial class UnixPtyAdapter : IPty
 
         /// <summary>
         /// Close-on-exec: no program this process starts gets the handle. The spawned shell opens the terminal itself, by
-        /// its name (PosixPtySpawner). REGRESSION: a shell started while another terminal was open inherited that
-        /// terminal's handles. It could read and write the other terminal, and closing the other one never ended its
-        /// reader, because the inherited handle kept it open.
+        /// its name (PosixPtySpawner). Without it a shell inherited the controlling end of its own terminal, and of every
+        /// other one its parent had open; an inherited handle keeps a terminal alive after its own shell has ended.
         /// </summary>
         public static void KeepFromChildren(int fd)
         {
