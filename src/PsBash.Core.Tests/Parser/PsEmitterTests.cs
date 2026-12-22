@@ -1054,8 +1054,8 @@ public class PsEmitterTests
     public void Transpile_TildeMinus_MapsToOldPwd()
     {
         var result = PsEmitter.Transpile("echo ~-");
-        Assert.Contains("$env:OLDPWD", result);
-        Assert.DoesNotContain("~-", result);
+        // bash leaves the text when OLDPWD is unset: `~-/x` must not become `/x`.
+        Assert.Contains("$($env:OLDPWD ?? '~-')", result);
     }
 
     [Fact]

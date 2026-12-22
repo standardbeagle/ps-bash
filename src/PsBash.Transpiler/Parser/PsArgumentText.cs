@@ -23,7 +23,10 @@ internal static class PsArgumentText
             case '\'' or '"':
                 i = SkipQuoted(text, 0);
                 return i > 0 && i < text.Length;
-            case '(' or '{':
+            case '{':
+                i = SkipNested(text, 0);
+                return i > 0 && i < text.Length; // `{}.bak`: the script block, then `.bak`
+            case '(':
                 i = SkipNested(text, 0);
                 break;
             case '@' or '$' when text.Length > 1 && text[1] is '(' or '{' && !(text[0] == '$' && text[1] == '{'):

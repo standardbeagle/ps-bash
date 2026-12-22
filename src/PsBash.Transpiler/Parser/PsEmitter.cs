@@ -1829,7 +1829,7 @@ public static partial class PsEmitter
         _emptyStdinDepth = 0; _context = default; _captureDepth = 0; _subshellDepth = 0; _andOrChainDepth = 0;
         _errexitMode = false; _errexitSetMode = false; _errexitExemptDepth = 0; _negatedDepth = 0; _negationGuardedAtRuntime = false;
         _errtraceMode = false; _lineBase = 0; _priorTrapLine = 0; _redirectLine = 0; _scriptRoot = false;
-        _loopReachesPastLine1 = false; _statementLine = 0; _bashLinenoMode = false; _debugSuppress = 0; _dqNestDepth = 0;
+        _loopReachesPastLine1 = false; _statementLine = 0; _bashLinenoMode = false; _debugSuppress = 0; _dqNestDepth = 0; _splitWord = null;
         _captureBody = null; _pipeStageFeedsInput = false; _loopLabels = null; _loopBarrier = default;
         _evalAtScriptTop = false; _runsDynamicCode = false; _canSetTrap = false; _functionDepth = 0;
         _evalStdinSeq = 0; _lastpipeStageDepth = 0; _unitFunctions = null; t_testGroupDepth = 0;
@@ -9371,7 +9371,9 @@ public static partial class PsEmitter
             return FlattenPartsToDoubleQuotedString(word.Parts);
 
         if (LiteralNeedsQuotes(word.Parts))
-            return TransformWordPath(FlattenPartsToDoubleQuotedString(word.Parts));
+            return TransformWordPath(TryGetPureLiteralText(word.Parts, out var plain)
+                ? PsBuild.SingleQuote(plain)
+                : FlattenPartsToDoubleQuotedString(word.Parts));
 
         if (word.Parts.Length == 1)
             return EscapeLeadingSplatSigil(
