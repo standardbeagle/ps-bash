@@ -260,7 +260,7 @@ public sealed class CommandAssistProviderTests
             ],
         });
 
-        int pid = 0;
+        System.Diagnostics.Process? provider = null;
         using var cts = new CancellationTokenSource();
         try
         {
@@ -269,16 +269,21 @@ public sealed class CommandAssistProviderTests
                 Environment.CurrentDirectory,
                 cts.Token);
 
-            pid = await WaitForPidAsync(pidPath).ConfigureAwait(false);
+            var pid = await WaitForPidAsync(pidPath).ConfigureAwait(false);
+            provider = System.Diagnostics.Process.GetProcessById(pid);
+            _ = provider.SafeHandle; // held, so that no other process can take its id before the clean-up
+            // It sleeps for ten minutes, so within the wait below only the runner's kill can have ended it.
+            Assert.False(provider.HasExited, "the fake provider ended before the cancellation");
             cts.Cancel();
 
             await Assert.ThrowsAnyAsync<OperationCanceledException>(() => task);
-            Assert.False(await WaitForProcessExitAsync(pid).ConfigureAwait(false), $"provider process {pid} was still alive after cancellation");
+            Assert.True(provider.WaitForExit((int)ProcessWaitTimeout.TotalMilliseconds), $"provider process {pid} was still alive after cancellation");
         }
         finally
         {
             cts.Cancel();
-            if (pid > 0) TryKillProcess(pid);
+            try { if (provider is { HasExited: false }) provider.Kill(); } catch { }
+            provider?.Dispose();
             try { File.Delete(pidPath); } catch { }
         }
     }
@@ -301,12 +306,12 @@ public sealed class CommandAssistProviderTests
             [
                 "-NoProfile",
                 "-Command",
-                $"$PID | Set-Content -LiteralPath '{pidPath.Replace("'", "''")}'; Start-Sleep -Seconds 30",
+                $"$PID | Set-Content -LiteralPath '{pidPath.Replace("'", "''")}'; Start-Sleep -Seconds 600",
             ]);
         }
 
         if (!File.Exists("/bin/sh")) return ("", []);
-        return ("/bin/sh", ["-c", $"echo $$ > '{pidPath.Replace("'", "'\\''")}'; sleep 30"]);
+        return ("/bin/sh", ["-c", $"echo $$ > '{pidPath.Replace("'", "'\\''")}'; exec sleep 600"]);
     }
 
     private static string? FindOnPath(string name)
@@ -387,48 +392,6 @@ public sealed class CommandAssistProviderTests
         catch (FileNotFoundException) { return null; }
         catch (IOException) { return null; }
         catch (UnauthorizedAccessException) { return null; }
-    }
-
-    private static async Task<bool> WaitForProcessExitAsync(int pid)
-    {
-        var deadline = DateTime.UtcNow + ProcessWaitTimeout;
-        while (DateTime.UtcNow < deadline)
-        {
-            if (!ProcessExists(pid))
-                return false;
-
-            await Task.Delay(25).ConfigureAwait(false);
-        }
-
-        return ProcessExists(pid);
-    }
-
-    private static bool ProcessExists(int pid)
-    {
-        try
-        {
-            using var process = System.Diagnostics.Process.GetProcessById(pid);
-            return !process.HasExited;
-        }
-        catch (ArgumentException)
-        {
-            return false;
-        }
-        catch (InvalidOperationException)
-        {
-            return false;
-        }
-    }
-
-    private static void TryKillProcess(int pid)
-    {
-        try
-        {
-            using var process = System.Diagnostics.Process.GetProcessById(pid);
-            if (!process.HasExited)
-                process.Kill(entireProcessTree: true);
-        }
-        catch (Exception) { }
     }
 }
 
