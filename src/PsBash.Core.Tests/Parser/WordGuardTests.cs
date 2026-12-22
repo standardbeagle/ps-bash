@@ -1,0 +1,109 @@
+using System.Collections.Immutable;
+using PsBash.Core.Parser;
+using PsBash.Core.Parser.Ast;
+using Xunit;
+
+namespace PsBash.Core.Tests.Parser;
+
+/// <summary>
+/// The word guard (PsEmitter.WordGuard): a command that deletes or overwrites is refused, status 2, when one of its words
+/// is proven not to be one argument. No oracle: bash has nothing to refuse. Everything here only transpiles text.
+/// </summary>
+public class WordGuardTests
+{
+    private const string Refusal = "not run: ps-bash cannot pass";
+
+    [Theory]
+    [InlineData("'a'b")]
+    [InlineData("\"a\"b")]
+    [InlineData("\"a\"\"b\"c")]      // a doubled quote stays inside; the c does not
+    [InlineData("(x)b")]
+    [InlineData("$(x)/b")]
+    [InlineData("@('a')/b")]
+    [InlineData("a(x)")]
+    [InlineData("$env:x(y)")]
+    [InlineData("a,b")]
+    [InlineData("{}.bak")]
+    [InlineData("a{}")]
+    [InlineData("a b")]
+    [InlineData("a;b")]
+    [InlineData("a>b")]
+    public void IsSplit_SeveralArguments(string text) => Assert.True(PsArgumentText.IsSplit(text));
+
+    [Theory]
+    [InlineData("a")]
+    [InlineData("a/b.c")]
+    [InlineData("a\"b c\"d")]
+    [InlineData("'a b'")]
+    [InlineData("'it''s'")]
+    [InlineData("\"a`\"b $(f 'x) y') c\"")]
+    [InlineData("$env:x/y")]
+    [InlineData("${env:x}")]
+    [InlineData("(f 'a) b')")]
+    [InlineData("(f).Name")]
+    [InlineData("$a.Split(' ')")]
+    [InlineData("@('a','b')")]
+    [InlineData("@__bashsplat0")]
+    [InlineData("a` b`,c`{`}")]
+    [InlineData("$a['k k']/y")]
+    [InlineData("(-join @('a', (@(\n@'\nit's (\n'@\n) -join ' ')))")]   // a here-string with an odd quote and paren
+    [InlineData("(never closed 'x")]                                     // not proven
+    [InlineData("'never closed")]
+    public void IsSplit_OneArgument_OrNotProven(string text) => Assert.False(PsArgumentText.IsSplit(text));
+
+    private static Command.Simple Cut(string splitWord, params string[] words) => new(
+        [.. words.Select(w => new CompoundWord([new WordPart.Literal(w)]))], [], [], SplitWord: splitWord);
+
+    [Theory]
+    [InlineData("rm", "-rf", "x", "/build")]
+    [InlineData("/bin/rm", "x", "/build")]
+    [InlineData("xargs", "-I{}", "rm", "x", "/build")]
+    [InlineData("find", "d", "-delete")]
+    [InlineData("find", "d", "-exec", "mv", "a", "/b", ";")]
+    [InlineData("sudo", "cp", "a", "/b")]
+    [InlineData("sed", "-i", "s/a/b/", "x", "/b")]
+    [InlineData("tee", "x", "/b")]
+    public void ACutWord_StopsACommandThatDeletesOrOverwrites(params string[] words)
+    {
+        var ps = PsEmitter.Emit(Cut("x/build", words));
+        Assert.Contains(Refusal, ps);
+        Assert.Contains("x/build", ps);
+        Assert.Contains("$global:LASTEXITCODE = 2", ps);
+        Assert.DoesNotContain("Invoke-Bash", ps);
+    }
+
+    [Theory]
+    [InlineData("echo", "x", "/build")]
+    [InlineData("xargs", "echo", "x", "/build")]
+    [InlineData("sed", "-n", "p", "x")]
+    [InlineData("grep", "rm", "x")]
+    public void ACutWord_LeavesOtherCommandsAlone(params string[] words) =>
+        Assert.DoesNotContain(Refusal, PsEmitter.Emit(Cut("x/build", words)));
+
+    /// <summary>No ordinary word meets the guard: every pair of word pieces, as an operand and as a redirect target.</summary>
+    [Fact]
+    public void EveryPairOfWordPieces_PassesTheGuard()
+    {
+        string[] pieces =
+        [
+            "a", "{}", "{a,b}", "{1..3}", "\"q r\"", "'s t'", "$x", "${x}", "\"$x\"", "\"${x}y\"", "$(echo c)", "\"$(echo c d)\"", "`echo c`",
+            "$((1+2))", "''", "\"\"", "\\ ", "\\&", "\\{\\}", "$'\\t'", "/", ".bak", "-", "=", ":", ",", "@", "%", "*", "?", "[z]", "!", "}", "{",
+            "+", "$1", "\"$@\"", "${x:-d}", "${x:-{}}", "${#x}", "${x%v}", "é", "~", "~/", "<(:)", "^", "\\\\", "${a[0]}", "\"${a[@]}\"", "it\\'s",
+        ];
+        var stopped = new List<string>();
+        foreach (var a in pieces)
+            foreach (var b in pieces)
+            {
+                string word = a + b;
+                if (word.StartsWith('=')) continue;
+                foreach (var script in new[] { $"rm -- {word}", $"cp {word} z", $"xargs -I{{}} rm {word}", $"sudo rm {word}", $"echo hi > z{word}" })
+                {
+                    string? ps;
+                    try { ps = PsEmitter.Transpile(script); }
+                    catch (ParseException) { continue; } // not one word in bash either (`$(echo c){`…)
+                    if (ps is null || ps.Contains(Refusal, StringComparison.Ordinal) || ps.Contains("$__rt = @();", StringComparison.Ordinal)) stopped.Add(script);
+                }
+            }
+        Assert.True(stopped.Count == 0, $"{stopped.Count} refused:\n" + string.Join('\n', stopped.Take(60)));
+    }
+}

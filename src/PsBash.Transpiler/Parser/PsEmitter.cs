@@ -6122,7 +6122,7 @@ public static partial class PsEmitter
         return sb.ToString();
     }
 
-    private static string EmitSimple(Command.Simple cmd)
+    private static string EmitSimpleCore(Command.Simple cmd)
     {
         cmd = ExpandAliases(cmd);
         cmd = UnquoteBuiltinName(cmd);
@@ -8393,7 +8393,7 @@ public static partial class PsEmitter
             // `"$@" extra`: the first element is the command, the rest of the array and the operands its arguments.
             var extra = new StringBuilder();
             for (int i = 1; i < cmd.Words.Length; i++)
-                extra.Append(' ').Append(QuoteGeneralArgIfNeeded(EmitWord(cmd.Words[i])));
+                extra.Append(' ').Append(GuardArgument(cmd.Words[i], QuoteGeneralArgIfNeeded(EmitWord(cmd.Words[i]))));
             string wordsExpr = braceName ? "@(" + EmitArgWord(cmd.Words[0]) + ")" : EmitUnquotedSplitWordArray(cmd.Words[0]);
             sb.Append("& { $__dyn = " + wordsExpr + "; if ($__dyn.Count -gt 0) { $__dynrest = @($__dyn | Select-Object -Skip 1); & (Resolve-BashCommand $__dyn[0]" + RunTimeNameLoopModeArg() + ") @__dynrest" + extra + " } else { $global:LASTEXITCODE = 0 } }");
             AppendRedirectTail(sb, cmd.Redirects);
@@ -8472,7 +8472,7 @@ public static partial class PsEmitter
                 commandArgs,
                 argIndex => DashOperand(commandArgs[argIndex]) is { } dynDash
                     ? PsBuild.SingleQuote(dynDash)
-                    : QuoteCommaLiteralWord(commandArgs[argIndex], EmitWord(commandArgs[argIndex])),
+                    : EmitArgWord(commandArgs[argIndex]),
                 headPrelude: dynamicName ? "$__bashhead = " + leading[2..] + commandWordText + "; " : ""));
         }
         else
@@ -8491,9 +8491,9 @@ public static partial class PsEmitter
                     }
                     var emittedArg = EmitWord(cmd.Words[i]);
                     var quotedArg = QuoteGeneralArgIfNeeded(emittedArg);
-                    sb.Append(ReferenceEquals(quotedArg, emittedArg)
+                    sb.Append(GuardArgument(cmd.Words[i], ReferenceEquals(quotedArg, emittedArg)
                         ? QuoteCommaLiteralWord(cmd.Words[i], emittedArg)
-                        : quotedArg);
+                        : quotedArg));
                     continue;
                 }
                 sb.Append(leading);
@@ -8680,7 +8680,7 @@ public static partial class PsEmitter
         // `> a-{one,two}`: brace expansion gives several words, also an ambiguous redirect (the array reached -Path).
         if (!word.Parts.IsDefaultOrEmpty && word.Parts.Any(p => p is WordPart.BracedTuple or WordPart.BracedRange))
             return OneWordOrAmbiguous(EmitArgWord(word), word);
-        return TransformRedirectTarget(EmitArgWord(word));
+        return GuardTarget(word, TransformRedirectTarget(EmitArgWord(word)));
     }
 
     /// <summary>The single word <paramref name="words"/> expands to, else the ambiguous-redirect stand-in naming <paramref name="word"/>.</summary>
@@ -15897,7 +15897,9 @@ public static partial class PsEmitter
         // else through EmitWord with passthrough quoting applied.
         bool orderedArgs = IsOrderedArgCmdlet(cmdlet);
 
-        string EmitPlainArg(int i)
+        string EmitPlainArg(int i) => GuardArgument(args[i], EmitPlainArgText(i));
+
+        string EmitPlainArgText(int i)
         {
             // Ordered-parser commands: EVERY dash-leading literal (and `--`) is a single-quoted
             // string, so no flag is ever a PowerShell parameter token. See OrderedArgCommands.
@@ -16035,7 +16037,7 @@ public static partial class PsEmitter
 
     /// <summary>An argument word, emitted and comma-quoted (<see cref="QuoteCommaLiteralWord"/>).</summary>
     private static string EmitArgWord(CompoundWord word)
-        => QuoteCommaLiteralWord(word, EmitWord(word));
+        => GuardArgument(word, QuoteCommaLiteralWord(word, EmitWord(word)));
 
     /// <summary>
     /// Quote a command ARGUMENT word that carries a bare, unquoted <c>,</c> literal.

@@ -808,11 +808,31 @@ public class BashLexerTests
     [InlineData("{}{a,b}")]
     [InlineData("x{}y")]
     [InlineData("{}}")]
-    public void Tokenize_EmptyBracesGluedToText_StayOneWord(string word)
+    [InlineData("{}<(b c)")]
+    [InlineData("--rcfile=<(b c)")]
+    [InlineData("<(b c)x")]
+    [InlineData("a>(b c)/d")]
+    public void Tokenize_GluedText_StaysOneWord(string word)
     {
         AssertTokens(Tokenize($"cp {word} z"),
             (BashTokenKind.Word, "cp"),
             (BashTokenKind.Word, word),
+            (BashTokenKind.Word, "z"));
+    }
+
+    // REGRESSION: a delimiter that starts with a glued brace was never registered, and the body lines ran as commands.
+    [Theory]
+    [InlineData("{}.end")]
+    [InlineData("{a,b}")]
+    [InlineData("{x}y")]
+    [InlineData("}x")]
+    public void Tokenize_BraceWordAsHeredocDelimiter_SkipsTheBody(string delimiter)
+    {
+        AssertTokens(Tokenize($"cat <<{delimiter}\necho marker\n{delimiter}\nz"),
+            (BashTokenKind.Word, "cat"),
+            (BashTokenKind.DLess, "<<"),
+            (BashTokenKind.Word, delimiter),
+            (BashTokenKind.Newline, "\n"),
             (BashTokenKind.Word, "z"));
     }
 
