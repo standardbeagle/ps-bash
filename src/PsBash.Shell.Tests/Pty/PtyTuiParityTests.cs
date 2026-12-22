@@ -274,45 +274,6 @@ public class PtyTuiParityTests
             $"marker did not render after the clear escape:\n{transcript}");
     }
 
-    // ── fzf — skipped, follow-on filed ────────────────────────────────────────
-
-    /// <summary>
-    /// <c>fzf</c>: pipe a candidate list, type a filter, accept with Enter, and
-    /// assert the selection reaches the pipeline consumer.
-    ///
-    /// <para><b>Skipped — root cause is the BashObject stringification seam,
-    /// not the PTY transport.</b> ps-bash <c>Invoke-Bash*</c> producers
-    /// (<c>printf</c>, <c>echo</c>, …) emit typed <c>BashObject</c> PSCustomObjects
-    /// — when PowerShell pipes those to a NATIVE command like <c>fzf</c>, it
-    /// uses Out-Default table-formatting (header row "BashText NoTrailingNewline
-    /// Command" + columns), NOT the <c>BashText</c> string. So fzf reads the
-    /// formatted-table header as a candidate, not the intended <c>a\nb\nc</c>
-    /// payload, and the alt-screen flash + missing selection follows from
-    /// there. PTY routing is already correct (raw passthrough works for vim /
-    /// less / Console.ReadKey).</para>
-    ///
-    /// <para>Tracked as a follow-on task (PTY-9-fzf-follow-on): the fix is the
-    /// BashObject-to-native-command stringification path, NOT a PTY change.
-    /// Requires either (a) emitter-level: detect a native command on the RHS
-    /// of a pipe and inject <c>| ForEach-Object { $_.BashText }</c>, or (b)
-    /// runtime-level: change every <c>Invoke-Bash*</c> producer to emit plain
-    /// strings on the success channel (breaks typed-pipeline composition). Both
-    /// are wider than this task's PTY-9 follow-on scope.</para>
-    /// </summary>
-    [SkippableFact]
-    [Trait("Platform", "Posix")]
-    public async Task Fzf_PipeFilterAndAccept_CapturesSelection()
-    {
-        Skip.If(true,
-            "BashObject stringification seam: Invoke-Bash* producers emit " +
-            "PSCustomObjects whose Out-Default representation is a formatted " +
-            "table (header row + columns), not the BashText payload. Native " +
-            "commands like fzf read the formatted table as their stdin and the " +
-            "candidate list is destroyed before fzf ever opens /dev/tty. Fix " +
-            "is producer-side, not PTY-side. Tracked as a follow-on task.");
-        await Task.CompletedTask;
-    }
-
     // ── Read-Host / bash read ─────────────────────────────────────────────────
 
     /// <summary>

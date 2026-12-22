@@ -108,6 +108,10 @@ jobs:
         timeout-minutes: 20
         run: ./scripts/ci-suite.sh Host
 
+      - name: fzf for FzfInputTests
+        if: matrix.suite == 'Differential' && runner.os == 'Linux'
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq fzf && fzf --version
+
       - name: ${{ matrix.suite }}.Tests
         if: matrix.suite != 'Units'
         timeout-minutes: 75

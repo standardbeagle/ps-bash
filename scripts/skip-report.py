@@ -28,19 +28,19 @@ ENVIRONMENT = [
 ]
 NOT_BUILT = re.compile(r"(launcher|binary|ps-bash|host)\b.*\b(not found|not built|required|not next to|not on path)|build \S+ first", re.I)
 _OWNER = "standardbeagle"
+_BYTES = ("EXCEPTION, 0.15.7 does the same: ps-bash removes the carriage return before line ends when it writes text to a file, "
+          "`sed -i` included, and changes binary output of programs; 0.15.13 (intentional-differences.md, Bytes in files). This test: ")
 KNOWN_GAPS = {  # test (class.method): (owner, what ps-bash does wrong)
     "ExportedEnvironmentDifferentialTests.APlainlyStartedProgram_SeesExportedVariables":
         (_OWNER, "a program PowerShell starts itself also sees variables that are not exported (environment-model.md)"),
     "NativeStdioBytesTests.NativeStdin_ProgramThatIgnoresStdin_DoesNotWaitForAnEndlessProducer":
         (_OWNER, "Linux, macOS: 'Broken pipe' and the program's output is lost (docs/bugs/native-stdin-endless-producer-broken-pipe.md)"),
-    "NativeStdioBytesTests.NativeStdout_CommandSubstitution_IsExactBytes": (_OWNER, "a program's CR is dropped and a final newline added"),
-    "NativeStdioBytesTests.NativeStdout_CommandSubstitution_KeepsCarriageReturns": (_OWNER, "a program's CR is dropped"),
-    "NativeStdioBytesTests.NativeStdout_IntoAnotherNative_IsExactBytes": (_OWNER, "a program's CR is dropped and a final newline added"),
-    "NativeStdioBytesTests.NativeStdout_IntoReadLoop_KeepsCarriageReturn": (_OWNER, "a program's CR is dropped"),
+    "NativeStdioBytesTests.NativeStdout_CommandSubstitution_IsExactBytes": (_OWNER, _BYTES + "a program's CR is dropped and a final newline added"),
+    "NativeStdioBytesTests.NativeStdout_CommandSubstitution_KeepsCarriageReturns": (_OWNER, _BYTES + "a program's CR is dropped"),
+    "NativeStdioBytesTests.NativeStdout_IntoAnotherNative_IsExactBytes": (_OWNER, _BYTES + "a program's CR is dropped and a final newline added"),
+    "NativeStdioBytesTests.NativeStdout_IntoReadLoop_KeepsCarriageReturn": (_OWNER, _BYTES + "a program's CR is dropped"),
     "NativeStdioBytesTests.NativeStdout_ToPipeFileTeeAndRedirect_KeepsCarriageReturnAndMissingNewline":
-        (_OWNER, "a program's CR is dropped and a final newline added"),
-    "PtyTuiParityTests.Fzf_PipeFilterAndAccept_CapturesSelection":
-        (_OWNER, "never run: the test is an empty body that says a program gets a formatted table on stdin; not checked since"),
+        (_OWNER, _BYTES + "a program's CR is dropped and a final newline added"),
     "RawBytesDifferentialTests": (_OWNER, "Linux, macOS: a variable cannot hold a byte that is not valid UTF-8 (0.15.13)"),
     "EvalDifferentialTests.Differential_Eval_ExitCodeFromFalse_PropagatedTo": (_OWNER, "eval's status is not in $?"),
 }
