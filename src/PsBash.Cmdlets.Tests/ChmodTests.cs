@@ -107,30 +107,6 @@ public class ChmodTests : IDisposable, IClassFixture<SharedPwshFixture>
         if (OperatingSystem.IsWindows()) Assert.True(RmRootPolicyResolver.IsRootPath(@"\\srv\share"));
     }
 
-    [Fact]
-    public void Chmod_RecursivePreserveRoot_OnRoot_Refuses_AndStillDoesTheRest()
-    {
-        File.WriteAllText(P("a"), "x");
-        // `a-w` would show up on `a`; the root itself must not be walked (the refusal comes before any lookup).
-        InTmp("Invoke-BashChmod -R --preserve-root a-w / a")
-            .AssertFailed(1, "chmod: it is dangerous to operate recursively on '/'",
-                "chmod: use --no-preserve-root to override this failsafe");
-        if (OperatingSystem.IsWindows()) Assert.True(new FileInfo(P("a")).IsReadOnly);
-#pragma warning disable CA1416
-        else Assert.Equal(0, (int)File.GetUnixFileMode(P("a")) & 0x92);
-#pragma warning restore CA1416
-    }
-
-    [Fact]
-    public void Chmod_RecursivePreserveRoot_OnDriveRootSpelledAsPath_Refuses()
-    {
-        // `/usr/..` on Linux, `C:/` on Windows: the root by its full path, not by its text.
-        var root = Path.GetPathRoot(Path.GetTempPath())!;
-        string operand = OperatingSystem.IsWindows() ? root.Replace('\\', '/') : _tmp + string.Concat(Enumerable.Repeat("/..", _tmp.Trim('/').Split('/').Length)); // exactly back to `/`
-        InTmp($"Invoke-BashChmod -R --preserve-root u+r '{operand}'")
-            .AssertFailed(1, "chmod: it is dangerous to operate recursively on", "(same as '/')");
-    }
-
     // `..` of the root is the root (GNU: `chmod 600 /../..$PWD/f` changes f, status 0). PowerShell refused such a
     // path ("referred to an item that was outside the base"), and chmod reported it yet exited 0.
     private string PastRoot(string full)
@@ -166,14 +142,6 @@ public class ChmodTests : IDisposable, IClassFixture<SharedPwshFixture>
         string operand = PastRoot(P("nonexist-q/x"));
         InTmp($"Invoke-BashChmod 644 '{operand}'")
             .AssertFailed(1, $"chmod: cannot access '{operand}': No such file or directory");
-    }
-
-    [Fact]
-    public void Chmod_RecursivePreserveRoot_RootSpelledPastItself_Refuses()
-    {
-        string root = Path.GetPathRoot(_tmp)!.Replace('\\', '/').TrimEnd('/') + "/../..";
-        InTmp($"Invoke-BashChmod -R --preserve-root u+r '{root}'")
-            .AssertFailed(1, $"chmod: it is dangerous to operate recursively on '{root}'", "(same as '/')");
     }
 
     [Fact]

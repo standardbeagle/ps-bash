@@ -297,7 +297,7 @@ public class InvokeBashEnvCommandTests : IClassFixture<SharedPwshFixture>, IDisp
         // RuntimeException with "pwn" (which is what would happen if the
         // $(throw "pwn") payload had been evaluated as PowerShell syntax).
         // The negative-assertion is the security probe — Directive 12.
-        var raw = RunRaw("Invoke-BashEnv '$(throw \"pwn\");rm -rf /'");
+        var raw = RunRaw("Invoke-BashEnv '$(throw \"pwn\");echo INJECTED'");
         Assert.Empty(raw);
     }
 }
