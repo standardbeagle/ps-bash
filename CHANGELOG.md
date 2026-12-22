@@ -36,6 +36,9 @@ passed over for the default folder.
 **The install scripts stop when a folder they need is not set.** Without a usable temporary folder, `LOCALAPPDATA` or `HOME` they now
 end with an error that names the variable.
 
+**`rm` protects both home folders.** It refuses the folder `HOME` names now and the home folder of your account. It used to know only
+one of them when the two differ.
+
 ## v0.15.13
 
 0.15.12 was tagged but never published; its changes, listed below, are new in this release too.

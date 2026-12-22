@@ -85,9 +85,22 @@ internal static class RmRootPolicyResolver
     public static bool IsHomeOperand(string fullPath, string? home, bool windows)
         => SamePath(fullPath, home, windows) || SamePath(fullPath, TestHome, windows);
 
-    /// <summary>The home folders rm never removes. <paramref name="shellHome"/> is the shell's <c>$HOME</c>.</summary>
+    /// <summary>
+    /// The home folders rm never removes: the one <c>~</c> names now (<paramref name="shellHome"/>, the shell's <c>$HOME</c>),
+    /// the one the system calls the user's, and the account's own, which a HOME that names another folder does not change.
+    /// </summary>
     public static IReadOnlyList<string?> ProtectedHomes(string? shellHome)
-        => [Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)];
+        => [Whole(shellHome), Whole(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)),
+            Whole(PsBash.Core.Platform.AccountNames.CurrentHomeFolder())];
+
+    /// <summary>The folder in the spelling the guards compare, or null when it is no whole path and so names no one folder.</summary>
+    private static string? Whole(string? folder)
+    {
+        if (string.IsNullOrEmpty(folder)) return null;
+        try { folder = PsBash.Core.RuntimePath.Map(folder); }
+        catch (PsBash.Core.NoTempFolderException) { return null; }   // /tmp/x where /tmp names nothing
+        return Path.IsPathFullyQualified(folder) && TryFullPath(folder, out var full, out _) ? full : null;
+    }
 
     /// <summary>
     /// What rm says instead of removing an operand it must never remove, or null when it may go on: GNU's refusal of a
