@@ -55,7 +55,7 @@ public class ProgramArgumentsTests
 
     [SkippableFact]
     public Task OperandsAfterACommandInAnArray_ReachItUnchanged()
-        => Eq("v='~ *'; e=; set -f; set -- /usr/bin/printf '<%s>'; \"$@\" $v \"$v\" -x:y -- a{b,c} $((1+2)) $e \"$e\" ~\"$e\" $(echo '~'); c=(printf '<%s>' -a); \"${c[@]}\" $v -b 'c d'");
+        => Eq("v='~ *'; e=; set -f; set -- /usr/bin/printf '<%s>'; \"$@\" $v \"$v\" -x:y -- a{b,c} $((1+2)) $e \"$e\" ~\"$e\" $(echo '~'); c=(printf '<%s>' -a); \"${c[@]}\" $v -b 'c d'; /usr/bin/printf '<%s>' \"${c[@]}\" --% \"$v\"; \"$@\" --% 'a  b'; set --; \"$@\" /usr/bin/printf '<%s>' '~' ok");
 
     // A fallback that is defined only when the program is missing: the program runs.
     [SkippableFact]

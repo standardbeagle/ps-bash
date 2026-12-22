@@ -8390,13 +8390,13 @@ public static partial class PsEmitter
 
         if (arrayName || braceName)
         {
-            // `"$@" extra`: the first element is the command, the rest of the array and the operands its arguments. They join
-            // the array, so that Resolve-BashProgram sees every argument (`"$@" $v`).
+            // `"$@" extra`: the operands join the array, whose first element is the command (the first operand when the array is
+            // empty). Resolve-BashProgram so sees every argument (`"$@" $v`).
             var extra = new StringBuilder();
             for (int i = 1; i < cmd.Words.Length; i++)
-                extra.Append("; $__dynrest += @(").Append(OperandValues(cmd.Words[i])).Append(')').Append(StopIfExpansionFailed(cmd.Words[i]));
+                extra.Append("; $__dyn += @(").Append(OperandValues(cmd.Words[i])).Append(')').Append(StopIfExpansionFailed(cmd.Words[i]));
             string wordsExpr = braceName ? "@(" + EmitArgWord(cmd.Words[0]) + ")" : EmitUnquotedSplitWordArray(cmd.Words[0]);
-            sb.Append("& { $__dyn = " + wordsExpr + "; if ($__dyn.Count -gt 0) { $__dynrest = @($__dyn | Select-Object -Skip 1)" + extra + "; & (Resolve-BashProgram (Resolve-BashCommand $__dyn[0]" + RunTimeNameLoopModeArg() + ") $__dynrest) @__dynrest } else { $global:LASTEXITCODE = 0 } }");
+            sb.Append("& { $__dyn = " + wordsExpr + extra + "; if ($__dyn.Count -gt 0) { $__dynrest = @($__dyn | Select-Object -Skip 1); & (Resolve-BashProgram (Resolve-BashCommand $__dyn[0]" + RunTimeNameLoopModeArg() + ") $__dynrest) @__dynrest } else { $global:LASTEXITCODE = 0 } }");
             AppendRedirectTail(sb, cmd.Redirects);
             if (!cmd.EnvPairs.IsEmpty)
             {
