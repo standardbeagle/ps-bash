@@ -40,6 +40,46 @@ namespace PsBash.Shell.Tests.Pty;
 /// </summary>
 public class PtyAllocationTests
 {
+    /// <summary>
+    /// Closing a terminal that is being read and that another program still holds must end, and end the read. It hung on
+    /// macOS (close() waits there for the read, and the read for the program); on Linux the read stayed for good.
+    /// </summary>
+    [SkippableFact]
+    [Trait("Platform", "Posix")]
+    public async Task Posix_Dispose_EndsAPendingRead_WhileAnotherProgramHoldsTheTerminal()
+    {
+        Skip.If(RuntimeInformation.IsOSPlatform(OSPlatform.Windows), "POSIX-only");
+
+        var pty = await PtyAllocator.AllocateAsync(cols: 80, rows: 24);
+        // Ignores the hangup, so that it holds the terminal until this test ends it.
+        await using var holder = PtySpawner.Spawn("/bin/sh", ["-c", "trap '' HUP; echo ready; exec sleep 600"], pty);
+        try
+        {
+            var buffer = new byte[256];
+            var seen = "";
+            while (!seen.Contains("ready", StringComparison.Ordinal))
+            {
+                int n = await pty.Output.ReadAsync(buffer).AsTask().WaitAsync(HangGuard.Limit);
+                Assert.True(n > 0, "the terminal ended before its program wrote");
+                seen += System.Text.Encoding.UTF8.GetString(buffer, 0, n);
+            }
+
+            var pending = pty.Output.ReadAsync(buffer).AsTask();
+            // Lets the read reach the kernel. If it does not in time, the test proves less; it cannot fail by it.
+            await Task.Delay(200);
+            Assert.False(pending.IsCompleted, "nothing was written, so the read must be waiting");
+
+            await Task.Run(async () => await pty.DisposeAsync()).WaitAsync(HangGuard.Limit);
+            Assert.Equal(0, await pending.WaitAsync(HangGuard.Limit));
+            Assert.Null(Record.Exception(() => System.Diagnostics.Process.GetProcessById(holder.Pid)));
+        }
+        finally
+        {
+            using var sleep = System.Diagnostics.Process.GetProcessById(holder.Pid);
+            sleep.Kill();
+        }
+    }
+
     [SkippableFact]
     [Trait("Platform", "Posix")]
     public async Task Posix_Allocate_Then_RoundTrip_Through_Master_Slave()
