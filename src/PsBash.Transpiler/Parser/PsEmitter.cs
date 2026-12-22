@@ -9589,6 +9589,8 @@ public static partial class PsEmitter
                 // Glued to other text (`[$(cmd)]`), an unquoted $( ) is emitted inside a PS
                 // argument-mode bareword, whose $( ) end is found by the same naive paren count.
                 case WordPart.CommandSub when parts.Length > 1: return true;
+                // `--rcfile=<(cmd)`: PowerShell would read the file name's parenthesised expression as another argument.
+                case WordPart.ProcessSub when parts.Length > 1: return true;
                 case WordPart.DoubleQuoted dq when EmbedsCommandSubInString(dq.Parts, inDq: true): return true;
                 case WordPart.BracedVarSub bv when inDq && BracedVarLeavesString(bv): return true;
             }
@@ -9700,6 +9702,10 @@ public static partial class PsEmitter
                     // lines space-joined, as the glued bareword's $OFS join gave before (its bash
                     // word-splitting is not modelled here).
                     segs.Add(inDq ? EmitCommandSubString(cs, nested: false) : $"(@{EmitCommandSub(cs)[1..]} -join ' ')");
+                    break;
+                case WordPart.ProcessSub ps:
+                    FlushRun();
+                    segs.Add(EmitProcessSub(ps));
                     break;
                 case WordPart.BracedVarSub bvs when inDq && BracedVarLeavesString(bvs):
                     FlushRun();

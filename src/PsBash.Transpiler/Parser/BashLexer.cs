@@ -124,7 +124,7 @@ public static class BashLexer
             if (c is '<' or '>' && pos + 1 < len && input[pos + 1] == '(')
             {
                 int psStart = pos;
-                pos = ScanBalancedParens(input, pos + 2, 1); // skip <( or >(
+                pos = ScanWord(input, pos); // with the text glued to it (`<(a)b`)
                 string psText = input[psStart..pos];
                 tokens.Add(new BashToken(BashTokenKind.Word, psText, psStart));
                 continue;
@@ -227,39 +227,10 @@ public static class BashLexer
                 }
             }
 
-            // Brace expansion: {a,b,c} or {1..10} — treat as a word, not LBrace.
-            if (c == '{' && IsBraceExpansion(input, pos))
-            {
-                int braceStart = pos;
-                pos = ScanWord(input, pos);
-                string braceText = input[braceStart..pos];
-                tokens.Add(new BashToken(BashTokenKind.Word, braceText, braceStart));
-                continue;
-            }
-
-            // `{` / `}` glued to more word text (`}_{a,b}`, `{x}_a`, `{1.3}`) are ordinary characters of a word:
-            // they are reserved only as a standalone token. So is `{}` with whatever follows it: a word cut after `{}`
+            // A brace is reserved only as a token of its own. Glued to more text (`{a,b}`, `{x}_a`, `}_{a,b}`, `{fd}>f`,
+            // `{}`, `{}.bak`) it is an ordinary character of a word, scanned below like any other: a word cut after `{}`
             // made `xargs -I{} rm -rf {}/build` run `rm -rf x /build`.
-            if ((c == '{' || c == '}') && pos + 1 < len && !IsBlankOrOperatorChar(input[pos + 1])
-                && !(c == '{' && TryScanNamedFd(input, pos, out _)))
-            {
-                int glued = pos;
-                pos = ScanWord(input, pos + 1);
-                tokens.Add(new BashToken(BashTokenKind.Word, input[glued..pos], glued));
-                continue;
-            }
-
-            // Named-fd redirect prefix: {name}>file / {name}<file (bash allocates
-            // a free fd into $name). Emit {name} as a Word so it is NOT lexed as
-            // LBrace — otherwise the parser tries to parse a brace group and throws
-            // on the common `exec {fd}>file` idiom. The fd allocation has no
-            // PowerShell equivalent; the parser drops the prefix (documented degrade).
-            if (c == '{' && TryScanNamedFd(input, pos, out int nfdEnd))
-            {
-                tokens.Add(new BashToken(BashTokenKind.Word, input[pos..nfdEnd], pos));
-                pos = nfdEnd;
-                continue;
-            }
+            bool braceInWord = c is '{' or '}' && pos + 1 < len && !IsBlankOrOperatorChar(input[pos + 1]);
 
             // `!(` is the extglob NEGATION in argument / pattern position (`[[ x == !(*.log) ]]`,
             // `case $f in !(*.o))`), but at command position `!(false)` is `!` + a subshell
@@ -272,7 +243,7 @@ public static class BashLexer
 
             // Single-character operators. Interned literal token text avoids the
             // per-token c.ToString() allocation.
-            (BashTokenKind Kind, string Text)? one = extGlobBang ? null : c switch
+            (BashTokenKind Kind, string Text)? one = extGlobBang || braceInWord ? null : c switch
             {
                 '|' => (BashTokenKind.Pipe, "|"),
                 ';' => (BashTokenKind.Semi, ";"),
@@ -614,30 +585,6 @@ public static class BashLexer
     /// <c>{</c> followed by content containing <c>,</c> or <c>..</c>, ending with <c>}</c>,
     /// with no unquoted whitespace inside.
     /// </summary>
-    /// <summary>
-    /// Detect a named-fd redirect prefix <c>{varname}</c> immediately followed
-    /// (no gap) by a redirect operator (<c>&lt;</c> or <c>&gt;</c>), e.g.
-    /// <c>{fd}&gt;file</c>. On success <paramref name="end"/> is the position of
-    /// the redirect operator (so the caller emits <c>{varname}</c> as one Word).
-    /// </summary>
-    private static bool TryScanNamedFd(string input, int pos, out int end)
-    {
-        end = pos;
-        int len = input.Length;
-        int p = pos + 1; // after '{'
-        if (p >= len || !(char.IsLetter(input[p]) || input[p] == '_'))
-            return false;
-        while (p < len && (char.IsLetterOrDigit(input[p]) || input[p] == '_'))
-            p++;
-        if (p >= len || input[p] != '}')
-            return false;
-        p++; // after '}'
-        if (p >= len || (input[p] != '>' && input[p] != '<'))
-            return false;
-        end = p; // Word spans {name}; redirect operator starts here.
-        return true;
-    }
-
     /// <summary>A CR that ends a line: CRLF (Windows scripts) or the last character of the input.</summary>
     private static bool IsLineEndCr(string input, int pos) => pos + 1 >= input.Length || input[pos + 1] == '\n';
 
@@ -724,6 +671,13 @@ public static class BashLexer
             if ((c is '+' or '*' or '?' or '!' or '@') && pos + 1 < len && input[pos + 1] == '(')
             {
                 pos = ScanExtGlob(input, pos + 2);
+                continue;
+            }
+
+            // Process substitution is part of the word it is glued to (`--rcfile=<(cmd)`), like `$(cmd)`.
+            if (c is '<' or '>' && pos + 1 < len && input[pos + 1] == '(')
+            {
+                pos = ScanBalancedParens(input, pos + 2, 1);
                 continue;
             }
 
