@@ -131,44 +131,50 @@ public sealed class SessionDirectoryTests : IClassFixture<TwoSessionsFixture>, I
     }
 
     /// <summary>Each command changes something in this session's folder and nothing in the other's.</summary>
+    /// <summary>What writes, moves or removes by a relative name.</summary>
+    public static TheoryData<string> Writes => new()
+    {
+        "echo x > zo",
+        "echo x > zf",
+        "echo x >> zf",
+        "echo x >| zf",
+        "cat zmissing 2> zo",
+        "{ echo x; cat zmissing; } &> zo",
+        ": > zo",
+        "n=zo; echo x > $n",
+        "for i in 1 2; do echo $i; done > zo",
+        "( echo x ) > zo",
+        "exec 7> zo; echo x >&7; exec 7>&-",
+        "echo x | tee zo > /dev/null",
+        "echo x | tee -a zf > /dev/null",
+        "printf '2\\n1\\n' | sort -o zo",
+        "seq 3 | sed -n 'w zo'",
+        "sed -i s/from/to/ zf",
+        "seq 3 | awk '{ print > \"zo\" }'",
+        "uniq zf zo",
+        "shuf -o zo zf",
+        "cp zf zo",
+        "cp -r zbuild zo",
+        "mv zf zo",
+        "rm zf",
+        "rm -r zbuild",
+        "rmdir zempty",
+        "mkdir -p zo/p",
+        "touch zo",
+        "ln zf zo",
+        "gzip zf",
+        "tar cf zo zf",
+        "split -l 1 zf zp",
+        "mktemp zo.XXXXXX > /dev/null",
+        "find . -name zf -delete",
+        "find . -name zf -fprint zo",
+        "flock zo true",
+        "bash -c 'echo x > zo'",
+        "env -C zbuild tee zo < zf > /dev/null",
+    };
+
     [Theory]
-    [InlineData("echo x > zo")]
-    [InlineData("echo x > zf")]
-    [InlineData("echo x >> zf")]
-    [InlineData("echo x >| zf")]
-    [InlineData("cat zmissing 2> zo")]
-    [InlineData("{ echo x; cat zmissing; } &> zo")]
-    [InlineData(": > zo")]
-    [InlineData("n=zo; echo x > $n")]
-    [InlineData("for i in 1 2; do echo $i; done > zo")]
-    [InlineData("( echo x ) > zo")]
-    [InlineData("exec 7> zo; echo x >&7; exec 7>&-")]
-    [InlineData("echo x | tee zo > /dev/null")]
-    [InlineData("echo x | tee -a zf > /dev/null")]
-    [InlineData("printf '2\\n1\\n' | sort -o zo")]
-    [InlineData("seq 3 | sed -n 'w zo'")]
-    [InlineData("sed -i s/from/to/ zf")]
-    [InlineData("seq 3 | awk '{ print > \"zo\" }'")]
-    [InlineData("uniq zf zo")]
-    [InlineData("shuf -o zo zf")]
-    [InlineData("cp zf zo")]
-    [InlineData("cp -r zbuild zo")]
-    [InlineData("mv zf zo")]
-    [InlineData("rm zf")]
-    [InlineData("rm -r zbuild")]
-    [InlineData("rmdir zempty")]
-    [InlineData("mkdir -p zo/p")]
-    [InlineData("touch zo")]
-    [InlineData("ln zf zo")]
-    [InlineData("gzip zf")]
-    [InlineData("tar cf zo zf")]
-    [InlineData("split -l 1 zf zp")]
-    [InlineData("mktemp zo.XXXXXX > /dev/null")]
-    [InlineData("find . -name zf -delete")]
-    [InlineData("find . -name zf -fprint zo")]
-    [InlineData("flock zo true")]
-    [InlineData("bash -c 'echo x > zo'")]
-    [InlineData("env -C zbuild tee zo < zf > /dev/null")]
+    [MemberData(nameof(Writes))]
     public void AWriteWithARelativeName_LandsInThisSessionsFolder(string bash)
     {
         string mine = Contents(_a), other = Contents(_b);
@@ -177,30 +183,37 @@ public sealed class SessionDirectoryTests : IClassFixture<TwoSessionsFixture>, I
         Assert.NotEqual(mine, Contents(_a));
     }
 
+    /// <summary>What reads by a relative name, and what it prints; <c>WHO</c> is the folder's own mark.</summary>
+    public static TheoryData<string, string> Reads => new()
+    {
+        { "cat zf", "from-WHO\n" },
+        { "cat < zf", "from-WHO\n" },
+        { "read x < zf; echo $x", "from-WHO\n" },
+        { "while read x; do echo $x; done < zf", "from-WHO\n" },
+        { "mapfile -t m < zf; echo ${m[0]}", "from-WHO\n" },
+        { "echo $(< zf)", "from-WHO\n" },
+        { "exec 7< zf; read -u 7 x; exec 7<&-; echo $x", "from-WHO\n" },
+        { "cat zf | grep from | sort", "from-WHO\n" },
+        { "grep -h from zf", "from-WHO\n" },
+        { "head -n 1 zf", "from-WHO\n" },
+        { "tail -n 1 zf", "from-WHO\n" },
+        { "awk '{ print }' zf", "from-WHO\n" },
+        { "sort zf", "from-WHO\n" },
+        { ". ./zs.sh", "script-WHO\n" },
+        { "bash zs.sh", "script-WHO\n" },
+        { "echo zonl*", "zonly\n" },
+        { "ls zonly", "zonly\n" },
+        { "[ -e zonly ] && echo yes", "yes\n" },
+        { "[[ -f zonly ]] && echo yes", "yes\n" },
+        { "test -f zonly && echo yes", "yes\n" },
+        { "find . -name zonly", "./zonly\n" },
+        { "cat zbuild/zf", "build-WHO\n" },
+    };
+
     [Theory]
-    [InlineData("cat zf", "from-a\n")]
-    [InlineData("cat < zf", "from-a\n")]
-    [InlineData("read x < zf; echo $x", "from-a\n")]
-    [InlineData("while read x; do echo $x; done < zf", "from-a\n")]
-    [InlineData("mapfile -t m < zf; echo ${m[0]}", "from-a\n")]
-    [InlineData("echo $(< zf)", "from-a\n")]
-    [InlineData("exec 7< zf; read -u 7 x; exec 7<&-; echo $x", "from-a\n")]
-    [InlineData("cat zf | grep from | sort", "from-a\n")]
-    [InlineData("grep -h from zf", "from-a\n")]
-    [InlineData("head -n 1 zf", "from-a\n")]
-    [InlineData("tail -n 1 zf", "from-a\n")]
-    [InlineData("awk '{ print }' zf", "from-a\n")]
-    [InlineData("sort zf", "from-a\n")]
-    [InlineData(". ./zs.sh", "script-a\n")]
-    [InlineData("bash zs.sh", "script-a\n")]
-    [InlineData("echo zonl*", "zonly\n")]
-    [InlineData("ls zonly", "zonly\n")]
-    [InlineData("[ -e zonly ] && echo yes", "yes\n")]
-    [InlineData("[[ -f zonly ]] && echo yes", "yes\n")]
-    [InlineData("test -f zonly && echo yes", "yes\n")]
-    [InlineData("find . -name zonly", "./zonly\n")]
-    [InlineData("cat zbuild/zf", "build-a\n")]
-    public void AReadWithARelativeName_ReadsThisSessionsFile(string bash, string expected) => Assert.Equal(expected, A(bash));
+    [MemberData(nameof(Reads))]
+    public void AReadWithARelativeName_ReadsThisSessionsFile(string bash, string expected)
+        => Assert.Equal(expected.Replace("WHO", "a"), A(bash));
 
     /// <summary>The sessions take turns, statement by statement: neither ever sees the other's moves.</summary>
     [Fact]
@@ -299,6 +312,195 @@ public sealed class SessionDirectoryTests : IClassFixture<TwoSessionsFixture>, I
         Assert.True(File.Exists(Path.Combine(odd, "zp")));
         Move(_one, _a);
         A("echo z > zq");
+        Assert.True(File.Exists(Path.Combine(_a, "zq")));
+    }
+
+    // ---- one session, standing where PowerShell's location cannot follow ----
+
+    /// <summary>
+    /// <c>a/x\y</c>, entered. The stale location is <c>a</c>, and <c>a/x/y</c> is what PowerShell's provider makes of the
+    /// name: both hold the same names with their own content, so work that goes by either is seen.
+    /// </summary>
+    private (string Odd, string Folded) EnterOdd()
+    {
+        Skip.If(OperatingSystem.IsWindows(), "a backslash separates on Windows");
+        string odd = Path.Combine(_a, "x\\y"), folded = Path.Combine(_a, "x", "y");
+        foreach (var (dir, who) in new[] { (odd, "odd"), (folded, "folded"), (_a, "a") })
+        {
+            Directory.CreateDirectory(Path.Combine(dir, "zbuild", "zdeep"));
+            Directory.CreateDirectory(Path.Combine(dir, "zempty"));
+            File.WriteAllText(Path.Combine(dir, "zf"), $"from-{who}\n");
+            File.WriteAllText(Path.Combine(dir, "zs.sh"), $"echo script-{who}\n");
+            File.WriteAllText(Path.Combine(dir, "zbuild", "zf"), $"build-{who}\n");
+            var prog = Path.Combine(dir, "zprog");
+            File.WriteAllText(prog, $"#!/bin/sh\necho prog-{who}\n");
+            if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(prog, (UnixFileMode)0b111_101_101);
+        }
+        File.WriteAllText(Path.Combine(odd, "zonly"), "1\n");
+        File.WriteAllText(Path.Combine(folded, "zonlyfolded"), "1\n");
+        File.Move(Path.Combine(_a, "zonly"), Path.Combine(_a, "zonlya"));
+        A("cd 'x\\y'");
+        return (odd, folded);
+    }
+
+    /// <summary>The stale folder's own content, without the two folders the case is about.</summary>
+    private string StaleContents()
+        => string.Join("\n", Contents(_a).Split('\n').Where(l => !l.StartsWith("x/", StringComparison.Ordinal) && !l.StartsWith("x\\y", StringComparison.Ordinal)));
+
+    [SkippableTheory]
+    [MemberData(nameof(Writes))]
+    [InlineData("( echo x > zo )")]
+    [InlineData("( cd zbuild; echo x > zo )")]
+    [InlineData("{ echo x > zo; } & wait")]
+    [InlineData("{ cp zf zo; } & wait")]
+    [InlineData("{ /bin/sh -c 'echo x > zo'; } & wait")]
+    [InlineData("bash -c '( echo x > zo )'")]
+    [InlineData("bash -c '/bin/sh -c \"echo x > zo\"'")]
+    [InlineData("bash -c '{ echo x > zo; } & wait'")]
+    [InlineData("/bin/sh -c 'echo x > zo'")]
+    [InlineData("/bin/sh -c 'echo x > zo' 2>&1")]
+    [InlineData("echo x | /bin/sh -c 'cat > zo'")]
+    [InlineData("command /bin/sh -c 'echo x > zo'")]
+    [InlineData("env Q=1 /bin/sh -c 'echo x > zo'")]
+    [InlineData("time /bin/sh -c 'echo x > zo'")]
+    [InlineData("timeout 20 /bin/sh -c 'echo x > zo'")]
+    [InlineData("nohup /bin/sh -c 'echo x > zo' > /dev/null 2>&1")]
+    [InlineData("echo zo | xargs /bin/touch")]
+    [InlineData("echo zo | xargs touch")]
+    [InlineData("find . -maxdepth 1 -name zf -exec /bin/cp {} zo ';'")]
+    [InlineData("find . -maxdepth 1 -name zf -execdir /bin/cp {} zo ';'")]
+    [InlineData("install zf zo")]
+    [InlineData("dd if=zf of=zo 2>/dev/null")]
+    [InlineData("mkdir zo; tar cf zo/t zf; tar xf zo/t -C zo")]
+    [InlineData("seq 3 | awk '{ system(\"echo x > zo\") }'")]
+    [InlineData("pushd zbuild > /dev/null; echo x > zo; popd > /dev/null")]
+    [InlineData("pushd zbuild > /dev/null; popd > /dev/null; /bin/touch zo")]
+    [InlineData("cd zbuild; cd ..; /bin/touch zo")]
+    [InlineData("f() { echo x > zo; }; f")]
+    [InlineData("n=$(echo x | tee zo)")]
+    [InlineData("cat <(echo x | tee zo) > /dev/null")]
+    public void InAFolderNamedWithABackslash_AWriteLandsThere(string bash)
+    {
+        var (odd, folded) = EnterOdd();
+        string mine = Contents(odd), stale = StaleContents(), other = Contents(folded);
+        A(bash);
+        Assert.Equal(stale, StaleContents());
+        Assert.Equal(other, Contents(folded));
+        Assert.NotEqual(mine, Contents(odd));
+    }
+
+    private const string Listing = "zbuild\nzempty\nzf\nzonly\nzprog\nzs.sh\n";
+
+    [SkippableTheory]
+    [MemberData(nameof(Reads))]
+    [InlineData("ls", Listing)]
+    [InlineData("( ls )", Listing)]
+    [InlineData("{ ls; } & wait", Listing)]
+    [InlineData("bash -c ls", Listing)]
+    [InlineData("/bin/ls", Listing)]
+    [InlineData("printf '%s\\n' *", Listing)]
+    [InlineData("for f in zonl*; do echo $f; done", "zonly\n")]
+    [InlineData("m=(zonl*); echo ${m[0]}", "zonly\n")]
+    [InlineData("printf '%s\\n' zbuild/z*", "zbuild/zdeep\nzbuild/zf\n")]
+    [InlineData("compgen -f zonl", "zonly\n")]
+    [InlineData("compgen -G 'zonl*'", "zonly\n")]
+    [InlineData("( cat zf )", "from-WHO\n")]
+    [InlineData("( cd zbuild; cat zf ); cat zf", "build-WHO\nfrom-WHO\n")]
+    [InlineData("{ cat zf; } & wait", "from-WHO\n")]
+    [InlineData("{ echo zonl*; } & wait", "zonly\n")]
+    [InlineData("{ /bin/cat zf; } & wait", "from-WHO\n")]
+    [InlineData("bash -c 'cat zf'", "from-WHO\n")]
+    [InlineData("bash -c 'echo zonl*'", "zonly\n")]
+    [InlineData("bash -c '/bin/cat zf'", "from-WHO\n")]
+    [InlineData("bash -c 'cd zbuild; cat zf'", "build-WHO\n")]
+    [InlineData("cat <(cat zf)", "from-WHO\n")]
+    [InlineData("cat <(/bin/cat zf)", "from-WHO\n")]
+    [InlineData("/bin/cat zf", "from-WHO\n")]
+    [InlineData("/bin/cat zf 2>&1", "from-WHO\n")]
+    [InlineData("/bin/cat < zf", "from-WHO\n")]
+    [InlineData("/bin/cat zf | cat", "from-WHO\n")]
+    [InlineData("echo $(/bin/cat zf)", "from-WHO\n")]
+    [InlineData("command /bin/cat zf", "from-WHO\n")]
+    [InlineData("env Q=1 /bin/cat zf", "from-WHO\n")]
+    [InlineData("env -C zbuild /bin/cat zf", "build-WHO\n")]
+    [InlineData("env -C zbuild cat zf; cat zf; /bin/cat zf", "build-WHO\nfrom-WHO\nfrom-WHO\n")]
+    [InlineData("echo zf | xargs cat", "from-WHO\n")]
+    [InlineData("echo zf | xargs /bin/cat", "from-WHO\n")]
+    [InlineData("find . -maxdepth 1 -name zf -exec cat {} ';'", "from-WHO\n")]
+    [InlineData("./zprog", "prog-WHO\n")]
+    [InlineData("( ./zprog )", "prog-WHO\n")]
+    [InlineData("bash -c ./zprog", "prog-WHO\n")]
+    [InlineData("{ ./zprog; } & wait", "prog-WHO\n")]
+    [InlineData("command ./zprog", "prog-WHO\n")]
+    [InlineData("env ./zprog", "prog-WHO\n")]
+    [InlineData("{ cat zf; } | while read x; do echo $x; done", "from-WHO\n")]
+    [InlineData("pushd zbuild > /dev/null; cat zf; popd > /dev/null; cat zf", "build-WHO\nfrom-WHO\n")]
+    [InlineData("[ -s zonly ] && echo yes", "yes\n")]
+    [InlineData("[ -x zprog ] && echo yes", "yes\n")]
+    [InlineData("[ -d zempty ] && echo yes", "yes\n")]
+    [InlineData("[ -e zonlya ] || echo no", "no\n")]
+    [InlineData("[ zf -ef zbuild/../zf ] && echo yes", "yes\n")]
+    [InlineData("stat -c %n zonly", "zonly\n")]
+    [InlineData("wc -l zonly", "1 zonly\n")]
+    [InlineData("basename \"$(realpath zonly)\"", "zonly\n")]
+    [InlineData("diff zf zf && echo same", "same\n")]
+    [InlineData("gzip -c zf | gzip -dc", "from-WHO\n")]
+    [InlineData("zonlya 2>/dev/null; ls zonlya 2>/dev/null; cat zonlya 2>/dev/null; echo $?", "1\n")]
+    public void InAFolderNamedWithABackslash_AReadIsFromThere(string bash, string expected)
+    {
+        EnterOdd();
+        Assert.Equal(expected.Replace("WHO", "odd"), A(bash));
+    }
+
+    /// <summary><c>pwd</c>, in every shell the session starts, is the folder <c>cd</c> entered.</summary>
+    [SkippableTheory]
+    [InlineData("pwd")]
+    [InlineData("pwd -P")]
+    [InlineData("( pwd )")]
+    [InlineData("{ pwd; } & wait")]
+    [InlineData("{ pwd -P; } & wait")]
+    [InlineData("bash -c pwd")]
+    [InlineData("bash -c 'pwd -P'")]
+    [InlineData("bash -c 'echo $PWD'")]
+    [InlineData("/bin/pwd")]
+    [InlineData("realpath .")]
+    [InlineData("readlink -f .")]
+    [InlineData("dirs -l")]
+    [InlineData("cat <(pwd)")]
+    [InlineData("cd ..; cd - ")]
+    [InlineData("pushd .. > /dev/null; popd > /dev/null; pwd")]
+    public void InAFolderNamedWithABackslash_PwdNamesIt(string bash)
+    {
+        var (odd, _) = EnterOdd();
+        Assert.Equal(PsBash.Core.PhysicalPath.Of(odd) + "\n", A(bash).Replace(odd, PsBash.Core.PhysicalPath.Of(odd)));
+    }
+
+    /// <summary>Jobs and nested shells reuse a few runspaces: each stands where ITS launcher stood, not where the last one did.</summary>
+    [SkippableFact]
+    public void InAFolderNamedWithABackslash_WhatAPooledRunspaceRanBeforeDecidesNothing()
+    {
+        EnterOdd();
+        string there = "", here = "";
+        for (int i = 0; i < 4; i++)
+        {
+            there += A("{ pwd; cat zf; /bin/cat zf; } & wait; bash -c 'cat zf; /bin/cat zf'").Replace(Shell(Path.Combine(_a, "x\\y")), "pwd\n");
+            A("cd ..");
+            here += A("{ pwd; cat zf; /bin/cat zf; } & wait; bash -c 'cat zf; /bin/cat zf'").Replace(Shell(_a), "pwd\n");
+            A("cd 'x\\y'");
+        }
+        Assert.Equal(string.Concat(Enumerable.Repeat("pwd\nfrom-odd\nfrom-odd\nfrom-odd\nfrom-odd\n", 4)), there);
+        Assert.Equal(string.Concat(Enumerable.Repeat("pwd\nfrom-a\nfrom-a\nfrom-a\nfrom-a\n", 4)), here);
+    }
+
+    /// <summary>Leaving it: the location follows again, and everything goes by it as before.</summary>
+    [SkippableFact]
+    public void OutOfAFolderNamedWithABackslash_TheLocationDecidesAgain()
+    {
+        var (odd, _) = EnterOdd();
+        Assert.Equal("from-a\nfrom-a\nfrom-a\n", A("cd ..; cat zf; /bin/cat zf; bash -c 'cat zf'"));
+        A("( cd 'x\\y'; echo x > zo ); echo x > zp; /bin/touch zq");
+        Assert.True(File.Exists(Path.Combine(odd, "zo")));
+        Assert.True(File.Exists(Path.Combine(_a, "zp")));
         Assert.True(File.Exists(Path.Combine(_a, "zq")));
     }
 }
