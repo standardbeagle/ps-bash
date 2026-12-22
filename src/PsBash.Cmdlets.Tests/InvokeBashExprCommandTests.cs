@@ -296,7 +296,7 @@ public class InvokeBashExprCommandTests : IClassFixture<SharedPwshFixture>
         // It must be treated as the single-operand echo path and emitted
         // verbatim — never re-parsed as PowerShell syntax. The presence of
         // the literal string in BashText proves no nested evaluation occurred.
-        var payload = "$(throw 'pwn');rm -rf /";
+        var payload = "$(throw 'pwn');echo INJECTED";
         var r = RunRaw($"Invoke-BashExpr '{payload.Replace("'", "''")}'");
         Assert.NotEmpty(r);
         Assert.Equal(payload, r[0].Properties["BashText"]?.Value);

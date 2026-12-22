@@ -1948,22 +1948,6 @@ Describe 'Invoke-BashRm' {
         $result[0].BashText | Should -Match 'removed'
     }
 
-    It 'rm refuses to delete root path' {
-        $rootPath = [System.IO.Path]::GetPathRoot((Get-Location).Path)
-        $result = Invoke-BashRm -rf $rootPath 2>&1
-        $errMsgs = @($result | Where-Object { $_ -is [System.Management.Automation.ErrorRecord] })
-        $errMsgs.Count | Should -BeGreaterOrEqual 1
-        "$($errMsgs[0])" | Should -Match 'it is dangerous to operate recursively on'   # GNU --preserve-root wording
-    }
-
-    It 'rm refuses to delete home directory' {
-        $homePath = [System.Environment]::GetFolderPath('UserProfile')
-        $result = Invoke-BashRm -rf $homePath 2>&1
-        $errMsgs = @($result | Where-Object { $_ -is [System.Management.Automation.ErrorRecord] })
-        $errMsgs.Count | Should -BeGreaterOrEqual 1
-        "$($errMsgs[0])" | Should -Match 'protected path'
-    }
-
     It 'rm with no args and no -f emits error' {
         $result = Invoke-BashRm 2>&1
         $errMsgs = @($result | Where-Object { $_ -is [System.Management.Automation.ErrorRecord] })

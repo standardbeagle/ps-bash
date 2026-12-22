@@ -31,6 +31,11 @@ The maintainers run these commands through `tman`, a local job queue that serial
 and tests across checkouts. [CLAUDE.md](CLAUDE.md) holds those instructions; you do not need
 `tman` to contribute.
 
+No test ever starts a command that deletes, moves or overwrites on a root, a home folder, or a
+variable that may be empty, not even to see it refused: the day the code it tests is wrong, the
+test deletes the machine it runs on. Test the decision with strings, and run the command only on
+a temp folder the test made itself. `NoTestTouchesARootGuardTests` checks this.
+
 ## Documentation
 
 The user documentation is the website, built from `site/src/content/docs/`. Run
