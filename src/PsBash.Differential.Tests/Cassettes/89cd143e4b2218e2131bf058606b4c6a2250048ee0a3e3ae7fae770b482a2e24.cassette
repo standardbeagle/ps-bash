@@ -1,0 +1,14 @@
+PSBASH-ORACLE-CASSETTE v1
+bash-version: 5.3.9(1)-release
+exit-code: 0
+script-length: 170
+stdout-length: 39
+stderr-length: 0
+==== SCRIPT ====
+cd "$(mktemp -d)" || exit 1; mkdir d; touch d/a; find d -type f -exec printf '<%s>' cp {} {}.bak \;; find d -maxdepth 0 -exec printf '<%s>' rm -rf {}/build \;; echo; ls d
+==== STDOUT ====
+<cp><d/a><d/a.bak><rm><-rf><d/build>
+a
+
+==== STDERR ====
+

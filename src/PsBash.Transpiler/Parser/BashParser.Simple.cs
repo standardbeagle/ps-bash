@@ -346,7 +346,7 @@ public sealed partial class BashParser
                 var token = Advance();
                 // `!=` / `!x` / `!!` is ONE word when the text is adjacent (`test a != b`, `echo a !=b`, `echo !!`).
                 string bangText = token.Value;
-                while (Peek().Kind is BashTokenKind.Word or BashTokenKind.Bang && Peek().Position == token.Position + bangText.Length)
+                while (Peek().Kind is BashTokenKind.Word or BashTokenKind.AssignmentWord or BashTokenKind.Bang && Peek().Position == token.Position + bangText.Length)
                     bangText += Advance().Value;
                 words.Add(new CompoundWord(DecomposeWord(bangText)));
             }
@@ -420,13 +420,14 @@ public sealed partial class BashParser
 
     /// <summary>
     /// The two halves of a word when the token at the cursor starts right where a word ended, else null.
-    /// In bash only a blank, a newline or an operator ends a word, so two word tokens never touch.
+    /// In bash only a blank, a newline or an operator ends a word, so two word tokens never touch; nor does the word after a
+    /// <c>!</c>: <c>!rm x</c> looks for a command named <c>!rm</c>, it does not run rm.
     /// </summary>
     private string? SplitWordAtCursor()
     {
         if (_pos == 0 || Peek().Kind is not (BashTokenKind.Word or BashTokenKind.AssignmentWord)) return null;
         var before = _tokens[_pos - 1];
-        return before.Kind is BashTokenKind.Word or BashTokenKind.AssignmentWord && before.Position + before.Value.Length == Peek().Position
+        return before.Kind is BashTokenKind.Word or BashTokenKind.AssignmentWord or BashTokenKind.Bang && before.Position + before.Value.Length == Peek().Position
             ? before.Value + Peek().Value
             : null;
     }

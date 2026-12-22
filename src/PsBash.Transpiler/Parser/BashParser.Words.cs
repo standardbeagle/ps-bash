@@ -1179,7 +1179,7 @@ public sealed partial class BashParser
 
     /// <summary>
     /// True when the bracket expression starting at <paramref name="pos"/> (the
-    /// <c>[</c>) contains a parameter or command substitution before its closing
+    /// <c>[</c>) contains a parameter, command or process substitution before its closing
     /// <c>]</c> — i.e. it is not a static character class. Returns false for an
     /// UNTERMINATED bracket too, so a stray <c>[</c> keeps its existing handling.
     /// </summary>
@@ -1187,7 +1187,8 @@ public sealed partial class BashParser
     {
         int close = FindClassClose(raw, pos);
         if (close < 0) return false;       // unterminated
-        return raw.AsSpan(pos + 1, close - pos - 1).IndexOfAny('$', '`') >= 0;
+        var body = raw.AsSpan(pos + 1, close - pos - 1);
+        return body.IndexOfAny('$', '`') >= 0 || body.IndexOf("<(") >= 0 || body.IndexOf(">(") >= 0;
     }
 
     private static int ParseExtGlob(string raw, int pos, ImmutableArray<WordPart>.Builder parts)

@@ -39,14 +39,16 @@ internal static class WordShapes
 
     /// <summary>
     /// Prints one line per word: its number, then each argument in <c>« »</c> after a leading marker argument, so that no
-    /// argument and an empty one look different. It runs in an empty directory of its own and only prints.
+    /// argument and an empty one look different. It runs in the empty directory <paramref name="dir"/> and ONLY PRINTS: a
+    /// joined word is never handed to a command that writes or deletes, which on a build with a fault would act on the wrong
+    /// name.
     /// </summary>
-    internal static string Script(string printf, IReadOnlyList<(int Id, string Word)> words)
+    internal static string Script(string dir, string printf, IReadOnlyList<(int Id, string Word)> words)
     {
-        var sb = new StringBuilder("cd \"$(mktemp -d)\" || exit 1; unset OLDPWD; ").Append(Setup).Append("echo ~; echo \"$PWD\"\n");
+        var sb = new StringBuilder("cd '" + dir.Replace('\\', '/') + "' || exit 1; unset OLDPWD; ").Append(Setup).Append("echo ~; echo \"$PWD\"\n");
         foreach (var (id, word) in words)
             sb.Append("printf '%d:' ").Append(id).Append("; ").Append(printf).Append(" '«%s»' S ").Append(word).Append("; echo\n");
-        return sb.Append("d=$PWD; cd /; rmdir \"$d\"\n").ToString();
+        return sb.ToString();
     }
 
     /// <summary>The answers in <paramref name="stdout"/> by word number, with the home and working directory by name.</summary>

@@ -1,0 +1,13 @@
+PSBASH-ORACLE-CASSETTE v1
+bash-version: 5.3.9(1)-release
+exit-code: 0
+script-length: 146
+stdout-length: 42
+stderr-length: 0
+==== SCRIPT ====
+cd "$(mktemp -d)" || exit 1; echo a | xargs -I{} printf '<%s>' cp {} {}.bak; echo a | xargs -I{} printf '<%s>' rm -rf {}/build x/{} {}{}; echo; ls
+==== STDOUT ====
+<cp><a><a.bak><rm><-rf><a/build><x/a><aa>
+
+==== STDERR ====
+

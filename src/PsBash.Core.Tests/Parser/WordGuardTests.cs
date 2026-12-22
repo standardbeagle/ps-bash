@@ -26,6 +26,8 @@ public class WordGuardTests
     [InlineData("{}.bak")]
     [InlineData("a{}")]
     [InlineData("a b")]
+    [InlineData("-x.y")]
+    [InlineData("-x[y")]
     [InlineData("a;b")]
     [InlineData("$HOME/a.b(x)")]
     [InlineData("a\u00a0b")]
@@ -52,6 +54,8 @@ public class WordGuardTests
     [InlineData("(Invoke-ProcessSub { Invoke-BashEcho a]]]] | cat })")]
     [InlineData("a`\u00a0b")]
     [InlineData("a>b")]
+    [InlineData("-x\"$env:x\".y")]
+    [InlineData("--x.y")]
     [InlineData("(never closed 'x")]                                     // not proven
     [InlineData("'never closed")]
     public void IsSplit_OneArgument_OrNotProven(string text) => Assert.False(PsArgumentText.IsSplit(text));
@@ -101,6 +105,14 @@ public class WordGuardTests
         WordPart[] names = [new WordPart.SingleQuoted("rm"), new WordPart.SimpleVarSub("RM"), new WordPart.DoubleQuoted([new WordPart.SimpleVarSub("cmd")])];
         foreach (var name in names)
             Assert.Contains(Refusal, PsEmitter.Emit(cut with { Words = cut.Words.SetItem(0, new CompoundWord([name])) }));
+    }
+
+    /// <summary><c>!rm x</c> is a command named <c>!rm</c> in bash (not found); it must not run rm.</summary>
+    [Fact]
+    public void ANameGluedToABang_IsNotRun()
+    {
+        Assert.Contains(Refusal, PsEmitter.Transpile("!rm x"));
+        Assert.DoesNotContain(Refusal, PsEmitter.Transpile("! rm x"));
     }
 
     /// <summary>No ordinary word meets the guard: every pair of word pieces, as an operand and as a redirect target.</summary>

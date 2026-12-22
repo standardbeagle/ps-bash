@@ -1,8 +1,8 @@
 PSBASH-ORACLE-CASSETTE v1
 bash-version: 5.3.9(1)-release
 exit-code: 0
-script-length: 174
-stdout-length: 54
+script-length: 223
+stdout-length: 65
 stderr-length: 0
 ==== SCRIPT ====
 cat <<{}.end
@@ -23,7 +23,10 @@ echo m5
 cat << <(true)x
 echo m6
 <(true)x
-echo end
+printf '[%s]' "$(cat <<{}<(:)
+echo m7
+{}<(:)
+)" end; echo
 ==== STDOUT ====
 echo m1 2
 echo m2
@@ -31,7 +34,7 @@ echo m3
 echo m4
 echo m5
 echo m6
-end
+[echo m7][end]
 
 ==== STDERR ====
 

@@ -7,7 +7,8 @@ namespace PsBash.Differential.Tests;
 /// One bash word is one argument, whatever its parts are. A word cut in two names files the script never wrote:
 /// <c>{}</c> ended its word, so <c>xargs -I{} rm -rf {}/build</c> removed the item and <c>/build</c>; a no-break space did
 /// the same in PowerShell; <c>"$d"é/x</c> read a variable called <c>dé</c> and became <c>/x</c>. Every file here lives in a
-/// fresh temp directory and is named relative to it.
+/// fresh temp directory and is named relative to it, and no case hands a joined word to a command that deletes or overwrites:
+/// on a build with the fault that command would act on the wrong name. printf shows the arguments instead.
 /// </summary>
 public class WordStaysOneArgumentTests
 {
@@ -20,13 +21,13 @@ public class WordStaysOneArgumentTests
 
     [SkippableFact]
     public Task XargsReplace_SuffixStaysWithTheItem()
-        => Eq("cd \"$(mktemp -d)\" || exit 1; touch a; echo a | xargs -I{} cp {} {}.bak; "
-            + "echo a | xargs -I{} echo rm -rf {}/build; ls");
+        => Eq("cd \"$(mktemp -d)\" || exit 1; echo a | xargs -I{} printf '<%s>' cp {} {}.bak; "
+            + "echo a | xargs -I{} printf '<%s>' rm -rf {}/build x/{} {}{}; echo; ls");
 
     [SkippableFact]
     public Task FindExec_SuffixStaysWithTheFile()
-        => Eq("cd \"$(mktemp -d)\" || exit 1; mkdir d; touch d/a; find d -type f -exec cp {} {}.bak \\;; "
-            + "find d -maxdepth 0 -exec echo rm -rf {}/build \\;; ls d");
+        => Eq("cd \"$(mktemp -d)\" || exit 1; mkdir d; touch d/a; find d -type f -exec printf '<%s>' cp {} {}.bak \\;; "
+            + "find d -maxdepth 0 -exec printf '<%s>' rm -rf {}/build \\;; echo; ls d");
 
     [SkippableFact]
     public Task BracesBesideExpansions_StayOneArgument()
@@ -35,7 +36,7 @@ public class WordStaysOneArgumentTests
     [SkippableFact]
     public Task BlankOnlyPowerShellKnows_IsText()
         => Eq("a=$'v\u00a0w'; printf '<%s>' a\u00a0b c\u3000d \u00a0x y\u2003 a\u00a0\"$a\" {}\u00a0{} {p\u00a0q,r} $'x\\vy'z; echo; f() { echo $#; }; f a\u00a0b c\n"
-            + "cd \"$(mktemp -d)\" || exit 1; : > m; : > n; : > m\u00a0n; rm m\u00a0n; ls");
+            + "cd \"$(mktemp -d)\" || exit 1; : > m; : > n; : > m\u00a0n; ls -d m\u00a0n; ls");
 
     [SkippableFact]
     public Task VariableBesideNonAsciiText_KeepsItsValue()
@@ -52,7 +53,7 @@ public class WordStaysOneArgumentTests
     [SkippableFact]
     public Task HereDocDelimiterThatIsNoPlainName_EndsItsBody()
         => Eq("cat <<{}.end\necho m1 $((1+1))\n{}.end\ncat <<!\necho m2\n!\ncat <<{\necho m3\n{\ncat <<{a,b}\necho m4\n{a,b}\n"
-            + "cat <<{}$LINENO\necho m5\n{}$LINENO\ncat << <(true)x\necho m6\n<(true)x\necho end");
+            + "cat <<{}$LINENO\necho m5\n{}$LINENO\ncat << <(true)x\necho m6\n<(true)x\nprintf '[%s]' \"$(cat <<{}<(:)\necho m7\n{}<(:)\n)\" end; echo");
 
     [SkippableFact]
     public Task RedirectTargetThatStartsOddly_IsOneFile()
@@ -60,7 +61,7 @@ public class WordStaysOneArgumentTests
 
     [SkippableFact]
     public Task QuotedPartsInARow_KeepTheirText()
-        => Eq("p='p q'; printf '<%s>' a\"q r\"\"$p\" a's''s' /\"$p\"\"$p\" -é$((1+2)) a$ $é/x; echo");
+        => Eq("p='p q'; printf '<%s>' a\"q r\"\"$p\" a's''s' /\"$p\"\"$p\" -é$((1+2)) a$ $é/x -x[abc !x={}/b a\"$p\"\"\"é \"$p\"''é; echo; set -- [<(:)]; echo $#");
 
     // `\~` and `\*` name files called ~ and *; PowerShell expanded them for a program, so `sudo rm -r \~` named the home
     // directory.

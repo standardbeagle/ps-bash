@@ -43,6 +43,14 @@ public class WordShapeTests
         Assert.Empty(recorded.Keys.Except(WordShapes.All));
     }
 
+    /// <summary>Where the scripts run: empty, so that no pattern matches, and removed when the tests end.</summary>
+    private static readonly Lazy<string> EmptyDir = new(() =>
+    {
+        string dir = Directory.CreateTempSubdirectory("psb-words-").FullName;
+        AppDomain.CurrentDomain.ProcessExit += (_, _) => { try { Directory.Delete(dir); } catch { /* best effort */ } };
+        return dir;
+    });
+
     private static readonly SemaphoreSlim RecordGate = new(1, 1);
 
     private static async Task Compare(string context, string printf)
@@ -81,7 +89,7 @@ public class WordShapeTests
     /// <summary>Runs one script; a word that makes the whole script fail is found by halving, so it costs only itself.</summary>
     private static async Task RunPsBash(string printf, IReadOnlyList<(int Id, string Word)> words, ConcurrentDictionary<int, string> actual)
     {
-        var result = await AssertOracle.RunPsBashOnlyAsync(WordShapes.Script(printf, words), TimeSpan.FromMinutes(2));
+        var result = await AssertOracle.RunPsBashOnlyAsync(WordShapes.Script(EmptyDir.Value, printf, words), TimeSpan.FromMinutes(2));
         var answers = WordShapes.Answers(result.Stdout);
         if (answers.Count < words.Count && words.Count > 1)
         {
@@ -103,7 +111,7 @@ public class WordShapeTests
             var sb = new StringBuilder($"# bash {host.Version}: the word, then what printf '«%s»' S WORD prints. Setup: {WordShapes.Setup}\n");
             foreach (var chunk in WordShapes.All.Select((w, i) => (Id: i, Word: w)).Chunk(WordsPerScript))
             {
-                var psi = BashLocator.BuildPsi(host, WordShapes.Script("printf", chunk))!;
+                var psi = BashLocator.BuildPsi(host, WordShapes.Script(EmptyDir.Value, "printf", chunk))!;
                 var result = await BashOracleFixture.RunOnePsiAsync(psi, TimeSpan.FromMinutes(2));
                 var answers = WordShapes.Answers(result.Stdout);
                 Assert.True(answers.Count == chunk.Length, "bash itself stopped after " + chunk[Math.Min(answers.Count, chunk.Length - 1)].Word + ": " + result.Stderr);

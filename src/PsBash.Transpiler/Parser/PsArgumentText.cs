@@ -45,6 +45,10 @@ internal static class PsArgumentText
     /// <summary>True when an unquoted, unescaped character ends the bare word before the text does.</summary>
     private static bool BareWordEnds(string text)
     {
+        // `-x.y`, `-x[y`: a parameter name ends there. Any quote, escape or `$` before it makes the word an ordinary one.
+        if (text.Length > 1 && text[0] == '-' && char.IsLetter(text[1])
+            && text.AsSpan().IndexOfAny("'\"`$.[") is var stop and > 0 && text[stop] is '.' or '[')
+            return true;
         int i = 0;
         while (i < text.Length)
         {

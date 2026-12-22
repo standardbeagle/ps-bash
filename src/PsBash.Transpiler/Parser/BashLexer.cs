@@ -505,7 +505,8 @@ public static class BashLexer
             if (c == '\'') { pos = ScanSingleQuoted(input, pos); continue; }
             if (c == '"') { pos = ScanDoubleQuoted(input, pos); continue; }
             if (c == '\\' && pos + 1 < len) { pos += 2; continue; }
-            if (char.IsWhiteSpace(c) || c is ';' or '&' or '|' or '<' or '>' or '(' or ')') break;
+            if (StartsProcessSub(input, pos)) { pos = ScanBalancedParens(input, pos + 2, 1); continue; }
+            if (c is ' ' or '\t' or '\n' or '\r' or ';' or '&' or '|' or '<' or '>' or '(' or ')') break;
             pos++;
         }
         rawDelim = input[start..pos];
