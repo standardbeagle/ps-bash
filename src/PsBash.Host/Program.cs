@@ -49,7 +49,7 @@ internal sealed class Program
     private static bool HasControllingTerminal()
     {
         if (OperatingSystem.IsWindows()) return true; // the console the process is attached to
-        try { using var tty = File.OpenHandle("/dev/tty"); return true; }
+        try { using var tty = File.OpenHandle(PsBash.Core.DevicePath.Tty); return true; }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; } // ENXIO: none
     }
 
