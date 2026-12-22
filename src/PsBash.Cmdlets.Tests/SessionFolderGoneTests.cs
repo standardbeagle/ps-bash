@@ -1,0 +1,329 @@
+using System.Management.Automation;
+using Xunit;
+using static PsBash.Cmdlets.Tests.SessionDirectoryTests;
+
+namespace PsBash.Cmdlets.Tests;
+
+/// <summary>
+/// The folder a session stands in disappears. The session stays there: a relative name fails, and neither the end of a
+/// subshell or of a child that ran elsewhere nor what the session starts may put it in another folder without a word.
+/// Oracle note (qa-rubric Directive 1): bash fails each of these with ENOENT; a real bash follows a RENAMED folder, a
+/// session does not (docs/specs/intentional-differences.md), so what both ways must have in common is what is tested.
+/// <para>Session A stands in the empty folder <c>x</c>. Session B has moved the process to <c>b</c>, which holds
+/// <c>zf</c>. That second session is needed on Windows: a folder that is some process's current folder can be neither
+/// renamed nor removed there, so with one session the cases where the shell itself stands in <c>x</c> could not happen.
+/// In a program that hosts several sessions they do.</para>
+/// </summary>
+[Collection(ProcessWorkingDirectoryCollection.Name)]
+public sealed class SessionFolderGoneTests : IClassFixture<TwoSessionsFixture>, IDisposable
+{
+    private readonly PowerShell _one, _two;
+    private readonly string _root, _x, _b;
+    private readonly string _new = "zo" + Guid.NewGuid().ToString("N")[..8];   // one landing in the temp folder is this test's
+    private readonly IDisposable _env = PsBash.Testing.ProcessEnv.PreserveAll();
+
+    public SessionFolderGoneTests(TwoSessionsFixture sessions)
+    {
+        (_one, _two) = (sessions.A, sessions.B);
+        BashJobRunspaces.WarmAhead(Path.Combine(AppContext.BaseDirectory, "PsBash.psm1"));
+        _root = Path.Combine(Path.GetTempPath(), "psbash-gone-" + Guid.NewGuid().ToString("N")[..8]);
+        (_x, _b) = (Path.Combine(_root, "x"), Path.Combine(_root, "b"));
+        Directory.CreateDirectory(_x);
+        Directory.CreateDirectory(_b);
+        File.WriteAllText(Path.Combine(_b, "zf"), "from-b\n");
+        File.WriteAllText(Path.Combine(_root, "zf"), "from-root\n");
+        Move(_one, _x);
+        Move(_two, _root);
+        Move(_two, _b);
+    }
+
+    public void Dispose()
+    {
+        SharedPwshFixture.RestoreProcessWorkingDirectory(Path.GetTempPath());
+        foreach (var ps in new[] { _one, _two })
+            PowerShellRuns(ps, "Clear-BashFd; Set-Location -LiteralPath $args[0]; $global:__PsBashCwd = $null; "
+                + "Remove-Item alias:GoneNow, function:GoneNow, function:MakeItGone -ErrorAction Ignore", Path.GetTempPath());
+        _env.Dispose();
+        try { Directory.Delete(_root, recursive: true); } catch (IOException) { }
+    }
+
+    public enum How { Rename, Delete }
+
+    /// <summary>
+    /// <c>GoneNow</c> in the session: <c>x</c> disappears, by its full path. A delete is not recursive, so it can only
+    /// remove the empty folders this class made (<c>x</c>, <c>x/y</c>). An alias too: <c>env</c> and <c>find -execdir</c> run no functions. The path
+    /// is written into the function: a job gets the session's functions, not its PowerShell variables.
+    /// </summary>
+    private void Arm(How how)
+    {
+        string x = "'" + _x.Replace("'", "''") + "'";
+        string body = how == How.Rename ? $"[IO.Directory]::Move({x}, {x} + '-gone')"
+            : $"if ([IO.Directory]::Exists({x} + '/y')) {{ [IO.Directory]::Delete({x} + '/y', $false) }}; [IO.Directory]::Delete({x}, $false)";
+        PowerShellRuns(_one, $"function global:MakeItGone {{ {body} }}; function global:GoneNow {{ {body} }}; "
+            + "Set-Alias -Name GoneNow -Value MakeItGone -Scope Global");
+    }
+
+    /// <summary>What <paramref name="bash"/> wrote to stdout and stderr, whether or not it ends in an error PowerShell throws.</summary>
+    private string Run(string bash)
+    {
+        bash = bash.Replace("zo", _new).Replace("'B'", $"'{PsBash.Core.BashPath.ToShell(_b)}'");
+        string thrown = "";
+        string output = "";
+        try { output = Bash(_one, bash); }
+        catch (RuntimeException ex) { thrown = ex.Message; }
+        return output + string.Concat(_one.Streams.Error.Select(e => (e.Exception?.Message ?? e.ToString()) + "\n")) + thrown;
+    }
+
+    // Everything in the test's root but x and x/y themselves, renamed or not. A file in them counts.
+    private string Others() => string.Join("\n", Contents(_root).Split('\n').Where(l => !(l.StartsWith('x') && l.EndsWith("=dir"))));
+
+    /// <summary>The state every case ends in: nothing landed anywhere, and PowerShell's own error text did not get out.</summary>
+    private string RunNothingLands(string bash, How how)
+    {
+        Arm(how);
+        string before = Others();
+        string said = Run(bash);
+        Assert.False(Directory.Exists(_x), said);                  // the setup: it did disappear
+        Assert.Equal(before, Others());
+        Assert.False(Path.Exists(Path.Combine(Path.GetTempPath(), _new)), "written to the temp folder: " + said);
+        return said;
+    }
+
+    private static TheoryData<string, How> BothWays(params string[] cases)
+    {
+        var data = new TheoryData<string, How>();
+        foreach (var c in cases)
+        {
+            data.Add(c, How.Rename);
+            data.Add(c, How.Delete);
+        }
+        return data;
+    }
+
+    /// <summary>A new file by a relative name, after each way the session came to stand in a folder that is gone.</summary>
+    public static TheoryData<string, How> Writes => BothWays(
+        // The end of a subshell whose body removed the parent's folder.
+        "( cd 'B'; GoneNow ); echo x > zo",
+        "( cd 'B'; GoneNow ); touch zo",
+        "( cd 'B'; GoneNow ); /bin/sh -c 'echo x > zo'",
+        "( cd 'B'; GoneNow ); bash -c 'echo x > zo'",
+        "( cd 'B'; GoneNow ); ( echo x > zo )",
+        "( cd 'B'; GoneNow ); ( /bin/sh -c 'echo x > zo' )",
+        "( cd 'B'; GoneNow ); command /bin/sh -c 'echo x > zo'",
+        "( cd 'B'; GoneNow ); echo x | tee zo",
+        "( cd 'B'; ( cd ..; GoneNow ) ); echo x > zo",
+        "( pushd 'B' > /dev/null; GoneNow ); echo x > zo",
+        "( Set-Location 'B'; GoneNow ); echo x > zo",
+        "v=$(cd 'B'; GoneNow); echo x > zo",
+        "{ cd 'B'; GoneNow; } | cat; echo x > zo",
+        // The end of a child that ran elsewhere.
+        "env -C 'B' GoneNow; echo x > zo",
+        "env -C 'B' GoneNow; /bin/sh -c 'echo x > zo'",
+        "env -C 'B' GoneNow; bash -c 'echo x > zo'",
+        "find 'B' -name zf -execdir GoneNow \\; ; echo x > zo",
+        // The session stands in it when it goes.
+        "GoneNow; echo x > zo",
+        "GoneNow; touch zo",
+        "GoneNow; /bin/sh -c 'echo x > zo'",
+        "GoneNow; bash -c 'echo x > zo'",
+        "GoneNow; ( echo x > zo )",
+        "GoneNow; ( cd 'B'; true ); echo x > zo",
+        "GoneNow; env -C 'B' true; echo x > zo",
+        "GoneNow; dirs -c; echo x > zo",
+        "GoneNow; echo x | { read l; echo $l > zo; }");
+
+    [SkippableTheory, Trait("Category", ChangesFiles.Category)]
+    [MemberData(nameof(Writes))]
+    public void ANewFileByARelativeName_FailsAndLandsNowhere(string bash, How how)
+    {
+        ChangesFiles.OnlyOnGitHubsMachines();
+        Skip.If(OperatingSystem.IsWindows() && bash.Contains("/bin/"), "no /bin/sh");
+        var said = RunNothingLands(bash + "; echo \"rc=$?\"", how);
+        Assert.DoesNotContain("rc=0", said);
+        Assert.DoesNotMatch(@"^rc=\d+\n$", said);                  // it says why
+        Assert.DoesNotContain("Exception calling", said);
+    }
+
+    /// <summary>The same in a background job, whose failure only <c>wait</c> with its number reports.</summary>
+    [SkippableTheory, Trait("Category", ChangesFiles.Category)]
+    [InlineData("( cd 'B'; GoneNow ); { echo x > zo; } & wait $!", How.Rename)]
+    [InlineData("( cd 'B'; GoneNow ); { echo x > zo; } & wait $!", How.Delete)]
+    [InlineData("env -C 'B' GoneNow; { echo x > zo; } & wait $!", How.Rename)]
+    [InlineData("env -C 'B' GoneNow; { echo x > zo; } & wait $!", How.Delete)]
+    [InlineData("GoneNow; { echo x > zo; } & wait $!", How.Rename)]
+    [InlineData("GoneNow; { echo x > zo; } & wait $!", How.Delete)]
+    [InlineData("( cd 'B'; GoneNow ) & wait; echo x > zo", How.Rename)]
+    [InlineData("( cd 'B'; GoneNow ) & wait; echo x > zo", How.Delete)]
+    public void InAJob_ANewFileByARelativeName_FailsAndLandsNowhere(string bash, How how)
+    {
+        ChangesFiles.OnlyOnGitHubsMachines();
+        Assert.DoesNotContain("rc=0", RunNothingLands(bash + "; echo \"rc=$?\"", how));
+    }
+
+    public static TheoryData<string, How> Reads => BothWays(
+        "( cd 'B'; GoneNow ); cat zf",
+        "( cd 'B'; GoneNow ); /bin/cat zf",
+        "( cd 'B'; GoneNow ); echo z*",
+        "( cd 'B'; GoneNow ); ls",
+        "( cd 'B'; GoneNow ); bash -c 'cat zf'",
+        "( cd 'B'; GoneNow ); { cat zf; } & wait",
+        "env -C 'B' GoneNow; cat zf",
+        "find 'B' -name zf -execdir GoneNow \\; ; cat zf",
+        "GoneNow; cat zf",
+        "GoneNow; bash -c 'cat zf'",
+        "GoneNow; { cat zf; } & wait",
+        "GoneNow; cat <(cat zf)",
+        "GoneNow; /bin/cat zf",
+        "GoneNow; /bin/cat zf | cat",
+        "GoneNow; findstr.exe from- zf",
+        "GoneNow; echo z*");
+
+    /// <summary>No folder's names or contents, the one the child was in and the process's among them.</summary>
+    [SkippableTheory, Trait("Category", ChangesFiles.Category)]
+    [MemberData(nameof(Reads))]
+    public void AReadByARelativeName_FindsNoOtherFolder(string bash, How how)
+    {
+        ChangesFiles.OnlyOnGitHubsMachines();
+        Skip.If(OperatingSystem.IsWindows() && bash.Contains("/bin/"), "no /bin/cat");
+        Skip.If(!OperatingSystem.IsWindows() && bash.Contains("findstr"), "a program of Windows");
+        var said = RunNothingLands(bash, how);
+        Assert.DoesNotContain("from-", said);
+        if (bash.EndsWith("echo z*", StringComparison.Ordinal)) Assert.Equal("z*\n", said);
+        if (bash.EndsWith("ls", StringComparison.Ordinal)) Assert.DoesNotContain("zf", said);
+    }
+
+    /// <summary><c>pwd</c> still names the folder, and <c>cd ..</c> starts from it, as bash's logical folder does.</summary>
+    [SkippableTheory, Trait("Category", ChangesFiles.Category)]
+    [InlineData("( cd 'B'; GoneNow )", How.Rename)]
+    [InlineData("( cd 'B'; GoneNow )", How.Delete)]
+    [InlineData("env -C 'B' GoneNow", How.Rename)]
+    [InlineData("env -C 'B' GoneNow", How.Delete)]
+    [InlineData("GoneNow", How.Rename)]
+    [InlineData("GoneNow", How.Delete)]
+    [InlineData("GoneNow; ( cd 'B'; true )", How.Rename)]
+    [InlineData("GoneNow; ( cd 'B'; true )", How.Delete)]
+    [InlineData("GoneNow; dirs -c", How.Rename)]
+    [InlineData("GoneNow; dirs -c", How.Delete)]
+    public void TheSessionIsStillThere_AndGetsOutByCd(string bash, How how)
+    {
+        ChangesFiles.OnlyOnGitHubsMachines();
+        RunNothingLands(bash, how);
+        Assert.Equal(PsBash.Core.BashPath.ToShell(_x) + "\n", Run("pwd"));
+        Assert.Equal(PsBash.Core.BashPath.ToShell(_root) + "\nfrom-root\n", Run("cd ..; pwd; cat zf"));
+    }
+
+    /// <summary>A session whose folder is gone can still go elsewhere for a while, and is back in that folder after it.</summary>
+    [SkippableTheory, Trait("Category", ChangesFiles.Category)]
+    [InlineData("GoneNow; ( cd 'B'; cat zf )", How.Rename)]
+    [InlineData("GoneNow; ( cd 'B'; cat zf )", How.Delete)]
+    [InlineData("GoneNow; env -C 'B' cat zf", How.Rename)]
+    [InlineData("GoneNow; env -C 'B' cat zf", How.Delete)]
+    [InlineData("GoneNow; find 'B' -name zf -execdir cat zf \\;", How.Rename)]
+    [InlineData("GoneNow; find 'B' -name zf -execdir cat zf \\;", How.Delete)]
+    public void FromAFolderThatIsGone_AChildRunsElsewhere(string bash, How how)
+    {
+        ChangesFiles.OnlyOnGitHubsMachines();
+        Assert.Equal("from-b\n", RunNothingLands(bash, how));
+        Assert.Equal(PsBash.Core.BashPath.ToShell(_x) + "\n", Run("pwd"));
+        Assert.DoesNotContain("from-", Run("cat zf"));
+    }
+
+    /// <summary>The folder above it is gone too.</summary>
+    [SkippableTheory, Trait("Category", ChangesFiles.Category)]
+    [InlineData("( cd 'B'; GoneNow )", How.Rename)]
+    [InlineData("( cd 'B'; GoneNow )", How.Delete)]
+    [InlineData("GoneNow; ( cd 'B'; true )", How.Rename)]
+    [InlineData("GoneNow; ( cd 'B'; true )", How.Delete)]
+    public void WithTheFolderAboveIt_TheSessionIsStillThere(string bash, How how)
+    {
+        ChangesFiles.OnlyOnGitHubsMachines();
+        string deep = Path.Combine(_x, "y");
+        Directory.CreateDirectory(deep);
+        Move(_one, deep);
+        Move(_two, _b);
+        var said = RunNothingLands(bash + "; echo x > zo; echo \"rc=$?\"", how);
+        Assert.DoesNotContain("rc=0", said);
+        Assert.Equal(PsBash.Core.BashPath.ToShell(deep) + "\n", Run("pwd"));
+    }
+
+    /// <summary><c>pushd</c> goes elsewhere from it, and <c>popd</c> says that it cannot go back.</summary>
+    [SkippableTheory, Trait("Category", ChangesFiles.Category)]
+    [InlineData(How.Rename)]
+    [InlineData(How.Delete)]
+    public void Pushd_LeavesIt_AndPopdCannotGoBack(How how)
+    {
+        ChangesFiles.OnlyOnGitHubsMachines();
+        Assert.EndsWith("rc=0\nfrom-b\n", RunNothingLands("GoneNow; pushd 'B' > /dev/null; echo \"rc=$?\"; cat zf", how));
+        Assert.DoesNotContain("rc=0", Run("popd > /dev/null; echo \"rc=$?\""));
+        Assert.Equal(PsBash.Core.BashPath.ToShell(_b) + "\nfrom-b\n", Run("pwd; cat zf"));
+        Assert.DoesNotContain("Exception calling", Run("dirs -c; echo done"));
+    }
+
+    /// <summary>
+    /// The process stands in the deleted folder itself, as in a shell of its own: a program still runs, as in bash. A folder
+    /// that was deleted holds no names, so nothing it does by a relative one can land anywhere.
+    /// </summary>
+    [SkippableTheory, Trait("Category", ChangesFiles.Category)]
+    [InlineData("GoneNow; /bin/echo ran")]
+    [InlineData("GoneNow; ( /bin/echo ran )")]
+    [InlineData("GoneNow; /bin/echo ran | cat")]
+    [InlineData("GoneNow; command /bin/echo ran 2>&1")]
+    [InlineData("GoneNow; env -C 'B' true; /bin/echo ran")]
+    [InlineData("( GoneNow ); /bin/echo ran")]
+    public void WhereTheProcessStandsInItToo_AProgramStillRuns(string bash)
+    {
+        ChangesFiles.OnlyOnGitHubsMachines();
+        Skip.If(OperatingSystem.IsWindows(), "a folder in use cannot be removed there");
+        Directory.SetCurrentDirectory(_x);
+        Assert.Equal("ran\n", RunNothingLands(bash, How.Delete));
+    }
+
+    [SkippableTheory, Trait("Category", ChangesFiles.Category)]
+    [InlineData("GoneNow; /bin/sh -c 'echo x > zo'")]
+    [InlineData("GoneNow; bash -c 'echo x > zo'")]
+    [InlineData("GoneNow; echo x > zo")]
+    [InlineData("GoneNow; git init zo")]
+    public void WhereTheProcessStandsInItToo_NothingLands(string bash)
+    {
+        ChangesFiles.OnlyOnGitHubsMachines();
+        Skip.If(OperatingSystem.IsWindows(), "a folder in use cannot be removed there");
+        Directory.SetCurrentDirectory(_x);
+        var said = RunNothingLands(bash + "; echo \"rc=$?\"", How.Delete);
+        Assert.DoesNotContain("rc=0", said);
+        Assert.DoesNotMatch(@"^rc=\d+\n$", said);
+    }
+
+    /// <summary>A new folder at the same path is the session's folder again. bash stays in the deleted one.</summary>
+    [SkippableTheory, Trait("Category", ChangesFiles.Category)]
+    [InlineData("( cd 'B'; GoneNow )", How.Rename)]
+    [InlineData("( cd 'B'; GoneNow )", How.Delete)]
+    [InlineData("GoneNow", How.Rename)]
+    [InlineData("GoneNow", How.Delete)]
+    public void AFolderThatComesBack_IsTheSessionsAgain(string bash, How how)
+    {
+        ChangesFiles.OnlyOnGitHubsMachines();
+        RunNothingLands(bash, how);
+        Directory.CreateDirectory(_x);
+        File.WriteAllText(Path.Combine(_x, "zf"), "from-x\n");
+        Assert.Equal("from-x\nfrom-x\n", Run("cat zf; bash -c 'cat zf'; echo x > zo"));
+        Assert.True(File.Exists(Path.Combine(_x, _new)));
+    }
+
+    /// <summary>The harness itself, everywhere: where nothing disappears, every form writes to the session's own folder.</summary>
+    [Theory]
+    [InlineData("( cd 'B'; true ); echo x > zo")]
+    [InlineData("env -C 'B' true; echo x > zo")]
+    [InlineData("find 'B' -name zf -execdir true \\; ; echo x > zo")]
+    [InlineData("v=$(cd 'B'; true); echo x > zo")]
+    [InlineData("{ cd 'B'; true; } | cat; echo x > zo")]
+    [InlineData("( cd 'B'; true ); bash -c 'echo x > zo'")]
+    [InlineData("( cd 'B'; true ); { echo x > zo; } & wait $!")]
+    public void WhereNothingDisappears_TheFileLandsInTheSessionsFolder(string bash)
+    {
+        string before = Others();
+        Assert.Equal("rc=0\n", Run(bash + "; echo \"rc=$?\""));
+        string landed = Path.Combine("x", _new) + "=780A";
+        Assert.Contains(landed, Others().Split('\n'));
+        Assert.Equal(before, string.Join("\n", Others().Split('\n').Where(l => l != landed)));
+    }
+}

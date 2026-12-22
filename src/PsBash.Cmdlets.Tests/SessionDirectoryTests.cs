@@ -65,9 +65,9 @@ public sealed class SessionDirectoryTests : IClassFixture<TwoSessionsFixture>, I
     private static string SameDirectory(string actual, string expected)
         => PsBash.Core.PhysicalPath.Of(actual) == PsBash.Core.PhysicalPath.Of(expected) ? expected : actual;
 
-    private static void Move(PowerShell ps, string dir) => Bash(ps, "cd '" + PsBash.Core.BashPath.ToShell(dir) + "'");
+    internal static void Move(PowerShell ps, string dir) => Bash(ps, "cd '" + PsBash.Core.BashPath.ToShell(dir) + "'");
 
-    private static string Bash(PowerShell ps, string bash)
+    internal static string Bash(PowerShell ps, string bash)
     {
         ps.Commands.Clear();
         ps.Streams.ClearStreams();
@@ -78,7 +78,7 @@ public sealed class SessionDirectoryTests : IClassFixture<TwoSessionsFixture>, I
     private string A(string bash) => Bash(_one, bash);
     private string Shell(string path) => PsBash.Core.BashPath.ToShell(path) + "\n";
 
-    private static string Contents(string dir) => string.Join("\n", Directory.EnumerateFileSystemEntries(dir, "*", SearchOption.AllDirectories)
+    internal static string Contents(string dir) => string.Join("\n", Directory.EnumerateFileSystemEntries(dir, "*", SearchOption.AllDirectories)
         .Order(StringComparer.Ordinal).Select(p => Path.GetRelativePath(dir, p) + "=" + (File.Exists(p) ? Convert.ToHexString(File.ReadAllBytes(p)) : "dir")));
 
     [Fact]
@@ -841,7 +841,7 @@ public sealed class SessionDirectoryTests : IClassFixture<TwoSessionsFixture>, I
         catch (RuntimeException ex) { return ex.Message; }
     }
 
-    private static void PowerShellRuns(PowerShell ps, string script, params object[] args)
+    internal static void PowerShellRuns(PowerShell ps, string script, params object[] args)
     {
         ps.Commands.Clear();
         ps.AddScript(script);
