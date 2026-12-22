@@ -14,9 +14,10 @@ the root of the current drive. So `rm -rf $dir\\*` with an empty `dir` named eve
 (`dir\\*`, `C:\\dir\\*`); one that begins a name stays text, as in bash. This holds for every command, `for` lists, arrays,
 `set --`, redirect targets and `eval`. `\\\\server\\share\\*` stays text too.
 
-**A program gets the arguments bash made.** On Linux and macOS PowerShell expanded `*`, `?`, `[ ]` and a leading `~` once more in
-arguments that arrive at run time, and read a backslash as a slash. So `git rm -- "$@"` with an argument `*` named every file, `~`
-became the home directory, and `sudo rm -rf $dir\\*` with an empty `dir` named everything in `/`. This covers `prog "$@"`,
+**A program gets the arguments bash made.** On Linux and macOS, ps-bash's words to external programs were expanded a second time, by
+PowerShell, which also reads a backslash as a slash. So `sudo rm -rf $dir\\*` with an empty `dir` named everything in the root,
+`git rm -- "$@"` with an argument `*` named every file, and `~` became the home directory. Earlier versions do this too; 0.15.7 was
+checked. This covers `prog "$@"`,
 `prog "${a[@]}"`, `prog $v`, `prog *` with a file whose own name is a pattern, a command named by a variable, and `xargs`,
 `find -exec`, `env`, `command` and `time` in front of a program. ps-bash's own commands (`rm`, `mv`, `cp`, …) were not affected.
 
