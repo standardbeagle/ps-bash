@@ -348,7 +348,9 @@ foo~/bar /home/bob/bar
 ## timeout: 10
 
 #### Two kinds of tilde expansion
-
+# ps-bash guard: root's home folder is /var/root on macOS. The system is asked for it, not ~root, and the output says ROOT_HOME.
+root_home=$(grep '^root:' /etc/passwd 2>/dev/null | cut -d: -f6)
+{
 HOME=/home/bob
 
 # Command
@@ -367,12 +369,13 @@ a=(~{/src,root})
 for y in "${a[@]}"; do
   echo "== $y"
 done
+} | sed "s#${root_home:-no such text}#ROOT_HOME#g"
 ## STDOUT:
-/home/bob/src /root
+/home/bob/src ROOT_HOME
 -- /home/bob/src
--- /root
+-- ROOT_HOME
 == /home/bob/src
-== /root
+== ROOT_HOME
 ## END
 ## status: 0
 ## XFAIL ps-bash@windows platform-windows-tilde-user owner=standardbeagle ~root stays text on Windows: no user database to find another user's home (intentional-differences.md, ~user)

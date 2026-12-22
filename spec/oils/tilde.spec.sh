@@ -60,6 +60,9 @@ echo ${undef:-"~"}
 ## timeout: 10
 
 #### ${x//~/~root}
+# ps-bash guard: root's home folder is /var/root on macOS. The system is asked for it, not ~root, and the output says ROOT_HOME.
+root_home=$(grep '^root:' /etc/passwd 2>/dev/null | cut -d: -f6)
+{
 HOME=/home/bar
 x=~
 echo ${x//~/~root}
@@ -69,10 +72,11 @@ echo ${HOME//~/~root}
 
 x=[$HOME]
 echo ${x//~/~root}
+} | sed "s#${root_home:-no such text}#ROOT_HOME#g"
 ## STDOUT:
-/root
-/root
-[/root]
+ROOT_HOME
+ROOT_HOME
+[ROOT_HOME]
 ## END
 ## status: 0
 ## XFAIL ps-bash@windows platform-windows-tilde-user owner=standardbeagle ~root stays text on Windows: no user database to find another user's home (intentional-differences.md, ~user)
@@ -145,16 +149,19 @@ status=0
 ## timeout: 10
 
 #### temp assignment x=~ env
-
+# ps-bash guard: root's home folder is /var/root on macOS. The system is asked for it, not ~root, and the output says ROOT_HOME.
+root_home=$(grep '^root:' /etc/passwd 2>/dev/null | cut -d: -f6)
+{
 HOME=/home/bar
 
 xx=~ env | grep xx=
 
 # Does it respect the colon rule too?
 xx=~root:~:~ env | grep xx=
+} | sed "s#${root_home:-no such text}#ROOT_HOME#g"
 ## STDOUT:
 xx=/home/bar
-xx=/root:/home/bar:/home/bar
+xx=ROOT_HOME:/home/bar:/home/bar
 ## END
 ## status: 0
 ## XFAIL ps-bash@windows platform-windows-tilde-user owner=standardbeagle ~root stays text on Windows: no user database to find another user's home (intentional-differences.md, ~user)

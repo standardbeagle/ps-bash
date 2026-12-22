@@ -61,6 +61,9 @@ chicken() { echo ${*/b c/ghi}; }; chicken a b c d
 ## timeout: 10
 
 #### Brace Expansion
+# ps-bash guard: root's home folder is /var/root on macOS. The system is asked for it, not ~root, and the output says ROOT_HOME.
+root_home=$(grep '^root:' /etc/passwd 2>/dev/null | cut -d: -f6)
+{
 # http://landley.net/notes.html#04-01-2020
 
 HOME=/home/foo
@@ -68,8 +71,9 @@ HOME=/home/foo
 echo {~,~root}/pwd
 echo \{~,~root}/pwd
 echo ""{~,~root}/pwd
+} | sed "s#${root_home:-no such text}#ROOT_HOME#g"
 ## STDOUT:
-/home/foo/pwd /root/pwd
+/home/foo/pwd ROOT_HOME/pwd
 {~,~root}/pwd
 ~/pwd ~root/pwd
 ## END

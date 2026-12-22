@@ -346,8 +346,9 @@ status=99
 #### wait -n
 case $SH in dash|mksh) return ;; esac
 
-{ sleep 0.09; exit 9; } &
-{ sleep 0.03; exit 3; } &
+# ps-bash guard: whole seconds. 60 ms apart measured how fast two jobs start (macOS: the second started too late, once).
+{ sleep 2; exit 9; } &
+{ sleep 0; exit 3; } &
 wait -n
 echo "status=$?"
 wait -n
