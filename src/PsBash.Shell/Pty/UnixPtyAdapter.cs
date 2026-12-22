@@ -57,6 +57,7 @@ internal sealed partial class UnixPtyAdapter : IPty
         int slaveFd = -1;
         try
         {
+            NativeMethods.KeepFromChildren(masterFd);
             if (NativeMethods.grantpt(masterFd) != 0)
             {
                 int err = Marshal.GetLastPInvokeError();
@@ -103,6 +104,7 @@ internal sealed partial class UnixPtyAdapter : IPty
                 throw new InvalidOperationException(
                     $"open({slaveName}) failed (errno={err}): {Marshal.GetPInvokeErrorMessage(err)}");
             }
+            NativeMethods.KeepFromChildren(slaveFd);
 
             // Wrap the master fd in a FileStream. ownsHandle=false so we
             // control the close order in DisposeAsync (slave before master).
@@ -175,10 +177,31 @@ internal sealed partial class UnixPtyAdapter : IPty
         // Linux: O_RDWR=2, O_NOCTTY=0x100, O_NONBLOCK=0x800.
         // macOS:  O_RDWR=2, O_NOCTTY=0x20000, O_NONBLOCK=0x4.
         // FreeBSD same as macOS for these flags.
+        // Linux adds O_CLOEXEC=0x80000, so that there is no moment in which a program started on another thread gets the
+        // handle; macOS's posix_openpt knows no such flag (KeepFromChildren sets it right after).
         public static int PosixOpenPtFlags =>
             RuntimeInformation.IsOSPlatform(OSPlatform.Linux)
-                ? 0x002 | 0x100               // O_RDWR | O_NOCTTY
+                ? 0x002 | 0x100 | 0x80000     // O_RDWR | O_NOCTTY | O_CLOEXEC
                 : 0x002 | 0x20000;            // macOS / FreeBSD
+
+        /// <summary>
+        /// Close-on-exec: no program this process starts gets the handle. The spawned shell opens the terminal itself, by
+        /// its name (PosixPtySpawner). REGRESSION: a shell started while another terminal was open inherited that
+        /// terminal's handles. It could read and write the other terminal, and closing the other one never ended its
+        /// reader, because the inherited handle kept it open.
+        /// </summary>
+        public static void KeepFromChildren(int fd)
+        {
+            const int F_SETFD = 2, FD_CLOEXEC = 1;
+            if (fcntl(fd, F_SETFD, FD_CLOEXEC, FD_CLOEXEC, FD_CLOEXEC, FD_CLOEXEC, FD_CLOEXEC, FD_CLOEXEC, FD_CLOEXEC) == 0) return;
+            int err = Marshal.GetLastPInvokeError();
+            throw new InvalidOperationException($"fcntl(F_SETFD) failed (errno={err}): {Marshal.GetPInvokeErrorMessage(err)}");
+        }
+
+        // fcntl is variadic: Linux reads the third argument from the third register, Apple arm64 the first variadic one
+        // from the stack, which is the ninth argument of a fixed call (see TerminalIoctl). The same value goes in both.
+        [LibraryImport(LibC, SetLastError = true)]
+        private static partial int fcntl(int fd, int cmd, nint arg, nint pad3, nint pad4, nint pad5, nint pad6, nint pad7, nint onStack);
 
         public static int PosixOpenSlaveFlags => PosixOpenPtFlags;
 
