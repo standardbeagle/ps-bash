@@ -1,0 +1,14 @@
+PSBASH-ORACLE-CASSETTE v1
+bash-version: 5.3.9(1)-release
+exit-code: 0
+script-length: 107
+stdout-length: 4
+stderr-length: 0
+==== SCRIPT ====
+cd "$(mktemp -d)" || exit 1; e=; { : < $e\\*; } 2>&1 | grep -c ambiguous; { : < \\*; } 2>/dev/null; echo $?
+==== STDOUT ====
+0
+1
+
+==== STDERR ====
+

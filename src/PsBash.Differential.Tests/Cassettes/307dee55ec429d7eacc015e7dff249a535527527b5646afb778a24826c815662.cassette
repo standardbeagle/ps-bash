@@ -1,0 +1,23 @@
+PSBASH-ORACLE-CASSETTE v1
+bash-version: 5.3.9(1)-release
+exit-code: 0
+script-length: 309
+stdout-length: 59
+stderr-length: 0
+==== SCRIPT ====
+cd "$(mktemp -d)" || exit 1; e=; echo q | xargs -I{} printf '<%s>\n' $e\\* {}\\*; printf '%s\n' "'\\\\*'" | xargs printf '<%s>\n'; find . -maxdepth 0 -exec printf '<%s>\n' $e\\* {}\\* \;; eval 'printf "<%s>\n" \\* $e\\*'; f() { printf '<%s>\n' $# "$@"; }; f $e\\* \\*; printf '<%s>\n' $(printf '<%s>\n' $e\\*)
+==== STDOUT ====
+<\*>
+<q\*>
+<\\*>
+<\*>
+<.\*>
+<\*>
+<\*>
+<2>
+<\*>
+<\*>
+<<\*>>
+
+==== STDERR ====
+

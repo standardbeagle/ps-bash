@@ -162,6 +162,70 @@ public class BashGlobTests : IClassFixture<SharedPwshFixture>, IDisposable
         Assert.Contains(drive + @"\" + _dir[3..].Split('\\')[0], Glob(drive + @"\\*").Split('|'));
     }
 
+    /// <summary>
+    /// REGRESSION (v0.14.3 to v0.15.10, Windows): <c>\\*</c> listed the root of the current drive, and so did <c>$dir\\*</c>
+    /// with an empty dir. In bash the backslash begins a file name, which matches nothing: the word stays text. Only a
+    /// backslash after a name or a drive letter is a separator. Tested with the Windows reading on every platform; in a
+    /// pattern <c>\\</c> is ONE literal backslash.
+    /// </summary>
+    [Theory]
+    [InlineData(@"\\*")]                      // the words \\*, $e\\* and "$e"\\*
+    [InlineData(@"\\?")]
+    [InlineData(@"\\[a-z]*")]
+    [InlineData(@"\\**")]
+    [InlineData(@"\\\\*")]                    // the word \\\\*
+    [InlineData(@"\\*/x")]
+    [InlineData(@"\\*/")]
+    [InlineData(@"\\*\\a1")]
+    [InlineData(@"\\\\server\\share\\*")]     // UNC is text too: with an empty variable it would reach a server nobody wrote
+    [InlineData(@"/\\*")]                     // a name in the root that begins with a backslash
+    [InlineData(@"./\\*")]
+    [InlineData(@"sub/\\*")]
+    [InlineData(@"C:/\\*")]
+    public void Expand_ANameThatBeginsWithABackslash_IsNoRoot(string pattern)
+    {
+        Assert.Empty(BashGlob.Expand(pattern, _dir, dotGlob: true, windows: true));
+        Assert.Empty(BashGlob.Expand(pattern, _dir, dotGlob: true, globStar: true, windows: true));
+    }
+
+    /// <summary>What the script wrote stays a path: a backslash after a name separates, and <c>/*</c> is the root as in bash.</summary>
+    [Fact]
+    public void Expand_ABackslashAfterAName_Separates()
+    {
+        string G(string p) => string.Join("|", BashGlob.Expand(p, _dir, false, windows: true));
+        Assert.Equal(@"sub\a1|sub\b1", G(@"sub\\?1"));
+        Assert.Equal(@"sub\a1|sub\b1", G(@"sub\\\\?1"));
+        Assert.Equal(@".\y.txt", G(@".\\*.txt"));
+        Assert.Equal(@"sub\a1", G(@"s*\\a1"));
+        Assert.NotEmpty(G("/*"));
+    }
+
+    /// <summary>The same rule for a word a command expands itself (a direct module call), where <c>\</c> is a plain character.</summary>
+    [Theory]
+    [InlineData(@"\*", true)]
+    [InlineData(@"\\server\share\*", true)]
+    [InlineData(@"sub/\*", true)]
+    [InlineData(@"dir\*", false)]
+    [InlineData(@"C:\*", false)]
+    [InlineData("/*", false)]
+    [InlineData("*", false)]
+    [InlineData("", false)]
+    public void BeginsNameWithBackslash_IsTheRuleForAPlainWord(string word, bool expected) =>
+        Assert.Equal(expected, BashGlobText.BeginsNameWithBackslash(word, windows: true));
+
+    /// <summary>Every path into a drive root, on the real system: nothing is listed. The words are only printed.</summary>
+    [SkippableFact]
+    [Trait("Platform", "Windows")]
+    public void Cmdlets_LeaveADrivelessBackslashAsText()
+    {
+        Skip.IfNot(OperatingSystem.IsWindows(), "a backslash is a file name character elsewhere");
+        var r = Run(InDir(@"ConvertTo-BashGlob '\\*'; ConvertTo-BashWords -Prefix '' -Suffix '\\*' -Fields @(''); Resolve-BashGlob '\*'; "
+            + @"ConvertTo-BashGlob '\\\\server\\share\\*'; ConvertTo-BashWords 'C:\/\*'")).AssertSuccess();
+        Assert.Equal(5, r.Lines.Count);
+        Assert.All(r.Lines.Take(4), l => Assert.StartsWith(@"\", l));
+        Assert.Equal(@"C:\/\*", r.Lines[4]);
+    }
+
     [Fact]
     public void Expand_EscapedGlobCharactersMatchThemselves()
     {

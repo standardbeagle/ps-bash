@@ -26,6 +26,19 @@ public static class BashGlobText
         }
         return sb.ToString();
     }
+
+    /// <summary>
+    /// Windows: <paramref name="word"/> (plain text, <c>\</c> an ordinary character) has a file name that begins with a
+    /// backslash: at its start (<c>\*</c>, <c>\\server\share\*</c>) or after a <c>/</c> (<c>dir/\*</c>). In bash that is a
+    /// name like any other, and no Windows file has it, so such a word matches nothing and stays text. It is never the root
+    /// of the current drive or a server: with an empty variable in front (<c>$dir\\*</c>) the script never named one. A
+    /// backslash after a name or a drive letter (<c>dir\*</c>, <c>C:\*</c>) is a separator. The one rule for everything that
+    /// expands patterns: <see cref="BashGlob"/>, the commands' own operands, the module's <c>Resolve-BashGlob</c>.
+    /// </summary>
+    public static bool BeginsNameWithBackslash(string? word) => BeginsNameWithBackslash(word, OperatingSystem.IsWindows());
+
+    internal static bool BeginsNameWithBackslash(string? word, bool windows)
+        => windows && word is not null && (word.StartsWith('\\') || word.Contains("/\\", StringComparison.Ordinal));
 }
 
 /// <summary>bash <c>${v@Q}</c>. Emitted PowerShell reaches it as <c>[PsBash.Cmdlets.BashQuoteText]::ForReuse(...)</c>.</summary>
@@ -132,24 +145,39 @@ internal static class BashGlob
     /// <summary>
     /// A directory separator at <c>s[i]</c>: an unescaped <c>/</c>, or on Windows a LITERAL backslash (the escaped pair
     /// <c>\\</c>, from a quoted or escaped one: <c>'C:\dir\'*.txt</c>). No Windows file name can hold a backslash, so
-    /// it can only mean a separator; it used to be matched as a name character and the pattern never expanded.
+    /// it can only mean a separator; it used to be matched as a name character and the pattern never expanded. One that
+    /// begins a name is none (<see cref="BeginsNameWithBackslash"/>).
     /// </summary>
-    private static bool IsSeparatorAt(string s, int i, out int width)
+    private static bool IsSeparatorAt(string s, int i, bool windows, out int width)
     {
         if (s[i] == '/') { width = 1; return true; }
-        if (OperatingSystem.IsWindows() && s[i] == '\\' && i + 1 < s.Length && s[i + 1] == '\\') { width = 2; return true; }
+        if (windows && s[i] == '\\' && i + 1 < s.Length && s[i + 1] == '\\') { width = 2; return true; }
         width = 0;
         return false;
     }
 
+    /// <summary><see cref="BashGlobText.BeginsNameWithBackslash(string)"/> for pattern text, where a literal backslash is the pair <c>\\</c>.</summary>
+    private static bool BeginsNameWithBackslash(string pattern)
+    {
+        bool atName = true;
+        for (int i = 0; i < pattern.Length; i++)
+        {
+            bool escaped = pattern[i] == '\\' && i + 1 < pattern.Length;
+            if (atName && escaped && pattern[i + 1] == '\\') return true;
+            atName = pattern[i] == '/';
+            if (escaped) i++;
+        }
+        return false;
+    }
+
     /// <summary>Splits on separators (<see cref="IsSeparatorAt"/>); each part keeps the separator that followed it, so a match prints as typed.</summary>
-    private static List<(string Comp, char Sep)> SplitComponents(string rest)
+    private static List<(string Comp, char Sep)> SplitComponents(string rest, bool windows)
     {
         var parts = new List<(string, char)>();
         var cur = new StringBuilder();
         for (int i = 0; i < rest.Length; i++)
         {
-            if (IsSeparatorAt(rest, i, out int w)) { parts.Add((cur.ToString(), rest[i])); cur.Clear(); i += w - 1; continue; }
+            if (IsSeparatorAt(rest, i, windows, out int w)) { parts.Add((cur.ToString(), rest[i])); cur.Clear(); i += w - 1; continue; }
             char c = rest[i];
             if (c == '\\' && i + 1 < rest.Length) { cur.Append(c).Append(rest[++i]); continue; }
             cur.Append(c);
@@ -159,21 +187,23 @@ internal static class BashGlob
     }
 
     /// <summary>The index just past the run of separators starting at <paramref name="i"/>.</summary>
-    private static int SkipSeparators(string s, int i)
+    private static int SkipSeparators(string s, int i, bool windows)
     {
-        while (i < s.Length && IsSeparatorAt(s, i, out int w)) i += w;
+        while (i < s.Length && IsSeparatorAt(s, i, windows, out int w)) i += w;
         return i;
     }
 
     /// <summary>Matches of <paramref name="pattern"/>, resolved against <paramref name="cwd"/>; empty when nothing matches.</summary>
     /// <param name="skipDots"><c>globskipdots</c> (on by default): when off, a component that starts with a literal
     /// <c>.</c> also matches the entries <c>.</c> and <c>..</c> (<c>.*</c> lists <c>. ..</c> first).</param>
-    public static List<string> Expand(string pattern, string cwd, bool dotGlob, bool globStar = false, bool noCase = false, bool skipDots = true)
+    /// <param name="windows">Read the pattern as on Windows, where a literal backslash separates; null: this system.</param>
+    public static List<string> Expand(string pattern, string cwd, bool dotGlob, bool globStar = false, bool noCase = false, bool skipDots = true, bool? windows = null)
     {
+        bool win = windows ?? OperatingSystem.IsWindows();
         var ignore = GlobIgnorePatterns();
-        if (ignore is null) return ExpandCore(pattern, cwd, dotGlob, globStar, noCase, skipDots);
+        if (ignore is null) return ExpandCore(pattern, cwd, dotGlob, globStar, noCase, skipDots, win);
         // GLOBIGNORE set (non-empty): dotfiles become matchable, `.` / `..` never are, and matches equal to an ignore pattern drop out.
-        var all = ExpandCore(pattern, cwd, dotGlob: true, globStar, noCase, skipDots);
+        var all = ExpandCore(pattern, cwd, dotGlob: true, globStar, noCase, skipDots, win);
         all.RemoveAll(m => { var b = m.TrimEnd('/'); b = b[(b.LastIndexOf('/') + 1)..]; return b is "." or ".." || ignore.Exists(re => re.IsMatch(m)); });
         return all;
     }
@@ -237,28 +267,29 @@ internal static class BashGlob
         return -1;
     }
 
-    private static List<string> ExpandCore(string pattern, string cwd, bool dotGlob, bool globStar, bool noCase, bool skipDots)
+    private static List<string> ExpandCore(string pattern, string cwd, bool dotGlob, bool globStar, bool noCase, bool skipDots, bool windows)
     {
+        if (windows && BeginsNameWithBackslash(pattern)) return new List<string>();
         if (OperatingSystem.IsWindows()) pattern = MapUnixRoot(pattern);
         string prefix = "";
         string dir = cwd;
         string rest = pattern;
 
-        if (pattern.Length > 0 && IsSeparatorAt(pattern, 0, out _))
+        if (pattern.StartsWith('/'))
         {
-            prefix = pattern[0] == '/' ? "/" : "\\";
+            prefix = "/";
             dir = Path.GetPathRoot(cwd) is { Length: > 0 } root ? root : "/";
-            rest = pattern[SkipSeparators(pattern, 0)..];
+            rest = pattern[SkipSeparators(pattern, 0, windows)..];
         }
-        else if (OperatingSystem.IsWindows() && pattern.Length >= 3 && char.IsAsciiLetter(pattern[0])
-                 && pattern[1] == ':' && IsSeparatorAt(pattern, 2, out _))
+        else if (windows && pattern.Length >= 3 && char.IsAsciiLetter(pattern[0])
+                 && pattern[1] == ':' && IsSeparatorAt(pattern, 2, windows, out _))
         {
             prefix = pattern[..2] + (pattern[2] == '/' ? "/" : "\\");
             dir = pattern[..2] + "\\";
-            rest = pattern[SkipSeparators(pattern, 2)..];
+            rest = pattern[SkipSeparators(pattern, 2, windows)..];
         }
 
-        var split = SplitComponents(rest);
+        var split = SplitComponents(rest, windows);
         bool dirOnly = false;
         char trailingSep = '/';
         if (split.Count > 1 && split[^1].Comp.Length == 0)
