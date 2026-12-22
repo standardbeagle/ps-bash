@@ -78,4 +78,27 @@ public class GrepDifferentialTests
     [SkippableFact]
     public Task Grep_Bre_PunctClass_Compiles()
         => Eq("printf 'a!b\\nab\\n' | grep '[[:punct:]]'");
+
+    // `grep -r` passes over every link it meets and enters one only when it is named; `-R` follows them and ends at a
+    // loop. It used to follow all of them: a file was searched under each of its names, and `ln -s . loop` 40 levels deep.
+    [SkippableFact]
+    public Task Grep_Recursive_PassesOverLinks()
+        => Eq("cd \"$(mktemp -d)\" || exit 1; mkdir -p t/d o; echo x > t/f; echo x > o/g; ln -s ../f t/d/lf; ln -s ../../o t/d/lo; "
+            + "ln -s . t/loop; ln -s nowhere t/dang; ln -s o cl; grep -r x t; echo rc=$?; grep -rc x t; "
+            + "grep -r x cl t/d/lf; echo rc=$?; grep -r x cl/; (cd t && grep -r x); grep -r x t/loop");
+
+    [SkippableFact]
+    public Task Grep_DereferenceRecursive_FollowsLinks_AndEndsAtALoop()
+        => Eq("cd \"$(mktemp -d)\" || exit 1; mkdir -p t/d o; echo x > t/f; echo x > o/g; ln -s ../f t/d/lf; ln -s ../../o t/d/lo; "
+            + "ln -s . t/loop; ln -s ../t o/back; grep -R x t 2>/dev/null | sort; grep -R x t 2>&1 >/dev/null | sort");
+
+    [SkippableFact]
+    public Task Grep_Recursive_PassesOverAPipe()
+        => EqUnix("cd \"$(mktemp -d)\" || exit 1; mkdir t; echo x > t/f; mkfifo t/p; grep -r x t; echo rc=$?");
+
+    private static Task EqUnix(string script)
+    {
+        Skip.If(OperatingSystem.IsWindows(), "no mkfifo on Windows");
+        return AssertOracle.EqualAsync(script, timeout: TimeSpan.FromSeconds(30));
+    }
 }
