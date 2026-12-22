@@ -119,6 +119,17 @@ every OS, in `GetUnresolvedProviderPathFromPSPath`, `GetResolvedProviderPathFrom
   `Test-BashPath`, and `-nt`/`-ot`/`-ef` call `Get-BashTestItem`. `stat` and the `find` roots use `Get-BashItem`.
   Each helper is the PowerShell cmdlet it replaced, except for a name holding `\` off Windows
   (`BashRuntime.FoldsBackslash`): that name is answered by `Invoke-BashTest` / `BashRuntime.LiteralItem`.
+- `Set-Location` cannot enter a folder whose own name holds a `\`: the location stays in the folder before, or enters a
+  folder `a/b` for the name `a\b`. `cd` moves the process and `$global:__PsBashCwd`, and `Cmdlets/SessionDirectory.cs`
+  records per runspace that the location did not follow. `SessionDirectory.StartOf` is where the session's work starts;
+  nothing else reads the location for that (guard `SessionDirectoryGuardTests`, exceptions listed there). A relative name
+  is resolved from there (`ProviderPaths`), and what the session starts gets its own record: a nested shell, a job, a
+  process-substitution producer (`SessionDirectory.StandIn` / `Stand` / `StandForChild`). Every command that takes a
+  path has a case with a relative name in such a folder, and a new one needs one (`RelativeNameTableTests`).
+- PowerShell starts a program in its own location, and looks `./prog` up there. After such a `cd`, ps-bash starts the
+  session's programs itself, and `ProgramPaths` finds a program named by its path.
+- `pushd` from such a folder is refused, status 1: the directory stack is PowerShell's and would hold the folder before.
+  `pushd` into one works.
 - On Windows `\` is a separator and every one of these returns the provider's own answer.
 - Oracle: `RuntimeCommandParityDifferentialTests.BackslashInAFileName_*`. Cmdlets: `BackslashFileNameTests`.
 

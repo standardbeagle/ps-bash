@@ -899,7 +899,7 @@ successful `cd` first records the directory it is leaving into `$env:OLDPWD` (ca
   When `$OLDPWD` is unset it fails with `cd: OLDPWD not set` instead of resolving an empty path.
 - The process's current folder is written when a shell moves and never read back as the shell's: one process can hold
   several sessions, and a job is a runspace of the same process. `pushd`, redirects and a subshell's restore follow the
-  same rule (guard: `SessionDirectoryGuardTests`).
+  same rule (guard: `SessionDirectoryGuardTests`). A folder PowerShell's location cannot enter: [paths.md](paths.md).
 - The process moves first (`BashRuntime.EnterDirectory` -> `WorkingDirectory.TryEnter`). When the OS refuses a directory that
   exists (`Permission denied`, on Windows `File name too long`), `cd` reports it, sets status 1, and changes nothing else.
 - A missing directory emits `cd: <target>: No such file or directory` and sets `$LASTEXITCODE = 1`.
