@@ -59,6 +59,20 @@ internal sealed class ExitTrackingHostUI : PSHostUserInterface
     // invocation.
     private Action<string>? _writeErrorForwarder;
 
+    // The host process's own error output, taken at the first runspace: later Console.Error can be a running command's
+    // (SdkWorker sets it for as long as the command runs).
+    private static readonly TextWriter OwnError = Console.Error;
+
+    /// <summary>
+    /// While its runspace opens, errors go to the host's own error output: it may open for a later command, beside one that
+    /// runs. REGRESSION: PowerShell's "The specified drive root ... does not exist" (a temporary folder that is not there,
+    /// which a script had just set) ended up in the output of the command that was running.
+    /// </summary>
+    public void BeginOpening() => _writeErrorForwarder = OwnError.WriteLine;
+
+    /// <summary>The runspace is open: back to the forwarder of the command it runs, when there is one.</summary>
+    public void EndOpening() => _writeErrorForwarder = null;
+
     public void SetWriteLineForwarder(Action<string>? forwarder)
     {
         _writeForwarder = forwarder;

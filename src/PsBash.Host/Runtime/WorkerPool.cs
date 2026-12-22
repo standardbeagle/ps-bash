@@ -182,6 +182,9 @@ public sealed class WorkerPool<TWorker> : IAsyncDisposable where TWorker : class
     private void TopUpWarm()
     {
         if (_shutdown.IsCancellationRequested) return;
+        // A command has a home or temporary folder of its own set right now: no spare opens with those. The release
+        // that ends the command comes here again.
+        if (!HostFolders.InPlace) return;
         lock (_warmGate)
         {
             // Drop finished warmers so the tracking list cannot grow without bound
@@ -202,15 +205,18 @@ public sealed class WorkerPool<TWorker> : IAsyncDisposable where TWorker : class
     private async Task WarmOneAsync()
     {
         DiagLog("WarmOne: creating");
+        var restores = HostFolders.Restores;
         try
         {
             var w = await CreateAsync(_shutdown.Token).ConfigureAwait(false);
             DiagLog("WarmOne: created, enqueuing");
             bool disposeNow;
+            // Opened, in part, with a caller's folders: not for the next caller.
+            bool foreign = restores != HostFolders.Restores || !HostFolders.InPlace;
             lock (_warmGate)
             {
                 _warming--;
-                if (_disposed != 0)
+                if (_disposed != 0 || foreign)
                 {
                     disposeNow = true;
                 }
@@ -222,12 +228,16 @@ public sealed class WorkerPool<TWorker> : IAsyncDisposable where TWorker : class
                 }
             }
             if (disposeNow) { try { await w.DisposeAsync().ConfigureAwait(false); } catch { } }
-            else _firstWarm.TrySetResult();
+            // A runspace did come up, so the host is ready either way.
+            if (_disposed == 0) _firstWarm.TrySetResult();
+            if (foreign) TopUpWarm(); // does nothing while the command still runs; its release does it then
         }
         catch (Exception ex)
         {
             _firstWarmError = ex;
             lock (_warmGate) _warming--;
+            // It may have failed on a caller's folder. (Any other failure is tried again at the next acquire or release.)
+            if (restores != HostFolders.Restores) TopUpWarm();
         }
     }
 

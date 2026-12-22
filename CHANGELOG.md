@@ -8,10 +8,24 @@ https://github.com/standardbeagle/ps-bash/releases
 
 ## v0.15.13
 
+0.15.12 was tagged but never published; its changes, listed below, are new in this release too.
+
+**Without `HOME`, `~` was another caller's home folder.** When ps-bash was started without `HOME` (`env -i`, a service, a container),
+its shared host used the `HOME` of whoever had called it before, or none at all: `env -u HOME ps-bash -c 'echo ~/x'` printed the
+earlier caller's `~/x`, or `/x`. So `rm -rf ~/x` could remove another folder than the one meant. 0.15.7 to 0.15.10 do this in every
+call checked on Linux. It is now your own home folder, as in bash. **Update from 0.15.10 or earlier**, and set `HOME` until you have.
+In 0.15.7, `~` in a background job (`echo ~/x &`) could be another caller's even with `HOME` set, when two callers of one user had
+different `HOME`s; there, write the path in full.
+
+**One caller's `HOME` and `TMPDIR` no longer reach the next caller.** The shared host opens its next sessions ahead of time and gave
+them the folders of the command that ran at that moment. After a few commands with a `HOME` that can't be created, everybody's commands
+failed with "worker failure"; after some with a `TMPDIR` that doesn't exist, a later command printed "The specified drive root … does
+not exist". A script that set `TMPDIR` to such a folder itself could see that message too. Earlier versions do this too; 0.15.7 was checked.
+
 **`cd my\ dir` enters the folder.** When a name began without quotes and had a quoted or escaped part (`cd my\ dir`, `cd ./'my dir'`,
 `cd a"b"`), `cd` stayed where it was and still reported success. So `cd my\ dir && rm -rf *` ran the `rm` in the folder you were in, and
 `set -e` didn't stop the script. PowerShell also ran the name as a command: a program of that name started, and `cd` took its output for the folder. Versions up to
-0.15.12 do this; 0.15.7 was checked. `cd 'my dir'`, `cd "$dir"` and `cd ./"$dir"` were right.
+0.15.10 do this; 0.15.7 was checked. `cd 'my dir'`, `cd "$dir"` and `cd ./"$dir"` were right.
 
 For earlier versions: put the whole name in quotes, `cd 'my dir'` or `cd "my dir"`, also after `./`: `cd './my dir'`.
 
@@ -19,7 +33,7 @@ For earlier versions: put the whole name in quotes, `cd 'my dir'` or `cd "my dir
 `cd: null directory` with status 1, as bash 5.3 does for `cd ''` and `cd "$unset"`. bash 5.2 stays in the folder with status 0 there.
 Bash goes to the home folder for an unquoted `cd $unset`; ps-bash reports the error for that too.
 
-## v0.15.12
+## v0.15.12 (never published)
 
 **On Windows, `\\*` no longer lists the root of the drive.** A word that begins with a literal backslash was read as a path from
 the root of the current drive. So `rm -rf $dir\\*` with an empty `dir` got the name of everything there, where bash passes the text

@@ -366,6 +366,7 @@ internal sealed class Connection
         {
             watchStop.Cancel();
             stdinFeed?.Dispose();
+            HostFolders.Restore(); // before the release, which opens the next spare
             if (worker is not null)
             {
                 if (_server is null) _pool.Release(worker);
