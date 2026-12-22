@@ -1,11 +1,11 @@
 PSBASH-ORACLE-CASSETTE v1
 bash-version: 5.3.9(1)-release
 exit-code: 0
-script-length: 821
+script-length: 829
 stdout-length: 145
 stderr-length: 0
 ==== SCRIPT ====
-cd "$(mktemp -d)" || exit 1; mkdir -p top/"my dir"/sub top/ab "top/x(1)" cdp/"far dir"; cd top; top=$PWD; n="my dir"; b=b
+cd "$(mktemp -d)" || exit 1; mkdir -p top/"my dir"/sub top/ab "top/x(1)" top/"~" cdp/"far dir"; cd top; top=$PWD; n="my dir"; b=b
 r() { s=$?; p=${PWD%/}; case "$p" in "$top") echo "$1 $s stayed";; *) echo "$1 $s in ${p##*/}";; esac; cd "$top"; }
 (cd my\ dir; echo "1 $? ${PWD##*/}"); echo "2 $(cd ./'my dir'; echo "$? ${PWD##*/}")"; f() { cd my\ dir/sub || return 9; echo "3 ${PWD##*/}"; }; f; cd "$top"
 if cd ./my\ dir; then echo "4 ${PWD##*/}"; fi; cd "$top"; cd my\ dir || exit 1; echo "5 ${PWD##*/}"; cd "$top"; cd ./'my dir' >/dev/null; r 6

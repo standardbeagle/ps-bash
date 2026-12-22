@@ -54,6 +54,60 @@ public class CdGuardTests : IClassFixture<SharedPwshFixture>
         }
     }
 
+    /// <summary>
+    /// A pattern in cd's word (<c>cd ./'a'*</c>): bash enters the one match and refuses two. ps-bash does not expand it and
+    /// says there is no such folder; whichever it does, status 0 means that it moved.
+    /// </summary>
+    [Theory]
+    [InlineData("./'a'*")]
+    [InlineData("./'x'*")]
+    [InlineData("a*")]
+    [InlineData("x*")]
+    [InlineData("*")]
+    [InlineData("\"$PWD\"/a*")]
+    [InlineData("\"$PWD\"/x*")]
+    [InlineData("a[b]c")]
+    [InlineData("{abc,xone}")]
+    public void APattern_NeverSucceedsWithoutMoving(string word)
+    {
+        string dir = Directory.CreateTempSubdirectory("psb-cd-").FullName, before = Environment.CurrentDirectory;
+        string[] folders = ["abc", "xone", "xtwo"];
+        foreach (var f in folders) Directory.CreateDirectory(Path.Combine(dir, f));
+        try
+        {
+            var r = CmdResult.Run(_fixture.AcquireFresh(), PsEmitter.Transpile("cd '" + dir.Replace('\\', '/') + "'; cd " + word)
+                + "; \"$global:LASTEXITCODE|$((Get-Location).ProviderPath -eq '" + dir + "')\"");
+            Assert.NotEqual("0|True", r.Lines[^1]);
+            Assert.Matches(@"^\d\|(True|False)$", r.Lines[^1]);
+        }
+        finally
+        {
+            SharedPwshFixture.RestoreProcessWorkingDirectory(before);
+            foreach (var f in folders) Directory.Delete(Path.Combine(dir, f));
+            Directory.Delete(dir);
+        }
+    }
+
+    [SkippableTheory]
+    [Trait("Platform", "Windows")]
+    [InlineData("C:/'Program Files'")]
+    [InlineData("/c/'Program Files'")]
+    [InlineData(@"C:/Program\ Files")]
+    [InlineData(@"/c/Program\ Files")]
+    [InlineData(@"C:\Program\ Files")]
+    [InlineData("'C:\\Program Files'")]
+    public void OnWindows_ADrivePathWithAQuotedPart_IsEntered(string word)
+    {
+        Skip.IfNot(OperatingSystem.IsWindows(), "no drives elsewhere");
+        string before = Environment.CurrentDirectory;
+        try
+        {
+            var r = CmdResult.Run(_fixture.AcquireFresh(), PsEmitter.Transpile("cd " + word + "; echo $?") + "; (Get-Location).ProviderPath");
+            Assert.Equal(["0", @"C:\Program Files"], r.Lines);
+        }
+        finally { SharedPwshFixture.RestoreProcessWorkingDirectory(before); }
+    }
+
     [Fact]
     public void ATargetThatIsThere_IsEntered()
     {

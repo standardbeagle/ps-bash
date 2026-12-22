@@ -14627,7 +14627,7 @@ public static partial class PsEmitter
             targetExpr = QuotePsString(winLiteral);
             known = true;
         }
-        else if (args[0].Parts.Length > 1 && TryGetPureLiteralText(args[0].Parts, out var joined))
+        else if (TryGetPureLiteralText(args[0].Parts, out var joined))
         {
             // `my\ dir`, `./'my dir'`, `a"b"`: known text, one string. Emitted as an argument it stood bare on the right
             // of the assignment, where PowerShell RUNS it: the target kept its old value or none, and the cd reported
@@ -14647,7 +14647,7 @@ public static partial class PsEmitter
                 // literal, not an invalid bareword (`$__psbash_cd_target = ~user`).
                 targetExpr = QuotePsString(emitted);
             else if (args[0].Parts is [WordPart.SimpleVarSub or WordPart.BracedVarSub or WordPart.CommandSub or WordPart.ArithSub
-                     or WordPart.SingleQuoted or WordPart.AnsiCQuoted or WordPart.DoubleQuoted or WordPart.TildeSub])
+                     or WordPart.DoubleQuoted or WordPart.TildeSub])
                 targetExpr = emitted;   // one part of these kinds is a value (`$HOME`, `$env:x`, `"…"`)
             else
                 // Anything else is ARGUMENT-mode text (`$env:d/sub`, `a*`): an assignment's right side is expression
@@ -14724,6 +14724,9 @@ public static partial class PsEmitter
     private static bool TryReconstructWindowsPath(CompoundWord word, out string path)
     {
         path = "";
+        // Without a drive in front, a backslash before a character the shell gives a meaning is an escape, as tab
+        // completion writes it (`x\(1\)`, `\~`), not a separator.
+        bool drive = word.Parts is [WordPart.Literal { Value: [_, ':', ..] }, ..];
         var sb = new System.Text.StringBuilder();
         foreach (var part in word.Parts)
         {
@@ -14742,7 +14745,7 @@ public static partial class PsEmitter
                 case WordPart.EscapedLiteral el:
                     // Restore the backslash for an escaped ordinary character (a Windows
                     // separator); keep the bare char for a genuine bash escape.
-                    if (el.Value.Length == 1 && IsBashEscapeChar(el.Value[0]))
+                    if (el.Value.Length == 1 && (IsBashEscapeChar(el.Value[0]) || !drive && "()[]{}&;<>|*?#!~".Contains(el.Value[0])))
                         sb.Append(el.Value);
                     else
                         sb.Append('\\').Append(el.Value);

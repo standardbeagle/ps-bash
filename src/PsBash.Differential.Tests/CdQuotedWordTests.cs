@@ -11,7 +11,7 @@ namespace PsBash.Differential.Tests;
 public class CdQuotedWordTests
 {
     private const string Setup =
-        "cd \"$(mktemp -d)\" || exit 1; mkdir -p top/\"my dir\"/sub top/ab \"top/x(1)\" cdp/\"far dir\"; cd top; top=$PWD; n=\"my dir\"; b=b\n"
+        "cd \"$(mktemp -d)\" || exit 1; mkdir -p top/\"my dir\"/sub top/ab \"top/x(1)\" top/\"~\" cdp/\"far dir\"; cd top; top=$PWD; n=\"my dir\"; b=b\n"
         + "r() { s=$?; p=${PWD%/}; case \"$p\" in \"$top\") echo \"$1 $s stayed\";; *) echo \"$1 $s in ${p##*/}\";; esac; cd \"$top\"; }\n";
 
     private static Task Eq(string script) => AssertOracle.EqualAsync(Setup + script, timeout: TimeSpan.FromSeconds(60));
@@ -44,7 +44,12 @@ public class CdQuotedWordTests
             + "cd ./\"$n\" 2>/dev/null; r 23\n"
             + "cd a\"$b\" 2>/dev/null; r 24\n"
             + "cd \"$n\"/'sub' 2>/dev/null; r 25\n"
-            + "cd ./'x(1)' 2>/dev/null; r 26");
+            + "cd ./'x(1)' 2>/dev/null; r 26\n"
+            + "cd x\\(1\\) 2>/dev/null; r 27\n"
+            + "cd \\~ 2>/dev/null; r 28\n"
+            + "cd '~' 2>/dev/null; r 29\n"
+            + "cd ./~ 2>/dev/null; r 30\n"
+            + "cd ./\\~ 2>/dev/null; r 31");
 
     /// <summary>It was status 0, and the script went on where it was.</summary>
     [SkippableFact]
@@ -77,7 +82,7 @@ public class CdQuotedWordTests
         => Eq("printf '#!/bin/sh\\necho RAN\\n' > 'my tool'; printf '#!/bin/sh\\necho RAN\\n' > tool; chmod +x 'my tool' tool; PATH=\"$top:$PATH\"\n"
             + "cd ./'my tool' 2>/dev/null; r 1; cd ./my\\ tool 2>/dev/null; r 2; cd to'ol' 2>/dev/null; r 3; cd my\\ tool 2>/dev/null; r 4; x=$(cd ./'my tool' 2>/dev/null); echo \"[$x]\"; cd to*l 2>/dev/null; r 5");
 
-    /// <summary>bash 5.3: <c>cd: null directory</c>. bash 5.2 says nothing and stays, with status 0.</summary>
+    /// <summary>bash 5.3: <c>cd: null directory</c>. bash 5.2.21 answers 0 for 1 to 4 and stays.</summary>
     [SkippableFact]
     public Task AnEmptyTarget_IsAnError()
         => Eq("e=; cd '' 2>/dev/null; r 1; cd \"$e\" 2>/dev/null; r 2; cd \"$(echo)\" 2>/dev/null; r 3; cd \"$nope\" 2>/dev/null && echo went on; cd \"$e$e\" 2>/dev/null; r 4; cd .; r 5; cd ./; r 6; cd ./''; r 7");
