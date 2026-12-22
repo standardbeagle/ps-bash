@@ -813,10 +813,13 @@ public sealed partial class BashParser
 
         for (int i = first; i < raw.Length;)
         {
-            // A backslash pair is regex syntax (`\.`): keep both characters verbatim.
+            // A backslash pair is regex syntax (`\.`): keep both characters verbatim. Before a letter or digit the backslash
+            // only quotes it, as in bash: `[[ abc =~ a\bc ]]` matches, `\d` is a d, `\1` a 1. (In a VARIABLE's value it is
+            // regex syntax.)
             if (raw[i] == '\\' && i + 1 < raw.Length)
             {
-                literal.Append(raw[i]).Append(raw[i + 1]);
+                if (!char.IsAsciiLetterOrDigit(raw[i + 1])) literal.Append(raw[i]);
+                literal.Append(raw[i + 1]);
                 i += 2;
                 continue;
             }
