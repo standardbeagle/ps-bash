@@ -256,6 +256,7 @@ public class BashGlobTests : IClassFixture<SharedPwshFixture>, IDisposable
     [InlineData("a?b[c]", @"a\?b\[c\]")]
     [InlineData("]", @"\]")]
     [InlineData(@"a\b", @"a\\b")]
+    [InlineData("+(a)|b", @"+\(a\)\|b")]
     [InlineData("", "")]
     public void Escape_MakesQuotedTextMatchItself(string text, string expected)
     {

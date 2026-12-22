@@ -23,6 +23,27 @@ namespace PsBash.Core.Parser;
 /// </summary>
 public static class BashPattern
 {
+    /// <summary>
+    /// THE rule that makes quoted text match itself in a pattern, used by the emitter for text it knows and by the cmdlets
+    /// (<c>BashGlobText.Escape</c>) for text known at run time: a backslash before every character a pattern could read as
+    /// syntax. <c>* ? [ \</c>; <c>]</c>, which cannot close a bracket when it is quoted (<c>[hello"]"</c> is the word
+    /// <c>[hello]</c>); <c>( | )</c>, so that <c>"+(a)"*</c> holds no extglob and <c>@("a|b"|c)</c> has two arms.
+    /// </summary>
+    public static string EscapeLiteral(string? text)
+    {
+        if (string.IsNullOrEmpty(text)) return text ?? string.Empty;
+        if (text.AsSpan().IndexOfAny(PatternCharacters) < 0) return text;
+        var sb = new StringBuilder(text.Length + 4);
+        foreach (char c in text)
+        {
+            if (PatternCharacters.Contains(c)) sb.Append('\\');
+            sb.Append(c);
+        }
+        return sb.ToString();
+    }
+
+    private const string PatternCharacters = "*?[]\\()|";
+
     /// <summary>True when <paramref name="raw"/> holds an UNQUOTED extglob operator: one of
     /// <c>? * + @ !</c> followed by <c>(</c>.</summary>
     public static bool HasExtGlob(string raw, bool honorQuotes = true)

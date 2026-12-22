@@ -67,7 +67,7 @@ public class ConvertToBashWordsTests : IClassFixture<SharedPwshFixture>
 
         var fields = BashWordSplitter.AffixFields(prefix, suffix, list, ifs);
 
-        Assert.Equal(expected, string.Join("#", fields.Select(f => f.Length == 0 ? "[]" : f)));
+        Assert.Equal(expected, string.Join("#", fields.Select(f => f.Text.Length == 0 ? "[]" : f.Text)));
     }
 
     // The prefix and suffix are text glued on, never split (`"a b"$x`, `"$d"/$x` with d='My Files'); a quoted affix starts a
@@ -90,7 +90,41 @@ public class ConvertToBashWordsTests : IClassFixture<SharedPwshFixture>
     {
         var fields = BashWordSplitter.AffixFields(prefix, suffix, new[] { value }, ifs, anchorPrefix, anchorSuffix);
 
-        Assert.Equal(expected, string.Join("#", fields.Select(f => f.Length == 0 ? "[]" : f)));
+        Assert.Equal(expected, string.Join("#", fields.Select(f => f.Text.Length == 0 ? "[]" : f.Text)));
+    }
+
+    // The affix is pattern text: what the script quoted arrives escaped and matches itself, the value and unquoted text
+    // beside it stay a pattern. `text` is the word when nothing matches.
+    [Theory]
+    [InlineData(@"a\[b\]", "", "", "a[b]", @"a\[b\]")]                  // "a[b]"$e
+    [InlineData(@"\*", "", "", "*", @"\*")]                             // '*'$e
+    [InlineData(@"photo\[1\]", "", ".jpg", "photo[1].jpg", @"photo\[1\].jpg")]
+    [InlineData(@"\*", "", "*.txt", "**.txt", @"\**.txt")]              // '*'$pat
+    [InlineData("[", "]", "ab", "[ab]", "[ab]")]                        // [$set]
+    [InlineData("", @"\*", @"a\", @"a\*", @"a\\\*")]                    // a value that ends in a backslash escapes nothing quoted
+    [InlineData("", "", @"a\*b", @"a\*b", @"a\*b")]                     // inside a value it escapes, as in bash
+    [InlineData("", "", @"a\", @"a\", @"a\\")]
+    public void AffixFields_QuotedTextMatchesItself(string prefix, string suffix, string value, string text, string pattern)
+    {
+        var field = Assert.Single(BashWordSplitter.AffixFields(prefix, suffix, new[] { value }, null));
+
+        Assert.Equal(text, field.Text);
+        Assert.Equal(pattern, field.Pattern);
+    }
+
+    // Windows: in a path that starts with a drive every backslash separates, whoever wrote it.
+    [InlineData(@"C:\\dir\\", @"*.txt", @"C:\dir\*.txt", "C:/dir/*.txt")]
+    [InlineData(@"C:\\d\[1\]\\", "*", @"C:\d[1]\*", @"C:/d\[1\]/*")]
+    [InlineData("", @"C:\dir\*", @"C:\dir\*", "C:/dir/*")]
+    [SkippableTheory]
+    [Trait("Platform", "Windows")]
+    public void AffixFields_WindowsDrivePath_KeepsItsSeparators(string prefix, string value, string text, string pattern)
+    {
+        Skip.IfNot(OperatingSystem.IsWindows(), "a backslash is a file name character elsewhere");
+        var field = Assert.Single(BashWordSplitter.AffixFields(prefix, "", new[] { value }, null));
+
+        Assert.Equal(text, field.Text);
+        Assert.Equal(pattern, field.Pattern);
     }
 
     [Fact]

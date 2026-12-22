@@ -1439,9 +1439,13 @@ public sealed partial class BashParser
         if (!HasTopLevelComma(inner))
         {
             var wrapped = ImmutableArray.CreateBuilder<string>();
+            var wrappedWritten = ImmutableArray.CreateBuilder<string>();
             foreach (var inside in ExpandNestedBraces(inner))
+            {
                 wrapped.Add(RestoreKeptBraces(KeptOpen + inside + KeptClose));
-            parts.Add(new WordPart.BracedTuple(wrapped.ToImmutable()));
+                wrappedWritten.Add(ShowKeptBraces(KeptOpen + inside + KeptClose));
+            }
+            parts.Add(new WordPart.BracedTuple(wrapped.ToImmutable()) { Written = wrappedWritten.ToImmutable() });
             return closePos;
         }
 
@@ -1458,6 +1462,7 @@ public sealed partial class BashParser
         parts.Add(new WordPart.BracedTuple(ImmutableArray.CreateRange(finished))
         {
             QuotedEmpty = quotedEmpty?.ToImmutable() ?? default,
+            Written = ImmutableArray.CreateRange(expandedItems.ConvertAll(ShowKeptBraces)),
         });
         return closePos;
     }
@@ -1466,11 +1471,9 @@ public sealed partial class BashParser
     // expansion scan does not mistake it for syntax again; they turn back into `{` `}` on the finished item.
     private const char KeptOpen = '', KeptClose = '';
 
-    private static string RestoreKeptBraces(string s)
-    {
-        string d = DequoteBraceItem(s);
-        return d.Replace(KeptOpen, '{').Replace(KeptClose, '}');
-    }
+    private static string RestoreKeptBraces(string s) => ShowKeptBraces(DequoteBraceItem(s));
+
+    private static string ShowKeptBraces(string s) => s.Replace(KeptOpen, '{').Replace(KeptClose, '}');
 
     /// <summary>Quote removal on a finished brace item (`{'a',b}`, `{a,\{x\}}`): the quotes and backslashes that
     /// protected a `,` or brace during splitting are not part of the word. Items with a `$` expansion keep their text.</summary>

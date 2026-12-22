@@ -310,7 +310,7 @@ public class PsEmitterTests
     public void Transpile_LoneInputRedirectInCommandSub_ReadsTheFile()
     {
         var ps = PsEmitter.Transpile("x=$(< f)")!;
-        Assert.Contains("Get-Content", ps);
+        Assert.Contains("Invoke-BashCat f", ps);
         Assert.DoesNotContain("Out-Null", ps);
     }
 
@@ -321,7 +321,7 @@ public class PsEmitterTests
     public void Transpile_BareInputRedirectElsewhere_OnlyOpensTheFile(string bash)
     {
         var ps = PsEmitter.Transpile(bash)!;
-        Assert.Contains("Get-Content", ps);
+        Assert.Contains("Invoke-BashCat f", ps);
         Assert.Contains("Out-Null", ps);
     }
 
@@ -899,14 +899,14 @@ public class PsEmitterTests
     // a dangling `|` when <cmd> was empty ("An empty pipe element is not allowed"),
     // failing the parse of the entire file. With no command, the redirect IS the
     // command. Oracle-verified: `x=$(<f)` equals `x=$(cat f)`.
-    [InlineData("x=$(<f.txt)", "Get-Content f.txt |")]
-    [InlineData("x=$(< f.txt)", "Get-Content f.txt |")]
+    [InlineData("x=$(<f.txt)", "Invoke-BashCat f.txt |")]
+    [InlineData("x=$(< f.txt)", "Invoke-BashCat f.txt |")]
     public void Transpile_ReadFileShorthand_EmitsNoDanglingPipe(
         string bash, string notExpected)
     {
         var result = PsEmitter.Transpile(bash);
 
-        Assert.Contains("Get-Content f.txt", result);
+        Assert.Contains("Invoke-BashCat f.txt", result);
         Assert.DoesNotContain("|  |", result);
         Assert.DoesNotContain(notExpected + " |", result);
     }
@@ -2467,7 +2467,7 @@ public class PsEmitterTests
         // `| ForEach-Object { Get-BashText $_ }` so the captured value is the
         // bash-text payload, never a typed BashObject's default ToString(). Glued to `x`, the
         // unquoted substitution is word-split with the text glued to its first and last field.
-        Assert.Equal("& { $__bashsplat0 = @(ConvertTo-BashWords -Prefix \"x\" -Suffix '' -Fields @($(Invoke-BashWhoami | ConvertTo-BashCapture))); Invoke-BashEcho @__bashsplat0 }", result);
+        Assert.Equal("& { $__bashsplat0 = @(ConvertTo-BashWords -Prefix 'x' -Suffix '' -Fields @($(Invoke-BashWhoami | ConvertTo-BashCapture))); Invoke-BashEcho @__bashsplat0 }", result);
     }
 
     [Fact]
@@ -2502,7 +2502,7 @@ public class PsEmitterTests
     {
         var result = PsEmitter.Transpile("echo x$(echo y$(whoami))");
 
-        Assert.Equal("& { $__bashsplat0 = @(ConvertTo-BashWords -Prefix \"x\" -Suffix '' -Fields @($(& { $__bashsplat0 = @(ConvertTo-BashWords -Prefix \"y\" -Suffix '' -Fields @($(Invoke-BashWhoami | ConvertTo-BashCapture))); Invoke-BashEcho @__bashsplat0 } | ConvertTo-BashCapture))); Invoke-BashEcho @__bashsplat0 }", result);
+        Assert.Equal("& { $__bashsplat0 = @(ConvertTo-BashWords -Prefix 'x' -Suffix '' -Fields @($(& { $__bashsplat0 = @(ConvertTo-BashWords -Prefix 'y' -Suffix '' -Fields @($(Invoke-BashWhoami | ConvertTo-BashCapture))); Invoke-BashEcho @__bashsplat0 } | ConvertTo-BashCapture))); Invoke-BashEcho @__bashsplat0 }", result);
     }
 
     /// <summary>
@@ -2563,8 +2563,8 @@ public class PsEmitterTests
         var result = PsEmitter.Transpile("cat /tmp/$(echo hi).txt");
 
         // The temp directory is the split word's prefix; the substitution's fields keep the suffix.
-        Assert.Contains("-Prefix ($([PsBash.Cmdlets.BashRuntime]::TmpDir() ?? (Stop-BashWithoutTmp)) + '/')", result);
-        Assert.Contains("-Suffix \".txt\" -Fields @($(Invoke-BashEcho hi | ConvertTo-BashCapture))", result);
+        Assert.Contains("-Prefix ([PsBash.Cmdlets.BashGlobText]::Escape($([PsBash.Cmdlets.BashRuntime]::TmpDir() ?? (Stop-BashWithoutTmp))) + '/')", result);
+        Assert.Contains("-Suffix '.txt' -Fields @($(Invoke-BashEcho hi | ConvertTo-BashCapture))", result);
     }
 
     [Fact]
@@ -7850,8 +7850,8 @@ public class PsEmitterTests
         // `[$x]` made PowerShell read `$x` as ITS OWN (undefined) variable and
         // `x="a b"; echo [$x]` printed `[]` — total, silent data loss.
         // Unquoted, the value is split too: the text is glued to the first and last field.
-        Assert.Contains("ConvertTo-BashWords -Prefix \"[\" -Suffix \"]\" -Fields @($env:x)", PsEmitter.Transpile("echo [$x]"));
-        Assert.Contains("ConvertTo-BashWords -Prefix \"x[\" -Suffix \"]z\" -Fields @($env:y)", PsEmitter.Transpile("echo x[$y]z"));
+        Assert.Contains("ConvertTo-BashWords -Prefix '[' -Suffix ']' -Fields @($env:x)", PsEmitter.Transpile("echo [$x]"));
+        Assert.Contains("ConvertTo-BashWords -Prefix 'x[' -Suffix ']z' -Fields @($env:y)", PsEmitter.Transpile("echo x[$y]z"));
     }
 
     [Fact]
@@ -7998,7 +7998,7 @@ public class PsEmitterTests
         var result = PsEmitter.Transpile("cmd $x,y a,\"b\"");
         Assert.DoesNotContain(" $env:x,y", result);
         // `$x,y` unquoted splits $x; the comma stays inside the quoted suffix.
-        Assert.Contains("-Suffix \",y\" -Fields @($env:x)", result);
+        Assert.Contains("-Suffix ',y' -Fields @($env:x)", result);
         Assert.Contains("\"a,b\"", result);
     }
 

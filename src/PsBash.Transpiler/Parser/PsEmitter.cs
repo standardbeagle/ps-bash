@@ -2399,7 +2399,7 @@ public static partial class PsEmitter
 
             // `for f in *.txt`: pathname expansion by the shell (relative names, no hidden files, sorted;
             // an unmatched pattern is the one literal item, nullglob off) -- see EmitGlobPatternExpr.
-            if (IsGlobWord(list[0]) || IsUnquotedDefaultAltWord(list[0]) || IsUnquotedPositionalListWord(list[0]) || IsUnquotedQuotedAltWord(list[0]))
+            if (IsGlobWord(list[0]) || IsBraceGlobWord(list[0]) || IsUnquotedDefaultAltWord(list[0]) || IsUnquotedPositionalListWord(list[0]) || IsUnquotedQuotedAltWord(list[0]))
                 return EmitUnquotedSplitWordArray(list[0]);
 
             // `for i in a$x` / `=$*=`: split like bash; it used to iterate once over the literal text `a$env:x`.
@@ -2410,13 +2410,6 @@ public static partial class PsEmitter
                 return EmitUnquotedSplitWordArray(list[0]);
 
             var single = EmitWord(list[0]);
-            if (WordIsGlob(list[0], single))
-                // nullglob is OFF by default in bash: an unmatched glob iterates
-                // ONCE with the literal pattern word, never zero times. Resolve-Path
-                // errors + yields nothing on no-match (=> zero iterations), diverging.
-                // Resolve-BashGlob expands matches but falls back to the literal word
-                // when there is no match, matching bash.
-                return $"(Resolve-BashGlob {single})";
             // Quote a BARE literal exactly like the multi-item path does. Without this
             // `for x in one` emitted `foreach ($x in one)`, where PowerShell treats the
             // bare word as a COMMAND to invoke — "one: command not found" — while the
@@ -2430,7 +2423,7 @@ public static partial class PsEmitter
         // (`for w in $a $(cmd) z`), and each split array must FLATTEN into the list. PowerShell's comma
         // operator does not splice (`'a',@('b','c')` is two elements, the second an array), so a list with
         // any split word is emitted as `@( item; item; … )`, where every statement's output is enumerated
-        // into one flat array. A glob word in such a list expands on its own (`Resolve-BashGlob`).
+        // into one flat array.
         bool anySplit = false;
         foreach (var word in list)
             anySplit |= IsUnquotedSplitWord(word) || UnquotedAffixExpansionIndex(word, ordinaryVar: true) >= 0;
@@ -2450,40 +2443,9 @@ public static partial class PsEmitter
                     flat.Add(EmitUnquotedSplitWordArray(word));
                     continue;
                 }
-                string emitted = EmitWord(word);
-                flat.Add(WordIsGlob(word, emitted)
-                    ? "Resolve-BashGlob " + emitted
-                    : ForListItem(word, emitted));
+                flat.Add(ForListItem(word, EmitWord(word)));
             }
             return "@(" + string.Join("; ", flat) + ")";
-        }
-
-        // Check for glob patterns
-        bool hasGlob = false;
-        foreach (var word in list)
-        {
-            if (WordIsGlob(word, EmitWord(word)))
-            {
-                hasGlob = true;
-                break;
-            }
-        }
-
-        if (hasGlob)
-        {
-            // nullglob-off + per-item fallback: Resolve-Path throws on the FIRST
-            // non-matching operand and drops the ENTIRE list. Resolve-BashGlob
-            // resolves each operand independently — expanding matches, passing an
-            // unmatched glob (or a literal) through as the word itself — so one
-            // non-matching item never nukes the rest of the list.
-            var sb = new StringBuilder("(Resolve-BashGlob ");
-            for (int i = 0; i < list.Length; i++)
-            {
-                if (i > 0) sb.Append(' ');
-                sb.Append(EmitWord(list[i]));
-            }
-            sb.Append(')');
-            return sb.ToString();
         }
 
         // Plain items: join with commas, quoting bare literals.
@@ -4826,12 +4788,6 @@ public static partial class PsEmitter
     /// word itself has an unquoted glob part. The text test alone matched the regex inside a quoted
     /// <c>"$(cmd)"</c>'s emitted <c>-replace '(\r?\n)+$'</c>, so a quoted substitution was "globbed".
     /// </summary>
-    private static bool WordIsGlob(CompoundWord word, string emitted)
-        => HasGlobChars(emitted) && word.Parts.Any(p => p is WordPart.GlobPart);
-
-    private static bool HasGlobChars(string value) =>
-        value.Contains('*') || value.Contains('?') || value.Contains('[');
-
     private static string StripQuotes(string value)
     {
         if (value.Length >= 2 && value[0] == '"' && value[^1] == '"')
@@ -6430,7 +6386,7 @@ public static partial class PsEmitter
             : PsBuild.RuntimeWindowsPath(target);
     }
 
-    // Input redirects (< file) become "Get-Content file | cmd".
+    // Input redirects (< file) become "Invoke-BashCat file | cmd".
     // Special case: `< /dev/null` means "no input" — `Get-Content $null`
     // throws in PowerShell, so the command runs inside an EMPTY stdin scope
     // (PsBuild.EmptyStdinScope) where every stdin reader sees end of input.
@@ -6484,13 +6440,14 @@ public static partial class PsEmitter
         var inner = noCommand ? "" : WithStdinScope(false, () => WithPipeStageFeed(true, () => EmitSimple(innerCmd)));
         if (inner.Length == 0)
         {
+            // `$(< f)` is `$(cat f)`: Get-Content took the name as a pattern and as PowerShell's (`$(<'a[b]')` read ab).
             // Only a lone `$(< file)` reads the file out; any other bare redirect just opens it. Its other redirects
             // (`$(< f 2>/dev/null)`) still apply; emitted as a command they were an expression after a pipe.
             var read = new StringBuilder(ReferenceEquals(cmd, _captureBody) && !remaining.Any(r => r.Fd == 1 || r.Op is "&>" or "&>>")
-                ? $"Get-Content {target}" : $"Get-Content {target} | Out-Null");
+                ? $"Invoke-BashCat {target}" : $"Invoke-BashCat {target} | Out-Null");
             if (!remaining.IsDefaultOrEmpty) AppendRedirectTail(read, remaining);
             result = read.ToString();
-            // `x=$(< missing)`: reported (status 1), as for a command; Get-Content's own error was a PowerShell one, status 0.
+            // `x=$(< missing)`: reported (status 1), as for a command.
             if (guarded) result = InputRedirectGuarded(target, result, static r => r, failTail, clearsNested);
             return true;
         }
@@ -9950,6 +9907,86 @@ public static partial class PsEmitter
         return head.AddRange(tail);
     }
 
+    /// <summary><c>~{/src,root}</c>: the parser left the leading ~ as text (brace expansion comes first); each resulting
+    /// word's tilde prefix is expanded afterwards (<c>~/src ~root</c>).</summary>
+    private static bool HasTildeBeforeBrace(ImmutableArray<WordPart> parts)
+        => parts.Length > 1 && parts[0] is WordPart.Literal { Value: "~" } && parts[1] is WordPart.BracedTuple or WordPart.BracedRange;
+
+    /// <summary>The words a brace word expands to, each as its parts. <paramref name="alternatives"/> gives one brace's items
+    /// (the flag: nothing stands before it).</summary>
+    private static List<ImmutableArray<WordPart>> BraceWords(ImmutableArray<WordPart> parts,
+        Func<WordPart, bool, List<ImmutableArray<WordPart>>> alternatives)
+    {
+        var combos = new List<ImmutableArray<WordPart>> { ImmutableArray<WordPart>.Empty };
+        foreach (var part in parts)
+        {
+            var alts = part is WordPart.BracedTuple or WordPart.BracedRange
+                ? alternatives(part, combos.Count == 1 && combos[0].IsEmpty)
+                : new List<ImmutableArray<WordPart>> { ImmutableArray.Create(part) };
+            CheckBraceWords((long)combos.Count * alts.Count);
+            var next = new List<ImmutableArray<WordPart>>(combos.Count * alts.Count);
+            foreach (var head in combos)
+                foreach (var alt in alts)
+                    next.Add(AppendBraceParts(head, alt));
+            combos = next;
+        }
+        return HasTildeBeforeBrace(parts) ? combos.ConvertAll(RetildeBraceWord) : combos;
+    }
+
+    /// <summary>Adds one word of a brace expansion to a list, unless it is empty and dropped; true when only the run can tell
+    /// (<see cref="DropsEmptyBraceWord"/>), which needs the <c>;</c> form of the list.</summary>
+    private static bool AddBraceElement(List<string> elements, ImmutableArray<WordPart> combo)
+    {
+        string word = FlattenPartsToDoubleQuotedString(combo);
+        if (!DropsEmptyBraceWord(combo)) { elements.Add(word); return false; }
+        if (TryGetPureLiteralText(combo, out var text))
+        {
+            if (text.Length > 0) elements.Add(word);
+            return false;
+        }
+        elements.Add($"({word} | Where-Object {{ $_ -ne '' }})");
+        return true;
+    }
+
+    /// <summary>One brace's items as the parts the script wrote, so a quoted pattern character stays quoted.</summary>
+    private static List<ImmutableArray<WordPart>> BraceAlternativesAsWritten(WordPart part, bool leading)
+    {
+        if (part is not WordPart.BracedTuple tuple) return BraceAlternatives(part, leading);
+        var alts = new List<ImmutableArray<WordPart>>(tuple.Items.Length);
+        for (int i = 0; i < tuple.Items.Length; i++)
+        {
+            string item = tuple.ItemAsWritten(i);
+            alts.Add(item.Length == 0 ? ImmutableArray<WordPart>.Empty
+                : BashParser.DecomposeWord(!leading && item.StartsWith('~') ? "\\" + item : item, braceExpansion: false));
+        }
+        return alts;
+    }
+
+    /// <summary>
+    /// A brace word with a pattern (<see cref="IsBraceGlobWord"/>): bash expands the braces first, then each resulting word
+    /// on its own. A word that still has an unquoted pattern goes the way of every pattern word
+    /// (<see cref="EmitGlobPatternExpr"/>), any other is its text: <c>{*.txt,'*.txt'}</c> is the matches and the name
+    /// <c>*.txt</c>.
+    /// </summary>
+    private static string EmitBraceGlobArray(CompoundWord word)
+    {
+        // Plain text around and inside the braces: the words' text is the pattern, one list and one expansion.
+        if (word.Parts.All(p => p is WordPart.Literal { Value: var v } && v.AsSpan().IndexOfAny("*?\\") < 0
+                || p is WordPart.GlobPart { Pattern: var g } && g.AsSpan().IndexOfAny("'\"\\$`") < 0 || p is WordPart.BracedRange
+                || p is WordPart.BracedTuple t && Enumerable.Range(0, t.Items.Length).All(i => t.ItemAsWritten(i).AsSpan().IndexOfAny("'\"\\$`~") < 0))
+            && !HasTildeBeforeBrace(word.Parts))
+            return "@(" + EmitBraceExpandedWord(word.Parts) + " | ConvertTo-BashGlob)";
+
+        var elements = new List<string>();
+        foreach (var combo in BraceWords(word.Parts, BraceAlternativesAsWritten))
+        {
+            var one = new CompoundWord(combo);
+            if (IsGlobWord(one)) elements.Add(PsBuild.GlobWordArray(EmitGlobPatternExpr(one)));
+            else AddBraceElement(elements, combo);
+        }
+        return "@(" + string.Join("; ", elements) + ")";
+    }
+
     private static string EmitBraceExpandedWord(ImmutableArray<WordPart> parts)
     {
         // Adjacent brace expansions cross-multiply: bash `{a..c}{1..2}` -> a1 a2 b1 b2 c1 c2.
@@ -9971,40 +10008,19 @@ public static partial class PsEmitter
             else if (p is not (WordPart.Literal or WordPart.EscapedLiteral or WordPart.SingleQuoted or WordPart.GlobPart))
                 dynamicPart = true;
         }
-        // `~{/src,root}`: the parser left the leading ~ as text (brace expansion comes first); each resulting word's
-        // tilde prefix is expanded afterwards (`~/src ~root`).
-        bool leadingTilde = parts.Length > 1 && parts[0] is WordPart.Literal { Value: "~" } && parts[1] is WordPart.BracedTuple or WordPart.BracedRange;
-        if (leadingTilde) dynamicPart = true;
+        if (HasTildeBeforeBrace(parts)) dynamicPart = true;
         // `{a,b}$x`, `{1..3}"$y"`, `{a,b}$(cmd)`: a non-literal part cannot be spliced into a single-quoted
         // item (it emitted `a$env:x`). Build each combination as a part list and emit it as one expansion-aware word.
         if (dynamicPart)
         {
-            var combos = new List<ImmutableArray<WordPart>> { ImmutableArray<WordPart>.Empty };
-            foreach (var part in parts)
-            {
-                var alts = part is WordPart.BracedTuple or WordPart.BracedRange
-                    ? BraceAlternatives(part, leading: combos.Count == 1 && combos[0].IsEmpty)
-                    : new List<ImmutableArray<WordPart>> { ImmutableArray.Create(part) };
-                CheckBraceWords((long)combos.Count * alts.Count);
-                var next = new List<ImmutableArray<WordPart>>(combos.Count * alts.Count);
-                foreach (var head in combos)
-                    foreach (var alt in alts)
-                        next.Add(AppendBraceParts(head, alt));
-                combos = next;
-            }
-            if (leadingTilde) combos = combos.ConvertAll(RetildeBraceWord);
+            var combos = BraceWords(parts, BraceAlternatives);
             // A word with no quoted part that comes out empty is dropped (DropsEmptyBraceWord): known now when its text
             // is literal (`{a,}`), at run time when it holds an expansion (`{$a,b}_c` with `$a_c` unset). A quoted one
             // stays (`{"$a",b}`). A run-time drop needs the `;` form: in a comma list an empty pipeline is a $null item.
             var elements = new List<string>(combos.Count);
             bool runtimeDrop = false;
             foreach (var combo in combos)
-            {
-                string word = FlattenPartsToDoubleQuotedString(combo);
-                if (!DropsEmptyBraceWord(combo)) elements.Add(word);
-                else if (TryGetPureLiteralText(combo, out var text)) { if (text.Length > 0) elements.Add(word); }
-                else { elements.Add($"({word} | Where-Object {{ $_ -ne '' }})"); runtimeDrop = true; }
-            }
+                runtimeDrop |= AddBraceElement(elements, combo);
             return $"@({string.Join(runtimeDrop ? "; " : ",", elements)})";
         }
         if (braceCount >= 2)
@@ -11106,6 +11122,24 @@ public static partial class PsEmitter
         return found;
     }
 
+    /// <summary>
+    /// The PATTERN text (<see cref="EmitGlobPatternExpr"/>) of what is glued to an unquoted expansion: its quoted parts are
+    /// escaped, so <c>"$x"$e</c> with x='a[b]' names <c>a[b]</c>, never <c>ab</c>. The start is mapped like a path word's, in
+    /// the spelling <see cref="AffixPrefixExpr"/> gives it.
+    /// </summary>
+    private static string AffixPatternExpr(ImmutableArray<WordPart> parts, bool atWordStart)
+    {
+        if (atWordStart && !_operandsAreText)
+        {
+            if (TryStripTmpPrefix(parts, out var rest))
+                return "([PsBash.Cmdlets.BashGlobText]::Escape(" + PsBuild.TempDirExpr + ") + '/'"
+                    + (rest.IsDefaultOrEmpty ? "" : " + " + EmitGlobPatternExpr(new CompoundWord(rest), mapPaths: false)) + ")";
+            if (parts[0] is WordPart.Literal { Value: var first } && TryTranslateMsysDrivePath(first, out var drive))
+                parts = parts.SetItem(0, new WordPart.EscapedLiteral(drive));
+        }
+        return EmitGlobPatternExpr(new CompoundWord(parts), mapPaths: false);
+    }
+
     /// <summary>The text before an affixed expansion, mapped like a path word's start: <c>/tmp/a$x</c> names the temp directory
     /// and <c>/c/Users/$x</c> the drive, as <see cref="TransformWordPath"/> does for the unsplit word.</summary>
     private static string AffixPrefixExpr(ImmutableArray<WordPart> prefix)
@@ -11125,12 +11159,13 @@ public static partial class PsEmitter
     private static bool IsUnquotedVarAffixWord(CompoundWord word)
         => UnquotedAffixExpansionIndex(word, ordinaryVar: true) >= 0 && !IsGlobWord(word) && !IsBraceGlobWord(word);
 
-    /// <summary>The fields of an affixed expansion word (see <see cref="UnquotedAffixExpansionIndex"/>), as an array expression.</summary>
+    /// <summary>The fields of an affixed expansion word (see <see cref="UnquotedAffixExpansionIndex"/>), as an array expression.
+    /// The prefix and suffix are pattern text (<see cref="AffixPatternExpr"/>), the value is what it is.</summary>
     private static string EmitAffixWordArray(CompoundWord word, int idx)
     {
         var parts = word.Parts;
-        string pre = idx == 0 ? "''" : AffixPrefixExpr(ImmutableArray.Create(parts, 0, idx));
-        string suf = idx == parts.Length - 1 ? "''" : FlattenPartsToDoubleQuotedString(ImmutableArray.Create(parts, idx + 1, parts.Length - idx - 1));
+        string pre = idx == 0 ? "''" : AffixPatternExpr(ImmutableArray.Create(parts, 0, idx), atWordStart: true);
+        string suf = idx == parts.Length - 1 ? "''" : AffixPatternExpr(ImmutableArray.Create(parts, idx + 1, parts.Length - idx - 1), atWordStart: false);
         string values = parts[idx] is WordPart.SimpleVarSub { Name: "@" or "*" } or WordPart.BracedVarSub { Name: "@" or "*" }
             ? "@(" + PsBuild.BuildPositionalExpansion("@") + ")"
             : "@(" + EmitWord(new CompoundWord(ImmutableArray.Create(parts[idx]))) + ")";
@@ -11390,12 +11425,13 @@ public static partial class PsEmitter
     /// <c>ab+($ABC)</c> / <c>+($v)</c>: an extglob whose one expansion is a bare unquoted variable arm is split like
     /// <c>ab$ABC</c>, because bash expands and IFS-splits the word before it is a pattern (IFS=c ABC='c?d' gives the
     /// fields <c>ab+(</c> and <c>?d)</c>, each then globbed). <paramref name="flat"/> is the word with the extglob's
-    /// operators and static arms as literal text around the variable. False for any other shape (quotes, escapes,
-    /// a second expansion), which keeps the run-time pattern form.
+    /// operators and static arms, all unquoted and so all pattern text, around the variable at <paramref name="at"/>.
+    /// False for any other shape (quotes, escapes, a second expansion), which keeps the run-time pattern form.
     /// </summary>
-    private static bool TryFlattenSplitExtglob(CompoundWord word, out CompoundWord flat)
+    private static bool TryFlattenSplitExtglob(CompoundWord word, out CompoundWord flat, out int at)
     {
         flat = word;
+        at = 0;
         var parts = ImmutableArray.CreateBuilder<WordPart>();
         var text = new StringBuilder();
         bool found = false, sawExtglob = false;
@@ -11422,8 +11458,9 @@ public static partial class PsEmitter
                         if (bareVar && !found)
                         {
                             found = true;
-                            if (text.Length > 0) parts.Add(new WordPart.Literal(text.ToString()));
+                            if (text.Length > 0) parts.Add(new WordPart.GlobPart(text.ToString()));
                             text.Clear();
+                            at = parts.Count;
                             parts.Add(arm[0]);
                         }
                         else if (t.AsSpan().IndexOfAny("$`'\"\\") >= 0) return false;
@@ -11435,14 +11472,14 @@ public static partial class PsEmitter
             }
         }
         if (!found) return false;
-        if (text.Length > 0) parts.Add(new WordPart.Literal(text.ToString()));
+        if (text.Length > 0) parts.Add(new WordPart.GlobPart(text.ToString()));
         flat = new CompoundWord(parts.ToImmutable());
         return true;
     }
 
     private static string EmitUnquotedSplitWordArray(CompoundWord word)
-        => TryFlattenSplitExtglob(word, out var flatExtglob)
-            ? EmitAffixWordArray(flatExtglob, UnquotedAffixExpansionIndex(flatExtglob, ordinaryVar: true))
+        => TryFlattenSplitExtglob(word, out var flatExtglob, out int flatAt)
+            ? EmitAffixWordArray(flatExtglob, flatAt)
             : IsUnquotedQuotedAltWord(word)
             ? EmitQuotedAltWordArray(word)
             : TryQuotedArrayAffix(word, out var qaOuter, out var qaInner)
@@ -11465,7 +11502,7 @@ public static partial class PsEmitter
             ? "@(ConvertTo-BashWords -Prefix '' -Suffix '' -Fields @(" + PsBuild.BuildPositionalExpansion("@") + "))"
             : IsBraceGlobWord(word)
             // `*.{c,h}` / `sub/{a,b}*`: brace expansion comes FIRST, then every resulting word globs.
-            ? "@(" + EmitBraceExpandedWord(word.Parts) + " | ConvertTo-BashGlob)"
+            ? EmitBraceGlobArray(word)
             : IsGlobWord(word)
             ? PsBuild.GlobWordArray(EmitGlobPatternExpr(word))
             : IsUnquotedDefaultAltWord(word) && word.Parts[0] is WordPart.BracedVarSub { Name: "@" or "*" }
@@ -11512,8 +11549,6 @@ public static partial class PsEmitter
         return glob;
     }
 
-    /// <summary>Backslash-escapes <c>* ? [ ] \</c> so quoted / escaped text matches itself in a glob pattern. A quoted
-    /// <c>]</c> cannot close a bracket: <c>[hello"]"</c> is the literal word <c>[hello]</c> in bash, not the class [hello].</summary>
     /// <summary>
     /// The pattern text of one static extglob arm: quoted and escaped text is literal (backslash-escaped, with the
     /// extglob operators <c>| ( )</c> too), unquoted text and glob parts stay pattern syntax. An arm holding
@@ -11522,14 +11557,7 @@ public static partial class PsEmitter
     private static string StaticExtglobArm(string arm)
     {
         var sb = new StringBuilder(arm.Length + 4);
-        void Quoted(string text)
-        {
-            foreach (char c in text)
-            {
-                if (c is '*' or '?' or '[' or ']' or '\\' or '|' or '(' or ')') sb.Append('\\');
-                sb.Append(c);
-            }
-        }
+        void Quoted(string text) => sb.Append(BashPattern.EscapeLiteral(text));
         foreach (var part in BashParser.DecomposeWord(arm))
         {
             switch (part)
@@ -11548,23 +11576,11 @@ public static partial class PsEmitter
         return sb.ToString();
     }
 
-    private static string EscapeGlobLiteral(string text)
-    {
-        if (text.AsSpan().IndexOfAny("*?[]\\") < 0) return text;
-        var sb = new StringBuilder(text.Length + 4);
-        foreach (char c in text)
-        {
-            if (c is '*' or '?' or '[' or ']' or '\\') sb.Append('\\');
-            sb.Append(c);
-        }
-        return sb.ToString();
-    }
 
     /// <summary>
-    /// A word with a brace expansion AND a glob (<c>*.{c,h}</c>, <c>sub/{a,b}*</c>) made only of plain literals,
-    /// brace parts and glob parts. bash expands the braces first; the emitter's brace array carries each
-    /// resulting word's text with the glob characters intact, so piping it through <c>ConvertTo-BashGlob</c>
-    /// finishes the job. Quoted or dynamic parts beside a brace keep the existing emission.
+    /// A word with a brace expansion AND an unquoted glob, beside the braces or in an item (<c>*.{c,h}</c>,
+    /// <c>"$d"/{a,b}*</c>, <c>{*.c,'*.h'}</c>): see <see cref="EmitBraceGlobArray"/>. Every other part must be one a
+    /// pattern word can hold (<see cref="IsGlobWord"/>).
     /// </summary>
     private static bool IsBraceGlobWord(CompoundWord word)
     {
@@ -11575,17 +11591,21 @@ public static partial class PsEmitter
             {
                 case WordPart.BracedTuple bt:
                     brace = true;
-                    // `{**/*.*,}`: a glob inside an item is pathname-expanded once the braces are gone.
-                    foreach (var item in bt.Items)
-                        if (item.AsSpan().IndexOfAny('*', '?', '[') >= 0 && item.AsSpan().IndexOfAny("'\"\\$`") < 0) glob = true;
+                    // `{**/*.*,}`: a glob inside an item is pathname-expanded once the braces are gone. A quoted one
+                    // (`{'*',b}`) is text; that it is quoted is only in the item as written.
+                    for (int i = 0; i < bt.Items.Length && !glob; i++)
+                        glob = bt.ItemAsWritten(i).AsSpan().IndexOfAny('*', '?', '[') >= 0
+                            && BashParser.DecomposeWord(bt.ItemAsWritten(i), braceExpansion: false).Any(p => p is WordPart.GlobPart);
                     break;
                 case WordPart.BracedRange:
                     brace = true;
                     break;
-                case WordPart.GlobPart gp:
+                case WordPart.GlobPart:
                     glob = true;
                     break;
-                case WordPart.Literal:
+                case WordPart.Literal or WordPart.EscapedLiteral or WordPart.SingleQuoted or WordPart.AnsiCQuoted
+                    or WordPart.DoubleQuoted or WordPart.SimpleVarSub or WordPart.BracedVarSub
+                    or WordPart.CommandSub or WordPart.ArithSub or WordPart.TildeSub:
                     break;
                 default:
                     return false;
@@ -11593,6 +11613,15 @@ public static partial class PsEmitter
         }
         return brace && glob;
     }
+
+    /// <summary>
+    /// The pattern text of an UNQUOTED literal part. A bracket in it is pattern syntax: in <c>[$set]</c> the parser sees
+    /// <c>[</c>, the expansion and <c>]</c>, and with set=ab bash matches a or b. The parser makes a <see cref="WordPart.GlobPart"/>
+    /// of every other unquoted pattern character, so one left here is text.
+    /// </summary>
+    private static string EscapeUnquotedText(string text) =>
+        text.AsSpan().IndexOfAny("*?\\") < 0 ? text
+            : text.Replace("\\", "\\\\").Replace("*", "\\*").Replace("?", "\\?");
 
     /// <summary>
     /// A PowerShell expression for the glob pattern TEXT of <paramref name="word"/> (guard with
@@ -11631,22 +11660,22 @@ public static partial class PsEmitter
                     string text = l.Value;
                     if (mapPaths && i == 0 && text.StartsWith("/tmp/", StringComparison.Ordinal))
                     {
-                        Dynamic(PsBuild.RuntimeToShellPath(PsBuild.TempDirExpr));
+                        Dynamic(Escape + PsBuild.RuntimeToShellPath(PsBuild.TempDirExpr) + ")");
                         text = text[4..];
                     }
                     else if (mapPaths && i == 0 && TryTranslateMsysDrivePath(text, out var drive))
                         text = BashPath.ToShell(drive, windows: true);
-                    lit.Append(EscapeGlobLiteral(text));
+                    lit.Append(EscapeUnquotedText(text));
                     break;
                 }
                 case WordPart.EscapedLiteral e:
-                    lit.Append(EscapeGlobLiteral(e.Value));
+                    lit.Append(BashPattern.EscapeLiteral(e.Value));
                     break;
                 case WordPart.SingleQuoted sq:
-                    lit.Append(EscapeGlobLiteral(sq.Value));
+                    lit.Append(BashPattern.EscapeLiteral(sq.Value));
                     break;
                 case WordPart.AnsiCQuoted aq:
-                    lit.Append(EscapeGlobLiteral(ExpandAnsiCEscapes(aq.Value)));
+                    lit.Append(BashPattern.EscapeLiteral(ExpandAnsiCEscapes(aq.Value)));
                     break;
                 case WordPart.GlobPart gp when IsDynamicExtglob(gp.Pattern):
                     // `@($a|$b)`, `!($str)`: the extglob operators stay pattern syntax, each arm is a word of
@@ -11670,7 +11699,7 @@ public static partial class PsEmitter
                 case WordPart.DoubleQuoted dq:
                     if (dq.Parts.All(p => p is WordPart.Literal or WordPart.EscapedLiteral)
                         && TryGetStaticArgValue(new CompoundWord(ImmutableArray.Create<WordPart>(dq))) is { } dqText)
-                        lit.Append(EscapeGlobLiteral(dqText));
+                        lit.Append(BashPattern.EscapeLiteral(dqText));
                     else
                         Dynamic(Escape + EmitDoubleQuoted(dq) + ")");
                     break;
@@ -11680,7 +11709,7 @@ public static partial class PsEmitter
                     if (ts.SlashConsumed) lit.Append('/');
                     break;
                 case WordPart.TildeSub ts:
-                    lit.Append(EscapeGlobLiteral("~" + ts.User));
+                    lit.Append(BashPattern.EscapeLiteral("~" + ts.User));
                     if (ts.SlashConsumed) lit.Append('/');
                     break;
                 case WordPart.CommandSub cs:
@@ -11693,6 +11722,8 @@ public static partial class PsEmitter
         }
         Flush();
 
+        if (pieces.Count == 0)
+            return "''";   // `''$x`: quoted text that holds nothing
         if (pieces.Count == 1)
             return pieces[0];
         // A leading '' forces string concatenation when the first piece is an expression.
