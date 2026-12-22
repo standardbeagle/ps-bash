@@ -45,6 +45,14 @@ internal sealed class Program
         return exitCode;
     }
 
+    /// <summary>True when Ctrl+C typed in the terminal has a process group to go to: this session has the terminal.</summary>
+    private static bool HasControllingTerminal()
+    {
+        if (OperatingSystem.IsWindows()) return true; // the console the process is attached to
+        try { using var tty = File.OpenHandle("/dev/tty"); return true; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; } // ENXIO: none
+    }
+
     private static async Task<int> MainCoreAsync(string[] args)
     {
         // Seed the process-scope execution policy before ANY runspace opens (the
@@ -85,7 +93,7 @@ internal sealed class Program
             var inRedir = Console.IsInputRedirected;
             var outRedir = Console.IsOutputRedirected;
             Console.Out.WriteLine(
-                $"PSBASH-PTY-PROBE: IsInputRedirected={inRedir} IsOutputRedirected={outRedir} PSBASH_PTY_ATTACHED={ptyEnv}");
+                $"PSBASH-PTY-PROBE: IsInputRedirected={inRedir} IsOutputRedirected={outRedir} PSBASH_PTY_ATTACHED={ptyEnv} ControllingTerminal={HasControllingTerminal()}");
             Console.Out.Flush();
             return 0;
         }
