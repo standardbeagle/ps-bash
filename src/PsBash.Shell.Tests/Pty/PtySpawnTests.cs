@@ -419,8 +419,14 @@ public class PtySpawnTests
         var hostBinDir = Path.Combine(dir.FullName, "PsBash.Host", "bin");
         if (!Directory.Exists(hostBinDir)) return null;
 
-        var debugHost = Path.Combine(hostBinDir, "Debug", "net10.0", name);
-        if (File.Exists(debugHost)) return debugHost;
+        // The host of the configuration under test first (bin/Release/net10.0 in CI), then a Debug one.
+        var separator = Path.DirectorySeparatorChar;
+        foreach (var configuration in asmDir.Contains($"{separator}Release{separator}", StringComparison.OrdinalIgnoreCase)
+                     ? new[] { "Release", "Debug" } : ["Debug"])
+        {
+            var built = Path.Combine(hostBinDir, configuration, "net10.0", name);
+            if (File.Exists(built)) return built;
+        }
 
         // On Linux only Linux-rid builds run; same for macOS. Windows-only
         // builds (win-x64) only run when OS is Windows. Filter accordingly so

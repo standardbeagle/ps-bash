@@ -34,6 +34,10 @@ KNOWN_GAPS = {  # test (class.method): (owner, what ps-bash does wrong)
     "NativeStdioBytesTests.NativeStdout_CommandSubstitution_KeepsCarriageReturns": (_OWNER, "a program's CR is dropped"),
     "NativeStdioBytesTests.NativeStdout_IntoAnotherNative_IsExactBytes": (_OWNER, "a program's CR is dropped and a final newline added"),
     "NativeStdioBytesTests.NativeStdout_IntoReadLoop_KeepsCarriageReturn": (_OWNER, "a program's CR is dropped"),
+    "NativeStdioBytesTests.NativeStdout_ToPipeFileTeeAndRedirect_KeepsCarriageReturnAndMissingNewline":
+        (_OWNER, "a program's CR is dropped and a final newline added"),
+    "PtyTuiParityTests.Fzf_PipeFilterAndAccept_CapturesSelection":
+        (_OWNER, "never run: the test is an empty body that says a program gets a formatted table on stdin; not checked since"),
     "RawBytesDifferentialTests": (_OWNER, "Linux, macOS: a variable cannot hold a byte that is not valid UTF-8 (0.15.13)"),
     "EvalDifferentialTests.Differential_Eval_ExitCodeFromFalse_PropagatedTo": (_OWNER, "eval's status is not in $?"),
 }
