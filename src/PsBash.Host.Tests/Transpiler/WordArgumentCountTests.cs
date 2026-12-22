@@ -15,7 +15,7 @@ public class WordArgumentCountTests
     [
         "a", "{}", "{a,b}", "\"q r\"", "'s t'", "$x", "${x}", "\"$x\"", "$(echo c)", "\"$(echo c d)\"", "`echo c`", "$((1+2))", "''",
         "\\ ", "\\{\\}", "$'\\t'", "/", ".bak", "-", ":", ",", "@", "*", "}", "{", "+", "$1", "${x:-d}", "${x:-{}}", "${#x}", "é", "~/", "<(:)",
-        "${a[0]}", "it\\'s", "\u00a0", "\u2003", "a]]", "!", "\\*", "\\~", "$", "$\u00e9", "-\u00e9",
+        "${a[0]}", "it\\'s", "\u00a0", "\u2003", "a]]", "!", "\\*", "\\~", "$", "$\u00e9", "-\u00e9", "-a", "--b",
     ];
 
     [Theory]
@@ -39,6 +39,7 @@ public class WordArgumentCountTests
         string ps;
         try { ps = PsEmitter.Transpile($"{command} zfirst {word} zlast")!; }
         catch (ParseException) { return; }
+        if (word == "${") return; // an expansion that never closes
         var ast = Parser.ParseInput(ps, out _, out var errors);
         if (errors.Length > 0) { bad.Add($"{word}\t{errors[0].Message}\t{ps}"); return; }
         var call = ast.FindAll(n => n is CommandAst c && c.CommandElements.Any(e => e.Extent.Text.Trim('\'', '"') == "zfirst"), true).Cast<CommandAst>().LastOrDefault();

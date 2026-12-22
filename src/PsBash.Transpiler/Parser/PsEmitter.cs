@@ -9503,8 +9503,8 @@ public static partial class PsEmitter
         if (parts[0] is WordPart.SingleQuoted or WordPart.DoubleQuoted
                      or WordPart.AnsiCQuoted or WordPart.CommandSub)
             return true;
-        // `-\u00e9$((1+2))`: PowerShell ends a parameter name of letters outside ASCII at the `$`.
-        if (parts[^1] is WordPart.ArithSub && parts[0] is WordPart.Literal { Value: ['-', .., var last] } && last > '\x7f')
+        // `-j$((n+1))`, `-x${a[0]}`: PowerShell reads `-j` as a parameter name, which ends at the first `(`, `.` or `[`.
+        if (parts[0] is WordPart.Literal { Value: ['-', var letter, ..] } && char.IsLetter(letter))
             return true;
         // Two quoted parts in a row: `a"$x""$y"` holds a doubled quote, which is ONE quote mark inside a PowerShell string.
         for (int i = 0; i + 1 < parts.Length; i++)
@@ -15876,13 +15876,13 @@ public static partial class PsEmitter
     /// </summary>
     /// <summary>
     /// A static operand (from <see cref="OrderedArgDashLiteral"/>) that a PowerShell callee never receives as written: a
-    /// bare <c>--</c> is consumed as end-of-parameters, <c>--%</c> stops parsing, and <c>-x:y</c> is split into <c>-x:</c>
-    /// and <c>y</c>. A bash function, and a stand-in for a program (a <c>#!</c> file, a background job's program), is
+    /// bare <c>--</c> is consumed as end-of-parameters, <c>--%</c> stops parsing, <c>-x:y</c> is split into <c>-x:</c>
+    /// and <c>y</c>, and <c>-x.y</c> into <c>-x</c> and <c>.y</c>. A bash function, and a stand-in for a program (a <c>#!</c> file, a background job's program), is
     /// PowerShell code, so these are single-quoted for every unmapped command; a program gets the same text either way.
     /// A plain <c>-e</c> stays bare (it reaches <c>$args</c> as <c>-e</c>; stand-ins pass it on through PsBuild.ArgvSplat).
     /// </summary>
     internal static bool BinderRewritesOperand(string dashLiteral)
-        => dashLiteral == "--" || dashLiteral.StartsWith("--%", StringComparison.Ordinal) || dashLiteral.IndexOf(':') > 0;
+        => dashLiteral == "--" || dashLiteral.StartsWith("--%", StringComparison.Ordinal) || dashLiteral.AsSpan().IndexOfAny(':', '.') > 0;
 
     /// <summary>A PowerShell command name, Verb-Noun (<c>Get-ChildItem</c>): its operands keep PowerShell's parameter syntax.</summary>
     internal static bool IsPowerShellCommandName(string name)
