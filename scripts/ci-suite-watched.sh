@@ -14,9 +14,11 @@ finished='^ +(Passed|Failed|Skipped) '
 snapshot() {
   local to="$dir/diag/$1" p n
   mkdir -p "$to"
-  ps -axo pid,ppid,etime,stat,command > "$to/processes.txt"
+  # The names of all processes, but the arguments only of the suite's own: the runner's could hold a token.
+  ps -axo pid,ppid,etime,stat,comm > "$to/processes.txt"
   tail -5 "$log" > "$to/last-lines.txt"
   for p in $(pgrep -f 'ps-bash|testhost' | head -12); do
+    ps -o pid= -o command= -p "$p" >> "$to/commands.txt" 2>/dev/null || true
     n=$(basename "$(ps -o comm= -p "$p" 2>/dev/null || echo gone)")
     if command -v sample >/dev/null; then sample "$p" 1 -file "$to/$p-$n.sample.txt" >/dev/null 2>&1 & fi
     { lsof -n -P -p "$p" 2>/dev/null | grep -E 'ttys|ptmx|PIPE|unix' > "$to/$p-$n.handles.txt"; } &
