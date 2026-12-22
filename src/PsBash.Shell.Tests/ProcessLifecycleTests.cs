@@ -181,16 +181,14 @@ public class ProcessLifecycleTests
     {
         Skip.IfNot(OperatingSystem.IsWindows(), "Windows-only");
 
-        // Spawn an intermediate cmd.exe which in turn spawns ps-bash -c "Start-Sleep 30".
-        // Kill cmd.exe (the parent). The Job Object chain + parent-death watcher in
-        // ps-bash must cause it to exit within a few seconds even though its
-        // own command (Start-Sleep 30) would otherwise keep it alive.
-        // Use cmd.exe as an intermediate "parent" that we can force-kill. cmd.exe
-        // has quirky argument parsing, so build the /c line manually.
+        // cmd.exe starts ps-bash with a command that runs for ten minutes, twice the hang guard, and is then
+        // killed. Only the parent watcher (JobObjectWatchdog.StartParentDeathWatcher) ends ps-bash with code 0
+        // in that time: a command that finished, or failed, by itself must not pass for it.
+        // cmd.exe has quirky argument parsing, so build the /c line manually.
         var psi = new ProcessStartInfo
         {
             FileName = "cmd.exe",
-            Arguments = $"/c \"\"{PsBashExe}\" -c \"Start-Sleep 30\"\"",
+            Arguments = $"/c \"\"{PsBashExe}\" -c \"Start-Sleep 600\"\"",
             RedirectStandardOutput = true, StandardOutputEncoding = System.Text.Encoding.UTF8,
             RedirectStandardError = true, StandardErrorEncoding = System.Text.Encoding.UTF8,
             UseShellExecute = false,
@@ -200,87 +198,98 @@ public class ProcessLifecycleTests
         // Under the default shared daemon the host kept running Start-Sleep and then
         // idled for 600 s after the launcher this test is about had exited.
         psi.Environment["PSBASH_PER_INVOCATION"] = "1";
+        // The host's log for this test alone: it names the host that runs the sleep.
+        var logDir = Directory.CreateTempSubdirectory("ps-bash-parent-death-");
+        var hostLog = Path.Combine(logDir.FullName, "host.log");
+        psi.Environment["PSBASH_HOST_LOG"] = hostLog;
         PsBashTestProcess.ClearInheritedNesting(psi);
         using var parent = Process.Start(psi)!;
-        int? psBashPid = null;
+        Process? psBash = null, host = null;
         try
         {
-            // Poll briefly to find the ps-bash.exe child whose parent is our cmd.exe.
-            using (var discover = new CancellationTokenSource(HangGuard.Limit))
-            {
-                while (!discover.IsCancellationRequested && psBashPid is null)
-                {
-                    foreach (var p in Process.GetProcessesByName("ps-bash"))
-                    {
-                        try
-                        {
-                            // Filter to the ps-bash whose real parent is our cmd.exe.
-                            var parentPid = JobObjectWatchdog.GetParentProcessId(p.Handle);
-                            if (parentPid == parent.Id)
-                            {
-                                psBashPid = p.Id;
-                                break;
-                            }
-                        }
-                        catch { }
-                        finally { p.Dispose(); }
-                    }
-                    if (psBashPid is null) await Task.Delay(100, discover.Token);
-                }
-            }
-
-            if (psBashPid is null)
+            psBash = await WaitForChildAsync("ps-bash", parent);
+            if (psBash is null)
             {
                 var stderr = await parent.StandardError.ReadToEndAsync();
                 var stdout = await parent.StandardOutput.ReadToEndAsync();
                 Assert.Fail($"Did not discover ps-bash child of cmd.exe pid {parent.Id}. parent.HasExited={parent.HasExited} exitCode={(parent.HasExited ? parent.ExitCode.ToString() : "-")} stdout={stdout} stderr={stderr}");
             }
-
-            // Confirm ps-bash is actually running Start-Sleep (give it a moment to
-            // enter the long-lived state), so we know the subsequent exit is
-            // attributable to the parent-death watchdog, not a fast natural exit.
-            await Task.Delay(500);
-            using (var alive = Process.GetProcessById(psBashPid.Value))
-            {
-                Assert.False(alive.HasExited, "ps-bash exited before parent was killed");
-            }
+            // The host that runs the sleep: known before the kill, so that the clean-up can end it.
+            host = await WaitForHostOfAsync(psBash!, hostLog);
+            Assert.True(host is not null, $"no host for ps-bash (pid {psBash!.Id}) in the host log (ps-bash has exited: {psBash.HasExited})");
+            Assert.False(psBash!.HasExited, "ps-bash exited before parent was killed");
 
             // Kill the intermediate cmd.exe parent forcibly.
             parent.Kill(entireProcessTree: false);
             await parent.WaitForExitAsync();
 
-            // Assert: the ps-bash child exits once its parent dies.
-            // Poll by PID lookup — ArgumentException (or HasExited) signals exit.
-            var deadline = DateTime.UtcNow + HangGuard.Limit; // a hang guard: the event is the exit, not its speed
-            bool exited = false;
-            while (DateTime.UtcNow < deadline)
-            {
-                try
-                {
-                    using var child = Process.GetProcessById(psBashPid.Value);
-                    if (child.HasExited) { exited = true; break; }
-                }
-                catch (ArgumentException) { exited = true; break; }
-                await Task.Delay(100);
-            }
-            Assert.True(exited, $"ps-bash (pid {psBashPid}) did not exit within 8s after parent died");
+            Assert.True(psBash.WaitForExit(HangGuard.LimitMs),
+                $"ps-bash (pid {psBash.Id}) still ran {HangGuard.Limit.TotalMinutes} min after its parent died");
+            Assert.True(psBash.ExitCode == 0,
+                $"ps-bash ended with code {psBash.ExitCode}, not by its parent watcher (code 0)");
         }
         finally
         {
-            if (!parent.HasExited)
+            // Each by the handle opened while it ran: no other process can have taken its id.
+            foreach (var p in new[] { parent, psBash, host })
             {
-                try { parent.Kill(entireProcessTree: true); } catch { }
+                if (p is null) continue;
+                try { if (!p.HasExited) p.Kill(); } catch { }
             }
-            if (psBashPid is not null)
+            psBash?.Dispose();
+            host?.WaitForExit(5000); // it holds its log until it is gone
+            host?.Dispose();
+            try { logDir.Delete(recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+        }
+    }
+
+    /// <summary>The process called <paramref name="name"/> that <paramref name="parent"/> started, its handle open,
+    /// or null once the parent has exited or the hang guard is over.</summary>
+    private static async Task<Process?> WaitForChildAsync(string name, Process parent)
+    {
+        var deadline = DateTime.UtcNow + HangGuard.Limit;
+        while (DateTime.UtcNow < deadline && !parent.HasExited)
+        {
+            Process? found = null;
+            foreach (var p in Process.GetProcessesByName(name))
             {
                 try
                 {
-                    using var leftover = Process.GetProcessById(psBashPid.Value);
-                    leftover.Kill(entireProcessTree: true);
+                    if (found is null && JobObjectWatchdog.GetParentProcessId(p.Handle) == parent.Id) { found = p; continue; }
                 }
-                catch { }
+                catch { /* it may have exited during the enumeration */ }
+                p.Dispose();
             }
+            if (found is not null) return found;
+            await Task.Delay(100);
         }
+        return null;
+    }
+
+    /// <summary>The host that <paramref name="launcher"/> started, its handle open, or null once the launcher has
+    /// exited or the hang guard is over. Windows hosts are started through a trampoline that has exited, so the
+    /// launcher is not their parent: the first line of the host's log names both.</summary>
+    private static async Task<Process?> WaitForHostOfAsync(Process launcher, string hostLog)
+    {
+        var start = new System.Text.RegularExpressions.Regex($@" pid=(\d+) .* start launcher-pid={launcher.Id} ");
+        var deadline = DateTime.UtcNow + HangGuard.Limit;
+        while (DateTime.UtcNow < deadline && !launcher.HasExited)
+        {
+            try
+            {
+                using var stream = new FileStream(hostLog, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                using var reader = new StreamReader(stream);
+                if (start.Match(await reader.ReadToEndAsync()) is { Success: true } line)
+                {
+                    var host = Process.GetProcessById(int.Parse(line.Groups[1].Value));
+                    _ = host.Handle;
+                    return host;
+                }
+            }
+            catch (IOException) { /* not written yet */ }
+            await Task.Delay(100);
+        }
+        return null;
     }
 
     [SkippableFact]
