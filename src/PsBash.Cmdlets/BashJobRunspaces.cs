@@ -180,10 +180,7 @@ public static class BashJobRunspaces
         }
         try
         {
-            var proxy = rs.SessionStateProxy;
-            ShellHome.Set(proxy.InvokeProvider, proxy.GetVariable("HOME"), home);
-            // PowerShell's own `~` in this session, as in the shell's (SdkWorker.SyncHomeToEnvironment).
-            if (proxy.GetVariable("HOME") is string { Length: > 0 } now) proxy.Provider.GetOne("FileSystem").Home = BashRuntime.MapPath(now);
+            ShellHome.HandOver(rs, home);
         }
         catch
         {

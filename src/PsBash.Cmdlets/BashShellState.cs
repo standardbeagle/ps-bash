@@ -525,7 +525,7 @@ public static class BashShellState
     /// </summary>
     public static object? Restore(SessionState session, Snapshot saved)
     {
-        ShellHome.Set(session.InvokeProvider, session.PSVariable.GetValue("HOME"), saved.Home);
+        ShellHome.Restore(session, saved.Home);
         // In a background job's pooled runspace the readonly set and shopt table are the PARENT's (process-wide,
         // shared): putting the snapshot back would undo what the parent wrote while the job ran. The job's scalars
         // and their export attribute are its own (ScalarOverlay, taken at the `&`), so those are put back.

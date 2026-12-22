@@ -1,4 +1,5 @@
 using System.Management.Automation;
+using System.Management.Automation.Runspaces;
 using PsBash.Core;
 using PsBash.Core.Platform;
 
@@ -11,16 +12,36 @@ namespace PsBash.Cmdlets;
 /// </summary>
 internal static class ShellHome
 {
+    // By the cmdlet's type: a script may have a Set-Variable function of its own (PsEmitter, HOME=). In place: PowerShell shares
+    // one variable object between all scopes, so a new one put into a subshell's scope would leave the shell's as it is.
+    private const string SetScript =
+        "param($h) & $ExecutionContext.InvokeCommand.GetCmdletByTypeName('Microsoft.PowerShell.Commands.SetVariableCommand') "
+        + "-Name HOME -Value $h -Option ReadOnly,AllScope -Scope Global -Force";
+
+    /// <summary>The home of the shell running on this thread is <paramref name="home"/> again (shell form).</summary>
+    public static void Restore(SessionState session, string? home)
+    {
+        if (home is null || Same(session.PSVariable.GetValue("HOME"), home)) return;
+        using var ps = PowerShell.Create(RunspaceMode.CurrentRunspace);
+        ps.AddScript(SetScript, useLocalScope: true).AddArgument(home).Invoke();
+    }
+
     /// <summary>
-    /// Make <paramref name="home"/> (shell form) the session's home where <paramref name="current"/> is another. Null, no
-    /// HOME: the account's folder, as bash's <c>~</c>. Through the variable provider, whose <c>force</c> replaces a
-    /// read-only variable without running a pipeline.
+    /// The idle <paramref name="rs"/> gets <paramref name="home"/> (shell form); null, no HOME: the account's folder, as
+    /// bash's <c>~</c>. PowerShell's own <c>~</c> there follows, as in the shell's session (SdkWorker).
     /// </summary>
-    public static void Set(ProviderIntrinsics provider, object? current, string? home)
+    public static void HandOver(Runspace rs, string? home)
     {
         home ??= AccountNames.CurrentHomeFolder() is { } account ? BashPath.ToShell(account) : "";
-        if (string.Equals((current as PSObject)?.BaseObject as string ?? current as string, home, StringComparison.Ordinal)) return;
-        provider.Item.Set(["Variable:HOME"],
-            new PSVariable("HOME", home, ScopedItemOptions.ReadOnly | ScopedItemOptions.AllScope), force: true, literalPath: true);
+        if (Same(rs.SessionStateProxy.GetVariable("HOME"), home)) return;
+        using (var ps = PowerShell.Create())
+        {
+            ps.Runspace = rs;
+            ps.AddScript(SetScript, useLocalScope: true).AddArgument(home).Invoke();
+        }
+        if (home.Length > 0) rs.SessionStateProxy.Provider.GetOne("FileSystem").Home = BashRuntime.MapPath(home);
     }
+
+    private static bool Same(object? current, string home) =>
+        string.Equals((current is PSObject wrapped ? wrapped.BaseObject : current) as string, home, StringComparison.Ordinal);
 }
