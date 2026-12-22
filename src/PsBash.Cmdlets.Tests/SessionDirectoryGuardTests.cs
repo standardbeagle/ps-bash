@@ -7,6 +7,9 @@ namespace PsBash.Cmdlets.Tests;
 /// The process's current folder is never read as the shell's (<c>SessionDirectory</c>): every session and job of the process
 /// writes it. A reader is listed here with why it means the process's own folder; anything else asks
 /// <c>SessionDirectory.Of</c>.
+/// PowerShell's location is not read as the shell's folder either: it cannot enter a folder whose name holds a <c>\</c>, and
+/// after <c>cd 'a\b'</c> it is the folder before. <c>SessionDirectory.StartOf</c> answers where work starts, <c>Shown</c> what
+/// to print (script text: <c>BashRuntime.StartFolder</c>, <c>ShownFolder</c>).
 /// </summary>
 public class SessionDirectoryGuardTests
 {
@@ -19,23 +22,45 @@ public class SessionDirectoryGuardTests
         ["NestedShell.cs"] = (2, "puts the process's folder back after a nested shell"),
     };
 
+    private static readonly Dictionary<string, (int Count, string Why)> LocationReaders = new(StringComparer.Ordinal)
+    {
+        ["SessionDirectory.cs"] = (4, "the owner"),
+        ["BashShellState.cs"] = (2, "a subshell puts the location itself back; __PsBashCwd is saved beside it"),
+        ["BashJobRunspaces.cs"] = (1, "where a pooled runspace stands, to move it only when it must"),
+        ["InvokeBashDirsCommand.cs"] = (1, "`dirs -c` empties the location stack and puts the location itself back"),
+        ["InvokeBashPushdCommand.cs"] = (2, "where Push-Location/Pop-Location went; LogicalLocation asks Ahead first"),
+        ["InvokeBashPwdCommand.cs"] = (1, "`pwd -P`, on any provider; asks Ahead first"),
+        ["FileSystemHelpers.cs"] = (1, "which provider the location is on; asks Ahead for the folder"),
+        ["ProviderPaths.cs"] = (1, "picks a character the path does not hold; the folder is not used"),
+        ["PsBash.psm1"] = (1, "the prompt hook's first value, set while the module loads"),
+    };
+
+    private static readonly Regex LocationRead = new(@"\bCurrent(?:FileSystem)?Location\b|\(Get-Location\)", RegexOptions.Compiled);
+
     private static readonly Regex Read = new(@"(?:\bEnvironment\.CurrentDirectory\b(?!\s*=[^=])|\bDirectory\.GetCurrentDirectory\(\))", RegexOptions.Compiled);
 
     [Fact]
-    public void NoCmdletReadsTheProcessFolderAsTheShells()
+    public void NoCmdletReadsTheProcessFolderAsTheShells() => Check(Read, Readers, "PsBash.Cmdlets");
+
+    [Fact]
+    public void NothingReadsPowerShellsLocationAsTheShellsFolder()
+        => Check(LocationRead, LocationReaders, "PsBash.Cmdlets", "PsBash.Module", "PsBash.Host", "PsBash.Shell", "PsBash.Transpiler");
+
+    private static void Check(Regex read, Dictionary<string, (int Count, string Why)> readers, params string[] projects)
     {
         var dir = new DirectoryInfo(AppContext.BaseDirectory);
         while (dir is not null && !Directory.Exists(Path.Combine(dir.FullName, "src", "PsBash.Cmdlets"))) dir = dir.Parent;
         Assert.NotNull(dir);
         var found = new Dictionary<string, int>(StringComparer.Ordinal);
-        foreach (var file in Directory.EnumerateFiles(Path.Combine(dir!.FullName, "src", "PsBash.Cmdlets"), "*.cs", SearchOption.AllDirectories))
+        foreach (var file in projects.SelectMany(p => Directory.EnumerateFiles(Path.Combine(dir!.FullName, "src", p), "*", SearchOption.AllDirectories)))
         {
+            if (Path.GetExtension(file) is not (".cs" or ".ps1" or ".psm1")) continue;
             var sep = Path.DirectorySeparatorChar;
             if (file.Contains($"{sep}bin{sep}") || file.Contains($"{sep}obj{sep}")) continue;
-            int n = File.ReadLines(file).Where(l => !l.TrimStart().StartsWith("//", StringComparison.Ordinal)).Sum(l => Read.Count(l));
-            if (n > 0) found[Path.GetFileName(file)] = n;
+            int n = File.ReadLines(file).Where(l => l.TrimStart() is var t && !t.StartsWith("//", StringComparison.Ordinal) && !t.StartsWith('#')).Sum(l => read.Count(l));
+            if (n > 0) found[Path.GetFileName(file)] = found.GetValueOrDefault(Path.GetFileName(file)) + n;
         }
-        Assert.Equal(Readers.OrderBy(r => r.Key, StringComparer.Ordinal).Select(r => $"{r.Key}: {r.Value.Count}"),
+        Assert.Equal(readers.OrderBy(r => r.Key, StringComparer.Ordinal).Select(r => $"{r.Key}: {r.Value.Count}"),
             found.OrderBy(r => r.Key, StringComparer.Ordinal).Select(r => $"{r.Key}: {r.Value}"));
     }
 }
