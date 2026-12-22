@@ -17,6 +17,15 @@ namespace PsBash.Cmdlets;
 /// provider does (the current location, a PSDrive root, <c>..</c>, <c>~</c>, an unknown drive's throw) is kept.
 /// On Windows <c>\</c> IS a separator and the provider's own answer is returned untouched.
 /// </para>
+/// <para>
+/// The second reason: PowerShell reads a leading <c>~</c> as the home directory and text before a <c>:</c> as a drive or a
+/// provider (<c>Temp:x</c>, <c>Env:PATH</c>, <c>FileSystem::x</c>). In bash the SHELL expands <c>~</c>, and only an unquoted
+/// one; a command gets either the directory or a file name that has a <c>~</c> in it. So in a runspace that runs transpiled
+/// bash (<see cref="FileSystemHelpers.OperandsShellExpanded(SessionState)"/>, the switch that also stops a command from
+/// expanding <c>*</c> a second time) such an operand is a file name and nothing else: <c>rm '~/x'</c> is never the
+/// home directory's x. The same code points carry the characters through. A command called directly from PowerShell has no
+/// shell in front of it, and keeps PowerShell's reading.
+/// </para>
 /// </summary>
 internal static class ProviderPaths
 {
@@ -24,11 +33,45 @@ internal static class ProviderPaths
     /// <c>GetUnresolvedProviderPathFromPSPath</c> that keeps a file name's <c>\</c> off Windows. Throws what the
     /// provider throws (<see cref="DriveNotFoundException"/> for an unknown drive, ...).
     /// </summary>
-    public static string Unresolved(PathIntrinsics paths, string psPath)
+    public static string Unresolved(SessionState session, string psPath)
     {
-        if (!HoldsBackslash(psPath)) return paths.GetUnresolvedProviderPathFromPSPath(psPath);
-        char token = TokenFor(paths, psPath);
-        return paths.GetUnresolvedProviderPathFromPSPath(psPath.Replace('\\', token)).Replace(token, '\\');
+        var paths = session.Path;
+        string misread = Misread(session, psPath);
+        if (misread.Length == 0) return paths.GetUnresolvedProviderPathFromPSPath(psPath);
+        var tokens = new char[misread.Length];
+        string carried = psPath;
+        for (int i = 0; i < misread.Length; i++)
+        {
+            tokens[i] = TokenFor(paths, carried);
+            carried = carried.Replace(misread[i], tokens[i]);
+        }
+        string resolved = paths.GetUnresolvedProviderPathFromPSPath(carried);
+        for (int i = 0; i < misread.Length; i++) resolved = resolved.Replace(tokens[i], misread[i]);
+        return resolved;
+    }
+
+    /// <summary>The characters of <paramref name="path"/> the provider would take for something other than a character of a
+    /// file name.</summary>
+    private static string Misread(SessionState session, string path)
+    {
+        bool home = NamesHome(path), drive = NamesDrive(path, System.OperatingSystem.IsWindows());
+        if ((home || drive) && !FileSystemHelpers.OperandsShellExpanded(session)) home = drive = false;
+        return (HoldsBackslash(path) ? "\\" : "") + (home ? "~" : "") + (drive ? ":" : "");
+    }
+
+    private static bool NamesHome(string path) => path.StartsWith('~');
+
+    /// <summary>
+    /// A <c>:</c> PowerShell reads as the end of a drive or provider name. On Windows a drive letter is one in bash there
+    /// too (<c>C:/x</c>, <c>C:\x</c>), and a path that begins with two separators (<c>\\?\C:\x</c>) holds no drive name.
+    /// </summary>
+    internal static bool NamesDrive(string path, bool windows)
+    {
+        int colon = path.IndexOf(':');
+        if (colon < 0) return false;
+        if (!windows) return true;
+        if (colon == 1 && char.IsAsciiLetter(path[0])) return false;
+        return !(path.Length > 1 && path[0] is '/' or '\\' && path[1] is '/' or '\\');
     }
 
     /// <summary>
@@ -40,15 +83,16 @@ internal static class ProviderPaths
     /// character) and the provider's rule that a wildcard does not match a dot file. Throws what the provider throws
     /// when nothing matches (<see cref="ItemNotFoundException"/>).
     /// </summary>
-    public static List<string> Resolved(PathIntrinsics paths, string pattern)
+    public static List<string> Resolved(SessionState session, string pattern)
     {
+        var paths = session.Path;
         var matches = new List<string>();
         if (!HoldsBackslash(pattern))
         {
             foreach (var p in paths.GetResolvedProviderPathFromPSPath(pattern, out _)) matches.Add(p);
             return matches;
         }
-        var comps = Unresolved(paths, pattern).Split('/', System.StringSplitOptions.RemoveEmptyEntries);
+        var comps = Unresolved(session, pattern).Split('/', System.StringSplitOptions.RemoveEmptyEntries);
         var frontier = new List<string> { "/" };
         for (int i = 0; i < comps.Length && frontier.Count > 0; i++)
         {
@@ -85,19 +129,20 @@ internal static class ProviderPaths
     }
 
     /// <summary>
-    /// True when PowerShell's provider would misread <paramref name="path"/>: off Windows, a string holding <c>\</c>.
-    /// The module's provider cmdlets (<c>Get-Item</c>, <c>Test-Path</c>) take another route for such a name.
+    /// True when PowerShell's provider would misread <paramref name="path"/>: off Windows, a string holding <c>\</c>; in
+    /// transpiled bash, a leading <c>~</c> or a drive name. The module's provider cmdlets (<c>Get-Item</c>,
+    /// <c>Test-Path</c>) take another route for such a name.
     /// </summary>
-    public static bool FoldsBackslash(object? path) => path is string s && HoldsBackslash(s);
+    public static bool Misreads(SessionState session, object? path) => path is string s && Misread(session, s).Length > 0;
 
     /// <summary>
     /// The item <paramref name="path"/> names, as <c>Get-Item -LiteralPath -Force</c> returns it, for a name the
-    /// provider would misread (<see cref="FoldsBackslash"/>). Throws <see cref="FileNotFoundException"/> when nothing
+    /// provider would misread (<see cref="Misreads"/>). Throws <see cref="FileNotFoundException"/> when nothing
     /// is there.
     /// </summary>
-    public static FileSystemInfo LiteralItem(PathIntrinsics paths, string path)
+    public static FileSystemInfo LiteralItem(SessionState session, string path)
     {
-        string full = Unresolved(paths, path);
+        string full = Unresolved(session, path);
         if (Directory.Exists(full)) return new DirectoryInfo(full);
         var file = new FileInfo(full);
         if (file.Exists || file.LinkTarget is not null) return file;

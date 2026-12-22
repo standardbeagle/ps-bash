@@ -571,10 +571,11 @@ public sealed class InvokeBashLsCommand : BashCmdlet
             // being buried in the sub-pipeline (invisible to the cmdlet's
             // own callers and 2>&1 redirects).
             var shimResults = InvokeCommand.InvokeScript(
-                "param($t,$hidden,$rec,$d) " +
-                "Get-BashLsProviderEntries -Target $t -ShowHidden:$hidden " +
+                "param($t,$typed,$hidden,$rec,$d) " +
+                "Get-BashLsProviderEntries -Target $t -Typed $typed -ShowHidden:$hidden " +
                 "-Recursive:$rec -DirOnly:$d 2>&1",
                 target,
+                typedOperand ?? target,
                 showHidden,
                 recursive,
                 dirOnly);
@@ -1415,7 +1416,7 @@ public sealed class InvokeBashLsCommand : BashCmdlet
                 var matched = new List<string>();
                 try
                 {
-                    matched.AddRange(ProviderPaths.Resolved(SessionState.Path, p));
+                    matched.AddRange(ProviderPaths.Resolved(SessionState, p));
                 }
                 catch
                 {

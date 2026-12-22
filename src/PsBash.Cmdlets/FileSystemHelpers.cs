@@ -49,7 +49,7 @@ internal static class FileSystemHelpers
         string typed = psPath;
         psPath = NormalizeOperandPath(psPath);
         string resolved;
-        try { resolved = ProviderPaths.Unresolved(cmdlet.SessionState.Path, psPath); }
+        try { resolved = ProviderPaths.Unresolved(cmdlet.SessionState, psPath); }
         catch (System.Management.Automation.DriveNotFoundException) { return psPath; }
         catch (ArgumentException) when (ClimbsPastRoot(cmdlet, psPath) is { } clamped)
         {
@@ -82,9 +82,10 @@ internal static class FileSystemHelpers
             cwd = loc.ProviderPath;
         }
         catch { return null; }
-        // A PowerShell drive-qualified path other than a Windows drive letter (`HKLM:\..`) is not ours to clamp.
+        // A PowerShell drive-qualified path other than a Windows drive letter (`HKLM:\..`) is not ours to clamp; in
+        // transpiled bash it is no such path (ProviderPaths) but a name with a colon in it.
         int colon = psPath.IndexOf(':');
-        if (colon >= 0 && !(colon == 1 && OperatingSystem.IsWindows())) return null;
+        if (colon >= 0 && !(colon == 1 && OperatingSystem.IsWindows()) && !OperandsShellExpanded(cmdlet)) return null;
         try { return System.IO.Path.GetFullPath(psPath, cwd); }
         catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException) { return null; }
     }
@@ -99,9 +100,14 @@ internal static class FileSystemHelpers
     /// </summary>
     public static bool OperandsShellExpanded(PSCmdlet cmdlet)
     {
-        try { return LanguagePrimitives.IsTrue(cmdlet.SessionState.PSVariable.GetValue("global:__BashOperandsExpanded")); }
+        try { return OperandsShellExpanded(cmdlet.SessionState); }
         catch (InvalidOperationException) { return false; }   // not running in a session (unit-constructed cmdlet)
     }
+
+    /// <summary><see cref="OperandsShellExpanded(PSCmdlet)"/> for a caller that has only the session: the module's helpers,
+    /// and <see cref="ProviderPaths"/>, for which the shell has expanded <c>~</c> as well.</summary>
+    public static bool OperandsShellExpanded(SessionState session) =>
+        LanguagePrimitives.IsTrue(session.PSVariable.GetValue("global:__BashOperandsExpanded"));
 
     /// <summary>
     /// Whether a file operand is a pattern the CMDLET must expand: it holds <c>*</c> or <c>?</c> and no shell
@@ -139,7 +145,7 @@ internal static class FileSystemHelpers
         var matched = new List<string>();
         try
         {
-            matched.AddRange(ProviderPaths.Resolved(cmdlet.SessionState.Path, raw));
+            matched.AddRange(ProviderPaths.Resolved(cmdlet.SessionState, raw));
         }
         catch
         {

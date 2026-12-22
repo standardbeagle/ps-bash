@@ -94,7 +94,7 @@ public sealed class InvokeBashPushdCommand : BashCmdlet
                 if ($n -ge 0 -and $n -lt $stack.Count) {
                     $target = $stack[$n]
                     for ($i = 0; $i -le $n; $i++) { Pop-Location -Stack -ErrorAction SilentlyContinue }
-                    Push-Location -Path $target.Path
+                    Push-Location -LiteralPath $target.Path
                 }",
                 n);
             SyncProcessWorkingDirectory(this, before);
@@ -124,8 +124,9 @@ public sealed class InvokeBashPushdCommand : BashCmdlet
         {
             var before = LogicalLocation(this);
             InvokeCommand.InvokeScript(
-                "param($p) Push-Location -Path $p",
-                target);
+                // A name, never a pattern or PowerShell's `~`: `pushd 'd[1]'` entered d1, `pushd '~'` the home directory.
+                "param($p) Push-Location -LiteralPath $p",
+                System.IO.Path.GetFullPath(target, before ?? Environment.CurrentDirectory));
             SyncProcessWorkingDirectory(this, before);
             InvokeBashDirsCommand.PrintStack(this);
         }

@@ -654,19 +654,19 @@ public static class BashRuntime
     /// (<see cref="ProviderPaths.Unresolved"/>): off Windows a file name's <c>\</c> reaches the filesystem unchanged.
     /// </summary>
     public static string UnresolvedProviderPath(SessionState session, string path) =>
-        ProviderPaths.Unresolved(session.Path, path);
+        ProviderPaths.Unresolved(session, path);
 
     /// <summary>
-    /// Off Windows, true for a name holding <c>\</c>: <c>Get-Item</c> / <c>Test-Path</c> would fold it to <c>/</c>, so
-    /// the module's <c>Get-BashItem</c> and <c>Test-BashPath</c> answer it through <see cref="LiteralItem"/> /
+    /// True for a name PowerShell would read as another one: off Windows one holding <c>\</c>, which <c>Get-Item</c> /
+    /// <c>Test-Path</c> would fold to <c>/</c>; in transpiled bash a leading <c>~</c> or a drive name. So the module's <c>Get-BashItem</c> and <c>Test-BashPath</c> answer it through <see cref="LiteralItem"/> /
     /// <c>Invoke-BashTest</c> instead (<see cref="ProviderPaths"/>).
     /// </summary>
-    public static bool FoldsBackslash(object? path) => ProviderPaths.FoldsBackslash(path);
+    public static bool MisreadsName(SessionState session, object? path) => ProviderPaths.Misreads(session, path);
 
-    /// <summary><c>Get-Item -LiteralPath -Force</c> for a name <see cref="FoldsBackslash"/> holds; throws
+    /// <summary><c>Get-Item -LiteralPath -Force</c> for a name <see cref="MisreadsName"/> holds; throws
     /// <see cref="System.IO.FileNotFoundException"/> when nothing is there.</summary>
     public static System.IO.FileSystemInfo LiteralItem(SessionState session, string path) =>
-        ProviderPaths.LiteralItem(session.Path, path);
+        ProviderPaths.LiteralItem(session, path);
 
     /// <summary>
     /// The bash-visible spelling of a filesystem path (<c>C:\x</c> → <c>C:/x</c> on Windows):

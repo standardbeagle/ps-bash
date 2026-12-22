@@ -145,10 +145,28 @@ every OS, in `GetUnresolvedProviderPathFromPSPath`, `GetResolvedProviderPathFrom
   with `?` in place of each `\` and keeps only the matches that have the `\`.
 - The emitted file tests call module helpers instead of `Test-Path` / `Get-Item`. `[ -e/-f/-d/-s/-h x ]` call
   `Test-BashPath`, and `-nt`/`-ot`/`-ef` call `Get-BashTestItem`. `stat` and the `find` roots use `Get-BashItem`.
-  Each helper is the PowerShell cmdlet it replaced, except for a name holding `\` off Windows
-  (`BashRuntime.FoldsBackslash`): that name is answered by `Invoke-BashTest` / `BashRuntime.LiteralItem`.
+  Each helper is the PowerShell cmdlet it replaced, on the literal name, except for a name PowerShell would read as
+  another one (`BashRuntime.MisreadsName`: `\` off Windows, and the names of the next section): that name is answered by
+  `Invoke-BashTest` / `BashRuntime.LiteralItem`.
 - On Windows `\` is a separator and every one of these returns the provider's own answer.
 - Oracle: `RuntimeCommandParityDifferentialTests.BackslashInAFileName_*`. Cmdlets: `BackslashFileNameTests`.
+
+### A `~` or a drive name that reaches a command is text
+
+In bash the shell expands `~`, and only an unquoted one, so a command gets either the directory or a file name that begins
+with `~`. PowerShell's provider expands a leading `~` itself, and reads what stands before a `:` as a drive or a provider.
+`cat '~/x'` read the file in the home directory, `cat Temp:x` read `/tmp/x`, and `FileSystem::f` was `f`.
+
+| Operand | bash | Transpiled bash (the host, a job, a nested shell) | Direct call from PowerShell |
+|---|---|---|---|
+| `'~/x'`, `"$t"` with t=`~/x` | the file `~/x` here | the same | the home directory's `x` |
+| `Temp:x`, `Env:PATH`, `FileSystem::f` | a file of that name | the same | PowerShell's drive or provider |
+| `C:/x`, `C:\x` on Windows | the drive | the drive | the drive |
+
+`ProviderPaths.Unresolved` decides, and `$global:__BashOperandsExpanded` tells the two kinds of caller apart: it is the switch
+that also stops a command from expanding `*` itself ("Pathname expansion" in [emitter-strategy.md](emitter-strategy.md)). A host
+that runs transpiled bash in a runspace of its own has to set it there. The characters pass through the provider the way `\` does.
+Tests: `LiteralOperandTests` (Cmdlets), `QuotedPartsAreTextTests` (Differential).
 
 ### Canonical names (one walk)
 
