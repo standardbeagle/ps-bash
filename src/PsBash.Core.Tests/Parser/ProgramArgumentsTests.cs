@@ -13,6 +13,7 @@ public class ProgramArgumentsTests
     [InlineData("prog \"$@\"", "& (Resolve-BashProgram prog $__bashsplat0) @__bashsplat0")]
     [InlineData("prog -a $v \"${a[@]}\"", "& (Resolve-BashProgram prog $__bashsplat0 $__bashsplat1) -a @__bashsplat0 @__bashsplat1")]
     [InlineData("/usr/bin/prog *", "& (Resolve-BashProgram /usr/bin/prog $__bashsplat0) @__bashsplat0")]
+    [InlineData("command -v prog || prog() { :; }; prog \"$@\"", "& (Resolve-BashProgram prog $__bashsplat0) @__bashsplat0")]
     [InlineData("$cmd $v", "& (Resolve-BashProgram $__bashhead $__bashsplat0) @__bashsplat0")]
     [InlineData("\"$@\"", "& (Resolve-BashProgram (Resolve-BashCommand $__dyn[0]")]
     public void SplattedOperandsOfAProgram_ChooseItsLauncherAtRunTime(string bash, string expected)
@@ -22,14 +23,14 @@ public class ProgramArgumentsTests
     [Theory]
     [InlineData("prog ~\"$e\"")]
     [InlineData("prog $((0))\"$s\"")]
+    [InlineData("prog <(:)'*'")]
     public void OneWordOperandThatMayHoldAPattern_IsInQuotes(string bash)
         => Assert.Matches("^prog \"[^ ]", PsEmitter.Transpile(bash)!);
 
-    // ps-bash's own commands, functions of the script and PowerShell commands bind what they are given.
+    // ps-bash's own commands and PowerShell commands bind what they are given.
     [Theory]
     [InlineData("rm \"$@\"")]
     [InlineData("echo $v")]
-    [InlineData("f() { :; }; f \"$@\"")]
     [InlineData("Get-Thing $v")]
     [InlineData("./x.sh \"$@\"")]
     [InlineData("prog a \"$x\" 'b*' -c $((1+2)) $?")]

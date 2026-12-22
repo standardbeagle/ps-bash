@@ -52,4 +52,18 @@ public class ProgramArgumentsTests
 
     [SkippableFact]
     public Task AFunction_GetsThemUnchanged() => Eq("f() { echo $#; /usr/bin/printf '<%s>' \"$@\"; }; f \"$@\"; g=f; $g \"$@\"; printf 'in' | f \"$1\"");
+
+    [SkippableFact]
+    public Task OperandsAfterACommandInAnArray_ReachItUnchanged()
+        => Eq("v='~ *'; e=; set -f; set -- /usr/bin/printf '<%s>'; \"$@\" $v \"$v\" -x:y -- a{b,c} $((1+2)) $e \"$e\" ~\"$e\" $(echo '~'); c=(printf '<%s>' -a); \"${c[@]}\" $v -b 'c d'");
+
+    // A fallback that is defined only when the program is missing: the program runs.
+    [SkippableFact]
+    public Task FunctionThatIsNeverDefined_DoesNotHideTheProgram()
+        => Eq("command -v expand >/dev/null; if false; then xargs() { echo f; }; tsort() { echo f; }; fi; set -- '*' '~'; tsort() { echo $# \"$@\"; }; tsort \"$@\"; unset -f tsort; "
+            + "env() { echo e; }; unset -f env; /usr/bin/env /usr/bin/printf '<%s>' \"$@\"");
+
+    [SkippableFact]
+    public Task TextBesideAProcessSubstitution_StaysText()
+        => Eq("n() { case $1 in *'*') echo star;; *) echo none;; esac; }; n \"$(/usr/bin/printf '%s' <(echo x)'*')\"; /usr/bin/printf '%s\\n' \"$(cat <(echo y))\"");
 }

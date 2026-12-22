@@ -15,9 +15,18 @@ public static partial class PsEmitter
     {
         if (emitted.Length == 0 || emitted[0] is '"' or '\'' or '@') return emitted;
         // A glob, a brace list or an array is not one value.
-        if (IsUnquotedSplitWord(word) || HasBraceExpansion(word.Parts) || word.Parts.Any(p => p is WordPart.ProcessSub)) return emitted;
+        if (IsUnquotedSplitWord(word) || HasBraceExpansion(word.Parts)) return emitted;
         if (!MayHoldPattern(word.Parts, atStart: true)) return emitted;
         return "\"$(" + PsBuild.ArgValue(emitted) + ")\"";
+    }
+
+    /// <summary>The operand's arguments as the elements of an array: a split word's fields, a brace list's items, else one string.</summary>
+    private static string OperandValues(CompoundWord word)
+    {
+        if (OrderedArgDashLiteral(word) is { } dash) return PsBuild.SingleQuote(dash);
+        if (IsUnquotedSplitWord(word)) return EmitUnquotedSplitWordArray(word);
+        string value = PsBuild.ArgValue(EmitArgWord(word));
+        return HasBraceExpansion(word.Parts) ? value : "\"$(" + value + ")\"";
     }
 
     /// <summary>True when the parts can come out with a <c>*</c>, <c>?</c>, <c>[</c> or a leading <c>~</c>; a number cannot.</summary>
@@ -30,7 +39,7 @@ public static partial class PsEmitter
                 WordPart.Literal l => l.Value,
                 WordPart.EscapedLiteral e => e.Value,
                 WordPart.SingleQuoted q => q.Value,
-                WordPart.ArithSub or WordPart.TildeSub or WordPart.SimpleVarSub { Name: "?" or "#" or "$" or "!" } => "",
+                WordPart.ArithSub or WordPart.TildeSub or WordPart.ProcessSub or WordPart.SimpleVarSub { Name: "?" or "#" or "$" or "!" } => "",
                 WordPart.DoubleQuoted d when !MayHoldPattern(d.Parts, atStart && i == 0) => "",
                 _ => null,
             };

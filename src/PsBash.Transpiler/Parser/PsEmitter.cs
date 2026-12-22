@@ -8390,12 +8390,13 @@ public static partial class PsEmitter
 
         if (arrayName || braceName)
         {
-            // `"$@" extra`: the first element is the command, the rest of the array and the operands its arguments.
+            // `"$@" extra`: the first element is the command, the rest of the array and the operands its arguments. They join
+            // the array, so that Resolve-BashProgram sees every argument (`"$@" $v`).
             var extra = new StringBuilder();
             for (int i = 1; i < cmd.Words.Length; i++)
-                extra.Append(' ').Append(OrderedArgDashLiteral(cmd.Words[i]) is { } dash ? PsBuild.SingleQuote(dash) : KeepFromExpansion(cmd.Words[i], EmitArgWord(cmd.Words[i])));
+                extra.Append(" + @(").Append(OperandValues(cmd.Words[i])).Append(')');
             string wordsExpr = braceName ? "@(" + EmitArgWord(cmd.Words[0]) + ")" : EmitUnquotedSplitWordArray(cmd.Words[0]);
-            sb.Append("& { $__dyn = " + wordsExpr + "; if ($__dyn.Count -gt 0) { $__dynrest = @($__dyn | Select-Object -Skip 1); & (Resolve-BashProgram (Resolve-BashCommand $__dyn[0]" + RunTimeNameLoopModeArg() + ") $__dynrest) @__dynrest" + extra + " } else { $global:LASTEXITCODE = 0 } }");
+            sb.Append("& { $__dyn = " + wordsExpr + "; if ($__dyn.Count -gt 0) { $__dynrest = @($__dyn | Select-Object -Skip 1)" + extra + "; & (Resolve-BashProgram (Resolve-BashCommand $__dyn[0]" + RunTimeNameLoopModeArg() + ") $__dynrest) @__dynrest } else { $global:LASTEXITCODE = 0 } }");
             AppendRedirectTail(sb, cmd.Redirects);
             if (!cmd.EnvPairs.IsEmpty)
             {
@@ -8453,7 +8454,7 @@ public static partial class PsEmitter
 
         // A program's operands: PowerShell expands `*` and a leading `~` in every one that is not written in quotes.
         bool programCall = !mergeRunner && !isScriptCommand && commandWordText.Length > 0
-            && (dynamicName || needsCallOperator || IsProgramName(cmd) && !IsPowerShellCommandName(GetLiteralValue(cmd.Words[0])!));
+            && (dynamicName || needsCallOperator || IsProgramName(cmd, orFunction: true) && !IsPowerShellCommandName(GetLiteralValue(cmd.Words[0])!));
 
         // An operand PowerShell's binder would rewrite: every dash word for a run-time name or a merged-stderr run, else
         // the words no PowerShell callee receives intact (QuotedDashOperand). A Verb-Noun command keeps its syntax.
@@ -14800,13 +14801,14 @@ public static partial class PsEmitter
     }
 
     /// <summary>True when the command word is a literal name that only a program (or a function or command defined elsewhere)
-    /// answers to: not a ps-bash command, builtin, keyword or function of this script.</summary>
-    private static bool IsProgramName(Command.Simple cmd)
+    /// answers to: not a ps-bash command, builtin or keyword, nor a function of this script. With <paramref name="orFunction"/>
+    /// such a function counts: its definition may never run (<c>command -v x || x() { ...; }</c>).</summary>
+    private static bool IsProgramName(Command.Simple cmd, bool orFunction = false)
     {
         if (cmd.Words.IsDefaultOrEmpty || GetLiteralValue(cmd.Words[0]) is not { Length: > 0 } name) return false;
         return StdinReaders.Classify(name) == StdinReaders.Kind.Native
             && !IsMappedCommandName(name)
-            && _definedFunctions?.Contains(name) != true && _unitFunctions?.Contains(name) != true
+            && (orFunction || _definedFunctions?.Contains(name) != true && _unitFunctions?.Contains(name) != true)
             && !PsStatementKeywordCommands.Contains(name) && !PsKeywordCommandNames.Contains(name);
     }
 

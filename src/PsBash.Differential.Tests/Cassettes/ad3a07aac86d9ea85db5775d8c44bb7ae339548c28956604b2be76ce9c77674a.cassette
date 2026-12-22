@@ -1,0 +1,14 @@
+PSBASH-ORACLE-CASSETTE v1
+bash-version: 5.3.9(1)-release
+exit-code: 0
+script-length: 370
+stdout-length: 13
+stderr-length: 0
+==== SCRIPT ====
+cd "$(mktemp -d)" || exit 1; : > f1; : > f2; : > '*'; P=/usr/bin/printf; set -- '*' '~' '~/x' 'f?' '[f]1' 'a b' '' -x:y -- '\*'; command -v expand >/dev/null; if false; then xargs() { echo f; }; tsort() { echo f; }; fi; set -- '*' '~'; tsort() { echo $# "$@"; }; tsort "$@"; unset -f tsort; env() { echo e; }; unset -f env; /usr/bin/env /usr/bin/printf '<%s>' "$@"; echo
+==== STDOUT ====
+2 * ~
+<*><~>
+
+==== STDERR ====
+
