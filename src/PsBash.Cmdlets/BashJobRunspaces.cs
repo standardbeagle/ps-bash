@@ -107,7 +107,7 @@ public static class BashJobRunspaces
             // Dot-sourced (useLocalScope: false): the body runs at the runspace's global scope, as the script text did.
             ps.AddCommand(JobScript.FunctionName, useLocalScope: false)
                 .AddParameter("__bgStatus", status).AddParameter("__bgTurn", turn).AddParameter("__bgBody", block);
-            Bind(ps, modulePath, turn);
+            Bind(ps, modulePath, turn, session.PSVariable.GetValue("HOME") as string);
             scalars.Attach(ps.Runspace);
             Inherit(ps, ps.Runspace, location, globals);
             // The launch: the job's sleeps count from here (JobClock), as a forked job's do in bash. After the bind: time the
@@ -150,7 +150,7 @@ public static class BashJobRunspaces
     /// the idle set, unless none is idle, when it opens one itself.
     /// <paramref name="modulePath"/> is the PsBash.psm1 a job runspace imports.
     /// </summary>
-    public static void Bind(PowerShell ps, string? modulePath) => Bind(ps, modulePath, null);
+    public static void Bind(PowerShell ps, string? modulePath) => Bind(ps, modulePath, null, null);
 
     /// <summary>
     /// <see cref="Bind(PowerShell, string?)"/> for a nested shell (<see cref="NestedShell"/>): <paramref name="beforeRelease"/>
@@ -159,10 +159,16 @@ public static class BashJobRunspaces
     /// so it may run an invocation of its own on the runspace (it waits for the first to finish). It returns whether the
     /// runspace may be reused.
     /// </summary>
-    internal static void BindShell(PowerShell ps, string? modulePath, Func<Runspace, bool> beforeRelease) =>
-        Bind(ps, modulePath, null, beforeRelease);
+    internal static void BindShell(PowerShell ps, string? modulePath, string? home, Func<Runspace, bool> beforeRelease) =>
+        Bind(ps, modulePath, null, home, beforeRelease);
 
-    private static void Bind(PowerShell ps, string? modulePath, JobTurn? turn, Func<Runspace, bool>? beforeRelease = null)
+    /// <summary>
+    /// The one place a runspace is handed out. It starts at its baseline (<see cref="Baseline.Restore"/>, or it was just
+    /// opened), but <c>$HOME</c>, which <c>~</c> also is, is part of no baseline: PowerShell takes it from the process
+    /// environment when the runspace opens, whoever's command that environment belongs to then. So the calling shell's
+    /// <paramref name="home"/> is set here, every time.
+    /// </summary>
+    private static void Bind(PowerShell ps, string? modulePath, JobTurn? turn, string? home, Func<Runspace, bool>? beforeRelease = null)
     {
         ArgumentNullException.ThrowIfNull(ps);
         if (!string.IsNullOrEmpty(modulePath)) Interlocked.CompareExchange(ref _modulePath, modulePath, null);
@@ -171,6 +177,12 @@ public static class BashJobRunspaces
         {
             Interlocked.Increment(ref _coldOpens);
             rs = Open();
+        }
+        try { SetHome(rs, home); }
+        catch
+        {
+            Release(rs, false);
+            throw;
         }
         ps.Runspace = rs;
         int released = 0;
@@ -198,6 +210,22 @@ public static class BashJobRunspaces
         };
         // Where the host did not warm ahead (a plain module import, a one-shot host), the first job starts it.
         WarmAhead(null);
+    }
+
+    /// <summary>
+    /// <c>$HOME</c> of the idle <paramref name="rs"/>, in shell form, as PowerShell has it: read-only and in every scope. Through
+    /// the variable provider, whose <c>force</c> replaces a read-only variable without running a pipeline. The file system
+    /// provider's own home (PowerShell's <c>~</c>) follows.
+    /// </summary>
+    private static void SetHome(Runspace rs, string? home)
+    {
+        // No HOME: the account's folder, as bash's `~`. Without that either, nothing is known: what is there must not stay.
+        home ??= PsBash.Core.Platform.AccountNames.CurrentHomeFolder() is { } account ? PsBash.Core.BashPath.ToShell(account) : "";
+        var proxy = rs.SessionStateProxy;
+        if (string.Equals(proxy.GetVariable("HOME") as string, home, StringComparison.Ordinal)) return;
+        proxy.InvokeProvider.Item.Set(["Variable:HOME"],
+            new PSVariable("HOME", home, ScopedItemOptions.ReadOnly | ScopedItemOptions.AllScope), force: true, literalPath: true);
+        if (home.Length > 0) proxy.Provider.GetOne("FileSystem").Home = BashRuntime.MapPath(home);
     }
 
     /// <summary>
@@ -705,7 +733,13 @@ public static class BashJobRunspaces
                     if (v.Name == "BashBgLastPid") return false;
                     try { session.PSVariable.Remove("global:" + v.Name); } catch (Exception) { }
                 }
-                else if (!ReferenceEquals(was.Value, v.Value) && (v.Options & (ScopedItemOptions.ReadOnly | ScopedItemOptions.Constant)) == 0)
+                else if ((v.Options & (ScopedItemOptions.ReadOnly | ScopedItemOptions.Constant)) != 0)
+                {
+                    // It cannot be put back here, so it must not have changed. $HOME is set at every hand-out (Bind), and
+                    // $? is PowerShell's status of the last statement. REGRESSION: a changed one stayed for the next user.
+                    if (v.Name is not ("HOME" or "?") && !Equals(was.Value, v.Value)) return false;
+                }
+                else if (!ReferenceEquals(was.Value, v.Value))
                 {
                     // The job started jobs of its own: their records are in this runspace's job table.
                     if (v.Name == "BashBgLastPid") return false;

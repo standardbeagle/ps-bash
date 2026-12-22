@@ -91,6 +91,17 @@ public static unsafe class AccountNames
         return false;
     }
 
+    /// <summary>
+    /// The home folder of the account this process runs as, whatever HOME says: bash's <c>~</c> when there is no HOME.
+    /// Null when the system cannot say.
+    /// </summary>
+    public static string? CurrentHomeFolder()
+    {
+        if (OperatingSystem.IsWindows())
+            return Environment.GetFolderPath(Environment.SpecialFolder.UserProfile) is { Length: > 0 } profile ? profile : null;
+        return CurrentUserName() is { } name && TryHomeFolder(name, out var home) ? home : null;
+    }
+
     [DllImport("libc", EntryPoint = "getpwnam_r")]
     private static extern int getpwnam_r(byte* name, byte* pwd, byte* buf, nuint buflen, IntPtr* result);
 

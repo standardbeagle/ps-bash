@@ -206,7 +206,7 @@ public sealed class NestedShell : IDisposable
         StrongBoxEnd? endBox = null;
         try
         {
-            BashJobRunspaces.BindShell(ps, modulePath, rs =>
+            BashJobRunspaces.BindShell(ps, modulePath, Home(cmdlet.SessionState), rs =>
             {
                 // Off the runspace's thread, once the script's invocation is over and before the runspace can serve anyone
                 // else: End (the status, then the cleanup) as an invocation of its own, then what this shell attached goes.
@@ -358,6 +358,15 @@ public sealed class NestedShell : IDisposable
         // bash puts no time limit on a child shell (InvokeBashBashCommand: the launcher's idle bound covers the outer call).
         yield return ("PSBASH_TIMEOUT", null, false);
     }
+
+    /// <summary>
+    /// The shell's home folder, in shell form: the exported HOME it inherits (<c>HOME=/x bash -c ...</c> included); null when
+    /// it inherits none (<c>unset HOME</c>), and the account's folder is used. On Windows the calling shell's <c>$HOME</c>:
+    /// there that is the user profile, not the variable HOME (SdkWorker.SyncHomeToEnvironment).
+    /// </summary>
+    private static string? Home(SessionState caller) =>
+        OperatingSystem.IsWindows() ? caller.PSVariable.GetValue("HOME") as string
+        : ShellExports.Get("HOME") is { } home ? BashPath.ToShell(home) : null;
 
     /// <summary><c>$0</c>, the positional parameters and <c>BASH_SOURCE</c>, as the launcher's preamble sets them.</summary>
     private static string Preamble(Plan plan) =>
