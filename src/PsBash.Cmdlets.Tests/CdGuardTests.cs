@@ -103,7 +103,7 @@ public class CdGuardTests : IClassFixture<SharedPwshFixture>
     [InlineData("'C:\\Program Files'")]
     public void OnWindows_ADrivePathWithAQuotedPart_IsEntered(string word)
     {
-        Skip.IfNot(OperatingSystem.IsWindows(), "no drives elsewhere");
+        Skip.IfNot(OperatingSystem.IsWindows(), "drive letters are Windows-only");
         try
         {
             var r = CmdResult.Run(_fixture.AcquireFresh(), PsEmitter.Transpile("cd " + word + "; echo $?") + "; (Get-Location).ProviderPath");
