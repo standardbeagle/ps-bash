@@ -26,8 +26,8 @@ its parent: `rm -rf C:` could remove that folder, and is now refused like `rm -r
 (`\\?\GLOBALROOT\Device\…`) and `\\` count as the root too. `mv` refuses a root as its source before it copies anything. `C:foo`
 stays an ordinary name.
 
-**A program in a background job keeps its output** when it is done before it has read its input: `{ seq 20000 | prog; } &` could
-print nothing.
+**A program in a background job keeps its output on Linux and macOS** when it is done before it has read its input:
+`{ seq 20000 | prog; } &` could print nothing.
 
 **Nested shells and background jobs start as children of their own shell.** Since 0.15.8, `sh -c` and `bash -c` could see the `HOME` of
 an earlier call to the same host, and `shopt` options that another nested shell had set. `~` in a background job could be an earlier
