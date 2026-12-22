@@ -282,8 +282,7 @@ public sealed class InvokeBashNativeCommand : BashCmdlet
     internal static int RunMerged(PSCmdlet cmdlet, string path, IEnumerable<string> args, bool inheritStdin,
         string? workDir = null, IEnumerable<object?>? input = null)
     {
-        var psi = ProgramStartInfo(cmdlet, path, args);
-        if (workDir is not null) psi.WorkingDirectory = workDir;
+        var psi = ProgramStartInfo(cmdlet, path, args, workDir);
         using var child = BashRuntime.StartChildProcessStreaming(psi, keepStdinOpen: input is not null,
             new ChildStdioMode(MergeStderr: StderrMerge.JoinsStdout(cmdlet), InheritStdin: input is null && inheritStdin));
         if (input is not null)
@@ -299,7 +298,8 @@ public sealed class InvokeBashNativeCommand : BashCmdlet
         return child.Complete(cmdlet);
     }
 
-    internal static ProcessStartInfo ProgramStartInfo(PSCmdlet cmdlet, string path, IEnumerable<string> args)
+    /// <param name="workDir">The program's own folder: then it does not matter whether the session's still exists.</param>
+    internal static ProcessStartInfo ProgramStartInfo(PSCmdlet cmdlet, string path, IEnumerable<string> args, string? workDir = null)
     {
         var psi = new ProcessStartInfo { FileName = path, UseShellExecute = false };
         if (IsBatchFile(path))
@@ -313,7 +313,7 @@ public sealed class InvokeBashNativeCommand : BashCmdlet
         {
             foreach (var a in args) psi.ArgumentList.Add(a);
         }
-        if (SessionDirectory.ForProgram(cmdlet.SessionState) is { } folder) psi.WorkingDirectory = folder;
+        if ((workDir ?? SessionDirectory.ForProgram(cmdlet.SessionState)) is { } folder) psi.WorkingDirectory = folder;
         return psi;
     }
 
