@@ -80,8 +80,8 @@ public sealed class HostFoldersTests : IDisposable
         CallerSets(which);
         if (commandEnds) HostFolders.Restore();
         go.Release(100);
-        Assert.True(HangGuard.SpinUntil(() => opened.TryPeek(out var first) && first.Disposed), "the half-open spare was kept");
-        Assert.True(HangGuard.SpinUntil(() => pool.IsReady), "the host never became ready");
+        await pool.WhenFirstWarm.WaitAsync(HangGuard.Limit); // the pool has decided about it
+        Assert.True(opened.First().Disposed, "the half-open spare was kept");
         HostFolders.Restore();
 
         var next = await pool.AcquireAsync().WaitAsync(HangGuard.Limit);
