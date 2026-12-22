@@ -2625,7 +2625,7 @@ public class PsEmitterTests
     // (BashRuntime.MapPath → RuntimePath.Map), as the emitter's literal /tmp rewrite does at
     // transpile time; a literal keeps its transpile-time mapping and no runtime call.
     [Theory]
-    [InlineData("cd $d/sub", "$__psbash_cd_target = $(& { [string]$args[0] } \"$env:d/sub\");")]
+    [InlineData("cd $d/sub", "$__psbash_cd_target = $(& { -join ($args | ForEach-Object { [string]$_ }) } \"$env:d/sub\");")]
     [InlineData("cd $d/sub", "GetFullPath([PsBash.Cmdlets.BashRuntime]::MapPath([string]([string]$__psbash_cd_target))")]
     [InlineData("[ -e \"$d/f\" ]", "Test-BashPath $(& { [PsBash.Cmdlets.BashRuntime]::MapPath([string]($args[0])) } \"$env:d/f\")")]
     [InlineData("while read l; do :; done < $d/f", "Invoke-BashCat $(& { [PsBash.Cmdlets.BashRuntime]::MapPath([string]($args[0])) } \"$env:d/f\") -RawStdinBytes")]
@@ -2649,7 +2649,7 @@ public class PsEmitterTests
     }
 
     [Theory]
-    [InlineData("cd ~/work/x", "$__psbash_cd_target = $null; $__psbash_cd_target = $(& { [string]$args[0] } \"$HOME/work/x\")")]
+    [InlineData("cd ~/work/x", "$__psbash_cd_target = $null; $__psbash_cd_target = $(& { -join ($args | ForEach-Object { [string]$_ }) } \"$HOME/work/x\")")]
     [InlineData("ls ~/work/x", "Invoke-BashLs \"$HOME/work/x\"")]
     public void Transpile_TildeSlash_KeepsForwardSlashSeparator(string bash, string expectedPrefix)
     {

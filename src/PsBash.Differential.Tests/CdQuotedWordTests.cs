@@ -76,11 +76,11 @@ public class CdQuotedWordTests
     public Task PushdAndPopd()
         => Eq("pushd my\\ dir >/dev/null; r 1; pushd ./'my dir' >/dev/null; echo \"${PWD##*/}\"; popd >/dev/null; r 2; pushd ./'nosuch' 2>/dev/null; r 3");
 
-    /// <summary>PowerShell ran the name. The programs here only print.</summary>
+    /// <summary>PowerShell started a program of that name, and cd went where its output said. The program here writes one file.</summary>
     [SkippableFact]
     public Task TheNameIsNeverRunAsACommand()
-        => Eq("printf '#!/bin/sh\\necho RAN\\n' > 'my tool'; printf '#!/bin/sh\\necho RAN\\n' > tool; chmod +x 'my tool' tool; PATH=\"$top:$PATH\"\n"
-            + "cd ./'my tool' 2>/dev/null; r 1; cd ./my\\ tool 2>/dev/null; r 2; cd to'ol' 2>/dev/null; r 3; cd my\\ tool 2>/dev/null; r 4; x=$(cd ./'my tool' 2>/dev/null); echo \"[$x]\"; cd to*l 2>/dev/null; r 5");
+        => Eq("printf '#!/bin/sh\\necho x > \"%s/started\"\\necho \"%s/ab\"\\n' \"$top\" \"$top\" > 'my tool'; cat 'my tool' > tool; chmod +x 'my tool' tool; PATH=\"$top:$PATH\"\n"
+            + "cd ./'my tool' 2>/dev/null; r 1; cd ./my\\ tool 2>/dev/null; r 2; cd to'ol' 2>/dev/null; r 3; cd my\\ tool 2>/dev/null; r 4; x=$(cd ./'my tool' 2>/dev/null); echo \"[$x]\"; cd to*l 2>/dev/null; r 5; [ -e started ] && echo started || echo not started");
 
     /// <summary>bash 5.3: <c>cd: null directory</c>. bash 5.2.21 answers 0 for 1 to 4 and stays.</summary>
     [SkippableFact]

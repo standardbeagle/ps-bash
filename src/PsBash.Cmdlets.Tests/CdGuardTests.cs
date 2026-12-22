@@ -14,6 +14,9 @@ public class CdGuardTests : IClassFixture<SharedPwshFixture>
 {
     private readonly SharedPwshFixture _fixture;
 
+    // The tests go back to the test's own folder, not to where they began: an earlier class of the collection can leave the
+    // process in a folder that is gone.
+
     public CdGuardTests(SharedPwshFixture fixture) => _fixture = fixture;
 
     [Theory]
@@ -28,10 +31,10 @@ public class CdGuardTests : IClassFixture<SharedPwshFixture>
     [InlineData("(1 / 0)")]
     public void ATargetThatCameOutEmpty_IsAnErrorAndMovesNothing(string target)
     {
-        const string word = "$(& { [string]$args[0] } \"$env:x/y\")";
+        string word = PsBuild.ArgumentText("\"$env:x/y\"");
         string cd = PsEmitter.Transpile("cd $x/y")!;
         Assert.Contains("$__psbash_cd_target = " + word, cd);
-        string dir = Directory.CreateTempSubdirectory("psb-cd-").FullName, before = Environment.CurrentDirectory;
+        string dir = Directory.CreateTempSubdirectory("psb-cd-").FullName;
         string here = Path.Combine(dir, "here"), other = Path.Combine(dir, "other");
         Directory.CreateDirectory(here);
         Directory.CreateDirectory(other);
@@ -47,7 +50,7 @@ public class CdGuardTests : IClassFixture<SharedPwshFixture>
         }
         finally
         {
-            SharedPwshFixture.RestoreProcessWorkingDirectory(before);
+            Environment.CurrentDirectory = AppContext.BaseDirectory;
             Directory.Delete(here);
             Directory.Delete(other);
             Directory.Delete(dir);
@@ -66,11 +69,13 @@ public class CdGuardTests : IClassFixture<SharedPwshFixture>
     [InlineData("*")]
     [InlineData("\"$PWD\"/a*")]
     [InlineData("\"$PWD\"/x*")]
+    [InlineData("\"$PWD\"'/'a*")]
+    [InlineData("$PWD/a*")]
     [InlineData("a[b]c")]
     [InlineData("{abc,xone}")]
     public void APattern_NeverSucceedsWithoutMoving(string word)
     {
-        string dir = Directory.CreateTempSubdirectory("psb-cd-").FullName, before = Environment.CurrentDirectory;
+        string dir = Directory.CreateTempSubdirectory("psb-cd-").FullName;
         string[] folders = ["abc", "xone", "xtwo"];
         foreach (var f in folders) Directory.CreateDirectory(Path.Combine(dir, f));
         try
@@ -82,7 +87,7 @@ public class CdGuardTests : IClassFixture<SharedPwshFixture>
         }
         finally
         {
-            SharedPwshFixture.RestoreProcessWorkingDirectory(before);
+            Environment.CurrentDirectory = AppContext.BaseDirectory;
             foreach (var f in folders) Directory.Delete(Path.Combine(dir, f));
             Directory.Delete(dir);
         }
@@ -99,19 +104,18 @@ public class CdGuardTests : IClassFixture<SharedPwshFixture>
     public void OnWindows_ADrivePathWithAQuotedPart_IsEntered(string word)
     {
         Skip.IfNot(OperatingSystem.IsWindows(), "no drives elsewhere");
-        string before = Environment.CurrentDirectory;
         try
         {
             var r = CmdResult.Run(_fixture.AcquireFresh(), PsEmitter.Transpile("cd " + word + "; echo $?") + "; (Get-Location).ProviderPath");
             Assert.Equal(["0", @"C:\Program Files"], r.Lines);
         }
-        finally { SharedPwshFixture.RestoreProcessWorkingDirectory(before); }
+        finally { Environment.CurrentDirectory = AppContext.BaseDirectory; }
     }
 
     [Fact]
     public void ATargetThatIsThere_IsEntered()
     {
-        string dir = Directory.CreateTempSubdirectory("psb-cd-").FullName, before = Environment.CurrentDirectory;
+        string dir = Directory.CreateTempSubdirectory("psb-cd-").FullName;
         Directory.CreateDirectory(Path.Combine(dir, "my dir"));
         try
         {
@@ -121,7 +125,7 @@ public class CdGuardTests : IClassFixture<SharedPwshFixture>
         }
         finally
         {
-            SharedPwshFixture.RestoreProcessWorkingDirectory(before);
+            Environment.CurrentDirectory = AppContext.BaseDirectory;
             Directory.Delete(Path.Combine(dir, "my dir"));
             Directory.Delete(dir);
         }

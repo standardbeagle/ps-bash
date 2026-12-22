@@ -14652,7 +14652,7 @@ public static partial class PsEmitter
             else
                 // Anything else is ARGUMENT-mode text (`$env:d/sub`, `a*`): an assignment's right side is expression
                 // mode, where a `/` divides and a bare word is a command to run. Evaluate it as an argument.
-                targetExpr = "$(& { [string]$args[0] } " + emitted + ")";
+                targetExpr = PsBuild.ArgumentText(emitted);
         }
 
         // CDPATH (`CDPATH=/srv; cd app` lands in /srv/app and echoes it) only matters for a target that may be relative
