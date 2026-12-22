@@ -11,28 +11,27 @@ namespace PsBash.Cmdlets;
 /// <item>the shell's logical cwd (<c>$global:__PsBashCwd</c>), which <c>pwd</c> prints.</item>
 /// </list>
 /// A folder the location cannot enter (<see cref="SessionDirectory"/>) is noted as the session's instead, for as long.
+/// A caller whose folder the child took away is put back in it all the same (<see cref="SessionDirectory.GoBack"/>).
 /// <c>$PWD</c> / <c>$OLDPWD</c> stay as they were: GNU <c>env -C d printenv PWD</c> prints the caller's directory.
 /// REGRESSION: <c>env -C</c> moved only the location, so <c>env -C DIR pwd</c> printed the original directory while
 /// <c>env -C DIR ls</c> listed DIR. Guard: <c>ChildDirectoryGuardTests</c> (no other cmdlet moves the location).
 /// </summary>
 internal sealed class ChildDirectory : IDisposable
 {
-    private const string StackName = "psbash-child-dir";
     private const string LogicalCwd = "global:__PsBashCwd";
 
     private readonly PSCmdlet _cmdlet;
-    private readonly string _previousProcessCwd;
-    private readonly object? _previousLogical;
-    private readonly object? _previousStand;
-    private bool _pushed;
+    private readonly string? _previousProcessCwd;
+    private readonly SessionDirectory.Place _previous;
     private bool _disposed;
 
     private ChildDirectory(PSCmdlet cmdlet)
     {
         _cmdlet = cmdlet;
-        _previousProcessCwd = Environment.CurrentDirectory;
-        _previousLogical = cmdlet.SessionState.PSVariable.GetValue(LogicalCwd, null);
-        _previousStand = SessionDirectory.Save();
+        // The process may stand in a folder that was removed: it has no path to go back to, and the child can still run.
+        try { _previousProcessCwd = Environment.CurrentDirectory; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { _previousProcessCwd = null; }
+        _previous = SessionDirectory.Here(cmdlet.SessionState);
     }
 
     /// <summary>Moves all three to <paramref name="fullPath"/> (an existing directory, provider form) until disposed.</summary>
@@ -41,8 +40,6 @@ internal sealed class ChildDirectory : IDisposable
         var scope = new ChildDirectory(cmdlet);
         try
         {
-            cmdlet.SessionState.Path.PushCurrentLocation(StackName);
-            scope._pushed = true;
             if (SessionDirectory.NeedsStand(fullPath))
             {
                 Environment.CurrentDirectory = fullPath;
@@ -68,12 +65,7 @@ internal sealed class ChildDirectory : IDisposable
         if (_disposed) return;
         _disposed = true;
         // Best-effort each: the child may have removed a directory, and none of these may mask its own outcome.
-        if (_pushed)
-        {
-            try { _cmdlet.SessionState.Path.PopLocation(StackName); } catch { /* best-effort */ }
-        }
-        try { Environment.CurrentDirectory = _previousProcessCwd; } catch { /* best-effort */ }
-        try { _cmdlet.SessionState.PSVariable.Set(LogicalCwd, _previousLogical); } catch { /* best-effort */ }
-        SessionDirectory.Restore(_previousStand);
+        try { if (_previousProcessCwd is not null) Environment.CurrentDirectory = _previousProcessCwd; } catch { /* best-effort */ }
+        try { SessionDirectory.GoBack(_cmdlet.SessionState, _previous); } catch { /* best-effort */ }
     }
 }

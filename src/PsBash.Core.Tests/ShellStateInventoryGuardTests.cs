@@ -27,6 +27,7 @@ public class ShellStateInventoryGuardTests
         ["BashVersion"] = "constant, set at module load",
         ["BashStartTime"] = "the shell's start (SECONDS base): set at module load and again by the host as each new shell starts; a script never writes it",
         ["__PsBashCwd"] = "host plumbing: the worker's working-directory request",
+        ["PWD"] = "PowerShell's own: it writes it with every location change; SessionDirectory.StayIn writes it with the one Set-Location refuses",
         ["__psbashBgRunspace"] = "marks a background job's pooled runspace (set once there, never in a shell); BashShellState.Restore reads it",
         ["__psbashJobClock"] = "a background job's launch clock (JobClock), set by the job wrapper in the job's runspace only and removed with the job's globals",
         ["__BashOperandsExpanded"] = "runspace constant: the runspace runs transpiled bash, so cmdlets take operands literally (set by the host and the job wrapper)",

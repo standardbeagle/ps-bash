@@ -78,11 +78,12 @@ public sealed class InvokeBashDirsCommand : BashCmdlet
         {
             // Drain the location stack without moving the current directory (Pop-Location moves it).
             var here = SessionDirectory.Here(SessionState);
-            // Pop until the stack is empty (PopLocation throws once it is), then return to where we were.
+            // Every entry, then return to where we were. A pop onto a folder that is gone throws, with the entry off the
+            // stack all the same.
             int depth = SessionState.Path.LocationStack(null).Count;
             for (int i = 0; i < depth; i++)
             {
-                try { SessionState.Path.PopLocation(null); } catch (InvalidOperationException) { break; }
+                try { SessionState.Path.PopLocation(null); } catch (Exception) { /* the next one */ }
             }
             if (depth > 0) SessionDirectory.GoBack(SessionState, here);
             return;

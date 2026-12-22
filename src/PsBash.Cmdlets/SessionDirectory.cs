@@ -18,6 +18,13 @@ namespace PsBash.Cmdlets;
 /// <see cref="StartOf"/>, and what it starts in another runspace gets the folder through <see cref="Stand"/> or
 /// <see cref="StandIn"/>. REGRESSION: <c>cd 'x\y'; bash -c 'echo n > f'</c> wrote into the previous folder.
 /// </para>
+/// <para>
+/// <b>A folder that is gone stays the session's.</b> PowerShell refuses to go back to a folder that was removed or renamed,
+/// and its location then stays wherever a child or a subshell took it. Whatever goes back to a folder, or starts work in
+/// one, asks <see cref="ReturnLocation"/> or <see cref="StayIn"/>: relative names there fail, as in bash, until
+/// <c>cd</c> leaves it or a folder of that name is there again.
+/// REGRESSION: <c>( cd /b; GONE ); echo n > f</c> wrote <c>/b/f</c> when GONE took away the folder the shell was in.
+/// </para>
 /// </summary>
 internal static class SessionDirectory
 {
@@ -135,16 +142,52 @@ internal static class SessionDirectory
     }
 
     /// <summary>Where the session is, to go back to with <see cref="GoBack"/> after the location moved.</summary>
-    internal readonly record struct Place(string Location, object? Stand, string? Logical);
+    internal readonly record struct Place(string Location, string Folder, object? Stand, string? Logical);
 
-    internal static Place Here(SessionState session) => new(session.Path.CurrentLocation.Path, Save(), LogicalOf(session));
+    internal static Place Here(SessionState session)
+    {
+        var location = session.Path.CurrentLocation;
+        return new(location.Path, location.ProviderPath, Save(), LogicalOf(session));
+    }
 
-    /// <summary>Back to <paramref name="place"/>: the location, and the folder it could not follow <c>cd</c> into.</summary>
+    /// <summary>Back to <paramref name="place"/>: the location (also when it is gone), and the folder it could not follow <c>cd</c> into.</summary>
     internal static void GoBack(SessionState session, Place place)
     {
-        session.Path.SetLocation(WildcardPattern.Escape(place.Location));
-        if (!string.Equals(LogicalOf(session), place.Logical, StringComparison.Ordinal)) session.PSVariable.Set("global:__PsBashCwd", place.Logical);
-        Restore(place.Stand);
+        try { ReturnLocation(session, place.Location, place.Folder); }
+        finally
+        {
+            if (!string.Equals(LogicalOf(session), place.Logical, StringComparison.Ordinal)) session.PSVariable.Set("global:__PsBashCwd", place.Logical);
+            Restore(place.Stand);
+        }
+    }
+
+    /// <summary>
+    /// Sends the location back to <paramref name="location"/>, read there earlier with its <paramref name="folder"/> (its
+    /// <c>ProviderPath</c>). A folder that is gone in the meantime becomes the session's all the same (<see cref="StayIn"/>).
+    /// </summary>
+    internal static void ReturnLocation(SessionState session, string location, string folder)
+    {
+        // Tried first, not checked first: a folder can go between a check and the move.
+        try { session.Path.SetLocation(WildcardPattern.Escape(location)); }
+        // A location on another provider (a registry key) is no folder: its error is the caller's.
+        catch (Exception) when (Path.IsPathFullyQualified(folder)) { StayIn(session, folder); }
+    }
+
+    /// <summary>
+    /// Puts the location in <paramref name="folder"/> (a full path) although it does not exist, which <c>Set-Location</c>
+    /// refuses: the state PowerShell itself keeps when the folder it is in disappears. The process does not move.
+    /// </summary>
+    internal static void StayIn(SessionState session, string folder)
+    {
+        string root = Path.GetPathRoot(folder)!;
+        // On Windows a share has no drive, and a drive can be gone itself: there the location names the provider only.
+        bool noDrive = OperatingSystem.IsWindows() && (root.StartsWith(@"\\", StringComparison.Ordinal) || !Directory.Exists(root));
+        session.Path.SetLocation(noDrive
+            ? @"Microsoft.PowerShell.Core\FileSystem::" + WildcardPattern.Escape(Environment.SystemDirectory)
+            : WildcardPattern.Escape(root));
+        session.Drive.Current.CurrentLocation = noDrive ? folder : folder[root.Length..];
+        session.PSVariable.Set("global:PWD", session.Path.CurrentLocation);
+        session.PSVariable.Set("global:__PsBashCwd", folder);
     }
 
     /// <summary>

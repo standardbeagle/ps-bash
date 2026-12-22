@@ -735,6 +735,9 @@ public static class BashRuntime
     /// <summary>For the script text of a started shell: <see cref="SessionDirectory.StandIn"/>.</summary>
     public static void StandIn(SessionState session, string folder) => SessionDirectory.StandIn(session, folder);
 
+    /// <summary>For the script text of a started shell whose folder is gone: <see cref="SessionDirectory.StayIn"/>.</summary>
+    public static void StayIn(SessionState session, string folder) => SessionDirectory.StayIn(session, folder);
+
     // Off Windows a `\` is part of a name.
     private static readonly char[] Separators = OperatingSystem.IsWindows() ? ['/', '\\'] : ['/'];
 
