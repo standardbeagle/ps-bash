@@ -111,6 +111,8 @@ jobs:
       - name: ${{ matrix.suite }}.Tests
         if: matrix.suite != 'Units' && runner.os != 'macOS'
         timeout-minutes: 75
+        env:
+          PSBASH_TEST_EVIDENCE: ${{ github.workspace }}/TestResults/diag # a failed test's host log goes here
         run: ./scripts/ci-suite.sh ${{ matrix.suite }}
 
       # macOS: in the background, and every four minutes the job uploads what the suite has written so far. A macOS machine
