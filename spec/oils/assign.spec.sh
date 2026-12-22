@@ -38,7 +38,7 @@ FOO=foo\<foo printenv.py FOO
 FOO=foo echo "[$foo]"
 ## stdout: []
 ## status: 0
-## XFAIL ps-bash platform-windows-env-case Windows environment is case-insensitive: $foo reads FOO (intentional-differences.md, Platform: variable names differing only in case)
+## XFAIL ps-bash@windows platform-windows-env-case owner=standardbeagle Windows environment is case-insensitive: $foo reads FOO (intentional-differences.md, Platform: variable names differing only in case)
 ## timeout: 10
 
 #### FOO=foo fun
@@ -71,7 +71,7 @@ f [] [A]
 --- f() ---
 ## END
 ## status: 127
-## XFAIL ps-bash platform-windows-env-case Windows environment is case-insensitive: $foo reads FOO (intentional-differences.md, Platform: variable names differing only in case)
+## XFAIL ps-bash@windows platform-windows-env-case owner=standardbeagle Windows environment is case-insensitive: $foo reads FOO (intentional-differences.md, Platform: variable names differing only in case)
 ## timeout: 10
 
 #### Escaped = in command name
@@ -136,7 +136,6 @@ v2=
 
 #### assignments / array assignments not interpreted after 'echo'
 a=1 echo b[0]=2 c=3
-# zsh interprets [0] as some kind of glob
 ## stdout: b[0]=2 c=3
 ## status: 0
 ## timeout: 10
@@ -152,7 +151,6 @@ f() {
   echo a=\'$a\'
 }
 f 'x=y a=b'
-# osh and zsh don't do word splitting
 ## STDOUT:
 x='y a=b'
 a=''
@@ -214,8 +212,6 @@ c=new
 echo status=$?
 
 # in OSH and zsh, this is an invalid variable name
-
-# most shells make two variable read-only
 ## STDOUT:
 status=1
 status=1

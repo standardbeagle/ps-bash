@@ -84,7 +84,7 @@ D a b c d
 a b
 ## END
 ## status: 0
-## XFAIL ps-bash platform-windows-filenames Windows file names cannot hold " * ? | < > :, lose a trailing dot, and are case-insensitive (intentional-differences.md, Platform: file names)
+## XFAIL ps-bash@windows platform-windows-filenames owner=standardbeagle Windows file names cannot hold " * ? | < > :, lose a trailing dot, and are case-insensitive (intentional-differences.md, Platform: file names)
 ## timeout: 10
 
 #### Ignore globs with char classes like [[:alnum:]]

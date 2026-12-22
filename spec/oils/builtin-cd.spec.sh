@@ -6,7 +6,7 @@ cd /
 echo $PWD
 ## stdout: /
 ## status: 0
-## XFAIL ps-bash platform-windows-paths Windows paths: / is C:/ and /tmp is a Windows directory, so pwd, $PWD and dirs print C:/... where bash prints /... (intentional-differences.md, Platform: paths)
+## XFAIL ps-bash@windows platform-windows-paths owner=standardbeagle Windows paths: / is C:/ and /tmp is a Windows directory, so pwd, $PWD and dirs print C:/... where bash prints /... (intentional-differences.md, Platform: paths)
 ## timeout: 10
 
 #### cd BAD/..
@@ -68,7 +68,7 @@ cd /
 pwd
 ## stdout: /
 ## status: 0
-## XFAIL ps-bash platform-windows-paths Windows paths: / is C:/ and /tmp is a Windows directory, so pwd, $PWD and dirs print C:/... where bash prints /... (intentional-differences.md, Platform: paths)
+## XFAIL ps-bash@windows platform-windows-paths owner=standardbeagle Windows paths: / is C:/ and /tmp is a Windows directory, so pwd, $PWD and dirs print C:/... where bash prints /... (intentional-differences.md, Platform: paths)
 ## timeout: 10
 
 #### setting $PWD doesn't affect the value of 'pwd' builtin
@@ -86,7 +86,7 @@ before foo
 after foo
 ## END
 ## status: 0
-## XFAIL ps-bash platform-windows-paths Windows paths: pwd prints C:/... where bash prints /tmp/... (intentional-differences.md, Platform: paths); PWD=foo itself now matches (before foo / after foo)
+## XFAIL ps-bash@windows platform-windows-paths owner=standardbeagle Windows paths: pwd prints C:/... where bash prints /tmp/... (intentional-differences.md, Platform: paths); PWD=foo itself now matches (before foo / after foo)
 ## timeout: 10
 
 #### unset PWD; then pwd
@@ -104,7 +104,7 @@ PWD=
 PWD=
 ## END
 ## status: 0
-## XFAIL ps-bash platform-windows-paths Windows paths: / is C:/ and /tmp is a Windows directory, so pwd, $PWD and dirs print C:/... where bash prints /... (intentional-differences.md, Platform: paths)
+## XFAIL ps-bash@windows platform-windows-paths owner=standardbeagle Windows paths: / is C:/ and /tmp is a Windows directory, so pwd, $PWD and dirs print C:/... where bash prints /... (intentional-differences.md, Platform: paths)
 ## timeout: 10
 
 #### remove pwd dir
@@ -123,7 +123,7 @@ status=0
 status=0
 ## END
 ## status: 0
-## XFAIL ps-bash platform-windows-cwd-lock Windows cannot remove a process's current directory (rmdir of $PWD fails; Linux allows it) (intentional-differences.md, Platform)
+## XFAIL ps-bash@windows platform-windows-cwd-lock owner=standardbeagle Windows cannot remove a process's current directory (rmdir of $PWD fails; Linux allows it) (intentional-differences.md, Platform)
 ## timeout: 10
 
 #### cd to nonexistent dir
@@ -138,7 +138,7 @@ cd -- /
 echo $PWD
 ## stdout: /
 ## status: 0
-## XFAIL ps-bash platform-windows-paths Windows paths: / is C:/ and /tmp is a Windows directory, so pwd, $PWD and dirs print C:/... where bash prints /... (intentional-differences.md, Platform: paths)
+## XFAIL ps-bash@windows platform-windows-paths owner=standardbeagle Windows paths: / is C:/ and /tmp is a Windows directory, so pwd, $PWD and dirs print C:/... where bash prints /... (intentional-differences.md, Platform: paths)
 ## timeout: 10
 
 #### unset PWD; cd /tmp is allowed (regression)
@@ -147,7 +147,7 @@ unset PWD; cd /tmp
 pwd
 ## stdout: /tmp
 ## status: 0
-## XFAIL ps-bash platform-windows-paths Windows paths: / is C:/ and /tmp is a Windows directory, so pwd, $PWD and dirs print C:/... where bash prints /... (intentional-differences.md, Platform: paths)
+## XFAIL ps-bash@windows platform-windows-paths owner=standardbeagle Windows paths: / is C:/ and /tmp is a Windows directory, so pwd, $PWD and dirs print C:/... where bash prints /... (intentional-differences.md, Platform: paths)
 ## timeout: 10
 
 #### CDPATH is respected
@@ -159,16 +159,13 @@ CDPATH='/tmp/spam:/tmp/eggs'
 cd foo
 echo status=$?
 pwd
-
-
-# doesn't print the dir
 ## STDOUT:
 /tmp/spam/foo
 status=0
 /tmp/spam/foo
 ## END
 ## status: 0
-## XFAIL ps-bash platform-windows-paths Windows paths: / is C:/ and /tmp is a Windows directory, so pwd, $PWD and dirs print C:/... where bash prints /... (intentional-differences.md, Platform: paths)
+## XFAIL ps-bash@windows platform-windows-paths owner=standardbeagle Windows paths: / is C:/ and /tmp is a Windows directory, so pwd, $PWD and dirs print C:/... where bash prints /... (intentional-differences.md, Platform: paths)
 ## timeout: 10
 
 #### chdir is a synonym for cd - busybox ash

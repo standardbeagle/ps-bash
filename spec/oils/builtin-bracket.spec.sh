@@ -560,7 +560,7 @@ status=0
 status=1
 ## END
 ## status: 0
-## XFAIL ps-bash platform-windows-no-sticky-bit Windows has no sticky bit, so test -k /tmp is false (intentional-differences.md, Platform)
+## XFAIL ps-bash@windows platform-windows-no-sticky-bit owner=standardbeagle Windows has no sticky bit, so test -k /tmp is false (intentional-differences.md, Platform)
 ## timeout: 10
 
 #### More negative numbers

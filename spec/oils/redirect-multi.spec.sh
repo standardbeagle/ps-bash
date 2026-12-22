@@ -17,7 +17,7 @@ hi
 escaped
 ## END
 ## status: 0
-## XFAIL ps-bash platform-windows-glob-char-in-filename the case creates a file whose name holds * (one-*, zz-*-xx), which Windows does not allow
+## XFAIL ps-bash@windows platform-windows-glob-char-in-filename owner=standardbeagle the case creates a file whose name holds * (one-*, zz-*-xx), which Windows does not allow
 ## timeout: 10
 
 #### File redirect without matching any file
@@ -31,7 +31,7 @@ status=0
 zz-*-xx
 ## END
 ## status: 0
-## XFAIL ps-bash platform-windows-glob-char-in-filename the case creates a file whose name holds * (one-*, zz-*-xx), which Windows does not allow
+## XFAIL ps-bash@windows platform-windows-glob-char-in-filename owner=standardbeagle the case creates a file whose name holds * (one-*, zz-*-xx), which Windows does not allow
 ## timeout: 10
 
 #### File redirect without matching any file, with failglob

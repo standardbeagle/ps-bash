@@ -4,8 +4,6 @@
 #### SHELLOPTS is readonly
 SHELLOPTS=x
 echo status=$?
-
-# Setting a readonly variable in osh is a hard failure.
 ## stdout: status=1
 ## status: 0
 ## timeout: 10

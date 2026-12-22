@@ -414,9 +414,6 @@ echo pipeline=$_
 
 ( echo subshell=$_ )
 echo done=$_
-
-
-# very weird semantics for zsh!
 ## STDOUT:
 last=lastpipe
 pipeline=last=lastpipe

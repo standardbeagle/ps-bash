@@ -34,7 +34,6 @@ show_value() {
 }
 days=([monday]=eggs [tuesday]=bread [sunday]=jam)
 show_value days sunday
-#  mksh note: it coerces "days" to 0?  Horrible.
 ## stdout: jam
 ## status: 0
 ## timeout: 10
@@ -50,7 +49,6 @@ caller() {
   show_value shadock 2
 }
 caller
-# mksh appears not to have local arrays!
 ## stdout: zo
 ## status: 0
 ## timeout: 10
@@ -138,9 +136,6 @@ ref='#'
 echo ref=$ref
 typeset -n ref
 echo ref=$ref
-
-
-# mksh does respect it!!  Gah.
 ## STDOUT:
 ref=#
 ref=#
@@ -242,9 +237,6 @@ typeset -n ref2=undef
 echo ref2=$ref2
 ref2=x
 echo ref2=$ref2
-
-
-# mksh gives a good error: empty nameref target
 ## STDOUT:
 ref=
 ref=

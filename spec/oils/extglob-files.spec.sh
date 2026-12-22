@@ -20,7 +20,7 @@ ext=cc
 echo foo.?($ext|h)
 ## stdout: foo. foo.cc foo.h
 ## status: 0
-## XFAIL ps-bash platform-windows-filenames Windows file names cannot hold " * ? | < > :, lose a trailing dot, and are case-insensitive (intentional-differences.md, Platform: file names)
+## XFAIL ps-bash@windows platform-windows-filenames owner=standardbeagle Windows file names cannot hold " * ? | < > :, lose a trailing dot, and are case-insensitive (intentional-differences.md, Platform: file names)
 ## timeout: 10
 
 #### *() matches 0 or more

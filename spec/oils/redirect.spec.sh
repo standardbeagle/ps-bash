@@ -130,7 +130,6 @@ hi
 # the completion of the command.
 : >/dev/null 2> /
 echo hello
-# dash/mksh terminates the execution of script on the redirection.
 ## stdout: hello
 ## status: 0
 ## timeout: 10

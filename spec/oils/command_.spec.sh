@@ -7,7 +7,7 @@ PATH=/bin
 { which ls; }
 ## stdout: /bin/ls
 ## status: 0
-## XFAIL ps-bash platform-windows-unix-bin expects /bin/ls, which Windows does not have (intentional-differences.md, Platform)
+## XFAIL ps-bash@windows platform-windows-unix-bin owner=standardbeagle expects /bin/ls, which Windows does not have (intentional-differences.md, Platform)
 ## timeout: 10
 
 #### Name too long
@@ -44,22 +44,20 @@ two
 status=0
 ## END
 ## status: 0
-## XFAIL ps-bash platform-windows-exec-bit Windows has no execute bit: a file without chmod +x earlier on PATH is still taken as the command (intentional-differences.md, Platform)
+## XFAIL ps-bash@windows platform-windows-exec-bit owner=standardbeagle Windows has no execute bit: a file without chmod +x earlier on PATH is still taken as the command (intentional-differences.md, Platform)
 ## timeout: 10
 
 #### hash without args prints the cache
 whoami >/dev/null
 hash
 echo status=$?
-
-# bash uses a weird table.  Although we could use TSV2.
 ## STDOUT:
 hits	command
    1	/usr/bin/whoami
 status=0
 ## END
 ## status: 0
-## XFAIL ps-bash platform-windows-unix-bin expects /usr/bin/whoami: on Windows whoami is ps-bash's own command, which hash treats like a builtin (never hashed), and the PATH program is C:\Windows\System32\whoami.exe (intentional-differences.md, Platform)
+## XFAIL ps-bash@windows platform-windows-unix-bin owner=standardbeagle expects /usr/bin/whoami: on Windows whoami is ps-bash's own command, which hash treats like a builtin (never hashed), and the PATH program is C:\Windows\System32\whoami.exe (intentional-differences.md, Platform)
 ## timeout: 10
 
 #### hash with args
@@ -68,15 +66,13 @@ echo status=$?
 hash | grep -o /whoami  # prints it twice
 hash _nonexistent_
 echo status=$?
-
-# mksh doesn't fail
 ## STDOUT:
 status=0
 /whoami
 status=1
 ## END
 ## status: 0
-## XFAIL ps-bash platform-windows-unix-bin expects /usr/bin/whoami: on Windows whoami is ps-bash's own command, which hash treats like a builtin (never hashed), and the PATH program is C:\Windows\System32\whoami.exe (intentional-differences.md, Platform)
+## XFAIL ps-bash@windows platform-windows-unix-bin owner=standardbeagle expects /usr/bin/whoami: on Windows whoami is ps-bash's own command, which hash treats like a builtin (never hashed), and the PATH program is C:\Windows\System32\whoami.exe (intentional-differences.md, Platform)
 ## timeout: 10
 
 #### hash -r doesn't allow additional args

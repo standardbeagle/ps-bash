@@ -19,14 +19,11 @@ eval -
 echo $?
 eval -z
 echo $?
-127
-0
-127
 ## STDOUT:
 127
 2
 ## END
-## status: 127
+## status: 0
 ## timeout: 10
 
 #### eval string with 'break continue return error'
@@ -106,7 +103,7 @@ FALSE
 TRUE
 ## END
 ## status: 0
-## XFAIL ps-bash platform-windows-paths ~ expands to the Windows home directory (C:/Users/...), which does not start with / (intentional-differences.md, Platform: paths)
+## XFAIL ps-bash@windows platform-windows-paths owner=standardbeagle ~ expands to the Windows home directory (C:/Users/...), which does not start with / (intentional-differences.md, Platform: paths)
 ## timeout: 10
 
 #### Eval in bash does tilde expansion in array
@@ -131,7 +128,7 @@ FALSE
 TRUE
 ## END
 ## status: 0
-## XFAIL ps-bash platform-windows-paths ~ expands to the Windows home directory (C:/Users/...), which does not start with / (intentional-differences.md, Platform: paths)
+## XFAIL ps-bash@windows platform-windows-paths owner=standardbeagle ~ expands to the Windows home directory (C:/Users/...), which does not start with / (intentional-differences.md, Platform: paths)
 ## timeout: 10
 
 #### source looks in PATH for files

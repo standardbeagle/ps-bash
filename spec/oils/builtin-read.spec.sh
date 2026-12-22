@@ -226,7 +226,6 @@ echo status=$?
 #### read usage
 read -n -1
 echo status=$?
-# zsh gives a fatal error?  seems inconsistent
 ## stdout: status=1
 ## status: 0
 ## timeout: 10
@@ -243,12 +242,6 @@ printf '%s\n' 'a b\' 'c d' | (read; argv.py "$REPLY")
 printf '%s\n' 'a b\,c d'   | (read; argv.py "$REPLY")
 printf '%s\n' 'a b\' 'c d' | (read -d ,; argv.py "$REPLY")
 printf '%s\n' 'a b\,c d'   | (read -d ,; argv.py "$REPLY")
-
-# mksh/zsh swallows "backslash + delim" instead.
-['a bc d']
-['a b,c d']
-['a b\nc d']
-['a bc d']
 ## stdout:
 ## status: 127
 ## timeout: 10
@@ -279,7 +272,6 @@ IFS='\ '
 echo "hello\ world  test" | (read a b; argv.py "$a" "$b")
 IFS='\'
 echo "hello\ world  test" | (read a b; argv.py "$a" "$b")
-# In mksh/zsh, IFS='\' is stronger than backslash escaping
 ## stdout:
 ## status: 127
 ## timeout: 10
@@ -311,23 +303,6 @@ echo 'xax   ' | (read a b; argv.py "$a" "$b")
 echo 'xaxx  ' | (read a b; argv.py "$a" "$b")
 echo 'xaxxx ' | (read a b; argv.py "$a" "$b")
 echo 'xaxxxx' | (read a b; argv.py "$a" "$b")
-['', '']
-['', 'x']
-['', 'xx']
-['', 'xxx']
-['', 'xxxx']
--- spaces --
-['', '']
-['', 'x']
-['', 'xx']
-['', 'xxx']
-['', 'xxxx']
--- with char --
-['', 'a']
-['', 'ax']
-['', 'axx']
-['', 'axxx']
-['', 'axxxx']
 ## STDOUT:
 -- spaces --
 -- with char --
@@ -355,19 +330,6 @@ check 'x\    '
 
 # check 'xx\ '
 # check 'xx\ '
-
--- xs... --
-['', '']
-['', '']
-['', '']
-['', '']
--- xe... --
-['', '']
-['', '']
-['', '']
-['', '']
-['', '']
-['', '']
 ## STDOUT:
 -- xs... --
 -- xe... --
@@ -378,9 +340,6 @@ check 'x\    '
 #### read bash bug
 IFS='x '
 echo 'x\  \ ' | (read a b; argv.py "$a" "$b")
-['', '  ']
-['', '']
-['', ' ']
 ## stdout:
 ## status: 127
 ## timeout: 10
@@ -466,8 +425,6 @@ three vars
 case $SH in dash|ash|zsh) exit ;; esac
 
 echo abcxyz | { read -n 3; echo reply=$REPLY; }
-
-# zsh appears to hang with -k
 ## stdout: reply=abc
 ## status: 0
 ## timeout: 10
@@ -660,7 +617,7 @@ touch a\\b\\c\\d  # -r is necessary!
 find . -type f -a -print0 | { read -r -d ''; echo "[$REPLY]"; }
 ## stdout: [./a\b\c\d]
 ## status: 0
-## XFAIL ps-bash platform-windows-paths a file name with backslashes (a\b\c\d) is a path on Windows, so touch cannot create it (intentional-differences.md, Platform: paths)
+## XFAIL ps-bash@windows platform-windows-paths owner=standardbeagle a file name with backslashes (a\b\c\d) is a path on Windows, so touch cannot create it (intentional-differences.md, Platform: paths)
 ## timeout: 10
 ## real-launcher
 
@@ -683,8 +640,6 @@ echo status=$?
 case $SH in zsh) exit 99;; esac  # read -n not implemented
 
 echo 'a\b\c\d\e\f' | (read -n 0; argv.py "$REPLY")
-
-# ash appears to treat 0 as unspecified
 ## stdout:
 ## status: 127
 ## timeout: 10
@@ -707,13 +662,6 @@ echo 'abc\def\ghijklmn' | (read -n 4; argv.py "$REPLY")
 echo '   \xxx\xxxxxxxx' | (read -n 4; argv.py "$REPLY")
 
 # bash implements "-n NUM" as number of characters
-# ash implements "-n NUM" as number of bytes
-['abc']
-['   ']
-# mksh implements "-n NUM" as number of bytes, and also "read" (without
-# variable names) in mksh is equivalent to "read REPLY, i.e., consideres IFS.
-['abc']
-['']
 ## stdout:
 ## status: 127
 ## timeout: 10
@@ -723,9 +671,6 @@ echo '   \xxx\xxxxxxxx' | (read -n 4; argv.py "$REPLY")
 case $SH in zsh) exit 99;; esac  # read -n not implemented
 
 echo $'abc\\\ndefg' | (read -n 4; argv.py "$REPLY")
-
-# mksh and ash implements "-n NUM" as number of bytes.
-['abc']
 ## stdout:
 ## status: 127
 ## timeout: 10

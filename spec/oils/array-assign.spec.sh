@@ -32,10 +32,6 @@ echo status=$? len=${#a[@]}
 
 a[3 + '4']=5
 echo status=$? len=${#a[@]}
-
-
-
-# syntax errors are not fatal in bash
 ## STDOUT:
 status=0 len=1
 status=1 len=1
@@ -189,20 +185,6 @@ echo "a[5 + 3]+= status=$?"
 
 # mksh doesn't issue extra parse errors
 # and it doesn't turn a[5 + 3] and a[5 + 3]+ into commands!
-
-
-
-# in zsh, everything becomes "bad pattern"
-
-a[ status=1
-a[5 status=1
-a[5 + status=1
-a[5 + 3] status=1
-a[5 + 3]= status=1
-a[5 + 3]+ status=1
-a[5 + 3]+= status=1
-
-# ash behavior is consistent
 ## STDOUT:
 a[ status=2
 a[5 status=2
@@ -212,7 +194,7 @@ a[5 + 3]= status=0
 a[5 + 3]+ status=127
 a[5 + 3]+= status=0
 ## END
-## status: 2
+## status: 0
 ## timeout: 10
 ## real-launcher
 

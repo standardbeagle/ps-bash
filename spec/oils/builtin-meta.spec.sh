@@ -48,7 +48,7 @@ true
 eval
 ## END
 ## status: 0
-## XFAIL ps-bash intentional-psbash-command a ps-bash command (grep, ls) runs ahead of a PATH file, so command -v prints its name, not /usr/bin/grep (intentional-differences.md: command -v ls / type ls)
+## XFAIL ps-bash intentional-psbash-command owner=standardbeagle a ps-bash command (grep, ls) runs ahead of a PATH file, so command -v prints its name, not /usr/bin/grep (intentional-differences.md: command -v ls / type ls)
 ## timeout: 10
 
 #### command -v with multiple names
@@ -88,7 +88,7 @@ _tmp/executable
 status=0
 ## END
 ## status: 0
-## XFAIL ps-bash platform-windows-exec-bit Windows has no execute bit: chmod +x leaves no mark, so the two files cannot be told apart (intentional-differences.md, type -P/-a (Windows))
+## XFAIL ps-bash@windows platform-windows-exec-bit owner=standardbeagle Windows has no execute bit: chmod +x leaves no mark, so the two files cannot be told apart (intentional-differences.md, type -P/-a (Windows))
 ## timeout: 10
 
 #### command -v doesn't find executable dir
@@ -107,7 +107,7 @@ status=1
 status=0
 ## END
 ## status: 0
-## XFAIL ps-bash platform-windows-unix-bin expects /bin/date, /bin/pwd or /usr/bin/cat, which Windows does not have (intentional-differences.md, Platform)
+## XFAIL ps-bash@windows platform-windows-unix-bin owner=standardbeagle expects /bin/date, /bin/pwd or /usr/bin/cat, which Windows does not have (intentional-differences.md, Platform)
 ## timeout: 10
 
 #### command -V
@@ -232,7 +232,7 @@ hi
 /
 ## END
 ## status: 0
-## XFAIL ps-bash platform-windows-paths Windows paths: / is C:/ and /tmp is a Windows directory, so pwd, $PWD and dirs print C:/... where bash prints /... (intentional-differences.md, Platform: paths)
+## XFAIL ps-bash@windows platform-windows-paths owner=standardbeagle Windows paths: / is C:/ and /tmp is a Windows directory, so pwd, $PWD and dirs print C:/... where bash prints /... (intentional-differences.md, Platform: paths)
 ## timeout: 10
 
 #### builtin ls not found

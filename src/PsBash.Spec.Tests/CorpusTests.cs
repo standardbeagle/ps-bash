@@ -114,20 +114,23 @@ private static readonly object DumpLock = new();
             File.WriteAllText(path, SpecParser.Format(file));
         }
         var sw = System.Diagnostics.Stopwatch.StartNew();
+        var recorded = file;
+        file = SpecRunner.For(file, XfailMark.Current); // a mark for another system is no excuse on this one
         var results = await SpecRunner.RunAsync(file, Executors.Get(), parallelism: SpecParallelism(), launcher: new PsBashExecutor());
         LogTiming(name, file.Cases.Count, sw.ElapsedMilliseconds);
         foreach (var slow in results.OrderByDescending(r => r.Actual?.WallMs ?? 0).Take(4))
             LogTiming($"  slowest[{slow.Actual?.WallMs}ms] {slow.Case.Name}", 0, 0);
         if (triage)
         {
-            // Mark every failing case as a known gap, and unmark any that now pass, so the file records the true state.
-            var marked = file.Cases.Select((c, i) => results[i].Verdict switch
+            // Mark every failing case as a known gap on this system; a mark for other systems is kept as it is. A case that
+            // passes here loses its mark only when the mark is for this system alone: elsewhere nothing was run.
+            var marked = recorded.Cases.Select((c, i) => (results[i].Verdict, c.Xfail) switch
             {
-                Verdict.Fail => c with { Xfail = new XfailMark("triage", "differs from bash 5.2 (auto-marked; investigate)") },
-                Verdict.XPass => c with { Xfail = null },
+                (Verdict.Fail, null) => c with { Xfail = new XfailMark("triage", "differs from bash 5.2 (auto-marked; investigate)", [XfailMark.Current]) },
+                (Verdict.XPass, { Systems.Count: 1 }) => c with { Xfail = null },
                 _ => c,
             }).ToList();
-            File.WriteAllText(path, SpecParser.Format(file with { Cases = marked }));
+            File.WriteAllText(path, SpecParser.Format(recorded with { Cases = marked }));
             return;
         }
         // Fidelity guard (spec-suite.md 3.3): the in-host fast path must agree with the real launcher.
@@ -167,8 +170,8 @@ private static readonly object DumpLock = new();
                     actStatus = r.Actual?.ExitCode,
                     wallMs = r.Actual?.WallMs,
                 })));
-        var bad = results.Where(r => r.Verdict is Verdict.Fail or Verdict.XPass).ToList();
-        Assert.True(bad.Count == 0, SpecRunner.Summarize(file, results) + "\n\n" +
-            string.Join("\n---\n", bad.Select(b => $"[{b.Verdict}] {b.Diff}")));
+        var bad = results.Where(r => r.Verdict is Verdict.Fail or Verdict.XPass).Select(b => $"[{b.Verdict}] {b.Diff}")
+            .Concat(results.Select(r => SpecRunner.UnknownFailure(r, XfailMark.Current)).OfType<string>()).ToList();
+        Assert.True(bad.Count == 0, SpecRunner.Summarize(file, results) + "\n\n" + string.Join("\n---\n", bad));
     }
 }

@@ -36,6 +36,9 @@ public static class SpecRunner
     /// </summary>
     public static readonly TimeSpan NestedShellAllowance = TimeSpan.FromSeconds(4);
 
+    /// <summary>The status of a case the runner had to stop.</summary>
+    public const int TimedOut = 124;
+
     /// <summary>How many times the script starts the shell under test (<c>$SH</c> / <c>${SH}</c>).</summary>
     public static int NestedShells(string script)
     {
@@ -53,7 +56,9 @@ public static class SpecRunner
     {
         var limit = c.Timeout ?? DefaultTimeout;
         var cap = c.RealLauncher ? RealLauncherGapTimeout : KnownGapTimeout;
-        if (c.Xfail is not null && limit > cap) return cap;
+        // A gap whose way of failing is recorded must be let finish: cut short on a slow machine it would look changed.
+        bool finishes = c.Xfail?.Now is { } now && now.TryGetValue(XfailMark.Current, out var known) && known.Status != TimedOut;
+        if (c.Xfail is not null && !finishes && limit > cap) return cap;
         if (limit < HangGuard) limit = HangGuard; // a case expected to pass: only a hang guard
         return c.RealLauncher ? limit + NestedShellAllowance * NestedShells(c.Script) : limit;
     }
@@ -103,6 +108,48 @@ public static class SpecRunner
         });
         await Task.WhenAll(tasks);
         return results;
+    }
+
+    /// <summary>
+    /// The file as <paramref name="system"/> runs it: a mark for other systems is not a mark here, so the case must pass.
+    /// </summary>
+    public static SpecFile For(SpecFile file, string system)
+        => file with { Cases = file.Cases.Select(c => c.Xfail is { } x && !x.AppliesTo(system) ? c with { Xfail = null } : c).ToList() };
+
+    /// <summary>
+    /// Null when a known gap (<see cref="Verdict.XFail"/>) fails exactly as its <c>## NOW</c> line for
+    /// <paramref name="system"/> says; otherwise what is wrong and the line that records what happened. A gap that starts
+    /// to fail in another way may have become a worse fault, so it is not the known one.
+    /// </summary>
+    public static string? UnknownFailure(CaseResult r, string system)
+    {
+        if (r.Verdict != Verdict.XFail || r.Actual is not { } actual) return null;
+        var today = new KnownOutcome(actual.ExitCode, Portable(actual));
+        if (r.Case.Xfail!.Now is { } now && now.TryGetValue(system, out var known))
+        {
+            if (known == today) return null;
+            return $"[Changed] {r.Case.Name}: the known gap fails in another way than recorded\n  recorded: {SpecParser.NowLine([system], known)}  now:      {SpecParser.NowLine([system], today)}";
+        }
+        return $"[Unrecorded] {r.Case.Name}: the mark does not say what ps-bash does on {system}; if that is acceptable, add\n{SpecParser.NowLine([system], today)}";
+    }
+
+    /// <summary>A run's stdout with the paths only that run had (case, home and temp directory) replaced by their names.</summary>
+    public static string Portable(ExecResult actual)
+    {
+        string s = Normalize(actual.Stdout);
+        foreach (var (path, label) in new[]
+        {
+            (actual.CaseDir is { } dir ? "/private" + dir : null, "{CASE}"), // macOS: /var is a link to /private/var
+            (actual.CaseDir, "{CASE}"),
+            (Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "{HOME}"),
+            (Path.GetTempPath().TrimEnd('/', '\\'), "{TMP}"),
+        })
+        {
+            if (path is not { Length: > 1 }) continue;
+            // bash's own text for the path (C:/x) and the system's (C:\x), as either may be printed.
+            s = s.Replace(path.Replace('\\', '/'), label, StringComparison.Ordinal).Replace(path, label, StringComparison.Ordinal);
+        }
+        return s;
     }
 
     /// <summary>The verdict for one case: an XFAIL that passes is XPass (an error, so the gap list only shrinks).</summary>

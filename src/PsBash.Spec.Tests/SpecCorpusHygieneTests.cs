@@ -41,6 +41,8 @@ public class SpecCorpusHygieneTests
         foreach (var (file, c) in Cases())
         {
             if (c.Xfail is not { } x) continue;
+            if (string.IsNullOrWhiteSpace(x.Owner)) offenders.Add($"{file} '{c.Name}': no owner; write owner=NAME before the reason");
+            if (x.Reason.Trim().Length < 10) offenders.Add($"{file} '{c.Name}': no reason");
             if (!KnownId.IsMatch(x.Id))
                 offenders.Add($"{file} '{c.Name}': id '{x.Id}' is not platform-windows-*/wontfix-*/intentional-*/arch-*/gap-*");
             if (x.Reason.Contains("differs from bash 5.2", StringComparison.Ordinal) || x.Reason.Contains("auto-marked", StringComparison.Ordinal))

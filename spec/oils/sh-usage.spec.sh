@@ -49,21 +49,12 @@ echo -
 echo - >& 2
 
 $SH -x -v - foo.sh
-
-
-# I think it turns off -x -v with -
-echo foo
-+ echo foo
--
-
-# set -o verbose not implemented for now
 ## STDOUT:
 foo
 -
 foo
-foo
 ## END
-## status: 127
+## status: 0
 ## timeout: 10
 ## real-launcher
 
@@ -208,17 +199,13 @@ $SH -o errexit -o noglob -c "$prog"
 
 # odd way
 $SH -oo errexit noglob -c "$prog"
-
-
-
-e
 ## STDOUT:
 e
 f
 e
 f
 ## END
-## status: 127
+## status: 0
 ## timeout: 10
 ## real-launcher
 

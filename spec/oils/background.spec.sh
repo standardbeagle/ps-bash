@@ -28,7 +28,6 @@ wait 12345678
 
 #### wait with invalid arg
 wait zzz
-# mksh confuses a syntax error with 'command not found'!
 ## stdout:
 ## status: 1
 ## timeout: 10
@@ -48,11 +47,12 @@ echo status=$?
 
 #### wait for N parallel jobs and check failure
 
+# ps-bash guard: whole seconds. 10 ms apart measured how fast three jobs start, so the order came and went.
 set -o errexit
 
 pids=''
 for i in 3 2 1; do
-  { sleep 0.0$i; echo $i; exit $i; } &
+  { sleep $i; echo $i; exit $i; } &
   pids="$pids $!"
 done
 
@@ -73,7 +73,7 @@ status=2
 status=1
 ## END
 ## status: 0
-## XFAIL ps-bash arch-bg-job-start-latency the jobs' sleeps (30/20/10 ms) need the three launches under 10 ms apart; the launch is C# now (median 1.7 ms apart, a body starts 0.9 ms after its &), but on a loaded host a launch or a job thread still stalls 10-47 ms now and then, so 1 2 3 in 14-18/21 runs, not 21/21 (docs/specs/background-jobs.md section 12.5)
+## XFAIL ps-bash arch-bg-job-start-latency owner=standardbeagle the jobs' sleeps (30/20/10 ms) need the three launches under 10 ms apart; the launch is C# now (median 1.7 ms apart, a body starts 0.9 ms after its &), but on a loaded host a launch or a job thread still stalls 10-47 ms now and then, so 1 2 3 in 14-18/21 runs, not 21/21 (docs/specs/background-jobs.md section 12.5)
 ## timeout: 10
 
 #### Builtin in background
@@ -296,9 +296,6 @@ cat tmp.txt | wc -w  # each line is a single "word"
 sleep 0.01 &
 sleep 0.01 | cat &
 wait
-
-
- 
 ## stdout:
 ## status: 0
 ## timeout: 10

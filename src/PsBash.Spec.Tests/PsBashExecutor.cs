@@ -64,7 +64,7 @@ internal sealed class PsBashExecutor : IScriptExecutor
             // A known gap's short cap (under the hang guard) is exact; anything else ProcessSpawn treats as a hang guard.
             var r = await ProcessSpawn.RunAsync(StartInfo(caseDir, file), timeout, stdinContent: null, env: Env,
                 strictTimeout: timeout < SpecRunner.HangGuard);
-            return new ExecResult(r.ExitCode, r.Stdout, r.Stderr, r.WallMs);
+            return new ExecResult(r.ExitCode, r.Stdout, r.Stderr, r.WallMs) { CaseDir = caseDir.Path };
         }
         finally
         {

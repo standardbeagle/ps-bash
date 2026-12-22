@@ -95,8 +95,6 @@ echo -{a,b,1..3}-
 echo -{a,b}{1...3}-
 echo -{a,{1...3}}-
 echo {a,b}{}
-# osh doesn't expand ANYTHING on invalid syntax.  That's OK because of the test
-# case below.
 ## STDOUT:
 -a{1...3}- -b{1...3}-
 -a- -{1...3}-
@@ -377,7 +375,7 @@ done
 == /root
 ## END
 ## status: 0
-## XFAIL ps-bash platform-windows-tilde-user ~root stays literal on Windows: no passwd database to find another user's home (intentional-differences.md, Platform: ~user)
+## XFAIL ps-bash@windows platform-windows-tilde-user owner=standardbeagle ~root stays literal on Windows: no passwd database to find another user's home (intentional-differences.md, Platform: ~user)
 ## timeout: 10
 
 #### Tilde expansion come before var expansion
@@ -431,7 +429,6 @@ echo -{8..1..3}-
 
 #### Descending number range expansion with negative step
 echo -{8..1..-3}-
-# zsh behavior seems clearly wrong!
 ## stdout: -8- -5- -2-
 ## status: 0
 ## timeout: 10
@@ -455,7 +452,6 @@ a-
 #### Singleton char ranges with steps
 echo {a..a..2}-
 echo {a..a..-2}-
-# zsh is considered buggy because it implements {a..a} but not {a..a..1} !
 ## STDOUT:
 a-
 a-
@@ -467,7 +463,6 @@ a-
 case $SH in *zsh) echo BUG; exit ;; esac
 echo -{z..A}-
 echo -{z..A..2}-
-# This is exposed a weird bash bug!!!
 ## stdout:
 ## status: 1
 ## timeout: 10

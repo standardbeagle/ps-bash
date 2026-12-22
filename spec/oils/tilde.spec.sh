@@ -40,7 +40,6 @@ echo x=~
 
 #### other user
 echo ~nonexistent
-# zsh doesn't like nonexistent
 ## stdout: ~nonexistent
 ## status: 0
 ## timeout: 10
@@ -76,7 +75,7 @@ echo ${x//~/~root}
 [/root]
 ## END
 ## status: 0
-## XFAIL ps-bash platform-windows-tilde-user ~root stays literal on Windows: no passwd database to find another user's home (intentional-differences.md, Platform: ~user)
+## XFAIL ps-bash@windows platform-windows-tilde-user owner=standardbeagle ~root stays literal on Windows: no passwd database to find another user's home (intentional-differences.md, Platform: ~user)
 ## timeout: 10
 
 #### x=foo:~ has tilde expansion
@@ -157,7 +156,7 @@ xx=/home/bar
 xx=/root:/home/bar:/home/bar
 ## END
 ## status: 0
-## XFAIL ps-bash platform-windows-tilde-user ~root stays literal on Windows: no passwd database to find another user's home (intentional-differences.md, Platform: ~user)
+## XFAIL ps-bash@windows platform-windows-tilde-user owner=standardbeagle ~root stays literal on Windows: no passwd database to find another user's home (intentional-differences.md, Platform: ~user)
 ## timeout: 10
 
 #### a[x]=foo:~ has tilde expansion

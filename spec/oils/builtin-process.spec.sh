@@ -79,11 +79,6 @@ match( $0, /\.([0-9]+)/, m) {
 }
 END { if (ok) { print "non-zero" } }
 ' $err
-
-
-# time doesn't accept a block?
-
-# dash doesn't have time keyword
 ## STDOUT:
 user
 result=0
@@ -179,10 +174,6 @@ echo status=$?
 
 ulimit -f -n 999 >/dev/null
 echo status=$?
-
-
-
-# zsh is better - it checks that -a and -f are exclusive
 ## STDOUT:
 status=0
 status=0
@@ -388,6 +379,6 @@ status=0
 status=1
 ## END
 ## status: 0
-## XFAIL ps-bash platform-windows-no-fd-limit Windows has no per-process descriptor limit, so ulimit -n 0 does not make the next open fail
+## XFAIL ps-bash@windows platform-windows-no-fd-limit owner=standardbeagle Windows has no per-process descriptor limit, so ulimit -n 0 does not make the next open fail
 ## timeout: 10
 ## real-launcher

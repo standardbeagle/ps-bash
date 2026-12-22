@@ -98,12 +98,6 @@ esac
 #### Bare semi-colon not allowed
 # This is disallowed by the grammar; bash and dash don't accept it.
 ;
-
-
-
-#
-# Explicit tests
-#
 ## stdout:
 ## status: 2
 ## timeout: 10
@@ -112,7 +106,7 @@ esac
 echo ${x:-$(ls -d /bin)}
 ## stdout: /bin
 ## status: 0
-## XFAIL ps-bash platform-windows-unix-bin expects /bin, which Windows does not have (intentional-differences.md, Platform)
+## XFAIL ps-bash@windows platform-windows-unix-bin owner=standardbeagle expects /bin, which Windows does not have (intentional-differences.md, Platform)
 ## timeout: 10
 
 #### Arithmetic expansion
@@ -150,7 +144,6 @@ do
   [ $x -eq 0 ] && break
 done
 # Not testing anything but the status since output is complicated
-# (ps-bash: the recorded stdout held the recording's date; only the status is compared)
 ## status: 0
 ## timeout: 10
 

@@ -43,13 +43,6 @@ argv.py X${unset=x$@x}X  # If you want OSH to split, write this
 set -- '1 2' '3 4'
 argv.py "X${unset=x"$@"x}X"
 argv.py "X${unset=x$@x}X"  # OSH is the same here
-
-# Bash 4.2..4.4 had a bug. This was fixed in Bash 5.0.
-#
-# ## BUG bash STDOUT:
-# ['Xx1', '2', '3', '4xX']
-# ['Xx1 2 3 4xX']
-# ## END
 ## stdout:
 ## status: 127
 ## timeout: 10
@@ -153,9 +146,6 @@ echo argv=${@-minus}
 echo argv=${@+plus}
 echo argv=${@:-minus}
 echo argv=${@:+plus}
-
-# Zsh treats $@ as an array unlike Bash converting it to a string by joining it
-# with a space.
 ## STDOUT:
 argv=
 argv=plus
@@ -283,7 +273,6 @@ echo "${undef-\z}"
 echo "${undef-\"}"
 echo "${undef-\`}"
 echo "${undef-\\}"
-# Note: this line terminates the quoting by ` not to confuse the text editor.
 ## STDOUT:
 $
 \(
@@ -311,10 +300,6 @@ empty=()
 
 echo empty /"${empty[@]}"/
 echo undefined /"${undefined[@]}"/
-
-
-
-# empty array is unset in mksh
 ## STDOUT:
 empty //
 undefined //
@@ -364,27 +349,6 @@ array=(spam eggs)
 echo '+ ' /"${array[@]+foo}"/
 echo '+:' /"${array[@]:+foo}"/
 echo
-
-
-
-# Bash 2.0..4.4 has a bug that "${a[@]:-xxx}" produces an empty string.  It
-# seemed to consider a[@] and a[*] are non-empty when there is at least one
-# element even if the element is empty.  This was fixed in Bash 5.0.
-#
-# ## BUG bash STDOUT:
-# +  //
-# +: //
-#
-# +  //
-# +: //
-#
-# +  /foo/
-# +: /foo/
-#
-# +  /foo/
-# +: /foo/
-#
-# ## END
 ## STDOUT:
 +  //
 +: //
@@ -425,16 +389,6 @@ bar=43
 declare -a hooksSlice=(foo bar spam eggs)
 
 argv.py ${!hooksSlice+"${!hooksSlice}"}
-
-
-# Bash 4.4 has a bug that ${!undef-} successfully generates an empty word.
-#
-# ## BUG bash STDOUT:
-# []
-# []
-# []
-# ['42']
-# ## END
 ## stdout:
 ## status: 127
 ## timeout: 10
@@ -550,28 +504,6 @@ a=("" "")
 test-hyphen
 IFS=
 test-hyphen
-
-
-# Zsh's ${a} and ${a[@]} implement something different from the other shells'.
-
-
-
-# Bash 2.0..4.4 has a bug that "${a[@]:-xxx}" produces an empty string.  It
-# seemed to consider a[@] and a[*] are non-empty when there is at least one
-# element even if the element is empty.  This was fixed in Bash 5.0.
-#
-# ## BUG bash STDOUT:
-# a[@]: 'no-colon' 'with-colon'
-# a[*]: 'no-colon' 'with-colon'
-# a[@]: '' ''
-# a[*]: '' ''
-# a[@]: ' ' ' '
-# a[*]: ' ' ' '
-# a[@]: ' ' ' '
-# a[*]: '' ''
-# ## END
-
-# Zsh's ${a} and ${a[@]} implement something different from the other shells'.
 ## STDOUT:
 a   : 'no-colon' 'with-colon'
 a[0]: 'no-colon' 'with-colon'
