@@ -1,4 +1,5 @@
 using System.Management.Automation;
+using System.Reflection;
 using PsBash.Core.Transpiler;
 using Xunit;
 
@@ -557,7 +558,7 @@ public sealed class SessionDirectoryTests : IClassFixture<TwoSessionsFixture>, I
     [InlineData("more zf", "from-WHO\n")]
     [InlineData("less zf", "from-WHO\n")]
     [InlineData("jq . zonly", "1\n")]
-    [InlineData("yq . zonly", "1\n")]
+    [InlineData("echo 'k: 1' > zy.yaml; yq .k zy.yaml", "1\n")]
     [InlineData("xan headers zf | grep -o from.*", "from-WHO\n")]
     [InlineData("tree zbuild | head -n 1", "zbuild\n")]
     [InlineData("md5sum zonly | md5sum -c", "zonly: OK\n")]
@@ -570,13 +571,35 @@ public sealed class SessionDirectoryTests : IClassFixture<TwoSessionsFixture>, I
     [InlineData("basename \"$(which ./zprog)\"", "zprog\n")]
     [InlineData("hash -p ./zempty zq 2>&1 | grep -o 'Is a directory'", "Is a directory\n")]
     [InlineData("git init -q -b zmain . ; psgit status 2>&1 | grep -o zmain | head -n 1", "zmain\n")]
+    [InlineData("git init -q -b zmain . ; psgit status zonly | grep -o zonly", "zonly\n")]
+    [InlineData("echo zonly | xargs cat zf", "from-WHO\n1\n")]
+    [InlineData("timeout 20 /bin/cat zf", "from-WHO\n")]
+    [InlineData("\\time -p cat zf 2>/dev/null", "from-WHO\n")]
+    [InlineData("( x='onl*'; echo z$x )", "zonly\n")]
+    [InlineData("( set -- zf; ./zprog \"$@\" )", "prog-WHO\n")]
+    [InlineData("eval 'cat' < zf", "from-WHO\n")]
+    [InlineData("./zprog < zf", "prog-WHO\n")]
+    [InlineData("Invoke-BashCd zbuild; cat zf", "build-WHO\n")]
+    [InlineData("basename \"$(Resolve-BashGlob 'zonl*')\"", "zonly\n")]
     [InlineData("psav probe zno 2>&1 | grep -o 'No such'; psav trim zonly --to 1 --dry-run > /dev/null && echo yes", "No such\nyes\n")]
     [InlineData("avtui zonly 2>&1 | grep -c 'No such'", "0\n")]
     [InlineData("echo 'FileInfo { color: red }' > zs.css; ls zonly | Format-Styled -Css zs.css -Property Name > /dev/null && echo yes", "yes\n")]
     public void InAFolderNamedWithABackslash_AReadIsFromThere(string bash, string expected)
     {
         EnterOdd();
-        Assert.Equal(expected.Replace("WHO", "odd"), A(bash));
+        Assert.Equal(expected.Replace("WHO", "odd"), A(bash.Replace("WHO", "odd")));
+    }
+
+    /// <summary><c>Show-Styled</c> opens its style sheet only on a terminal, so the step that reads it is called here.</summary>
+    [SkippableFact]
+    public void InAFolderNamedWithABackslash_ShowStyledReadsItsSheetThere()
+    {
+        var read = typeof(SessionDirectory).Assembly.GetType("PsBash.Cmdlets.ShowStyledCommand")?.GetMethod("StylesheetText", BindingFlags.NonPublic | BindingFlags.Static);
+        Skip.If(read is null, StrataBuild.SkipReason);
+        EnterOdd();
+        A("echo '.odd { color: red }' > zs.css");
+        var session = ((EngineIntrinsics)_one.Runspace.SessionStateProxy.GetVariable("ExecutionContext")).SessionState;
+        Assert.Equal(".odd { color: red }\n", read!.Invoke(null, [session, "zs.css"]));
     }
 
     /// <summary>The folder before holds the same names and one of its own: its content is not read, its own name not found.</summary>
