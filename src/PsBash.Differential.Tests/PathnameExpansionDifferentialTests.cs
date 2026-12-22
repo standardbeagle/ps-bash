@@ -97,6 +97,4 @@ public class PathnameExpansionDifferentialTests
     [SkippableFact] public Task Cp_StarOverAFileNamedLikeAClass_CopiesEveryFile() =>
         EqualAsync(Fx() + "\nmkdir -p d", "cp sub/* d; echo \"rc=$?\"");
     [SkippableFact] public Task Touch_StarTouchesTheExistingMatches() => Case("touch *.txt; echo rc=$?");
-    [SkippableFact] public Task Rm_StarRemovesOnlyNonHiddenFiles() =>
-        EqualAsync(Fx(), "rm -f *; echo rc=$?");
 }

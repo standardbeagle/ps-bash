@@ -149,7 +149,7 @@ public class InvokeBashShoptCommandTests : IClassFixture<SharedPwshFixture>
         // than throwing a RuntimeException with "pwn" (which is what would
         // happen if the $(throw "pwn") payload had been evaluated as
         // PowerShell syntax). Negative-assertion is the security probe.
-        var lines = RunLines("Invoke-BashShopt '$(throw \"pwn\");rm -rf /'");
+        var lines = RunLines("Invoke-BashShopt '$(throw \"pwn\");echo INJECTED'");
         Assert.Empty(lines);
     }
 

@@ -194,7 +194,7 @@ public class InvokeBashIdCommandTests : IClassFixture<SharedPwshFixture>
     {
         // Same shape — adversarial token with ';' and 'rm' must not split or run.
         // A literal user name lookup that fails ("no such user"); no PowerShell evaluation of the payload.
-        var lines = RunLines("Invoke-BashId 'foo;rm -rf /'");
+        var lines = RunLines("Invoke-BashId 'foo;echo INJECTED'");
         // Output must NEVER contain "pwn" / executed payload signs — single
         // observable check applicable to both platforms.
         foreach (var l in lines)
