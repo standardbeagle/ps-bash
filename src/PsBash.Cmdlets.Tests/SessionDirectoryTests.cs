@@ -101,6 +101,19 @@ public sealed class SessionDirectoryTests : IClassFixture<TwoSessionsFixture>, I
     public void Cd_ThroughARelativeCdpath_StartsFromThisSessionsFolder()
         => Assert.Equal(Shell(Path.Combine(_a, "zbuild", "zdeep")), A("CDPATH=zbuild; cd zdeep >/dev/null; unset CDPATH; pwd"));
 
+    /// <summary>Off Windows such a name is an ordinary relative one, so CDPATH applies, as in bash.</summary>
+    [SkippableTheory]
+    [InlineData("\\z")]
+    [InlineData(".\\z")]
+    [InlineData("..\\z")]
+    public void Cd_ThroughCdpath_ToANameThatStartsLikeAWindowsPath(string name)
+    {
+        Skip.If(OperatingSystem.IsWindows(), "a backslash separates on Windows");
+        var there = Path.Combine(_a, "zbuild", name);
+        Directory.CreateDirectory(there);
+        Assert.Equal(Shell(there), A($"CDPATH=zbuild; d='{name}'; cd \"$d\" >/dev/null; unset CDPATH; pwd"));
+    }
+
     [Fact]
     public void Pushd_And_Popd_StayInThisSessionsFolder()
         => Assert.Equal("build-a\n" + Shell(_a) + "from-a\n", A("pushd zbuild >/dev/null; cat zf; popd >/dev/null; pwd; cat zf"));
