@@ -204,7 +204,7 @@ public class HostRobustnessTests
     // few commands with a HOME that cannot be created, every other caller's command failed with "worker failure". One bad
     // command is not enough to see it: the spares opened before it are used up first.
     [SkippableFact]
-    public async Task ACallersHomeAndTempFolder_StayWithThatCaller()
+    public async Task ACallersUnusableHome_DoesNotFailTheNextCallers()
     {
         Skip.If(OperatingSystem.IsWindows(), "POSIX-only: on Windows PowerShell does not use HOME for its folders");
         Skip.If(InteractiveShellHarness.FindPsBashBinary() is null, "ps-bash binary not built");
@@ -213,7 +213,7 @@ public class HostRobustnessTests
         var endpoint = PsBashTestProcess.CreateEndpoint();
         var bad = new Dictionary<string, string?>
         {
-            ["HOME"] = file + "/home", ["TMPDIR"] = file + "/tmp", ["XDG_CACHE_HOME"] = null, ["XDG_DATA_HOME"] = null,
+            ["HOME"] = file + "/home", ["XDG_CACHE_HOME"] = null, ["XDG_DATA_HOME"] = null,
         };
         try
         {
@@ -239,6 +239,42 @@ public class HostRobustnessTests
         {
             KillHost(endpoint);
             File.Delete(file);
+        }
+    }
+
+    // The same with the temporary folder: PowerShell's Temp: drive is made when a runspace opens, so a later command had the
+    // folder of the caller before it, and "The specified drive root ... does not exist" on its output when that was gone.
+    [SkippableFact]
+    public async Task ACallersTempFolder_IsNotTheNextCallersTempDrive()
+    {
+        Skip.If(InteractiveShellHarness.FindPsBashBinary() is null, "ps-bash binary not built");
+        var theirs = Directory.CreateTempSubdirectory("psb-theirs-").FullName;
+        var endpoint = PsBashTestProcess.CreateEndpoint();
+        var name = OperatingSystem.IsWindows() ? "TMP" : "TMPDIR";
+        try
+        {
+            var (warmExit, _, _) = await RunAsync(endpoint, "-c", "echo warm");
+            Assert.Equal(0, warmExit);
+            int hostPid = ReadHostPid(endpoint);
+            for (var i = 0; i < 4; i++)
+            {
+                var (exit, _, stderr) = await RunAsync(endpoint, new[] { "-c", "echo theirs" }, null, null, new Dictionary<string, string?> { [name] = theirs });
+                Assert.True(exit == 0, stderr);
+            }
+            for (var i = 0; i < 4; i++)
+            {
+                var (exit, stdout, stderr) = await RunAsync(endpoint, "-c", "(Get-PSDrive Temp).Root");
+                Assert.True(exit == 0, stderr);
+                Assert.NotEqual("", stdout.Trim());
+                Assert.DoesNotContain(Path.GetFileName(theirs), stdout);
+                Assert.Equal("", stderr);
+            }
+            Assert.Equal(hostPid, ReadHostPid(endpoint));
+        }
+        finally
+        {
+            KillHost(endpoint);
+            try { Directory.Delete(theirs, recursive: true); } catch { /* best effort */ }
         }
     }
 

@@ -40,5 +40,8 @@ internal static class HostFolders
             Environment.SetEnvironmentVariable(Names[i], own[i]);
     }
 
+    /// <summary>Tests only: nothing is kept any more.</summary>
+    internal static void Forget() => _own = null;
+
     private static string?[] Read() => Array.ConvertAll(Names, Environment.GetEnvironmentVariable);
 }
