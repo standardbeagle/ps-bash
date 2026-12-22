@@ -7579,7 +7579,7 @@ public class PsEmitterTests
         // `exit` is a PowerShell STATEMENT keyword, not a command, so
         // `exit @__bashsplat0` is a hard parse error that poisons the whole
         // emitted file. Found by the real-world .sh corpus sweep on
-        // scripts/test.sh (`exit $test_exit`) and scripts/skip-report.sh.
+        // scripts/test.sh (`exit $test_exit`).
         var result = PsEmitter.Transpile("exit $code");
 
         Assert.DoesNotContain("@__bashsplat", result);

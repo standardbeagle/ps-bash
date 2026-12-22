@@ -53,7 +53,7 @@ jobs:
         env:
           UPDATE_GOLDENS: '1'
         run: |
-          ./scripts/test.sh src/PsBash.Differential.Tests --filter "FullyQualifiedName~Golden" || true
+          ./scripts/test.sh src/PsBash.Differential.Tests --filter "FullyQualifiedName~Golden"
 
       - name: Diff regenerated vs committed
         id: diff
@@ -64,7 +64,7 @@ jobs:
           # write transient GUID-named goldens into this dir at runtime. Those are
           # untracked artifacts, not drift — a cp-baseline diff flagged them and
           # failed this audit every night. git diff ignores untracked files.
-          git diff --no-color -- src/PsBash.Differential.Tests/Goldens > /tmp/golden-drift.diff || true
+          git diff --no-color -- src/PsBash.Differential.Tests/Goldens > /tmp/golden-drift.diff
           if [ -s /tmp/golden-drift.diff ]; then
             echo "drift=yes" >> "$GITHUB_OUTPUT"
             echo "Golden drift detected — see artifact."
