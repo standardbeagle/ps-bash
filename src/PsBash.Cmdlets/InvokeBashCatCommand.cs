@@ -368,7 +368,7 @@ public sealed class InvokeBashCatCommand : BashCmdlet
             {
                 // `cmd < f`: the reader may ask whether its stdin is a regular file (wc's column width, RegularStdin).
                 bool offer = RawStdinBytes && File.Exists(filePath) && !FileSystemHelpers.IsNullDevice(filePath);
-                foreach (var line in BashFileSystem.ReadTextLines(filePath, exact: RawStdinBytes, exactIfBinary: true))
+                foreach (var line in BashFileSystem.ReadTextLines(filePath, exact: RawStdinBytes, exactIfBinary: true, keepCr: true))
                 {
                     var record = BashRuntime.NewBashObject(line.Text, noTrailingNewline: !line.HasTrailingNewline);
                     if (offer)
@@ -382,7 +382,7 @@ public sealed class InvokeBashCatCommand : BashCmdlet
             else
             {
                 // -v shows control bytes (a CR before the LF is ^M), so the read must be exact.
-                foreach (var line in BashFileSystem.ReadTextLines(filePath, exact: _showNonprinting, exactIfBinary: true))
+                foreach (var line in BashFileSystem.ReadTextLines(filePath, exact: _showNonprinting, exactIfBinary: true, keepCr: true))
                     EmitLine(line.Text, filePath, !line.HasTrailingNewline);
             }
         }

@@ -300,14 +300,12 @@ public class InvokeBashCatHeadTailWcCommandTests : IClassFixture<SharedPwshFixtu
     }
 
     [Fact]
-    public void Cat_File_CrlfNormalized()
+    public void Cat_File_KeepsTheLinesOwnEnds()
     {
-        // CRLF axis: in a TEXT file (no NUL in the first 8 KB) \r\n is normalized to \n before line
-        // splitting — the long-standing "CRLF is transparent" policy. A BINARY file is copied byte for
-        // byte instead (RawBytesCmdletTests.Cat_BinaryFile_KeepsCrlfAndBom).
+        // cat passes the CR of a CRLF on, as `cat < f` does; the line reader behind it drops it for itself (CrLf).
         var f = WriteFile("crlf.txt", "x\r\ny\r\n");
         var lines = RunBashText($"Invoke-BashCat '{f.Replace("\\", "\\\\")}'");
-        Assert.Equal(new[] { "x", "y" }, lines);
+        Assert.Equal(new[] { "x\r", "y\r" }, lines);
     }
 
     [Fact]

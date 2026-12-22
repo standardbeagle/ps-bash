@@ -32,7 +32,7 @@ public class CrlfLineReaderDifferentialTests
     }
 
     [SkippableFact] public Task Grep_DollarAnchor_FromRedirect() => SameAsLfCopyAsync("grep -c 'x$' < f; echo rc=$?");
-    [SkippableFact] public Task Grep_DollarAnchor_FromPipe() => SameAsLfCopyAsync("cat f | grep -c 'x$'; cat f | grep 'x$' | od -c");
+    [SkippableFact] public Task Grep_DollarAnchor_FromPipe() => SameAsLfCopyAsync("cat f | grep -c 'x$'; cat f | grep 'x$' | cut -c1-9 | od -c");
     [SkippableFact] public Task Grep_DollarAnchor_FromPrintf() =>
         SameAsLfAsync("printf 'ab x\\ncd y\\n' | grep -c 'x$'", "printf 'ab x\\r\\ncd y\\r\\n' | grep -c 'x$'");
     [SkippableFact] public Task ReadLoop_FromHereString() =>

@@ -68,9 +68,9 @@ public class LineStreamCatFileParityTests : LineStreamParityHarness, IDisposable
         => AssertCatFile(WriteUtf8("blanks.txt", "a\n\n\nb\n\n"));
 
     [Fact]
-    public void CatFile_CrlfFile_MatchesCmdlet()
-        // CRLF→LF normalization must come from BashFileSystem, not a re-derivation.
-        => AssertCatFile(WriteUtf8("crlf.txt", "alpha\r\nbeta\r\ngamma\r\n"));
+    public void CatFile_CrlfFile_Declines()
+        // The cmdlet passes the CR on and the reader behind it drops it; the lane has one text for both.
+        => Assert.False(LineStreamRegistry.TryCreate("cat", new[] { WriteUtf8("crlf.txt", "alpha\nbeta\r\ngamma\n") }, out _));
 
     [Fact]
     public void CatFile_Utf8BomFile_MatchesCmdlet()

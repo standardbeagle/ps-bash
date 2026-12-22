@@ -621,7 +621,7 @@ public sealed class InvokeBashHeadCommand : BashCmdlet
                 {
                     // GNU head -n -K: emit all lines but the last K. Buffer the file's
                     // lines, then emit the first (total - K).
-                    var allLines = BashFileSystem.ReadTextLines(filePath).ToList();
+                    var allLines = BashFileSystem.ReadTextLines(filePath, exactIfBinary: true, keepCr: true).ToList();
                     int emit = Math.Max(0, allLines.Count + count);
                     for (int idx = 0; idx < emit; idx++)
                     {
@@ -632,7 +632,7 @@ public sealed class InvokeBashHeadCommand : BashCmdlet
                 {
                     int li = 0;
                     if (count == 0) return;
-                    foreach (var line in BashFileSystem.ReadTextLines(filePath))
+                    foreach (var line in BashFileSystem.ReadTextLines(filePath, exactIfBinary: true, keepCr: true))
                     {
                         li++;
                         WriteCatLine(line.Text, li, filePath, !line.HasTrailingNewline);

@@ -759,7 +759,7 @@ public sealed class InvokeBashTailCommand : BashCmdlet
             if (plan.FromLine)
             {
                 int li = 0;
-                foreach (var line in BashFileSystem.ReadTextLines(filePath))
+                foreach (var line in BashFileSystem.ReadTextLines(filePath, exactIfBinary: true, keepCr: true))
                 {
                     li++;
                     if (li >= count)
@@ -770,12 +770,12 @@ public sealed class InvokeBashTailCommand : BashCmdlet
 
             if (count == 0)
             {
-                foreach (var _ in BashFileSystem.ReadTextLines(filePath)) { break; } // still opens/validates the file
+                foreach (var _ in BashFileSystem.ReadTextLines(filePath, exactIfBinary: true, keepCr: true)) { break; } // still opens/validates the file
                 return true;
             }
             var ring = new Queue<(string Text, bool Unterminated)>();
             int total = 0;
-            foreach (var line in BashFileSystem.ReadTextLines(filePath))
+            foreach (var line in BashFileSystem.ReadTextLines(filePath, exactIfBinary: true, keepCr: true))
             {
                 ring.Enqueue((line.Text, !line.HasTrailingNewline));
                 if (ring.Count > count) ring.Dequeue();

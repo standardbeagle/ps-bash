@@ -525,10 +525,13 @@ public sealed class InvokeBashSortCommand : BashCmdlet
                     {
                         int fileLine = 0;
                         string label = BashPath.ToShell(filePath);
-                        foreach (var line in plan.Plan.Zero ? NulRecords.ReadFile(filePath) : BashFileSystem.ReadLines(filePath))
+                        // Compared without the CR of a CRLF, written with it (as a line from stdin is).
+                        foreach (var (line, terminated) in plan.Plan.Zero
+                                     ? NulRecords.ReadFile(filePath).Select(r => (r, false))
+                                     : BashFileSystem.ReadTextLines(filePath, keepCr: true).Select(l => (l.Text, l.HasTrailingNewline)))
                         {
                             items.Add(plan.Plan.Zero ? line : BashRuntime.NewBashObject(line));
-                            texts.Add(line);
+                            texts.Add(terminated ? CrLf.TrimLineEnd(line) : line);
                             labels.Add(label);
                             lineNos.Add(++fileLine);
                         }
@@ -573,7 +576,9 @@ public sealed class InvokeBashSortCommand : BashCmdlet
         if (plan.Output != null)
         {
             var sb = new System.Text.StringBuilder();
-            foreach (int idx in order) sb.Append(texts[idx]).Append(NulRecords.Terminator(plan.Plan.Zero));
+            foreach (int idx in order)
+                sb.Append(plan.Plan.Zero ? texts[idx] : BashRuntime.NormalizeBashText(items[idx] as string ?? BashRuntime.GetBashText(items[idx])))
+                    .Append(NulRecords.Terminator(plan.Plan.Zero));
             try
             {
                 var outPath = FileSystemHelpers.ProviderPath(this, plan.Output);

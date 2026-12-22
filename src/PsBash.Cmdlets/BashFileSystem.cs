@@ -152,9 +152,11 @@ public static class BashFileSystem
     /// Lazily stream text lines while preserving whether the source line ended
     /// in <c>\n</c>. This is for commands like <c>cat</c> where the final
     /// no-newline marker affects downstream serialization. CRLF is normalized
-    /// the same way <see cref="ReadLines"/> normalizes it.
+    /// the same way <see cref="ReadLines"/> normalizes it, unless <paramref name="keepCr"/>: a command that passes lines
+    /// through (<c>cat f</c>, <c>head f</c>) writes them with the line ends they have, and the line reader behind it drops
+    /// the CR for itself (<see cref="PsBash.Core.CrLf"/>).
     /// </summary>
-    public static IEnumerable<TextLine> ReadTextLines(string path, bool skipBinary = false, bool exact = false, bool exactIfBinary = false)
+    public static IEnumerable<TextLine> ReadTextLines(string path, bool skipBinary = false, bool exact = false, bool exactIfBinary = false, bool keepCr = false)
     {
         // /dev/zero never ends and has no newline, so it is served as unterminated NUL records (the consumer stops it,
         // `cat /dev/zero | head -c 5`); Windows has no such device, and a line reader would buffer it forever.
@@ -165,12 +167,12 @@ public static class BashFileSystem
             case DeviceKind.Random: return skipBinary ? [] : RandomDeviceLines();
         }
         var fs = OpenRead(path);
-        return ReadTextLinesIterator(fs, skipBinary, exact, exactIfBinary);
+        return ReadTextLinesIterator(fs, skipBinary, exact, exactIfBinary, keepCr);
     }
 
     /// <summary><see cref="ReadTextLines(string, bool, bool, bool)"/> over an open stream, which it disposes.</summary>
-    internal static IEnumerable<TextLine> ReadTextLines(Stream fs, bool exact)
-        => ReadTextLinesIterator(fs, skipBinary: false, exact, exactIfBinary: false);
+    internal static IEnumerable<TextLine> ReadTextLines(Stream fs, bool exact, bool keepCr = false)
+        => ReadTextLinesIterator(fs, skipBinary: false, exact, exactIfBinary: false, keepCr);
 
     /// <summary>The largest file a tree search reads ahead of its turn; a bigger one waits, so memory stays bounded.</summary>
     internal const int ReadAheadMaxBytes = 256 * 1024;
@@ -246,7 +248,7 @@ public static class BashFileSystem
 
     internal static bool HasUtf16Bom(ReadOnlySpan<byte> b) => b is [0xFF, 0xFE, ..] or [0xFE, 0xFF, ..];
 
-    private static IEnumerable<TextLine> ReadTextLinesIterator(Stream fs, bool skipBinary, bool exact, bool exactIfBinary)
+    private static IEnumerable<TextLine> ReadTextLinesIterator(Stream fs, bool skipBinary, bool exact, bool exactIfBinary, bool keepCr = false)
     {
         using (fs)
         {
@@ -267,7 +269,7 @@ public static class BashFileSystem
                     {
                         int nl = Array.IndexOf(chars, '\n', at, length - at);
                         int end = nl < 0 ? length : nl;
-                        if (!exact && nl > at && chars[end - 1] == '\r') end--;
+                        if (!exact && !keepCr && nl > at && chars[end - 1] == '\r') end--;
                         yield return new TextLine(new string(chars, at, end - at), HasTrailingNewline: nl >= 0);
                         at = nl < 0 ? length : nl + 1;
                     }
@@ -277,7 +279,7 @@ public static class BashFileSystem
             }
 
             using var reader = exact ? OpenRawReader(fs, leaveOpen: true) : OpenDocumentReader(fs);
-            bool normalizeCrLf = !exact;
+            bool normalizeCrLf = !exact && !keepCr;
 
             // Scan each buffer chunk for '\n' and BULK-append the segment between
             // newlines (one Append per line, not per char — the per-char version

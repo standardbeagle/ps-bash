@@ -314,7 +314,7 @@ internal sealed class GrepScanner
         string body = Body(text, selected);
         string full = head + body;
         if (_o.NullData) _emit(full + "\0", true, null, 0, null, null);
-        else _emit(full, false, _typed ? _label : null, li, text, full == text ? original : null);
+        else _emit(termBytes == 2 ? full + "\r" : full, false, _typed ? _label : null, li, text, full == text ? original : null);
     }
 
     private void PrintOnlyMatching(int li, string text, long off, bool selected)
@@ -464,19 +464,20 @@ internal static class GrepIo
     }
 
     /// <summary>
-    /// The records of a file: lines (CRLF normalised unless <paramref name="exact"/>) or, for <c>-z</c>,
-    /// NUL-terminated records read byte-exactly. <c>Term</c> is the terminator's byte length (0 for an
-    /// unterminated final record).
+    /// The records of a file: lines (without the CR of a CRLF unless <paramref name="exact"/>) or, for <c>-z</c>,
+    /// NUL-terminated records read byte-exactly. <c>Term</c> is the terminator's byte length: 0 for an
+    /// unterminated final record, 2 for a CRLF, which a printed line gets back.
     /// </summary>
     internal static IEnumerable<(string Text, int Term)> ReadRecords(string path, bool nullData, bool exact)
-        => nullData ? NulRecords(BashFileSystem.OpenRead(path)) : Lines(BashFileSystem.ReadTextLines(path, exact: exact));
+        => nullData ? NulRecords(BashFileSystem.OpenRead(path)) : Lines(BashFileSystem.ReadTextLines(path, exact: exact, keepCr: true), exact);
 
     /// <summary><see cref="ReadRecords(string, bool, bool)"/> over an open stream, which it disposes.</summary>
     internal static IEnumerable<(string Text, int Term)> ReadRecords(Stream fs, bool nullData, bool exact)
-        => nullData ? NulRecords(fs) : Lines(BashFileSystem.ReadTextLines(fs, exact));
+        => nullData ? NulRecords(fs) : Lines(BashFileSystem.ReadTextLines(fs, exact, keepCr: true), exact);
 
-    private static IEnumerable<(string Text, int Term)> Lines(IEnumerable<BashFileSystem.TextLine> lines)
-        => lines.Select(l => (l.Text, l.HasTrailingNewline ? 1 : 0));
+    private static IEnumerable<(string Text, int Term)> Lines(IEnumerable<BashFileSystem.TextLine> lines, bool exact)
+        => lines.Select(l => !l.HasTrailingNewline ? (l.Text, 0)
+            : !exact && l.Text.Length > 0 && l.Text[^1] == '\r' ? (l.Text[..^1], 2) : (l.Text, 1));
 
     private static IEnumerable<(string Text, int Term)> NulRecords(Stream stream)
     {
