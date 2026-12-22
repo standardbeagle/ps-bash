@@ -1,0 +1,25 @@
+PSBASH-ORACLE-CASSETTE v1
+bash-version: 5.3.9(1)-release
+exit-code: 0
+script-length: 550
+stdout-length: 250
+stderr-length: 0
+==== SCRIPT ====
+cd "$(mktemp -d)" || exit 1; : > f1; : > f2; : > '*'; P=/usr/bin/printf; set -- '*' '~' '~/x' 'f?' '[f]1' 'a b' '' -x:y -- '\*'; printf 'l1\nl2' | /usr/bin/xargs /usr/bin/printf '<%s>' "$@"; x=$(/usr/bin/printf '<%s>\n' "$@"); echo "$x"; /usr/bin/printf '<%s>\n' "$@" | wc -l | tr -d ' '; /usr/bin/env false "$@"; echo $?; /usr/bin/printf '<%s>' "$@" > out && cat out; /usr/bin/printf '<%s>' "$@" 2>&1; /usr/bin/printf '<%s>' "$@" & wait; /usr/bin/printf '\377\n%s' '*' "$1" | od -An -tx1 | tr -d ' \n'; e=(); /usr/bin/printf 'none%s' "${e[@]}"; echo
+==== STDOUT ====
+<*><~><~/x><f?><[f]1><a b><><-x:y><--><\*><l1><l2><*>
+<~>
+<~/x>
+<f?>
+<[f]1>
+<a b>
+<>
+<-x:y>
+<-->
+<\*>
+10
+1
+<*><~><~/x><f?><[f]1><a b><><-x:y><--><\*><*><~><~/x><f?><[f]1><a b><><-x:y><--><\*><*><~><~/x><f?><[f]1><a b><><-x:y><--><\*>ff0a2aff0a2anone
+
+==== STDERR ====
+

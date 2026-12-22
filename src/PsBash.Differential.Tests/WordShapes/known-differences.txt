@@ -7,19 +7,6 @@
 #       text      as many, another text
 #       refused   the command does not run
 
-# PowerShell itself expands a * or a leading ~ in a run-time argument to a program on Linux and macOS (F28, its own change).
-program expanded "\\\\*"
-program text "$e\\~"
-program text "$e~"
-program text "${x%v}\\~"
-program text "${x%v}~"
-program text "\\~$e"
-program text "\\~${x%v}"
-program text "~\u0022$e\u0022"
-program text "~$e"
-program text "~${x%v}"
-program text "~\u0027\u0027"
-
 # bash does not split the value when a lone $ follows it; ps-bash splits it as it does before any other text. No name appears
 # that the value did not hold.
 both expanded "$1$"

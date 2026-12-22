@@ -510,6 +510,7 @@ if ($__bw.Count -eq 0) { return }
 $__bn = [string]$__bw[0]
 $__bc = Resolve-BashCommand -Name $__bn -LoopMode $__blm
 $__bargs = @($__bw | Select-Object -Skip 1)
+if ($__bc -is [string]) { $__bc = Resolve-BashProgram $__bc $__bargs }
 if ($__bfed -and $__bc -is [string] -and $__bc -ceq $__bn -and $__bn -ne '' -and
         (Get-Command -Name ([WildcardPattern]::Escape($__bn)) -CommandType Function -ErrorAction Ignore)) {
     # A function is not piped to: its readers take from the scope's cursor themselves, a line at a time, as when it is
