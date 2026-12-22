@@ -1326,6 +1326,15 @@ public static class PsBuild
         "$__psbash_optErr = [PsBash.Cmdlets.BashRuntime]::BuiltinOptionError(" + SingleQuote(builtin) + ", [string[]]" + argsExpr + ", "
         + SingleQuote(letters) + ", '', " + DiagnosticPrefix + "); "
         + "if ($null -ne $__psbash_optErr) { Write-Error -Message $__psbash_optErr -ErrorAction Continue; " + SetStatus(2) + " } else { " + body + " }";
+    /// <summary>
+    /// <paramref name="move"/>, which enters <c>$__psbash_cd_target</c>, unless that is empty: then <c>cd: null directory</c>
+    /// and status 1, as bash 5.3 says for <c>cd ''</c>. An empty path resolves to the current directory, so without this a
+    /// cd whose word was lost on the way succeeds where it is, and <c>cd X &amp;&amp; rm -rf *</c> empties the wrong folder.
+    /// </summary>
+    public static string CdUnlessEmpty(string move, bool toHome) =>
+        "if ([string]::IsNullOrEmpty([string]$__psbash_cd_target)) { "
+        + ShellDiagnosticLine(toHome ? "'cd: HOME not set'" : "'cd: null directory'") + "; $global:LASTEXITCODE = 1 } else { " + move + " }";
+
     /// <summary>A shell diagnostic <paramref name="message"/> (a PowerShell string expression) with bash's source prefix, on stderr.
     /// A message that is one single-quoted literal names a variable by its bash name (<c>path: readonly variable</c>, not the
     /// store name the AST carries: <see cref="BashNameCase.ToBashText"/>); an expression is code and is left alone.</summary>

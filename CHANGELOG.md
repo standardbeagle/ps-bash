@@ -6,6 +6,19 @@ the most recent releases to stay under the PSGallery ReleaseNotes size cap; this
 file is the complete history. See also the GitHub releases:
 https://github.com/standardbeagle/ps-bash/releases
 
+## v0.15.13
+
+**`cd my\ dir` enters the folder.** When a name began without quotes and had a quoted or escaped part (`cd my\ dir`, `cd ./'my dir'`,
+`cd a"b"`), `cd` stayed where it was and still reported success. So `cd my\ dir && rm -rf *` ran the `rm` in the folder you were in, and
+`set -e` didn't stop the script. PowerShell also ran the name as a command: a program of that name started, and `cd` took its output for the folder. Versions up to
+0.15.12 do this; 0.15.7 was checked. `cd 'my dir'`, `cd "$dir"` and `cd ./"$dir"` were right.
+
+For earlier versions: put the whole name in quotes, `cd 'my dir'` or `cd "my dir"`, also after `./`: `cd './my dir'`.
+
+**`cd` never reports success without having moved.** When its target comes out empty, for whatever reason, it now says
+`cd: null directory` with status 1, as bash 5.3 does for `cd ''` and `cd "$unset"`. bash 5.2 stays in the folder with status 0 there.
+Bash goes to the home folder for an unquoted `cd $unset`; ps-bash reports the error for that too.
+
 ## v0.15.12
 
 **On Windows, `\\*` no longer lists the root of the drive.** A word that begins with a literal backslash was read as a path from

@@ -14592,6 +14592,7 @@ public static partial class PsEmitter
             return PsBuild.ShellDiagnosticLine("'cd: too many arguments'") + "; " + PsBuild.SetStatus(1);
 
         string targetExpr;
+        bool known = false;   // the target is text the script wrote, and not empty
         // `cd -` switches to the previous directory ($OLDPWD) and, like bash, echoes
         // the directory it lands in. Bash also records $OLDPWD on EVERY successful cd,
         // which is what makes `-` work — see the success branch below.
@@ -14615,6 +14616,7 @@ public static partial class PsEmitter
                 targetExpr = QuotePsString(winPath);
             else
                 targetExpr = QuotePsString(literal);
+            known = !isDash && literal is not "" and not "~";
         }
         else if (TryReconstructWindowsPath(args[0], out var winLiteral))
         {
@@ -14623,6 +14625,15 @@ public static partial class PsEmitter
             // which is correct POSIX but useless on Windows. Reconstruct the path with
             // the separators restored so the drive path resolves as the user intended.
             targetExpr = QuotePsString(winLiteral);
+            known = true;
+        }
+        else if (args[0].Parts.Length > 1 && TryGetPureLiteralText(args[0].Parts, out var joined))
+        {
+            // `my\ dir`, `./'my dir'`, `a"b"`: known text, one string. Emitted as an argument it stood bare on the right
+            // of the assignment, where PowerShell RUNS it: the target kept its old value or none, and the cd reported
+            // success in the folder it was in (`cd my\ dir && rm -rf *`).
+            targetExpr = QuotePsString(TryTranslateMsysDrivePath(joined, out var joinedDrive, allowBareDriveRoot: true) ? joinedDrive : joined);
+            known = joined.Length > 0;
         }
         else
         {
@@ -14635,13 +14646,13 @@ public static partial class PsEmitter
                 // branch) — quote it through PsBuild so the assignment is a valid PS string
                 // literal, not an invalid bareword (`$__psbash_cd_target = ~user`).
                 targetExpr = QuotePsString(emitted);
-            else if (args[0].Parts.Length > 1 && !TryGetPureLiteralText(args[0].Parts, out _))
-                // A glued multi-part word is ARGUMENT-mode text (`$env:d/sub`): an assignment RHS is
-                // expression mode, where that `/` DIVIDES — `cd $d/sub` failed outright. Evaluate it
-                // as an argument. A single part (`$HOME`, `$env:x`, `"…"`) is already a value.
-                targetExpr = "$(& { [string]$args[0] } " + emitted + ")";
+            else if (args[0].Parts is [WordPart.SimpleVarSub or WordPart.BracedVarSub or WordPart.CommandSub or WordPart.ArithSub
+                     or WordPart.SingleQuoted or WordPart.AnsiCQuoted or WordPart.DoubleQuoted or WordPart.TildeSub])
+                targetExpr = emitted;   // one part of these kinds is a value (`$HOME`, `$env:x`, `"…"`)
             else
-                targetExpr = emitted;
+                // Anything else is ARGUMENT-mode text (`$env:d/sub`, `a*`): an assignment's right side is expression
+                // mode, where a `/` divides and a bare word is a command to run. Evaluate it as an argument.
+                targetExpr = "$(& { [string]$args[0] } " + emitted + ")";
         }
 
         // CDPATH (`CDPATH=/srv; cd app` lands in /srv/app and echoes it) only matters for a target that may be relative
@@ -14673,8 +14684,12 @@ public static partial class PsEmitter
             "} else { " + PsBuild.ShellDiagnosticLine("'cd: ' + $__psbash_cd_target + ': ' + $__psbash_cd_why") + "; $global:LASTEXITCODE = 1 } " +
             "} else { " + PsBuild.ShellDiagnosticLine("'cd: ' + $__psbash_cd_target + ': No such file or directory'") + "; $global:LASTEXITCODE = 1 }";
 
+        // cd never reports success without having moved: a target that came out empty (or was never assigned, because its
+        // expression failed: the variable would still hold the last cd's) is an error, whatever the word was.
+        if (!known && !isDash) resolveAndAct = PsBuild.CdUnlessEmpty(resolveAndAct, args.IsEmpty);
+
         // Relative targets resolve against bash's logical $PWD (BashRuntime.CdBase), not getcwd: on macOS that is physical.
-        var prefix = "$__psbash_cd_target = " + targetExpr + "; $__psbash_cd_base = [PsBash.Cmdlets.BashRuntime]::CdBase($ExecutionContext.SessionState); " + (useCdPath
+        var prefix = (known || isDash ? "" : "$__psbash_cd_target = $null; ") + "$__psbash_cd_target = " + targetExpr + "; $__psbash_cd_base = [PsBash.Cmdlets.BashRuntime]::CdBase($ExecutionContext.SessionState); " + (useCdPath
             ? "$__psbash_cd_via = [PsBash.Cmdlets.BashRuntime]::CdPathLookup([string]$__psbash_cd_target, $__psbash_cd_base); "
               + "if ($__psbash_cd_via) { $__psbash_cd_target = $__psbash_cd_via }; "
             : "");
