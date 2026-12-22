@@ -116,10 +116,7 @@ public sealed class InvokeBashDirsCommand : BashCmdlet
         // Get-Location -Stack is top-first (most recently pushed-from directory first) @T bash's order,
         // after the current directory.
         var entries = new List<string>();
-        foreach (var item in cmdlet.InvokeCommand.InvokeScript("(Get-Location).Path"))
-        {
-            if (item?.BaseObject is string c) { entries.Add(c); break; }
-        }
+        entries.Add(SessionDirectory.Shown(cmdlet.SessionState));
         foreach (var item in cmdlet.InvokeCommand.InvokeScript(@"@(Get-Location -Stack | ForEach-Object { $_.Path })"))
         {
             if (item?.BaseObject is string s) entries.Add(s);

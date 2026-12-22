@@ -76,6 +76,7 @@ public sealed class InvokeBashPushdCommand : BashCmdlet
             return;
         }
         args = operands.ToArray();
+        if (RefusesToKeep(this)) return;
 
         // +N rotation: oracle's `^\+(\d+)$` match.
         if (args.Length > 0 && System.Text.RegularExpressions.Regex.IsMatch(args[0], @"^\+(\d+)$"))
@@ -124,18 +125,38 @@ public sealed class InvokeBashPushdCommand : BashCmdlet
         try
         {
             var before = LogicalLocation(this);
-            InvokeCommand.InvokeScript(
-                "param($p) Push-Location -Path $p",
-                target);
-            SyncProcessWorkingDirectory(this, before);
+            if (SessionDirectory.NeedsStand(full))
+            {
+                // The location cannot go there: this folder goes on the stack, then the move as the emitted `cd` makes it.
+                InvokeCommand.InvokeScript("Push-Location");
+                SessionDirectory.StandIn(SessionState, full);
+                PublishMove(before, full);
+            }
+            else
+            {
+                InvokeCommand.InvokeScript("param($p) Push-Location -Path $p", target);
+                SyncProcessWorkingDirectory(this, before);
+            }
             InvokeBashDirsCommand.PrintStack(this);
         }
-        catch (System.Management.Automation.RuntimeException ex)
+        catch (Exception ex) when (ex is System.Management.Automation.RuntimeException or InvalidOperationException)
         {
             // Surface a bash-style error rather than a raw PS exception.
             FileSystemHelpers.WriteBashError(this, $"pushd: {path}: {ex.Message}");
             FileSystemHelpers.SetLastExitCode(this, 1);
         }
+    }
+
+    /// <summary>
+    /// The stack is PowerShell's and holds its locations. A folder the location could not enter would go on it as the one
+    /// before, and <c>popd</c> would return there: refused, status 1, nothing moved.
+    /// </summary>
+    private static bool RefusesToKeep(PSCmdlet cmdlet)
+    {
+        if (SessionDirectory.Ahead(cmdlet.SessionState) is not { } folder) return false;
+        FileSystemHelpers.WriteBashError(cmdlet, $"pushd: {folder}: cannot be kept on the directory stack: its name holds a backslash");
+        FileSystemHelpers.SetLastExitCode(cmdlet, 1);
+        return true;
     }
 
     /// <summary>
@@ -198,17 +219,13 @@ public sealed class InvokeBashPushdCommand : BashCmdlet
         try
         {
             var path = cmdlet.SessionState.Path.CurrentFileSystemLocation?.Path;
-            if (!string.IsNullOrEmpty(path) && Directory.Exists(path))
+            if (!string.IsNullOrEmpty(path) && Directory.Exists(path)
+                && SessionDirectory.Enter(path, cmdlet.SessionState) is null)
             {
-                Environment.CurrentDirectory = path;
                 // The same three writes the emitter's `cd` makes: `pwd` reads __PsBashCwd, `$PWD`/`$OLDPWD` read the env store
                 // and hold the script-visible shell form (C:/x, docs/specs/paths.md).
                 cmdlet.SessionState.PSVariable.Set("global:__PsBashCwd", path);
-                if (!string.IsNullOrEmpty(previousLocation) && !string.Equals(previousLocation, path, StringComparison.Ordinal))
-                {
-                    BashVariableStore.Set("OLDPWD", PsBash.Core.BashPath.ToShell(previousLocation));
-                }
-                BashVariableStore.Set("PWD", PsBash.Core.BashPath.ToShell(path));
+                PublishMove(previousLocation, path);
             }
         }
         catch
@@ -217,10 +234,21 @@ public sealed class InvokeBashPushdCommand : BashCmdlet
         }
     }
 
-    /// <summary>The session's current filesystem location as PowerShell holds it (logical, symlinks unresolved), or null on a non-filesystem provider.</summary>
+    /// <summary><c>$OLDPWD</c> and <c>$PWD</c> after a move.</summary>
+    internal static void PublishMove(string? previousLocation, string path)
+    {
+        if (!string.IsNullOrEmpty(previousLocation) && !string.Equals(previousLocation, path, StringComparison.Ordinal))
+        {
+            BashVariableStore.Set("OLDPWD", PsBash.Core.BashPath.ToShell(previousLocation));
+        }
+        BashVariableStore.Set("PWD", PsBash.Core.BashPath.ToShell(path));
+    }
+
+    /// <summary>The session's folder as <c>pwd</c> shows it: the location as PowerShell holds it (logical, symlinks unresolved),
+    /// or the folder it could not enter; null on a non-filesystem provider.</summary>
     internal static string? LogicalLocation(PSCmdlet cmdlet)
     {
-        try { return cmdlet.SessionState.Path.CurrentFileSystemLocation?.Path; }
+        try { return SessionDirectory.Ahead(cmdlet.SessionState) ?? cmdlet.SessionState.Path.CurrentFileSystemLocation?.Path; }
         catch { return null; }
     }
 }

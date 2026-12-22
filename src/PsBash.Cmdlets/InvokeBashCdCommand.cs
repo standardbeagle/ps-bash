@@ -44,6 +44,11 @@ public sealed class InvokeBashCdCommand : BashCmdlet
         // Splatted as a BOUND parameter, never concatenated into the script text, so a path
         // containing ; / $() / scriptblock characters stays a literal path (Directive 12).
         var before = InvokeBashPushdCommand.LogicalLocation(this);
+        if (Array.Find(args, a => a is "-" || a.Length > 0 && a[0] != '-' && a != "+") is { } operand && Unreachable(operand) is { } full)
+        {
+            Move(operand, full, before);
+            return;
+        }
         InvokeCommand.InvokeScript("param($a) Set-Location @a", new object[] { args });
 
         // Only reached when the move succeeded — a throwing Set-Location propagates above. Set-Location also enters a
@@ -56,5 +61,35 @@ public sealed class InvokeBashCdCommand : BashCmdlet
             return;
         }
         InvokeBashPushdCommand.SyncProcessWorkingDirectory(this, before);
+    }
+
+    /// <summary>
+    /// The folder <paramref name="operand"/> means when <c>Set-Location</c> would go to another one: its name holds a
+    /// <c>\</c>, or it is relative to (<c>-</c>: is, or leads out of) a folder the location could not enter. Else null.
+    /// </summary>
+    private string? Unreachable(string operand)
+    {
+        if (operand != "-") return ProviderPaths.Misreads(SessionState, operand) ? ProviderPaths.Unresolved(SessionState, operand) : null;
+        var old = BashVariableStore.Get("OLDPWD");
+        return !string.IsNullOrEmpty(old) && (SessionDirectory.NeedsStand(old) || SessionDirectory.Ahead(SessionState) is not null) ? old : null;
+    }
+
+    private void Move(string operand, string full, string? before)
+    {
+        string? refused = !Directory.Exists(full) ? File.Exists(full) ? "Not a directory" : "No such file or directory"
+            : SessionDirectory.Enter(full, SessionState);
+        if (refused is not null)
+        {
+            FileSystemHelpers.WriteBashError(this, $"cd: {operand}: {refused}");
+            FileSystemHelpers.SetLastExitCode(this, 1);
+            return;
+        }
+        if (SessionDirectory.NeedsStand(full)) SessionState.PSVariable.Set("global:__PsBashCwd", full);
+        else
+        {
+            SessionState.Path.SetLocation(WildcardPattern.Escape(full));
+            SessionState.PSVariable.Set("global:__PsBashCwd", full);
+        }
+        InvokeBashPushdCommand.PublishMove(before, full);
     }
 }
