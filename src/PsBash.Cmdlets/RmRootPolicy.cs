@@ -85,16 +85,20 @@ internal static class RmRootPolicyResolver
     public static bool IsHomeOperand(string fullPath, string? home, bool windows)
         => SamePath(fullPath, home, windows) || SamePath(fullPath, TestHome, windows);
 
+    /// <summary>The home folders rm never removes. <paramref name="shellHome"/> is the shell's <c>$HOME</c>.</summary>
+    public static IReadOnlyList<string?> ProtectedHomes(string? shellHome)
+        => [Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)];
+
     /// <summary>
     /// What rm says instead of removing an operand it must never remove, or null when it may go on: GNU's refusal of a
     /// recursive removal of the root (unless <c>--no-preserve-root</c>), then ps-bash's own guard, which no option lifts:
     /// a root and the home folder are never removed. rm asks this before it does anything to the operand.
     /// </summary>
-    public static string? Refusal(string typed, string fullPath, string? home, bool recursive, RmRootPolicy policy, bool windows)
+    public static string? Refusal(string typed, string fullPath, IReadOnlyList<string?> homes, bool recursive, RmRootPolicy policy, bool windows)
     {
         bool isRoot = IsRootOperand(typed, fullPath, windows);
         if (recursive && isRoot && policy != RmRootPolicy.None) return DangerousMessage(typed);
-        return isRoot || IsHomeOperand(fullPath, home, windows) ? $"rm: refusing to remove '{typed}': protected path" : null;
+        return isRoot || homes.Any(home => IsHomeOperand(fullPath, home, windows)) || IsHomeOperand(fullPath, null, windows) ? $"rm: refusing to remove '{typed}': protected path" : null;
     }
 
     /// <summary>

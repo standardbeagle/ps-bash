@@ -169,7 +169,7 @@ public class RmRootPolicyTests : IDisposable, IClassFixture<SharedPwshFixture>
     {
         Assert.True(RmRootPolicyResolver.IsRootOperand(typed, @"C:\some\folder", windows: true));
         Assert.True(RmRootPolicyResolver.IsRootOperand("x", typed, windows: true));
-        Assert.NotNull(RmRootPolicyResolver.Refusal(typed, @"C:\some\folder", null, recursive: true, RmRootPolicy.None, windows: true));
+        Assert.NotNull(RmRootPolicyResolver.Refusal(typed, @"C:\some\folder", [], recursive: true, RmRootPolicy.None, windows: true));
         Assert.NotNull(RmRootPolicyResolver.MoveRefusal(typed, @"C:\some\folder", windows: true));
     }
 
@@ -192,7 +192,7 @@ public class RmRootPolicyTests : IDisposable, IClassFixture<SharedPwshFixture>
     public void AnOrdinaryWindowsOperand_IsNoRoot(string typed)
     {
         Assert.False(RmRootPolicyResolver.IsRootOperand(typed, @"C:\some\folder", windows: true));
-        Assert.Null(RmRootPolicyResolver.Refusal(typed, @"C:\some\folder", null, recursive: true, RmRootPolicy.Root, windows: true));
+        Assert.Null(RmRootPolicyResolver.Refusal(typed, @"C:\some\folder", [], recursive: true, RmRootPolicy.Root, windows: true));
         Assert.Null(RmRootPolicyResolver.MoveRefusal(typed, @"C:\some\folder", windows: true));
     }
 
@@ -296,7 +296,7 @@ public class RmRootPolicyTests : IDisposable, IClassFixture<SharedPwshFixture>
         foreach (var policy in Enum.GetValues<RmRootPolicy>())
         foreach (var recursive in new[] { true, false })
         {
-            var said = RmRootPolicyResolver.Refusal(typed, full, null, recursive, policy, windows);
+            var said = RmRootPolicyResolver.Refusal(typed, full, [], recursive, policy, windows);
             Assert.Equal(recursive && policy != RmRootPolicy.None
                 ? RmRootPolicyResolver.DangerousMessage(typed)
                 : $"rm: refusing to remove '{typed}': protected path", said);
@@ -313,7 +313,7 @@ public class RmRootPolicyTests : IDisposable, IClassFixture<SharedPwshFixture>
         foreach (var policy in Enum.GetValues<RmRootPolicy>())
         foreach (var recursive in new[] { true, false })
             Assert.Equal($"rm: refusing to remove '{typed}': protected path",
-                RmRootPolicyResolver.Refusal(typed, full, home, recursive, policy, windows));
+                RmRootPolicyResolver.Refusal(typed, full, [home], recursive, policy, windows));
     }
 
     [Theory]
@@ -322,7 +322,7 @@ public class RmRootPolicyTests : IDisposable, IClassFixture<SharedPwshFixture>
     [InlineData("/home/me", "", false)]           // no home folder known: nothing is it, and "" is not the root
     [InlineData(@"C:\Users\me\d", @"C:\Users\me", true)]
     public void Refusal_AnythingElse_IsLeftToRm(string full, string home, bool windows)
-        => Assert.Null(RmRootPolicyResolver.Refusal("x", full, home, true, RmRootPolicy.Root, windows));
+        => Assert.Null(RmRootPolicyResolver.Refusal("x", full, [home], true, RmRootPolicy.Root, windows));
 
     // ───────────── cmdlet behaviour ─────────────
 
