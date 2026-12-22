@@ -127,8 +127,73 @@ public class RmRootPolicyTests : IDisposable, IClassFixture<SharedPwshFixture>
 
     [Theory]
     [MemberData(nameof(RootSpellings))]
-    public void IsRootPath_KnowsEverySpellingOfARoot(string typed, bool expected)
-        => Assert.Equal(expected, RmRootPolicyResolver.IsRootPath(Path.GetFullPath(typed)));
+    public void IsRootOperand_KnowsEverySpellingOfARoot_OnThisSystem(string typed, bool expected)
+        => Assert.Equal(expected, RmRootPolicyResolver.IsRootOperand(typed, Path.GetFullPath(typed), OperatingSystem.IsWindows()));
+
+    // Text only, so Windows' roots are decided on every system.
+    [Theory]
+    [InlineData(true, @"C:\", true)]
+    [InlineData(true, "C:/", true)]
+    [InlineData(true, @"c:\\", true)]
+    [InlineData(true, "C:", true)]
+    [InlineData(true, @"\", true)]
+    [InlineData(true, @"\\srv\share", true)]
+    [InlineData(true, @"\\srv\share\", true)]
+    [InlineData(true, @"\\?\C:\", true)]
+    [InlineData(true, @"\\?\UNC\srv\share", true)]
+    [InlineData(true, @"C:\a", false)]
+    [InlineData(true, @"C:\a\", false)]
+    [InlineData(true, @"\a", false)]
+    [InlineData(true, @"\\srv\share\d", false)]
+    [InlineData(true, @"\\?\C:\a", false)]
+    [InlineData(true, "", false)]
+    [InlineData(false, "/", true)]
+    [InlineData(false, "//", true)]
+    [InlineData(false, "/a", false)]
+    [InlineData(false, "/a/", false)]
+    [InlineData(false, @"C:\", false)]
+    [InlineData(false, "", false)]
+    public void IsRootOperand_DecidesFromTheText(bool windows, string full, bool expected)
+        => Assert.Equal(expected, RmRootPolicyResolver.IsRootOperand("x", full, windows));
+
+    [Theory]
+    [InlineData("/", "/", false)]
+    [InlineData("/usr/..", "/", false)]
+    [InlineData("//", "/", false)]
+    [InlineData("C:/", @"C:\", true)]
+    [InlineData(@"\\srv\share", @"\\srv\share", true)]
+    public void Refusal_TheRoot_IsRefusedWhateverTheOptions(string typed, string full, bool windows)
+    {
+        foreach (var policy in Enum.GetValues<RmRootPolicy>())
+        foreach (var recursive in new[] { true, false })
+        {
+            var said = RmRootPolicyResolver.Refusal(typed, full, null, recursive, policy, windows);
+            Assert.Equal(recursive && policy != RmRootPolicy.None
+                ? RmRootPolicyResolver.DangerousMessage(typed)
+                : $"rm: refusing to remove '{typed}': protected path", said);
+        }
+    }
+
+    [Theory]
+    [InlineData("~", "/home/me", "/home/me", false)]
+    [InlineData("me/", "/home/me/", "/home/me", false)]
+    [InlineData("me", @"C:\Users\Me", @"C:\Users\me", true)]
+    [InlineData("me", "C:/Users/me", @"C:/Users/me\", true)]
+    public void Refusal_TheHomeFolder_IsRefusedWhateverTheOptions(string typed, string full, string home, bool windows)
+    {
+        foreach (var policy in Enum.GetValues<RmRootPolicy>())
+        foreach (var recursive in new[] { true, false })
+            Assert.Equal($"rm: refusing to remove '{typed}': protected path",
+                RmRootPolicyResolver.Refusal(typed, full, home, recursive, policy, windows));
+    }
+
+    [Theory]
+    [InlineData("/home/me/d", "/home/me", false)]
+    [InlineData("/home/meagain", "/home/me", false)]
+    [InlineData("/home/me", "", false)]           // no home folder known: nothing is it, and "" is not the root
+    [InlineData(@"C:\Users\me\d", @"C:\Users\me", true)]
+    public void Refusal_AnythingElse_IsLeftToRm(string full, string home, bool windows)
+        => Assert.Null(RmRootPolicyResolver.Refusal("x", full, home, true, RmRootPolicy.Root, windows));
 
     // ───────────── cmdlet behaviour ─────────────
 

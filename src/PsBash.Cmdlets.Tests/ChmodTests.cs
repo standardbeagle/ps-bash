@@ -97,14 +97,16 @@ public class ChmodTests : IDisposable, IClassFixture<SharedPwshFixture>
         Assert.Equal(firstLine + "\nchmod: use --no-preserve-root to override this failsafe",
             RmRootPolicyResolver.DangerousMessage(operand, "chmod"));
 
+    private static bool IsRoot(string full) => RmRootPolicyResolver.IsRootOperand("x", full, OperatingSystem.IsWindows());
+
     [Fact]
-    public void IsRootPath_RootsOnly()
+    public void IsRootOperand_RootsOnly()
     {
         var root = Path.GetPathRoot(Path.GetTempPath())!; // `/` or `C:\`
-        Assert.True(RmRootPolicyResolver.IsRootPath(root));
-        Assert.True(RmRootPolicyResolver.IsRootPath(Path.GetFullPath(Path.Combine(_tmp, "..", "..", "..", "..", "..", "..", "..", ".."))));
-        Assert.False(RmRootPolicyResolver.IsRootPath(_tmp));
-        if (OperatingSystem.IsWindows()) Assert.True(RmRootPolicyResolver.IsRootPath(@"\\srv\share"));
+        Assert.True(IsRoot(root));
+        Assert.True(IsRoot(Path.GetFullPath(Path.Combine(_tmp, "..", "..", "..", "..", "..", "..", "..", ".."))));
+        Assert.False(IsRoot(_tmp));
+        if (OperatingSystem.IsWindows()) Assert.True(IsRoot(@"\\srv\share"));
     }
 
     // `..` of the root is the root (GNU: `chmod 600 /../..$PWD/f` changes f, status 0). PowerShell refused such a

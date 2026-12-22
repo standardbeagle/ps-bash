@@ -163,7 +163,7 @@ public sealed class InvokeBashChmodCommand : BashCmdlet
             }
             foreach (var op in resolvedOps)
             {
-                if (plan.Recursive && plan.PreserveRoot && IsRoot(op.Path))
+                if (plan.Recursive && plan.PreserveRoot && IsRoot(op.Display, op.Path))
                 {
                     FileSystemHelpers.WriteBashError(this, RmRootPolicyResolver.DangerousMessage(op.Display, "chmod"));
                     hadError = true;
@@ -207,9 +207,9 @@ public sealed class InvokeBashChmodCommand : BashCmdlet
     }
 
     /// <summary>An existing directory that is a filesystem root (<c>/usr/..</c> resolves to <c>/</c> first).</summary>
-    private static bool IsRoot(string path)
+    private static bool IsRoot(string typed, string path)
     {
-        try { return Directory.Exists(path) && RmRootPolicyResolver.IsRootPath(Path.GetFullPath(path)); }
+        try { return Directory.Exists(path) && RmRootPolicyResolver.IsRootOperand(typed, Path.GetFullPath(path), OperatingSystem.IsWindows()); }
         catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException or IOException) { return false; }
     }
 
