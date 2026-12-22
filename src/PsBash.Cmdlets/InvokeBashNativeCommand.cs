@@ -276,13 +276,13 @@ public sealed class InvokeBashNativeCommand : BashCmdlet
     /// status: ONE pipe for its stdout and stderr when <see cref="StderrMerge.JoinsStdout"/> (<see cref="ChildStdio"/>),
     /// else its stderr through the cmdlet's error stream, where the redirect downstream picks it up. Its stdin is <paramref name="input"/>'s
     /// records when given, else the process stdin when <paramref name="inheritStdin"/>, else empty (xargs:
-    /// <c>/dev/null</c>). <paramref name="workDir"/> defaults to the session's location. A program that cannot be started
-    /// throws, as running it through PowerShell would.
+    /// <c>/dev/null</c>). It starts in the session's folder. A program that cannot be started throws, as running it
+    /// through PowerShell would.
     /// </summary>
     internal static int RunMerged(PSCmdlet cmdlet, string path, IEnumerable<string> args, bool inheritStdin,
-        string? workDir = null, IEnumerable<object?>? input = null)
+        IEnumerable<object?>? input = null)
     {
-        var psi = ProgramStartInfo(cmdlet, path, args, workDir);
+        var psi = ProgramStartInfo(cmdlet, path, args);
         using var child = BashRuntime.StartChildProcessStreaming(psi, keepStdinOpen: input is not null,
             new ChildStdioMode(MergeStderr: StderrMerge.JoinsStdout(cmdlet), InheritStdin: input is null && inheritStdin));
         if (input is not null)
@@ -298,8 +298,7 @@ public sealed class InvokeBashNativeCommand : BashCmdlet
         return child.Complete(cmdlet);
     }
 
-    /// <param name="workDir">The program's own folder: then it does not matter whether the session's still exists.</param>
-    internal static ProcessStartInfo ProgramStartInfo(PSCmdlet cmdlet, string path, IEnumerable<string> args, string? workDir = null)
+    internal static ProcessStartInfo ProgramStartInfo(PSCmdlet cmdlet, string path, IEnumerable<string> args)
     {
         var psi = new ProcessStartInfo { FileName = path, UseShellExecute = false };
         if (IsBatchFile(path))
@@ -313,7 +312,7 @@ public sealed class InvokeBashNativeCommand : BashCmdlet
         {
             foreach (var a in args) psi.ArgumentList.Add(a);
         }
-        if ((workDir ?? SessionDirectory.ForProgram(cmdlet.SessionState)) is { } folder) psi.WorkingDirectory = folder;
+        if (SessionDirectory.ForProgram(cmdlet.SessionState) is { } folder) psi.WorkingDirectory = folder;
         return psi;
     }
 
