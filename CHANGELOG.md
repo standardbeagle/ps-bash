@@ -77,6 +77,10 @@ skip the commands before the subshell.
 **Differs from bash:** `pushd` from a folder whose name holds a backslash is refused with status 1 and moves nothing (`pushd` into one
 works).
 
+**The launch order of background jobs is tested by turn, not by clock.** Jobs start as before. A test failed on macOS because it compared
+the times that two jobs' first commands read, and those can swap by a fraction of a millisecond. ps-bash gives jobs their turns in launch
+order; the first commands of two jobs started right after each other can still run in either order.
+
 ## v0.15.13
 
 0.15.12 was tagged but never published; its changes, listed below, are new in this release too.
