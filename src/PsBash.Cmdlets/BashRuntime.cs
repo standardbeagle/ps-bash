@@ -1414,32 +1414,6 @@ public static class BashRuntime
     }
 
     /// <summary>
-    /// A script may delete the directory it is standing in (<c>cd "$d"; ...; rm -rf "$d"</c>) and keep
-    /// running commands, which bash allows. .NET resolves a bare program name (<c>git</c>) against the
-    /// process cwd on Unix, and throws <see cref="FileNotFoundException"/> from getcwd when that
-    /// directory is gone, so every later spawn failed with an error naming no file. Move the process
-    /// to a directory that exists first: the child's own working directory when it has one, else temp.
-    /// Windows refuses to delete an in-use cwd, so this never fires there.
-    /// </summary>
-    private static void EnsureLiveCurrentDirectory(ProcessStartInfo startInfo)
-    {
-        try { _ = Directory.GetCurrentDirectory(); return; }
-        catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException) { }
-
-        var fallback = !string.IsNullOrEmpty(startInfo.WorkingDirectory) && Directory.Exists(startInfo.WorkingDirectory)
-            ? startInfo.WorkingDirectory
-            : null;
-        try { Directory.SetCurrentDirectory(fallback ?? PsBash.Core.HostTempPath.Get()); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
-    }
-
-    private static bool CwdVanished()
-    {
-        try { _ = System.IO.Directory.GetCurrentDirectory(); return false; }
-        catch (System.IO.IOException) { return true; }
-        catch (System.UnauthorizedAccessException) { return true; }
-    }
-
-    /// <summary>
     /// <see cref="RunChildProcess(string, IReadOnlyList{string}?, System.TimeSpan?)"/>
     /// overload taking a caller-prepared <see cref="ProcessStartInfo"/> (for env
     /// vars, working directory, etc.). The redirection + no-shell invariants the
@@ -1514,10 +1488,10 @@ public static class BashRuntime
     }
 
     /// <summary>
-    /// The spawn both child helpers share: exported variables applied, a live cwd, stdout/stderr redirected (output
+    /// The spawn both child helpers share: exported variables applied, stdout/stderr redirected (output
     /// decoded byte-faithfully) — through ONE pipe when <paramref name="mode"/> merges them — stdin a pipe unless
-    /// inherited, no shell, and one retry when the process cwd vanished under us. <see cref="ChildStdio.Start"/> does
-    /// the spawn.
+    /// inherited, and no shell. <see cref="ChildStdio.Start"/> does the spawn; it reads no process folder, so a script
+    /// that deleted its own still starts programs, and nothing moves the process to another one for it.
     /// </summary>
     private static SpawnedChild SpawnRedirected(ProcessStartInfo startInfo, ChildStdioMode mode)
     {
@@ -1529,23 +1503,12 @@ public static class BashRuntime
         // site. See BashVariableStore.ApplyTo.
         BashVariableStore.ApplyTo(startInfo);
 
-        EnsureLiveCurrentDirectory(startInfo);
-
         // Decode the child's output byte-faithfully: valid UTF-8 normally, every invalid byte as an
         // escaped-byte marker (RawBytes), so a native tool's binary output survives the string pipeline.
         // Stdin is a pipe (closed at once by the buffered helper) unless the mode inherits it: a non-interactive
         // capture must never inherit a live stdin that a child could block reading (e.g. ps-bash's no-args REPL,
         // or `sort`/`cat` with no file operand).
-        for (int spawnTry = 0; ; spawnTry++)
-        {
-            try { return ChildStdio.Start(startInfo, mode); }
-            catch (System.IO.FileNotFoundException) when (spawnTry == 0 && CwdVanished())
-            {
-                // Another thread removed the process-wide cwd between EnsureLiveCurrentDirectory and the
-                // spawn (Process.Start resolves a bare file name against it): re-anchor and retry once.
-                EnsureLiveCurrentDirectory(startInfo);
-            }
-        }
+        return ChildStdio.Start(startInfo, mode);
     }
 
     /// <summary>After a tree kill every writer is dead, so the pipes reach EOF at once; this only covers the readers' last chunk.</summary>
