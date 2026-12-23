@@ -17,7 +17,8 @@ updated, don't empty or unset `TEMP`**, and check it before you use `/tmp`: `[ -
 **On Windows, `/tmp` stays where it is while a command runs.** `export TEMP=...`, `TEMP=` or `unset TEMP` in a script moved it from one
 line to the next. It is now fixed when the command starts, as in Git Bash. The programs a script starts still get the `TEMP` it set.
 Git Bash asks `TMP` before `TEMP`; ps-bash asks `TEMP` first, as it always has. `/tmp` is now always spelled with long folder names,
-also when `TEMP` holds a short one such as `RUNNER~1`.
+also when `TEMP` holds a short one such as `RUNNER~1`. With such a `TEMP`, `dirs` now shortens a `HOME`
+below `/tmp` to `~`, as bash does.
 
 **`mktemp` and `<( )` use the caller's temporary folder.** They used the folder of whoever had called ps-bash's shared host first. An
 empty or relative `TMPDIR` is now passed over for `/tmp` on Linux and macOS. It used to put scratch files in the folder you were in.

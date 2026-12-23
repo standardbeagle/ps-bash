@@ -189,7 +189,7 @@ dirs -l
 ## END
 ## status: 0
 ## XFAIL ps-bash@windows platform-windows-paths owner=standardbeagle Windows paths: / is C:/ and /tmp is a Windows directory, so pwd, $PWD and dirs print C:/... where bash prints /... (intentional-differences.md, Platform: paths)
-## NOW ps-bash@windows {"status":0,"stdout":"{HOME}/AppData/Local/Temp/oil_test C:/\n{HOME}/AppData/Local/Temp/oil_test C:/\n"}
+## NOW ps-bash@windows {"status":0,"stdout":"~/oil_test C:/\n{HOME}/AppData/Local/Temp/oil_test C:/\n"}
 ## timeout: 10
 
 #### dirs to print using tilde-prefix format
@@ -201,7 +201,7 @@ dirs
 ## stdout: ~/oil_test /
 ## status: 0
 ## XFAIL ps-bash@windows platform-windows-paths owner=standardbeagle Windows paths: / is C:/ and /tmp is a Windows directory, so pwd, $PWD and dirs print C:/... where bash prints /... (intentional-differences.md, Platform: paths)
-## NOW ps-bash@windows {"status":0,"stdout":"{HOME}/AppData/Local/Temp/oil_test C:/\n"}
+## NOW ps-bash@windows {"status":0,"stdout":"~/oil_test C:/\n"}
 ## timeout: 10
 
 #### dirs test converting true home directory to tilde
@@ -213,7 +213,7 @@ dirs
 ## stdout: ~/oil_test/tmp /
 ## status: 0
 ## XFAIL ps-bash@windows platform-windows-paths owner=standardbeagle Windows paths: / is C:/ and /tmp is a Windows directory, so pwd, $PWD and dirs print C:/... where bash prints /... (intentional-differences.md, Platform: paths)
-## NOW ps-bash@windows {"status":0,"stdout":"{HOME}/AppData/Local/Temp/oil_test/tmp C:/\n"}
+## NOW ps-bash@windows {"status":0,"stdout":"~/oil_test/tmp C:/\n"}
 ## timeout: 10
 
 #### dirs don't convert to tilde when $HOME is substring
@@ -244,7 +244,7 @@ dirs
 ## END
 ## status: 0
 ## XFAIL ps-bash@windows platform-windows-paths owner=standardbeagle Windows paths: / is C:/ and /tmp is a Windows directory, so pwd, $PWD and dirs print C:/... where bash prints /... (intentional-differences.md, Platform: paths)
-## NOW ps-bash@windows {"status":0,"stdout":"{HOME}/AppData/Local/Temp/oil_test C:/\n{HOME}/AppData/Local/Temp/oil_test C:/\n"}
+## NOW ps-bash@windows {"status":0,"stdout":"~ C:/\n~ C:/\n"}
 ## timeout: 10
 
 #### dirs test of path alias `..`
