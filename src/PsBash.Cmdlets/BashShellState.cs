@@ -355,6 +355,8 @@ public static class BashShellState
         // The session history list (InvokeBashHistoryCommand.StateVariable): `( history -s x )`, `fc -s | cat` change only the
         // subshell's copy (bash 5.2).
         "__BashHistoryList",
+        // How much of it `history -a` has written: `( history -w f )` saves nothing for the parent.
+        InvokeBashHistoryCommand.MarkVariable,
         // $SECONDS' clock: `( SECONDS=5 )` leaves the shell's count alone (BashRuntime.SecondsClock).
         BashRuntime.SecondsClockVariable,
     ];
@@ -654,6 +656,7 @@ public static class BashShellState
             BashSparseArray sp => sp.Copy(),   // keeps its holes (a Hashtable copy is no indexed array)
             IDictionary d => new Hashtable(d),
             List<string> ls => new List<string>(ls),   // the history list keeps its type (InvokeBashHistoryCommand.Entries)
+            InvokeBashHistoryCommand.HistoryMark m => m.Copy(),
             ArrayList l => new ArrayList(l),
             IList l => new ArrayList(l),
             _ => value,

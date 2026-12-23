@@ -61,6 +61,26 @@ public class BashShellStateTests : IClassFixture<SharedPwshFixture>
         Assert.Contains("same=True list=first,second", r.Stdout);
     }
 
+    // bash 5.2: `history -c; history -s first; ( history -w child ); history -s second; history -a parent` writes both.
+    [Fact]
+    public void Restore_ForgetsThatTheBodySavedTheHistory()
+    {
+        var r = Run(
+            "$d = [System.IO.Directory]::CreateTempSubdirectory('psbash-hist-').FullName; "
+            + "try { Invoke-BashHistory -c; Invoke-BashHistory -s first; "
+            + "$s = [PsBash.Cmdlets.BashShellState]::Save($ExecutionContext.SessionState); "
+            + "Invoke-BashHistory -w \"$d/child\"; "
+            + "[void][PsBash.Cmdlets.BashShellState]::Restore($ExecutionContext.SessionState, $s); "
+            + "Invoke-BashHistory -s second; Invoke-BashHistory '-a' \"$d/parent\"; "
+            + "\"child=$([IO.File]::ReadAllLines(\"$d/child\") -join ',')\"; "
+            + "\"parent=$([IO.File]::ReadAllLines(\"$d/parent\") -join ',')\" } "
+            + "finally { [IO.Directory]::Delete($d, $true); Remove-Variable -Scope Global __BashHistoryList, __BashHistoryMark }; "
+            + "$global:LASTEXITCODE = 0").AssertSuccess();
+
+        Assert.Contains("child=first", r.Stdout);
+        Assert.Contains("parent=first,second", r.Stdout);
+    }
+
     [Fact]
     public void Restore_EndsReadonlyMadeInsideTheBody()
     {
