@@ -54,6 +54,12 @@ In a bash script they now mean the file of that name, as in bash. On Windows `C:
 from PowerShell yourself still reads both the way PowerShell does. `[ -e 'q[b]' ]` no longer says yes for a file `qb`, and `pushd 'd[1]'`
 no longer enters `d1`.
 
+**A partly quoted name works in tests and `case`.** `[ -f ./"$name" ]` said no although the file was there, and `[ a'b'c = abc ]` and
+`case a'b'c in abc)` did not match. The quote marks were taken for part of the name.
+
+**In `[[ $x =~ ... ]]`, a backslash before a letter or digit only quotes it, as in bash.** `[[ $x =~ \d ]]` now looks for the letter `d`; it
+used to look for a digit. If you relied on `\d`, `\s` or `\w` there, write `[0-9]`, `[[:space:]]` or `[[:alnum:]_]`.
+
 ## v0.15.13
 
 0.15.12 was tagged but never published; its changes, listed below, are new in this release too.
