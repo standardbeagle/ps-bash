@@ -635,6 +635,8 @@ public sealed class SessionDirectoryTests : IClassFixture<TwoSessionsFixture>, I
     [InlineData("/bin/pwd")]
     [InlineData("realpath .")]
     [InlineData("readlink -f .")]
+    [InlineData("dirname \"$(realpath zf)\"")]
+    [InlineData("dirname \"$(readlink -f zf)\"")]
     [InlineData("dirs -l")]
     [InlineData("cat <(pwd)")]
     [InlineData("cd ..; cd - ")]
@@ -644,7 +646,9 @@ public sealed class SessionDirectoryTests : IClassFixture<TwoSessionsFixture>, I
     public void InAFolderNamedWithABackslash_PwdNamesIt(string bash)
     {
         var (odd, _) = EnterOdd();
-        Assert.Equal(PsBash.Core.PhysicalPath.Of(odd) + "\n", A(bash).Replace(odd, PsBash.Core.PhysicalPath.Of(odd)));
+        // The name itself as written: PhysicalPath read `x\y` as `y` in `x`, and hid that `pwd -P` and `realpath` printed it.
+        string physical = PsBash.Core.PhysicalPath.Of(_a) + "/x\\y";
+        Assert.Equal(odd + "\n", A(bash).Replace(physical, odd));
     }
 
     /// <summary>
