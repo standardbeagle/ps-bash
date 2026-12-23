@@ -46,6 +46,11 @@ one of them when the two differ. On Windows a script that points `HOME` at its o
 (`HOME=$d; ...; rm -rf "$d"`) is therefore refused now, as it already was on Linux and macOS. Use a folder inside it as the home:
 `mkdir "$d/home"; HOME=$d/home; ...; rm -rf "$d"`.
 
+**`history` keeps listing new commands after `( ... )` in a terminal that embeds ps-bash.** Such a terminal can give ps-bash its own
+history list. The first subshell replaced that list with a copy, so `history` stopped at the commands before it. The terminal's list now
+stays in place, and what the subshell did to the history is still undone. `( history -w file )` no longer makes a later `history -a`
+skip the commands before the subshell.
+
 ## v0.15.13
 
 0.15.12 was tagged but never published; its changes, listed below, are new in this release too.
