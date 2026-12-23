@@ -327,16 +327,23 @@ public class HostRobustnessTests
             int hostPid = ReadHostPid(endpoint);
 
             var script = Path.Combine(dir, "long.sh");
-            await File.WriteAllTextAsync(script, "echo started; sleep 30; echo never\n");
+            const string body = "echo \"on host $$\"; echo started; sleep 30; echo never"; // $$ is the pid of the host that runs it
+            await File.WriteAllTextAsync(script, body + "\n");
             var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-            var run = mode == "script"
-                ? RunAsync(endpoint, new[] { script }, "started", started)
-                : RunAsync(endpoint, new[] { "-c", "echo started; sleep 30; echo never" }, "started", started);
-            await started.Task.WaitAsync(Step); // the command is executing on the host
+            // The command has to run on the host whose pid was read. A launcher that finds that host still busy (the
+            // warm-up's launcher can be gone before the host has let go of its command) moves to a second host after
+            // PSBASH_EXEC_SPILL_MS, 250 ms by default; the kill below then hits a host that runs nothing, and the command
+            // ends with exit 0. This launcher waits for the first host instead.
+            var env = new Dictionary<string, string?> { ["PSBASH_EXEC_SPILL_MS"] = ((int)Step.TotalMilliseconds).ToString() };
+            var clock = Stopwatch.StartNew();
+            var run = RunAsync(endpoint, mode == "script" ? new[] { script } : new[] { "-c", body }, "started", started, env);
+            await started.Task.WaitAsync(Step + TimeSpan.FromSeconds(10)); // the command is executing on the host
+            var startedAfter = clock.ElapsedMilliseconds;
             using (var host = Process.GetProcessById(hostPid)) host.Kill();
 
             var (exit, stdout, stderr) = await run;
-            Assert.Equal(125, exit);
+            Assert.True(exit == 125, $"exit {exit}, not 125. Killed host: pid {hostPid}; the command names its own host below. " +
+                $"Started after {startedAfter} ms, ended after {clock.ElapsedMilliseconds} ms.\nstdout:\n{stdout}\nstderr:\n{stderr}");
             Assert.DoesNotContain("Unhandled exception", stderr);
             Assert.DoesNotContain("   at ", stderr);  // no stack trace
             Assert.Contains($"host process (pid {hostPid}) exited", stderr);
@@ -384,7 +391,11 @@ public class HostRobustnessTests
         catch (OperationCanceledException)
         {
             try { proc.Kill(entireProcessTree: true); } catch { }
-            throw new TimeoutException($"ps-bash {string.Join(' ', args)} did not exit within {limit.TotalSeconds}s");
+            string output;
+            lock (stdout) lock (stderr) output = $"\nstdout:\n{stdout}\nstderr:\n{stderr}";
+            var late = new TimeoutException($"ps-bash {string.Join(' ', args)} did not exit within {limit.TotalSeconds}s{output}");
+            onMarker?.TrySetException(late); // whoever waits for the marker sees why it never came
+            throw late;
         }
         proc.WaitForExit(); // drain the async readers
         onMarker?.TrySetException(new InvalidOperationException($"'{marker}' never appeared on stdout"));
