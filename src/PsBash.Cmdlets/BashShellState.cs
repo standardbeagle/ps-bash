@@ -507,6 +507,15 @@ public static class BashShellState
             var v = session.PSVariable.Get("global:" + GlobalNames[i]);
             globals[i] = v is null ? (false, null) : (true, CloneMutable(v.Value));
         }
+        // The history list may be the host's own object (BashHistoryList), which the host appends to: the body gets the
+        // copy and Restore puts back the list itself. REGRESSION: after one `( ... )` the parent held the copy, so
+        // `history` never listed a later command in a shell embedded in a terminal.
+        int history = Array.IndexOf(GlobalNames, PsBash.Core.BashHistoryList.VariableName);
+        if (globals[history] is (true, { } copy))
+        {
+            globals[history] = (true, session.PSVariable.GetValue("global:" + GlobalNames[history]));
+            session.PSVariable.Set("global:" + GlobalNames[history], copy);
+        }
         // The body starts without the ERR trap unless errtrace is on (bash does not hand it to a subshell); Restore puts
         // it back with the rest of the globals.
         ErrTrapInheritance.Hide(session);

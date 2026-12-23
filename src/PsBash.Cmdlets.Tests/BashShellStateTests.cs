@@ -43,6 +43,25 @@ public class BashShellStateTests : IClassFixture<SharedPwshFixture>
     }
 
     [Fact]
+    public void Restore_GivesTheHostsOwnHistoryListBack_WithoutWhatTheBodyDidToIt()
+    {
+        // An embedding terminal appends each typed line to the list it put in the variable: a subshell must neither
+        // swap that object for a copy nor write to it.
+        var r = Run(
+            "$host_ = [System.Collections.Generic.List[string]]::new(); $host_.Add('first'); "
+            + "$global:__BashHistoryList = $host_; "
+            + "$s = [PsBash.Cmdlets.BashShellState]::Save($ExecutionContext.SessionState); "
+            + "Invoke-BashHistory -s inside; \"body=$($global:__BashHistoryList -join ',')\"; "
+            + "[void][PsBash.Cmdlets.BashShellState]::Restore($ExecutionContext.SessionState, $s); "
+            + "$host_.Add('second'); "
+            + "\"same=$([object]::ReferenceEquals($host_, $global:__BashHistoryList)) list=$($global:__BashHistoryList -join ',')\"; "
+            + "Remove-Variable -Scope Global __BashHistoryList; $global:LASTEXITCODE = 0").AssertSuccess();
+
+        Assert.Contains("body=first,inside", r.Stdout);
+        Assert.Contains("same=True list=first,second", r.Stdout);
+    }
+
+    [Fact]
     public void Restore_EndsReadonlyMadeInsideTheBody()
     {
         // `( readonly v=1 )` must not leave v readonly in the parent: a later `unset v` has to work.
