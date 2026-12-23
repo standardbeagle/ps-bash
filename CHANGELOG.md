@@ -6,6 +6,31 @@ the most recent releases to stay under the PSGallery ReleaseNotes size cap; this
 file is the complete history. See also the GitHub releases:
 https://github.com/standardbeagle/ps-bash/releases
 
+## v0.15.14
+
+**Inside a folder whose name holds a backslash, commands no longer work in the folder before it (Linux, macOS).** After `cd 'a\b'`,
+`pwd` named `a\b`, but PowerShell's location cannot enter such a folder and stayed where it was, and most commands went by it. So
+`cd 'a\b' && rm notes` removed `notes` in the folder you came from. Confirmed in 0.15.7 and 0.15.13 on Linux and macOS:
+
+- Deleting, moving and overwriting: `rm`, `rmdir`, `mv`, `cp`, `install`, `ln -f`, `sed -i`, `gzip`, `tee`, `sort -o`, `uniq IN OUT`,
+  `find -delete`, `find -exec rm`, `xargs rm`, awk's `print >`, sed's `w`, `exec N>`, and every program (`/bin/rm`, `sh -c 'echo > f'`),
+  also in a subshell, a job, `bash -c`, `nohup` and `env`.
+- Creating: `touch`, `mkdir`, `mktemp`, `ln -s`, `split`, `tar`, `git init`; `chmod` changed the mode there.
+- Reading: `cat`, `ls`, `grep`, `head`, `tail`, `sort`, `sed`, `awk`, `find`, `< f`, `$(< f)`, globs, `. ./script`, `./prog`.
+- `[ -e f ]`, `[[ -f f ]]`, `stat`, `wc -c < f` and `du` did not find a file that was there.
+
+A plain `>` or `>>` wrote to the right folder. `bash -c 'echo x > f'` did not in 0.15.7. Windows isn't affected: `\` separates there.
+For earlier versions: use full paths in such a folder.
+
+In such a folder `pwd -P`, `realpath` and `readlink -f` now name it `a\b`, not `a/b`, and `cd` by a path with `..` that ends in such a
+folder is no longer refused.
+
+**A name with a colon (`a:b`) is a file in the current folder (Linux, macOS).** Some commands looked it up in the folder of the shared
+host's process, which another shell may have moved.
+
+**Differs from bash:** `pushd` from a folder whose name holds a backslash is refused with status 1 and moves nothing (`pushd` into one
+works).
+
 ## v0.15.13
 
 0.15.12 was tagged but never published; its changes, listed below, are new in this release too.
