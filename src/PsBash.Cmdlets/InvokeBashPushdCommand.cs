@@ -128,7 +128,7 @@ public sealed class InvokeBashPushdCommand : BashCmdlet
             if (SessionDirectory.NeedsStand(full))
             {
                 // The location cannot go there: this folder goes on the stack, then the move as the emitted `cd` makes it.
-                InvokeCommand.InvokeScript("Push-Location");
+                InvokeCommand.InvokeScript("Push-Location -ErrorAction SilentlyContinue"); // it pushes, and complains where this folder is gone
                 SessionDirectory.StandIn(SessionState, full);
                 PublishMove(before, full);
             }

@@ -51,8 +51,8 @@ public sealed class SessionFolderGoneTests : IClassFixture<TwoSessionsFixture>, 
 
     /// <summary>
     /// <c>GoneNow</c> in the session: <c>x</c> disappears, by its full path. A delete is not recursive, so it can only
-    /// remove the empty folders this class made (<c>x</c>, <c>x/y</c>). An alias too: <c>env</c> and <c>find -execdir</c> run no functions. The path
-    /// is written into the function: a job gets the session's functions, not its PowerShell variables.
+    /// remove the empty folders this class made (<c>x</c>, <c>x/y</c>). An alias too: <c>env</c> and
+    /// <c>find -execdir</c> run no functions. The path is written into the function: a job gets the session's functions, not its PowerShell variables.
     /// </summary>
     private void Arm(How how)
     {
@@ -271,6 +271,19 @@ public sealed class SessionFolderGoneTests : IClassFixture<TwoSessionsFixture>, 
     {
         ChangesFiles.OnlyOnGitHubsMachines();
         Assert.Equal($"rc=0\n{content}\n", RunNothingLands($"GoneNow; pushd {folder} > /dev/null; echo \"rc=$?\"; cat zf", how));
+    }
+
+    /// <summary>Into a folder the location cannot enter, without PowerShell's complaint about the one that is gone.</summary>
+    [SkippableTheory, Trait("Category", ChangesFiles.Category)]
+    [InlineData(How.Rename)]
+    [InlineData(How.Delete)]
+    public void Pushd_IntoAFolderNamedWithABackslash_LeavesIt(How how)
+    {
+        ChangesFiles.OnlyOnGitHubsMachines();
+        Skip.If(OperatingSystem.IsWindows(), "a name cannot hold a backslash there");
+        Directory.CreateDirectory(Path.Combine(_b, "k\\y"));
+        File.WriteAllText(Path.Combine(_b, "k\\y", "zf"), "from-k\n");
+        Assert.Equal("rc=0\nfrom-k\n", RunNothingLands("GoneNow; pushd '../b/k\\y' > /dev/null; echo \"rc=$?\"; cat zf", how));
     }
 
     /// <summary>The same move where nothing disappears, everywhere; a name with <c>[ ]</c> is a name, not a pattern.</summary>
