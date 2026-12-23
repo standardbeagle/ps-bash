@@ -814,9 +814,18 @@ static string BuildInvocationCwdPreamble()
     // A stateful named session keeps its own cwd between calls; resetting it to the launcher's
     // would undo every `cd` the session made.
     if (SessionCommands.IsStatefulSessionActive()) return string.Empty;
-    var cwd = PsBash.Core.Parser.PsBuild.EscapeForSingleQuote(Environment.CurrentDirectory);
+    string folder;
+    try { folder = Environment.CurrentDirectory; }
+    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+    {
+        // Removed: it has no name to give the shell, which must not run in another folder instead.
+        Console.Error.WriteLine("ps-bash: the current folder is gone: " + ex.Message);
+        Environment.Exit(1);
+        throw;
+    }
+    var cwd = PsBash.Core.Parser.PsBuild.EscapeForSingleQuote(folder);
     // $PWD is the script-visible shell form (C:/x, docs/specs/paths.md); the process cwd stays native.
-    var shellCwd = PsBash.Core.Parser.PsBuild.EscapeForSingleQuote(PsBash.Core.BashPath.ToShell(Environment.CurrentDirectory));
+    var shellCwd = PsBash.Core.Parser.PsBuild.EscapeForSingleQuote(PsBash.Core.BashPath.ToShell(folder));
     return
         "$__psbash_invocation_cwd = '" + cwd + "'; " +
         "[System.Environment]::CurrentDirectory = $__psbash_invocation_cwd; " +
@@ -824,7 +833,9 @@ static string BuildInvocationCwdPreamble()
         // Off Windows PowerShell's location cannot enter a folder whose name holds a `\`: the shell stands in it as after `cd`.
         (!OperatingSystem.IsWindows() && cwd.Contains('\\')
             ? "[PsBash.Cmdlets.BashRuntime]::StandIn($ExecutionContext.SessionState, $__psbash_invocation_cwd); "
-            : "Set-Location -LiteralPath $__psbash_invocation_cwd -ErrorAction SilentlyContinue; ");
+            : "Set-Location -LiteralPath $__psbash_invocation_cwd -ErrorAction SilentlyContinue; "
+              // Gone since: it is the shell's all the same (SessionDirectory.StayIn).
+              + "if (-not $?) { [PsBash.Cmdlets.BashRuntime]::StayIn($ExecutionContext.SessionState, $__psbash_invocation_cwd) }; ");
 }
 
 // Resolve the launcher version from the PsBash.Core assembly's

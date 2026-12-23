@@ -45,7 +45,7 @@ public sealed class NewBashLazyStdinCommand : BashCmdlet
             ProgramPaths.TakeOver(runspace.SessionStateProxy.GetVariable("ExecutionContext"));
             ps.AddScript(Script);
         }
-        else ps.AddScript("param($d) Set-Location -LiteralPath $d; " + Script).AddArgument(cwd);
+        else ps.AddScript("param($d) " + SessionDirectory.MoveText("$d") + Script).AddArgument(cwd);
 
         var output = new PSDataCollection<PSObject>();
         var source = new ProducerSource(output);

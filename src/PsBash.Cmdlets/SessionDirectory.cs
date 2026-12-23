@@ -168,9 +168,18 @@ internal static class SessionDirectory
     internal static void ReturnLocation(SessionState session, string location, string folder)
     {
         // Tried first, not checked first: a folder can go between a check and the move.
-        try { session.Path.SetLocation(WildcardPattern.Escape(location)); }
         // A location on another provider (a registry key) is no folder: its error is the caller's.
-        catch (Exception) when (Path.IsPathFullyQualified(folder)) { StayIn(session, folder); }
+        bool isFolder = Path.IsPathFullyQualified(folder);
+        try
+        {
+            session.Path.SetLocation(WildcardPattern.Escape(location));
+            // Escape leaves a "`" as it is in some PowerShell versions, and SetLocation then means another name.
+            if (!isFolder || string.Equals(Path.TrimEndingDirectorySeparator(LocationOf(session) ?? ""),
+                    Path.TrimEndingDirectorySeparator(folder),
+                    OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)) return;
+        }
+        catch (Exception) when (isFolder) { }
+        StayIn(session, folder);
     }
 
     /// <summary>
@@ -189,6 +198,14 @@ internal static class SessionDirectory
         session.PSVariable.Set("global:PWD", session.Path.CurrentLocation);
         session.PSVariable.Set("global:__PsBashCwd", folder);
     }
+
+    /// <summary>
+    /// The first statements of a shell this session starts from script text: into <paramref name="quotedFolder"/> (a
+    /// single-quoted full path), which is its folder also when it is gone by then (<see cref="StayIn"/>).
+    /// </summary>
+    internal static string MoveText(string quotedFolder)
+        => $"Set-Location -LiteralPath {quotedFolder} -ErrorAction SilentlyContinue; "
+           + $"if (-not $?) {{ [PsBash.Cmdlets.BashRuntime]::StayIn($ExecutionContext.SessionState, {quotedFolder}) }}; ";
 
     /// <summary>
     /// Ends the entry when the location moves again (<c>Set-Location</c>, <c>Push-Location dir</c>, <c>Pop-Location</c>):

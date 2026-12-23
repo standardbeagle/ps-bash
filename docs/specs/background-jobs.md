@@ -651,8 +651,8 @@ paid this:
    launcher waits for it. Two opens at once each took about twice as long: a fresh host's first job took 2.3-3.0 s
    beside the warm-up's open, against 1.1-1.8 s for one open alone. When nothing is opening, the launcher opens one
    itself (`ColdOpens`), late but still in launch order. A reused runspace keeps the last job's location, so the job
-   runs `Set-Location` to the parent's directory (`BashStateSnapshot.JobLocation`), but only when the runspace is
-   somewhere else (cause 7).
+   moves to the parent's directory first (`BashStateSnapshot.JobLocation`, `Enter-BashJobTurn`), but only when the
+   runspace is somewhere else (cause 7).
 2. *A new thread per invocation.* `RunspaceFactory.CreateRunspace` defaults to `PSThreadOptions.UseNewThread`: on a
    loaded host `BeginInvoke` took 40-100 ms and the first statement ran 35-150 ms after it. With `ReuseThread` the
    same steps took 0.3-10 ms and 2-30 ms (a pool's runspaces already work this way).
@@ -719,8 +719,8 @@ paid this:
    as text. The globals (`BashStateSnapshot.JobGlobals`: options, ERR trap, `$BASHPID`, loop variables, stdin, clock)
    are set in the bound runspace from the launcher through its session state (`BashJobRunspaces.Inherit`, about
    0.1 ms). The directory is not set there: a location change costs 1-10 ms (PowerShell checks every component of
-   the path), which on the launcher widened the gap between launches from 4 to 10-15 ms. It stays a `Set-Location` in
-   the job, which is start lag the clock pays back, and runs only when the pooled runspace is elsewhere. Side
+   the path), which on the launcher widened the gap between launches from 4 to 10-15 ms. It stays in the job
+   (`Enter-BashJobTurn`), which is start lag the clock pays back, and runs only when the pooled runspace is elsewhere. Side
    effect: `{ exit 0; } & wait $!` is 0, as in bash (the release gave 1). Tests: `JobScriptTests` (Cmdlets.Tests:
    bodies compiled before the launch and shared, `Prepare` finds every in-process body, the function calls no method
    before the body, no `AddScript` in `BashJobRunspaces`) and

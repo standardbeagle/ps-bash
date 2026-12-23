@@ -270,7 +270,7 @@ public sealed class InvokeBashBashCommand : BashCmdlet
         string location;
         try { location = SessionDirectory.StartOf(SessionState); }
         catch (Exception) { return false; }
-        if (string.IsNullOrEmpty(location) || !System.IO.Directory.Exists(location)) return false;
+        if (string.IsNullOrEmpty(location)) return false;
         if (NestedShell.TryPlan(argv, location, feedsStdin) is not { } plan) return false;
         try
         {

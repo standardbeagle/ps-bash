@@ -55,7 +55,8 @@ public static class BashStateSnapshot
         if (SessionDirectory.NeedsStand(folder))
             sb.Append("[PsBash.Cmdlets.BashRuntime]::StandIn($ExecutionContext.SessionState, ").Append(cwd).Append(")\n");
         else
-            sb.Append("Set-Location -LiteralPath ").Append(cwd).Append("; [System.Environment]::CurrentDirectory = ").Append(cwd).Append('\n');
+            sb.Append(SessionDirectory.MoveText(cwd)).Append("if ([System.IO.Directory]::Exists(").Append(cwd)
+              .Append(")) { [System.Environment]::CurrentDirectory = ").Append(cwd).Append(" }\n");
 
         foreach (var name in BashShellState.InheritedGlobalNames)
         {

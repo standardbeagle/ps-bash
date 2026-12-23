@@ -136,7 +136,7 @@ public static class BashJobRunspaces
     /// Set what a job inherits in its runspace <paramref name="rs"/> (idle, bound, not started), from the launcher: a value
     /// set through the runspace's session state costs microseconds and compiles nothing. The globals are created at the
     /// runspace's global scope, as the job's own statements did; <see cref="EndJob"/> removes them. The directory is left
-    /// to the job's <c>Set-Location</c>, and only when the runspace is elsewhere (a pooled runspace keeps the last job's):
+    /// to the job's <c>Enter-BashJobTurn</c>, and only when the runspace is elsewhere (a pooled runspace keeps the last job's):
     /// a location change costs 1-10 ms (PowerShell checks each component of the path), which on the launcher would
     /// widen the gap between two launches (the jobs' clocks start at their launches), and in the job is start lag, which
     /// its clock pays back from its sleeps (cause 6). A folder the location cannot enter is noted for the runspace here
