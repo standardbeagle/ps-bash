@@ -41,7 +41,7 @@ public sealed class SessionFolderGoneTests : IClassFixture<TwoSessionsFixture>, 
     {
         SharedPwshFixture.RestoreProcessWorkingDirectory(Path.GetTempPath());
         foreach (var ps in new[] { _one, _two })
-            PowerShellRuns(ps, "Clear-BashFd; Set-Location -LiteralPath $args[0]; $global:__PsBashCwd = $null; "
+            PowerShellRuns(ps, "Clear-BashFd; Invoke-BashDirs -C; Set-Location -LiteralPath $args[0]; $global:__PsBashCwd = $null; "
                 + "Remove-Item alias:GoneNow, function:GoneNow, function:MakeItGone -ErrorAction Ignore", Path.GetTempPath());
         _env.Dispose();
         try { Directory.Delete(_root, recursive: true); } catch (IOException) { }
@@ -204,6 +204,8 @@ public sealed class SessionFolderGoneTests : IClassFixture<TwoSessionsFixture>, 
     [InlineData("GoneNow; ( cd 'B'; true )", How.Delete)]
     [InlineData("GoneNow; dirs -c", How.Rename)]
     [InlineData("GoneNow; dirs -c", How.Delete)]
+    [InlineData("cd ..; pushd x > /dev/null; GoneNow; dirs -c", How.Rename)]
+    [InlineData("cd ..; pushd x > /dev/null; GoneNow; dirs -c", How.Delete)]
     public void TheSessionIsStillThere_AndGetsOutByCd(string bash, How how)
     {
         ChangesFiles.OnlyOnGitHubsMachines();
@@ -259,6 +261,28 @@ public sealed class SessionFolderGoneTests : IClassFixture<TwoSessionsFixture>, 
         Assert.DoesNotContain("Exception calling", Run("dirs -c; echo done"));
     }
 
+    /// <summary>A relative name with <c>..</c> leads out of it, as <c>cd ..</c> does.</summary>
+    [SkippableTheory, Trait("Category", ChangesFiles.Category)]
+    [InlineData("..", "from-root", How.Rename)]
+    [InlineData("..", "from-root", How.Delete)]
+    [InlineData("../b", "from-b", How.Rename)]
+    [InlineData("../b", "from-b", How.Delete)]
+    public void Pushd_ByARelativeName_LeavesIt(string folder, string content, How how)
+    {
+        ChangesFiles.OnlyOnGitHubsMachines();
+        Assert.Equal($"rc=0\n{content}\n", RunNothingLands($"GoneNow; pushd {folder} > /dev/null; echo \"rc=$?\"; cat zf", how));
+    }
+
+    /// <summary>The same move where nothing disappears, everywhere; a name with <c>[ ]</c> is a name, not a pattern.</summary>
+    [Fact]
+    public void Pushd_ByARelativeName_WhereNothingDisappears()
+    {
+        Directory.CreateDirectory(Path.Combine(_x, "p[1]"));
+        File.WriteAllText(Path.Combine(_x, "p[1]", "zf"), "from-p\n");
+        Assert.Equal("rc=0\nfrom-p\n", Run("pushd 'p[1]' > /dev/null; echo \"rc=$?\"; cat zf"));
+        Assert.Equal("rc=0\nfrom-b\n", Run("pushd ../../b > /dev/null; echo \"rc=$?\"; cat zf"));
+    }
+
     /// <summary>
     /// The process stands in the deleted folder itself, as in a shell of its own: a program still runs, as in bash. A folder
     /// that was deleted holds no names, so nothing it does by a relative one can land anywhere.
@@ -268,7 +292,6 @@ public sealed class SessionFolderGoneTests : IClassFixture<TwoSessionsFixture>, 
     [InlineData("GoneNow; ( /bin/echo ran )")]
     [InlineData("GoneNow; /bin/echo ran | cat")]
     [InlineData("GoneNow; command /bin/echo ran 2>&1")]
-    [InlineData("GoneNow; env -C 'B' true; /bin/echo ran")]
     [InlineData("( GoneNow ); /bin/echo ran")]
     public void WhereTheProcessStandsInItToo_AProgramStillRuns(string bash)
     {
@@ -276,6 +299,23 @@ public sealed class SessionFolderGoneTests : IClassFixture<TwoSessionsFixture>, 
         Skip.If(OperatingSystem.IsWindows(), "a folder in use cannot be removed there");
         Directory.SetCurrentDirectory(_x);
         Assert.Equal("ran\n", RunNothingLands(bash, How.Delete));
+    }
+
+    /// <summary>
+    /// Once the process has left a deleted folder it has no name to go back by, so a program would start where the process
+    /// went: refused, with the reason. bash forks and is still in it.
+    /// </summary>
+    [SkippableTheory, Trait("Category", ChangesFiles.Category)]
+    [InlineData("GoneNow; env -C 'B' true; /bin/echo ran")]
+    [InlineData("GoneNow; ( cd 'B'; true ); /bin/echo ran")]
+    public void WhereTheProcessHasLeftIt_AProgramIsRefused(string bash)
+    {
+        ChangesFiles.OnlyOnGitHubsMachines();
+        Skip.If(OperatingSystem.IsWindows(), "a folder in use cannot be removed there");
+        Directory.SetCurrentDirectory(_x);
+        var said = RunNothingLands(bash + "; echo \"rc=$?\"", How.Delete);
+        Assert.Contains("the current folder is gone", said);
+        Assert.EndsWith("rc=126\n", said);
     }
 
     [SkippableTheory, Trait("Category", ChangesFiles.Category)]
