@@ -582,13 +582,23 @@ public sealed class SessionDirectoryTests : IClassFixture<TwoSessionsFixture>, I
     [InlineData("./zprog < zf", "prog-WHO\n")]
     [InlineData("Invoke-BashCd zbuild; cat zf", "build-WHO\n")]
     [InlineData("basename \"$(Resolve-BashGlob 'zonl*')\"", "zonly\n")]
-    [InlineData("psav probe zno 2>&1 | grep -o 'No such'; psav trim zonly --to 1 --dry-run > /dev/null && echo yes", "No such\nyes\n")]
+    [InlineData("psav trim zonly --to 1 --dry-run > /dev/null && echo yes", "yes\n")]
     [InlineData("avtui zonly 2>&1 | grep -c 'No such'", "0\n")]
     [InlineData("echo 'FileInfo { color: red }' > zs.css; ls zonly | Format-Styled -Css zs.css -Property Name > /dev/null && echo yes", "yes\n")]
     public void InAFolderNamedWithABackslash_AReadIsFromThere(string bash, string expected)
     {
         EnterOdd();
         Assert.Equal(expected.Replace("WHO", "odd"), A(bash.Replace("WHO", "odd")));
+    }
+
+    /// <summary><c>psav probe</c> asks ffprobe; without it the command says so before it looks for the file.</summary>
+    [SkippableFact]
+    public void InAFolderNamedWithABackslash_PsavProbeLooksThere()
+    {
+        EnterOdd();
+        Skip.IfNot((Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator)
+            .Any(dir => Path.IsPathRooted(dir) && File.Exists(Path.Combine(dir, "ffprobe"))), "ffprobe is not installed");
+        Assert.Equal("0\n1\n", A("psav probe zonly 2>&1 | grep -c 'No such'; psav probe zno 2>&1 | grep -c 'No such'"));
     }
 
     /// <summary><c>Show-Styled</c> opens its style sheet only on a terminal, so the step that reads it is called here.</summary>
