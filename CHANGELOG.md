@@ -46,6 +46,14 @@ one of them when the two differ. On Windows a script that points `HOME` at its o
 (`HOME=$d; ...; rm -rf "$d"`) is therefore refused now, as it already was on Linux and macOS. Use a folder inside it as the home:
 `mkdir "$d/home"; HOME=$d/home; ...; rm -rf "$d"`.
 
+**Quoted text beside a variable is text.** `"$x"$e` with `x='a[b]'` was taken for a pattern and gave the file `ab`; `'*'$e` and `{'*',c}`
+gave every file in the folder. Only unquoted text and the value of an unquoted variable are a pattern now, as in bash.
+
+**A quoted `~/x` and a name such as `Temp:x` are file names.** `cat '~/x'` read the file in your home folder, and `cat Temp:x` read `/tmp/x`.
+In a bash script they now mean the file of that name, as in bash. On Windows `C:/x` is still the drive. A ps-bash command that you call
+from PowerShell yourself still reads both the way PowerShell does. `[ -e 'q[b]' ]` no longer says yes for a file `qb`, and `pushd 'd[1]'`
+no longer enters `d1`.
+
 ## v0.15.13
 
 0.15.12 was tagged but never published; its changes, listed below, are new in this release too.
