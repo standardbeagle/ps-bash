@@ -495,13 +495,8 @@ public sealed class NestedShell : IDisposable
     /// <summary>A <c>cd</c> in the shell moved the process directory, which is the caller's too: put it back.</summary>
     private void RestoreProcessCwd()
     {
-        if (_processCwd is null) return;
-        try
-        {
-            if (!string.Equals(Environment.CurrentDirectory, _processCwd, StringComparison.Ordinal) && Directory.Exists(_processCwd))
-                Environment.CurrentDirectory = _processCwd;
-        }
-        catch (Exception) { }
+        // Not compared with where it stands now: that cannot be read in a folder the shell removed.
+        if (_processCwd is not null) WorkingDirectory.TryEnter(_processCwd);
     }
 
     /// <summary>Ctrl-C, or the pipeline stopping: the shell stops with it.</summary>

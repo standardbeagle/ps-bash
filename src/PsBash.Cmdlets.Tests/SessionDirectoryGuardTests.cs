@@ -15,16 +15,15 @@ public class SessionDirectoryGuardTests
 {
     private static readonly Dictionary<string, (int Count, string Why)> Readers = new(StringComparer.Ordinal)
     {
-        ["SessionDirectory.cs"] = (2, "the owner: code with no session, or a session with no file system location"),
-        ["BashRuntime.cs"] = (2, "whether the process's folder still exists, before a spawn"),
+        ["SessionDirectory.cs"] = (3, "the owner: code with no session, a session with no file system location, or whether the folder the process stands in was removed"),
         ["FileSystemHelpers.cs"] = (1, "Windows: the process must leave a folder that is being removed"),
         ["ChildDirectory.cs"] = (1, "puts the process's folder back after one child"),
-        ["NestedShell.cs"] = (2, "puts the process's folder back after a nested shell"),
+        ["NestedShell.cs"] = (1, "puts the process's folder back after a nested shell"),
     };
 
     private static readonly Dictionary<string, (int Count, string Why)> LocationReaders = new(StringComparer.Ordinal)
     {
-        ["SessionDirectory.cs"] = (5, "the owner"),
+        ["SessionDirectory.cs"] = (7, "the owner; two of them put the location back into a folder that is gone"),
         ["BashShellState.cs"] = (2, "a subshell puts the location itself back; __PsBashCwd is saved beside it"),
         ["BashJobRunspaces.cs"] = (1, "where a pooled runspace stands, to move it only when it must"),
         ["InvokeBashPushdCommand.cs"] = (2, "where Push-Location/Pop-Location went; LogicalLocation asks Ahead first"),
