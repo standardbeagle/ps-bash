@@ -1,4 +1,5 @@
 using System.Management.Automation;
+using PsBash.Core.Transpiler;
 using Xunit;
 using static PsBash.Cmdlets.Tests.SessionDirectoryTests;
 
@@ -360,6 +361,108 @@ public sealed class SessionFolderGoneTests : IClassFixture<TwoSessionsFixture>, 
         File.WriteAllText(Path.Combine(_x, "zf"), "from-x\n");
         Assert.Equal("from-x\nfrom-x\n", Run("cat zf; bash -c 'cat zf'; echo x > zo"));
         Assert.True(File.Exists(Path.Combine(_x, _new)));
+    }
+
+    // The user's own LocationChangedAction, for `during` only. It gets where the location is now.
+    private void OnEveryMove(Action<string> handler, Action during)
+    {
+        var invoke = _one.Runspace.SessionStateProxy.InvokeCommand;
+        var before = invoke.LocationChangedAction;
+        invoke.LocationChangedAction = (_, e) => handler(e.NewPath.ProviderPath);
+        try { during(); }
+        finally { invoke.LocationChangedAction = before; }
+    }
+
+    private string LocationOfOne() => _one.Runspace.SessionStateProxy.Path.CurrentLocation.ProviderPath;
+
+    /// <summary>
+    /// PowerShell lets out what a location handler throws. The session is in its folder all the same, never in one on the
+    /// way there, and the handler, which can run commands, is not called for such a one.
+    /// </summary>
+    [SkippableTheory, Trait("Category", ChangesFiles.Category)]
+    [MemberData(nameof(ReturnsWithAHandler))]
+    public void WhereALocationHandlerThrows_NothingLandsElsewhere(string bash, How how)
+    {
+        ChangesFiles.OnlyOnGitHubsMachines();
+        var seen = new List<string>();
+        string said = "";
+        Arm(how);
+        string before = Others();
+        OnEveryMove(at =>
+        {
+            if (!Path.IsPathFullyQualified(at)) return;   // Env: is no folder
+            seen.Add(at);
+            if (at != _b) throw new InvalidOperationException("the handler refuses " + at);
+        }, () => said = Run(bash));
+        Assert.False(Directory.Exists(_x), said);
+        Assert.Equal(_x, LocationOfOne());
+        Assert.DoesNotContain(seen, at => at != _b && at != _x);
+        said += Run("pwd; echo x > zo");
+        Assert.Contains(PsBash.Core.BashPath.ToShell(_x) + "\n", said);
+        Assert.Equal(before, Others());
+        Assert.False(Path.Exists(Path.Combine(Path.GetPathRoot(_x)!, _new)), "written to the root: " + said);
+    }
+
+    public static TheoryData<string, How> ReturnsWithAHandler => BothWays(
+        "( cd 'B'; GoneNow )",
+        "( cd 'B'; GoneNow; Set-Location Env: )",
+        "env -C 'B' GoneNow",
+        "find 'B' -name zf -execdir GoneNow \\;");
+
+    /// <summary>The same with a folder that never was, so that nothing disappears and nothing is written: only where the location is.</summary>
+    [Theory]
+    [InlineData("")]
+    [InlineData("Set-Location Env:; ")]   // from there PowerShell has to be sent to the folder's drive first
+    public void StayIn_WhereALocationHandlerThrows_IsInTheFolder(string first)
+    {
+        string never = Path.Combine(_root, "never");
+        var seen = new List<string>();
+        if (first.Length > 0) PowerShellRuns(_one, first);
+        OnEveryMove(at => { seen.Add(at); throw new InvalidOperationException("no"); }, () =>
+        {
+            try { PowerShellRuns(_one, "[PsBash.Cmdlets.BashRuntime]::StayIn($ExecutionContext.SessionState, $args[0])", never); }
+            catch (RuntimeException) { /* where it left the session is what counts */ }
+        });
+        Assert.Equal(never, LocationOfOne());
+        Assert.Empty(seen);
+        Assert.Equal(never, _one.Runspace.SessionStateProxy.GetVariable("PWD").ToString());
+        Assert.Equal(PsBash.Core.BashPath.ToShell(never) + "\n", Run("pwd"));
+    }
+
+    /// <summary>What visits the entries of the directory stack to rebuild or to empty it tells no handler of them.</summary>
+    [Theory]
+    [InlineData("dirs -c", "")]
+    [InlineData("( popd > /dev/null )", "x b")]   // popd itself, and the parent's folder again
+    public void PutBackByWayOfTheStack_ALocationHandlerSeesTheRealMovesOnly(string bash, string moves)
+    {
+        Run("pushd 'B' > /dev/null");
+        var seen = new List<string>();
+        OnEveryMove(at => seen.Add(Path.GetFileName(at)), () => Run(bash));
+        Assert.Equal(moves, string.Join(" ", seen));
+        Assert.Equal(_b, LocationOfOne());
+    }
+
+    /// <summary>A location that is no folder is the parent's again too, not the root of the disk.</summary>
+    [Fact]
+    public void OnADriveThatIsNoFolder_TheEndOfASubshellIsStillThere()
+    {
+        PowerShellRuns(_one, "Set-Location Env:");
+        string before = _one.Runspace.SessionStateProxy.Path.CurrentLocation.Path;
+        Run("( cd 'B' )");
+        Assert.Equal(before, _one.Runspace.SessionStateProxy.Path.CurrentLocation.Path);
+    }
+
+    /// <summary>An entry of the parent's stack that is no longer there (its drive went) does not keep the parent from its own folder.</summary>
+    [Fact]
+    public void WhereAnEntryOfTheStackIsGone_TheEndOfASubshellIsStillInTheFolder()
+    {
+        PowerShellRuns(_one, "$null = New-PSDrive -Name zz -PSProvider Environment -Root '' -Scope Global; Set-Location zz:; Push-Location -LiteralPath $args[0]", _b);
+        try
+        {
+            PowerShellRuns(_one, BashTranspiler.Transpile("( Pop-Location; Set-Location 'X'; Remove-PSDrive zz -Scope Global )")!.Replace("'X'", "'" + _x + "'"));
+            Assert.Equal(_b, LocationOfOne());
+        }
+        finally { PowerShellRuns(_one, "Remove-PSDrive zz -Scope Global -Force -ErrorAction Ignore"); }
     }
 
     /// <summary>The harness itself, everywhere: where nothing disappears, every form writes to the session's own folder.</summary>
