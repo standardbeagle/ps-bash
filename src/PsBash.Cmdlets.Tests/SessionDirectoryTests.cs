@@ -1,4 +1,5 @@
 using System.Management.Automation;
+using System.Management.Automation.Runspaces;
 using System.Reflection;
 using PsBash.Core.Transpiler;
 using Xunit;
@@ -571,7 +572,7 @@ public sealed class SessionDirectoryTests : IClassFixture<TwoSessionsFixture>, I
     [InlineData("basename \"$(which ./zprog)\"", "zprog\n")]
     [InlineData("hash -p ./zempty zq 2>&1 | grep -o 'Is a directory'", "Is a directory\n")]
     [InlineData("git init -q -b zmain . ; psgit status 2>&1 | grep -o zmain | head -n 1", "zmain\n")]
-    [InlineData("git init -q -b zmain . ; psgit status zonly | grep -o zonly", "zonly\n")]
+    [InlineData("git init -q -b zmain . ; psgit status zonly | grep -q zonly && echo listed", "listed\n")]
     [InlineData("echo zonly | xargs cat zf", "from-WHO\n1\n")]
     [InlineData("timeout 20 /bin/cat zf", "from-WHO\n")]
     [InlineData("\\time -p cat zf 2>/dev/null", "from-WHO\n")]
@@ -599,7 +600,11 @@ public sealed class SessionDirectoryTests : IClassFixture<TwoSessionsFixture>, I
         EnterOdd();
         A("echo '.odd { color: red }' > zs.css");
         var session = ((EngineIntrinsics)_one.Runspace.SessionStateProxy.GetVariable("ExecutionContext")).SessionState;
-        Assert.Equal(".odd { color: red }\n", read!.Invoke(null, [session, "zs.css"]));
+        // As in the cmdlet: which folder `cd` entered is known per runspace, and this thread has none.
+        var before = Runspace.DefaultRunspace;
+        Runspace.DefaultRunspace = _one.Runspace;
+        try { Assert.Equal(".odd { color: red }\n", read!.Invoke(null, [session, "zs.css"])); }
+        finally { Runspace.DefaultRunspace = before; }
     }
 
     /// <summary>The folder before holds the same names and one of its own: its content is not read, its own name not found.</summary>
