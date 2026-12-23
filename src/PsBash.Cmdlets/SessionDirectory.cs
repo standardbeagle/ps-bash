@@ -132,13 +132,30 @@ internal static class SessionDirectory
     /// <summary>
     /// The folder a program of this session starts in; null when the session has none (no file system location): it
     /// inherits the process's. Throws when there is no such folder: the program must not
-    /// start in another one.
+    /// start in another one. Null also when the process itself stands in a removed folder: that one holds no names, so a
+    /// program inherits it as in bash and finds and leaves nothing.
     /// </summary>
     public static string? ForProgram(SessionState session)
     {
         if ((Ahead(session) ?? LocationOf(session)) is not { Length: > 0 } folder) return null;
-        return Directory.Exists(folder) ? folder
+        if (Directory.Exists(folder)) return folder;
+        return ProcessFolderIsRemoved() ? null
             : throw new DirectoryNotFoundException($"the current folder is gone: {folder}: No such file or directory");
+    }
+
+    /// <summary>Whether the folder PowerShell's location names is gone.</summary>
+    internal static bool IsGone(SessionState session) => LocationOf(session) is { Length: > 0 } folder && !Directory.Exists(folder);
+
+    /// <summary>
+    /// Whether PowerShell would start this session's programs in another folder: its location is gone, and it then lets
+    /// them inherit the process's.
+    /// </summary>
+    internal static bool WouldStartElsewhere(SessionState session) => IsGone(session) && !ProcessFolderIsRemoved();
+
+    private static bool ProcessFolderIsRemoved()
+    {
+        try { _ = Environment.CurrentDirectory; return false; }
+        catch (IOException) { return true; } // its name is gone, the process still stands in it (never on Windows)
     }
 
     /// <summary>Where the session is, to go back to with <see cref="GoBack"/> after the location moved.</summary>

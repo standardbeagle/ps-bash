@@ -41,7 +41,7 @@ internal static class ProgramPaths
     public static void TakeOver(object? executionContext)
     {
         if (Engine(executionContext) is not { } engine) return;
-        HostTerminalLookup.Install(engine.InvokeCommand);
+        HostTerminalLookup.Install(engine.InvokeCommand, engine.SessionState);
         Install(engine);
     }
 
