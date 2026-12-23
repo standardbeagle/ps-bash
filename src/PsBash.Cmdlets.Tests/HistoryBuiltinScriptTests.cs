@@ -231,4 +231,24 @@ public class HistoryBuiltinScriptTests
         Assert.Equal(1, r.Status);
         Assert.Equal(["history: /nonexistent/.history: cannot create: No such file or directory"], r.Err);
     }
+
+    // On Windows `/home/u` and `\u` are folders on the current drive: such a HOME gives no file. Nothing is opened here.
+    [Theory]
+    [InlineData("/home/u", true, null)]
+    [InlineData(@"\u", true, null)]
+    [InlineData(@"\", true, null)]
+    [InlineData("C:u", true, null)]
+    [InlineData("u", true, null)]
+    [InlineData("/tmp/..", true, null)]
+    [InlineData("", true, null)]
+    [InlineData(null, true, null)]
+    [InlineData("/tmp/u", true, "/tmp/u/.history")]
+    [InlineData("/c/Users/u", true, "/c/Users/u/.history")]
+    [InlineData(@"C:\Users\u\", true, @"C:\Users\u/.history")]
+    [InlineData("/home/u", false, "/home/u/.history")]
+    [InlineData("u", false, "u/.history")]
+    [InlineData("", false, null)]
+    [InlineData(null, false, null)]
+    public void TheDefaultFile_IsInAHomeThatNamesOneFolder(string? home, bool windows, string? expected)
+        => Assert.Equal(expected, InvokeBashHistoryCommand.DefaultFile(home, windows));
 }

@@ -110,7 +110,7 @@ A case must not be able to observe or affect another case, nor the checkout the 
 | Working directory, relative files | `CaseDir`: a new empty directory per case. The in-host path sets it in the request preamble; the launcher PROCESS starts in it (`PsBashExecutor.StartInfo`), so nothing depends on the script's first command. A nested `$SH -c` inherits it. |
 | Options, variables, readonly, aliases, functions, traps, umask, IFS, directory stack | In-host: a fresh runspace per request plus `BashShellState.Save/Restore` around every case; a host that cannot be restored is replaced. Launcher: a new shell process per case. |
 | `OLDPWD`, `PSBASH_DASH_C`, `PWD` | Set or removed per case (`InHostExecutor.CaseEnvironment`, `PsBashExecutor.StartInfo`). |
-| `/tmp`, `~`, `$HOME`, the history file of an interactive shell | Cannot be per case (`/tmp` is the machine's on Linux and `%TEMP%` on Windows, where the hosts keep their sockets and the extracted module). A case that names one (`CaseIsolation.UsesSharedLocation`) runs with no other case beside it. |
+| `/tmp`, `~`, `$HOME`, the history file of an interactive shell | Cannot be per case (`/tmp` is the machine's on Linux and the caller's temporary folder on Windows, where the hosts keep their sockets and the extracted module). A case that names one (`CaseIsolation.UsesSharedLocation`) runs with no other case beside it. |
 
 A case must not write an absolute path outside those (`> /zz` succeeds at the drive root in an elevated Windows
 session: use a path under a directory that does not exist when the point is a failing redirect), and must not

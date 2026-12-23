@@ -19,6 +19,9 @@ if (OperatingSystem.IsWindows())
     PsBash.Core.Runtime.Ipc.WindowsHostSpawn.DetachTrampoline = Environment.ProcessPath;
 }
 
+// A setting that names a relative file or folder means the one it names here, for the host and nested shells too.
+SettingsPaths.MakeAbsolute();
+
 // Reliability watchdog: on Windows, attach the current process to a Job Object
 // with KILL_ON_JOB_CLOSE so the SDK host (and any other descendants) die
 // atomically with ps-bash itself. This is a no-op on Linux/macOS where the
@@ -62,6 +65,7 @@ if (!string.IsNullOrEmpty(tracePath))
 
 if (HostCommands.IsHostCommand(args))
 {
+    if (HasNoTempFolder()) return 1;
     // No usable socket directory (unwritable, insecure, too long): the reason in one line, not a stack trace.
     try { return await HostCommands.RunAsync(args); }
     catch (IOException ex)
@@ -73,6 +77,7 @@ if (HostCommands.IsHostCommand(args))
 
 if (SessionCommands.IsSessionCommand(args))
 {
+    if (HasNoTempFolder()) return 1;
     return await SessionCommands.RunAsync(args);
 }
 
@@ -159,6 +164,8 @@ if (shellArgs.ShowHelp)
     Console.WriteLine("  --help            Print this help and exit.");
     return 0;
 }
+
+if (HasNoTempFolder()) return 1;
 
 // Path mode: explicit --unix-paths / --windows-paths flag wins; otherwise
 // fall back to PSBASH_UNIX_PATHS env var; otherwise default to Windows-native
@@ -374,7 +381,7 @@ if (shellArgs.Interactive && shellArgs.Command is null && shellArgs.ScriptPath i
     }
     var inheritedHistFile = Environment.GetEnvironmentVariable("HISTFILE");
     var defaultHistFile = ShellArgs.DefaultHistFile(true, null,
-        Environment.GetEnvironmentVariable("HOME") ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile));
+        HistoryHome());
     shellArgs = shellArgs with
     {
         Command = PipedInteractive.BuildScript(piped, loadHistory: !string.IsNullOrEmpty(inheritedHistFile),
@@ -506,7 +513,7 @@ if (compactOutput && !shellArgs.RawPowerShell)
 // `bash -i -c 'cmd'` is an interactive shell: it has a history file (`${HISTFILE:+yes}` is yes); `bash -c` has none.
 if (ShellArgs.DefaultHistFile(shellArgs.Interactive && shellArgs.Command is not null,
         Environment.GetEnvironmentVariable("HISTFILE"),
-        Environment.GetEnvironmentVariable("HOME") ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)) is { } histFile)
+        HistoryHome()) is { } histFile)
     Environment.SetEnvironmentVariable("HISTFILE", histFile);
 // An interactive shell also has its default prompts (bash: PS1='\s-\v\$ ', PS2='> ') unless they are inherited.
 if (shellArgs.Interactive && shellArgs.Command is not null)
@@ -863,6 +870,18 @@ static async Task<int> RunOnTerminalHostAsync(string hostBinary, string pwshComm
     await host.WaitForExitAsync();
     return host.ExitCode;
 }
+
+// Running anything needs a folder for ps-bash's own files (the host's socket, the module, here-documents). Without one, say
+// so at once: the host could not start either, and waiting for it took minutes.
+static bool HasNoTempFolder()
+{
+    if (PsBash.Core.TempFolder.Find() is not null) return false;
+    Console.Error.WriteLine(new PsBash.Core.NoTempFolderException("ps-bash").Message);
+    return true;
+}
+
+static string? HistoryHome()
+    => ShellArgs.HistoryHome(Environment.GetEnvironmentVariable("HOME"), OperatingSystem.IsWindows(), SettingsPaths.UserFolder);
 
 static string? ResolveHostBinary()
 {

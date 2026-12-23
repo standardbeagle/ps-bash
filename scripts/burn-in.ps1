@@ -40,6 +40,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'paths.ps1')
 Set-StrictMode -Version Latest
 
 $Launcher = (Resolve-Path $Launcher).Path
@@ -50,7 +51,7 @@ if (-not (Test-Path $hostBinary)) { throw "ps-bash-host.exe not found beside lau
 # (a) every worker shares ONE daemon (stresses reuse + concurrency), and
 # (b) we never touch the canonical per-session daemon other agents use, and
 # (c) the saboteur can delete the .sock / .lock / .host.json by path.
-$tempPsbash = Join-Path $env:TEMP 'ps-bash'
+$tempPsbash = Join-Path (Get-TempFolder) 'ps-bash'
 New-Item -ItemType Directory -Path $tempPsbash -Force | Out-Null
 $socketPath = Join-Path $tempPsbash "burnin-$Tag.sock"
 $endpoint   = "unix:$socketPath"

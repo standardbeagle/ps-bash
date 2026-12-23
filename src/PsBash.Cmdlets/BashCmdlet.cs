@@ -27,6 +27,7 @@ namespace PsBash.Cmdlets;
 public abstract class BashCmdlet : PSCmdlet, IDisposable
 {
     private int? _ownStatus;
+    private readonly int _noFolderBefore = NoTempFolderStatus.Count;
 
     /// <summary>
     /// The cmdlet that set the status last on this thread (a pipeline and the commands nested in it run on one thread;
@@ -54,6 +55,8 @@ public abstract class BashCmdlet : PSCmdlet, IDisposable
 
     private void ReassertOwnStatus()
     {
+        // It asked for a folder there is not (NoTempFolderStatus): the 0 it set as it started is not its status.
+        if (OwnStatus is 0 && NoTempFolderStatus.Count != _noFolderBefore) _ownStatus = 1;
         if (OwnStatus is not int status || MyInvocation is not { PipelinePosition: > 1 } me) return;
         // The last stage: whatever set the status after it ran ahead of it (a program ahead sets it as itself:
         // `./five | grep --bogus` is 2, not 5). A stage before the last undoes only a cmdlet ahead of it, so a trailing

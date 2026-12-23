@@ -369,7 +369,7 @@ internal static class ChecksumEngine
                 : parsed.Name;
             string fpath;
             try { fpath = FileSystemHelpers.ProviderPath(cmdlet, parsed.Name); }
-            catch { fpath = parsed.Name; }
+            catch (Exception ex) when (ex is not PsBash.Core.NoTempFolderException) { fpath = parsed.Name; }
 
             bool isDir = Directory.Exists(fpath);
             if (isDir || !File.Exists(fpath))

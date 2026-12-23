@@ -60,6 +60,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'paths.ps1')
 
 # ---------------------------------------------------------------- quiet guard
 if (-not $SkipQuietCheck) {
@@ -173,7 +174,7 @@ foreach ($k in $shapes.Keys) {
 # ------------------------------------------------------------- C. throughput
 Write-Host "--- C. end-to-end throughput ---" -ForegroundColor Yellow
 
-$tmp = Join-Path ([System.IO.Path]::GetTempPath()) "psbash-s0-$([Guid]::NewGuid().ToString('N')).txt"
+$tmp = Join-Path (Get-TempFolder) "psbash-s0-$([Guid]::NewGuid().ToString('N')).txt"
 try {
     $sb = [System.Text.StringBuilder]::new()
     for ($i = 1; $i -le $Lines; $i++) { [void]$sb.AppendLine("line $i x") }
@@ -184,7 +185,7 @@ try {
     function Invoke-Chain {
         param([string]$Chain, [bool]$Fused)
         $env:PSBASH_SESSION      = "s0-$session"
-        $sockDir = Join-Path ([IO.Path]::GetTempPath()) 'ps-bash'; [void](New-Item -ItemType Directory -Force $sockDir)
+        $sockDir = Join-Path (Get-TempFolder) 'ps-bash'; [void](New-Item -ItemType Directory -Force $sockDir)
         $env:PSBASH_IPC_ENDPOINT = "unix:" + (Join-Path $sockDir "s0-$session.sock")
         if ($Fused) { Remove-Item Env:PSBASH_FUSED -ErrorAction SilentlyContinue }
         else        { $env:PSBASH_FUSED = '0' }
@@ -284,7 +285,7 @@ foreach ($s in $shapes) {
     Write-Output ''
 }
 '@
-    $childFile = Join-Path ([System.IO.Path]::GetTempPath()) "psbash-s0-fanout-$([Guid]::NewGuid().ToString('N')).ps1"
+    $childFile = Join-Path (Get-TempFolder) "psbash-s0-fanout-$([Guid]::NewGuid().ToString('N')).ps1"
     try {
         Set-Content -Path $childFile -Value $childScript -Encoding UTF8
         & pwsh -NoProfile -File $childFile `

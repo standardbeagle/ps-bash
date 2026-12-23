@@ -371,7 +371,7 @@ public class EscapeExpansionTests : IClassFixture<SharedPwshFixture>
     [Fact]
     public void Redirect_PrintfNul_WritesExactlyTwoBytes()
     {
-        // NOT Path.GetTempPath(): on Linux that is /tmp, which the emitter rewrites to $env:TEMP (unset there), so the path would not resolve.
+        // Not in the temporary folder: the path would be one the emitter rewrites (/tmp), and this is about the bytes only.
         var dir = Path.Combine(AppContext.BaseDirectory, "psb-esc-" + Guid.NewGuid().ToString("N")[..8]);
         Directory.CreateDirectory(dir);
         try
@@ -386,7 +386,7 @@ public class EscapeExpansionTests : IClassFixture<SharedPwshFixture>
     [Fact]
     public void Tee_PrintfNul_WritesExactlyTwoBytes()
     {
-        // NOT Path.GetTempPath(): on Linux that is /tmp, which the emitter rewrites to $env:TEMP (unset there), so the path would not resolve.
+        // Not in the temporary folder: the path would be one the emitter rewrites (/tmp), and this is about the bytes only.
         var dir = Path.Combine(AppContext.BaseDirectory, "psb-esc-" + Guid.NewGuid().ToString("N")[..8]);
         Directory.CreateDirectory(dir);
         try
@@ -402,22 +402,22 @@ public class EscapeExpansionTests : IClassFixture<SharedPwshFixture>
     public void TmpPath_WriteThenRead_RoundTripsOnThisOs()
     {
         // /tmp must resolve on whichever OS runs the transpiled text: Windows maps it to the
-        // temp dir, Linux/macOS keep the literal /tmp ($env:TEMP is unset there, which used
-        // to turn /tmp/x into \x at the filesystem root).
+        // caller's temporary folder, Linux/macOS keep the literal /tmp ($env:TEMP is unset there, which once
+        // turned /tmp/x into \x at the filesystem root).
         var name = "psbash-x-" + Guid.NewGuid().ToString("N")[..8];
         var p = "/tmp/" + name;
         try
         {
             Assert.Equal("hi\n", Stdout($"echo hi > {p}; cat {p}"));
             var real = OperatingSystem.IsWindows()
-                ? Path.Combine(Environment.GetEnvironmentVariable("TEMP")!, name)
+                ? Path.Combine(PsBash.Core.ShellTmp.Dir(), name)
                 : p;
             Assert.True(File.Exists(real), real);
         }
         finally
         {
             var real = OperatingSystem.IsWindows()
-                ? Path.Combine(Environment.GetEnvironmentVariable("TEMP")!, name) : p;
+                ? Path.Combine(PsBash.Core.ShellTmp.Dir(), name) : p;
             if (File.Exists(real)) File.Delete(real);
         }
     }}

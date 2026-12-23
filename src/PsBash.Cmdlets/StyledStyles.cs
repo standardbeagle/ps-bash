@@ -125,7 +125,7 @@ internal static class StyledStyles
         }
 
         var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-        if (!string.IsNullOrEmpty(home))
+        if (Path.IsPathFullyQualified(home))
         {
             yield return Path.Combine(home, ".config", "ps-bash", "styles");
             yield return Path.Combine(home, ".psbash", "styles");

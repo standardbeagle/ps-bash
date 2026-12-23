@@ -289,6 +289,23 @@ function Write-BashExpansionError([string]$Prefix, [string]$Message) {
     return $null
 }
 
+# `/tmp/x` where /tmp names no folder (PsBuild.TempDirExpr). Never an empty text: `/tmp/x` would then be `/x`. So the line
+# or the shell ends here, before the command the word belongs to runs.
+function Stop-BashWithoutTmp([string]$What = '/tmp') {
+    $global:LASTEXITCODE = 1
+    Write-BashShellDiagnostic "${What}: $([PsBash.Cmdlets.BashRuntime]::NoTmpMessage)"
+    if ([PsBash.Cmdlets.BashLineDiscard]::Armed) { throw [PsBash.Cmdlets.BashParamErrorException]::Discard("${What}: ", 'no folder') }
+    throw [PsBash.Cmdlets.BashParamErrorException]::NoTmpEnd()
+}
+
+# `~` where there is no home folder: no HOME, and an account the system does not know (PsBuild.Home). As for /tmp above.
+function Stop-BashWithoutHome {
+    $global:LASTEXITCODE = 1
+    Write-BashShellDiagnostic "~: no home folder: set HOME"
+    if ([PsBash.Cmdlets.BashLineDiscard]::Armed) { throw [PsBash.Cmdlets.BashParamErrorException]::Discard('~: ', 'no home folder') }
+    throw [PsBash.Cmdlets.BashParamErrorException]::NoHomeEnd()
+}
+
 # A shell diagnostic on stderr with bash's source prefix (`t.sh: line 3: `, `bash: line 1: ` under -c, `bash: `
 # interactive): ShellDiagnostic.Prefix, the one rule. REGRESSION: the expansion errors here spelled a bare "bash: ".
 function Write-BashShellDiagnostic([string]$Message) {
@@ -639,7 +656,7 @@ function Invoke-ProcessSub {
         [scriptblock]$Command
     )
 
-    $subDir = [System.IO.Path]::Combine((Get-BashHostTempPath), 'ps-bash', 'proc-sub')
+    $subDir = [System.IO.Path]::Combine(([PsBash.Cmdlets.BashRuntime]::ScratchDir() ?? (Stop-BashWithoutTmp 'process substitution')), 'ps-bash', 'proc-sub')
     [void][System.IO.Directory]::CreateDirectory($subDir)
 
     # The consumer reads $tmp during the same command and nothing deletes it after,
@@ -679,18 +696,10 @@ function Invoke-ProcessSub {
     }
 }
 
-# ps-bash's own scratch directory: the host's temp dir fixed at startup, not the live TMP, which a script's
-# `tmp=x` overwrites on Windows (PsBash.Core.HostTempPath). Outside the host it is the ordinary temp dir.
-function Get-BashHostTempPath {
-    $t = [System.AppContext]::GetData('PsBash.HostTempPath')
-    if ($t) { return [string]$t }
-    return [System.IO.Path]::GetTempPath()
-}
-
 # An empty file for an output process substitution (`cmd > >(body)`): cmd writes it, body then reads it.
 # The emitted code deletes it after body ran; Invoke-ProcessSub's reaper sweeps any left behind.
 function New-BashProcessSubPath {
-    $subDir = [System.IO.Path]::Combine((Get-BashHostTempPath), 'ps-bash', 'proc-sub')
+    $subDir = [System.IO.Path]::Combine(([PsBash.Cmdlets.BashRuntime]::ScratchDir() ?? (Stop-BashWithoutTmp 'process substitution')), 'ps-bash', 'proc-sub')
     [void][System.IO.Directory]::CreateDirectory($subDir)
     $tmp = [System.IO.Path]::Combine($subDir, 'psub-' + [System.IO.Path]::GetRandomFileName())
     [System.IO.File]::WriteAllBytes($tmp, [byte[]]@())
@@ -948,7 +957,7 @@ function Get-BashItem {
     )
 
     try {
-        # The runtime path policy (/tmp → $env:TEMP, unix drive paths) — as every cmdlet resolver,
+        # The runtime path policy (/tmp → the caller's temporary folder, unix drive paths) — as every cmdlet resolver,
         # so `find $d` (d=/tmp) walks the directory `cat $d/f` reads. Errors keep the typed $Path.
         $native = [PsBash.Cmdlets.BashRuntime]::MapPath($Path)
         # Off Windows a '\' is a file-name character that Get-Item would fold to '/' (docs/specs/paths.md).

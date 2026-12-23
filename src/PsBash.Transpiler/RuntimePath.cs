@@ -8,8 +8,8 @@ namespace PsBash.Core;
 /// <c>BashRuntime.MapPath</c>), so a redirect, <c>cat</c>, <c>rm</c> and <c>cd</c> always agree on
 /// which file a spelling means.
 /// <para>
-/// On Windows: <c>/tmp[/…]</c> → <c>$env:TEMP[\…]</c> (the same directory the emitter's literal
-/// <c>/tmp/</c> rewrite, <c>PsBuild.TempDirExpr</c>, picks — so <c>&gt; /tmp/f</c> and
+/// On Windows: <c>/tmp[/…]</c> → the caller's temporary folder (<see cref="ShellTmp"/>, which the emitter's literal
+/// <c>/tmp/</c> rewrite, <c>PsBuild.TempDirExpr</c>, reads too — so <c>&gt; /tmp/f</c> and
 /// <c>&gt; $d/f</c> are one file), then <see cref="WindowsPath.Normalize"/> (unix drive paths,
 /// native drive canonicalization). Off Windows: unchanged — <c>/tmp</c> and <c>/c/…</c> are real
 /// paths there.
@@ -21,7 +21,7 @@ public static class RuntimePath
     {
         if (string.IsNullOrEmpty(path) || !System.OperatingSystem.IsWindows())
             return path ?? string.Empty;
-        if (WindowsPath.TryMapTmpRoot(path, TempDir(), out var tmp))
+        if (WindowsPath.IsTmpRooted(path) && WindowsPath.TryMapTmpRoot(path, ShellTmp.Dir(), out var tmp))
             return tmp;
         return WindowsPath.Normalize(path);
     }
@@ -34,13 +34,13 @@ public static class RuntimePath
     public static bool TryUnmapTmp(string? value, out string bashPath)
     {
         bashPath = value ?? string.Empty;
-        if (!System.OperatingSystem.IsWindows()) return false;
-        if (WindowsPath.TryUnmapTmpRoot(value, TempDir(), out bashPath)) return true;
+        if (!System.OperatingSystem.IsWindows() || ShellTmp.TryDir() is not { } temp) return false;
+        if (WindowsPath.TryUnmapTmpRoot(value, temp, out bashPath)) return true;
         // TEMP can be spelled 8.3 (C:\Users\RUNNER~1\…, as on a CI runner) while the working directory the
         // OS resolved is the long form (or the reverse): the same directory, two spellings.
-        var tempLong = ToLongPath(TempDir());
+        var tempLong = ToLongPath(temp);
         var valueLong = ToLongPath(value);
-        return (tempLong != TempDir() || valueLong != value) && WindowsPath.TryUnmapTmpRoot(valueLong, tempLong, out bashPath);
+        return (tempLong != temp || valueLong != value) && WindowsPath.TryUnmapTmpRoot(valueLong, tempLong, out bashPath);
     }
 
     [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode, EntryPoint = "GetLongPathNameW")]
@@ -56,13 +56,5 @@ public static class RuntimePath
             return n > 0 && n < sb.Capacity ? sb.ToString() : path;
         }
         catch (System.Exception) { return path; }
-    }
-
-    /// <summary><c>$env:TEMP</c> as the emitted <c>TempDirExpr</c> reads it (live: a script may change
-    /// it), falling back to the platform temp directory.</summary>
-    private static string TempDir()
-    {
-        var t = System.Environment.GetEnvironmentVariable("TEMP");
-        return string.IsNullOrEmpty(t) ? System.IO.Path.GetTempPath() : t;
     }
 }

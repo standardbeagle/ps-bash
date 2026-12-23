@@ -735,8 +735,9 @@ built `ps-bash.exe` writes bytes; native child `findstr`), `RawBytesDifferential
 cassette-replayed).
 ## Temp File Strategy
 
-All temp files are written under a `ps-bash/` subdirectory of the system temp path
-(`[System.IO.Path]::GetTempPath()`).
+All temp files are written under a `ps-bash/` subdirectory of a temporary folder: the host's own (`HostTempPath`) for what
+outlives a command, the caller's (`ShellTmp.Scratch`) for `mktemp` and process substitution. Both follow `TempFolder`; see
+`paths.md` "Folders that a variable names". Never call `Path.GetTempPath()`.
 
 ### ModuleExtractor
 

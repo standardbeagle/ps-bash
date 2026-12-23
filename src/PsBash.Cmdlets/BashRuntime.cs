@@ -628,12 +628,26 @@ public static class BashRuntime
     public const string StderrNoTrailingNewlineMarker = PsBash.Core.StderrRecord.NoTrailingNewlineMarker;
 
     /// <summary>
-    /// The runtime path policy (<see cref="PsBash.Core.RuntimePath.Map"/>: <c>/tmp</c> →
-    /// <c>$env:TEMP</c>, unix drive paths; no-op off Windows) for psm1 helpers AND emitted code
+    /// The runtime path policy (<see cref="PsBash.Core.RuntimePath.Map"/>: <c>/tmp</c> → the caller's
+    /// temporary folder, unix drive paths; no-op off Windows) for psm1 helpers AND emitted code
     /// (<c>cd</c>, <c>[ -e ]</c>). Emitted text calls this Cmdlets static rather than the Transpiler
     /// type directly for the load-order reason above.
     /// </summary>
     public static string MapPath(string path) => PsBash.Core.RuntimePath.Map(path);
+
+    /// <summary><see cref="PsBash.Core.ShellTmp.TryDir"/> for emitted code and the psm1: the folder <c>/tmp</c> names.</summary>
+    public static string? TmpDir() => PsBash.Core.ShellTmp.TryDir();
+
+    /// <summary><see cref="PsBash.Core.ShellTmp.TryScratch"/> for the psm1: where this shell keeps its scratch files. Null when
+    /// there is no such folder, never an exception: a script's assignment that throws leaves its variable empty, and an empty
+    /// folder is the current one.</summary>
+    public static string? ScratchDir() => PsBash.Core.ShellTmp.TryScratch();
+
+    /// <summary><see cref="PsBash.Core.ShellTmp.Adopt"/> for the prelude of a job in a process of its own.</summary>
+    public static void AdoptTmp(string? tmp, string? scratch) => PsBash.Core.ShellTmp.Adopt(tmp, scratch);
+
+    /// <summary>What <c>/tmp/x</c> says when there is no folder for it (a const, so reading it loads nothing).</summary>
+    public const string NoTmpMessage = PsBash.Core.TempFolder.NoneMessage;
 
     /// <summary>
     /// <c>GetUnresolvedProviderPathFromPSPath</c> for the module (psm1), through the one choke point
@@ -1391,8 +1405,8 @@ public static class BashRuntime
 
         var fallback = !string.IsNullOrEmpty(startInfo.WorkingDirectory) && Directory.Exists(startInfo.WorkingDirectory)
             ? startInfo.WorkingDirectory
-            : Path.GetTempPath();
-        try { Directory.SetCurrentDirectory(fallback); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+            : null;
+        try { Directory.SetCurrentDirectory(fallback ?? PsBash.Core.HostTempPath.Get()); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
     }
 
     private static bool CwdVanished()

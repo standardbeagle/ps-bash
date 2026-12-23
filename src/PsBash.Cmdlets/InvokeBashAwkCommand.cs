@@ -569,7 +569,7 @@ public sealed class InvokeBashAwkCommand : BashCmdlet
         try { return FileSystemHelpers.ProviderPath(this, name); }
         catch (Exception ex)
         {
-            if (FileSystemHelpers.IsPipelineStop(ex)) throw;
+            if (FileSystemHelpers.IsPipelineStop(ex) || ex is PsBash.Core.NoTempFolderException) throw;
             return name;
         }
     }

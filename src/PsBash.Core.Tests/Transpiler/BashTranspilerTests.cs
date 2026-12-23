@@ -423,7 +423,7 @@ public class BashTranspilerTests
     {
         var result = BashTranspiler.Transpile("cat /tmp/log.txt | grep error");
         // All-mapped, terminal-bound pipeline → fused lane (PERF phase 2).
-        Assert.Equal("Invoke-BashFusedPipeline { Invoke-BashCat \"$($env:OS -eq 'Windows_NT' ? $env:TEMP : '/tmp')/log.txt\" | Invoke-BashGrep error }", result);
+        Assert.Equal("Invoke-BashFusedPipeline { Invoke-BashCat \"$([PsBash.Cmdlets.BashRuntime]::TmpDir() ?? (Stop-BashWithoutTmp))/log.txt\" | Invoke-BashGrep error }", result);
     }
 
     [Fact]
@@ -448,7 +448,7 @@ public class BashTranspilerTests
         var result = BashTranspiler.Transpile("cat /tmp/data.csv | grep -v header | sort | uniq | wc -l");
         // All-mapped, terminal-bound pipeline → fused lane (PERF phase 2).
         Assert.Equal(
-            "Invoke-BashFusedPipeline { Invoke-BashCat \"$($env:OS -eq 'Windows_NT' ? $env:TEMP : '/tmp')/data.csv\" | Invoke-BashGrep '-v' header | Invoke-BashSort | Invoke-BashUniq | Invoke-BashWc '-l' }",
+            "Invoke-BashFusedPipeline { Invoke-BashCat \"$([PsBash.Cmdlets.BashRuntime]::TmpDir() ?? (Stop-BashWithoutTmp))/data.csv\" | Invoke-BashGrep '-v' header | Invoke-BashSort | Invoke-BashUniq | Invoke-BashWc '-l' }",
             result);
     }
 
@@ -534,7 +534,7 @@ public class BashTranspilerTests
     public void TmpPath_TransformsToEnvTemp()
     {
         var result = BashTranspiler.Transpile("echo /tmp/test");
-        Assert.Contains("$env:TEMP", result);
+        Assert.Contains("BashRuntime]::TmpDir()", result);
     }
 
     // `eval` with a fully static body (no $-expansions, command sub, arithmetic,
@@ -1032,7 +1032,7 @@ public class BashTranspilerUnixPathsTests
         using var env = ProcessEnv.Set("PSBASH_UNIX_PATHS", "1");
         var result = BashTranspiler.Transpile(bash);
         Assert.Contains(expected, result);
-        Assert.DoesNotContain("TEMP", result);
+        Assert.DoesNotContain("TmpDir", result);
         Assert.DoesNotContain(":\\", result);
     }
 

@@ -221,7 +221,7 @@ public sealed class InvokeBashFusedPipelineCommand : BashCmdlet
         {
             return FileSystemHelpers.ProviderPath(this, operand);
         }
-        catch
+        catch (Exception ex) when (ex is not PsBash.Core.NoTempFolderException)
         {
             return System.IO.Path.GetFullPath(operand);
         }

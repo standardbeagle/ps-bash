@@ -2,12 +2,17 @@ BeforeAll {
     $script:installer = Join-Path $PSScriptRoot '..' 'install.ps1'
     $script:installerAst = [System.Management.Automation.Language.Parser]::ParseFile(
         $script:installer, [ref]$null, [ref]$null)
-    # Load the production promotion function without downloading or installing anything.
-    $definition = $script:installerAst.Find({ param($node)
-        $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
-        $node.Name -eq 'Install-PsBashWindowsPackage'
-    }, $true)
-    . ([scriptblock]::Create($definition.Extent.Text))
+    $script:pathsAst = [System.Management.Automation.Language.Parser]::ParseFile(
+        (Join-Path $PSScriptRoot '..' 'scripts' 'paths.ps1'), [ref]$null, [ref]$null)
+    function Get-FunctionText($Ast, $Name) {
+        $Ast.Find({ param($node)
+            $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $Name
+        }, $true).Extent.Text
+    }
+    # Load the production functions without downloading or installing anything.
+    foreach ($name in 'Install-PsBashWindowsPackage', 'Get-TempFolder', 'Get-FullFolder') {
+        . ([scriptblock]::Create((Get-FunctionText $script:installerAst $name)))
+    }
 }
 
 Describe 'Installer safety' {
@@ -70,5 +75,66 @@ Describe 'Installer safety' {
         { Install-PsBashWindowsPackage -Stage $stage -InstallDir $target } | Should -Throw '*promotion failed*'
 
         Get-Content -LiteralPath (Join-Path $target 'ps-bash.exe') | Should -Be 'original'
+    }
+}
+
+# Only the functions that pick a folder run here, never a script that writes to one or deletes it.
+Describe 'Script folders' {
+    BeforeEach {
+        $saved = @{}
+        foreach ($name in 'TEMP', 'TMP', 'TMPDIR', 'PSBASH_TEST_FOLDER') { $saved[$name] = [Environment]::GetEnvironmentVariable($name) }
+        $good = [IO.Path]::TrimEndingDirectorySeparator((Get-Item -LiteralPath $TestDrive).FullName)
+    }
+
+    AfterEach {
+        foreach ($name in $saved.Keys) { [Environment]::SetEnvironmentVariable($name, $saved[$name]) }
+    }
+
+    It 'install.ps1 and scripts/paths.ps1 hold the same <_>' -ForEach 'Get-TempFolder', 'Get-FullFolder' {
+        (Get-FunctionText $installerAst $_) | Should -BeExactly (Get-FunctionText $pathsAst $_)
+    }
+
+    It 'takes TEMP before TMP' -Skip:(-not $IsWindows) {
+        $env:TEMP = "$good\"
+        $env:TMP = [IO.Path]::GetPathRoot($good)
+        Get-TempFolder | Should -Be $good
+    }
+
+    It 'stops when TEMP and TMP are <_>' -Skip:(-not $IsWindows) -ForEach 'missing', 'C:\', 'C:\Windows\..', 'C:', 'temp', '\temp', 'C:\no such folder here' {
+        $env:TEMP = $env:TMP = if ($_ -eq 'missing') { $null } else { $_ }
+        { Get-TempFolder } | Should -Throw 'No folder for temporary files*'
+    }
+
+    It 'uses /tmp for a TMPDIR that is <_>' -Skip:$IsWindows -ForEach 'missing', '/', '/usr/..', 'temp', '/no such folder here' {
+        $env:TMPDIR = if ($_ -eq 'missing') { $null } else { $_ }
+        Get-TempFolder | Should -Be '/tmp'
+    }
+
+    It 'uses a full TMPDIR' -Skip:$IsWindows {
+        $env:TMPDIR = "$good/"
+        Get-TempFolder | Should -Be $good
+    }
+
+    It 'names the variable that holds no full path (<_>)' -ForEach 'missing', 'folder', './folder' {
+        $env:PSBASH_TEST_FOLDER = if ($_ -eq 'missing') { $null } else { $_ }
+        { Get-FullFolder PSBASH_TEST_FOLDER } | Should -Throw 'PSBASH_TEST_FOLDER must be set to a full path*'
+    }
+
+    It 'install.sh: HOME=<HomeDir> INSTALL_DIR=<Dir> gives <Expected>' -Skip:$IsWindows -ForEach @(
+        @{ HomeDir = '/home/u'; Dir = '';         Expected = '/home/u/.local/bin'; Status = 0 }
+        @{ HomeDir = '/home/u'; Dir = '/opt/bin'; Expected = '/opt/bin'; Status = 0 }
+        @{ HomeDir = '';        Dir = '';         Expected = 'HOME is not set: set it, or set INSTALL_DIR to a full path.'; Status = 1 }
+        @{ HomeDir = '';        Dir = '/opt/bin'; Expected = '/opt/bin'; Status = 0 }
+        @{ HomeDir = 'u';       Dir = '';         Expected = "INSTALL_DIR must be a full path; it is 'u/.local/bin'."; Status = 1 }
+        @{ HomeDir = '/home/u'; Dir = 'bin';      Expected = "INSTALL_DIR must be a full path; it is 'bin'."; Status = 1 }
+    ) {
+        $text = [IO.File]::ReadAllText((Join-Path $PSScriptRoot '..' 'install.sh'))
+        $function = [regex]::Match($text, '(?ms)^install_folder\(\) \{$.*?^\}$').Value
+        $function | Should -Not -BeNullOrEmpty
+        # Assigned the way install.sh does it: a refusal must end the script there.
+        $script = "set -euo pipefail`n$function`nHOME=`$1`nfolder=`$(install_folder INSTALL_DIR `"`$2`" .local/bin)`necho `"`$folder`""
+        $output = & bash --noprofile --norc -c $script install.sh $HomeDir $Dir 2>&1
+        $LASTEXITCODE | Should -Be $Status
+        "$output".TrimEnd() | Should -BeExactly $Expected # PowerShell 7.7 keeps the line end of a stderr line
     }
 }

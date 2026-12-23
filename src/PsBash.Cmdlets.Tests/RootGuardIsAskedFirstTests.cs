@@ -126,8 +126,8 @@ public class RootGuardIsAskedFirstTests : IDisposable, IClassFixture<SharedPwshF
         var root = Path.GetPathRoot(_own)!;
         foreach (var policy in Enum.GetValues<RmRootPolicy>())
         {
-            Assert.NotNull(RmRootPolicyResolver.Refusal(root, root, home, true, policy, windows));
-            Assert.NotNull(RmRootPolicyResolver.Refusal(home, home, home, true, policy, windows));
+            Assert.NotNull(RmRootPolicyResolver.Refusal(root, root, [home], true, policy, windows));
+            Assert.NotNull(RmRootPolicyResolver.Refusal(home, home, [home], true, policy, windows));
         }
     }
 

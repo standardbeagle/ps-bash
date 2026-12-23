@@ -186,6 +186,11 @@ ps-bash prints `declare -A m=(["a]b"]="3" )`. Bash takes the whole word `[a]b]=3
 
 ps-bash prints `      0       0       0`. GNU `wc` sees a regular file on its stdin and prints `0 0 0`.
 
+#### `cd` without `HOME` goes to the home folder on Windows
+
+`unset HOME; cd` goes to your home folder with status 0. Bash prints `cd: HOME not set`, returns 1 and stays where it
+is. Linux and macOS were not compared.
+
 #### `date` ignores `$TZ`
 
 ```bash
@@ -222,9 +227,15 @@ them from bugs. Some entries still give a workaround.
 ### Windows platform
 
 - **Paths are printed `C:/Users/x`.** `$PWD`, `~`, `pwd`, `mktemp`, `realpath`, `type` and file names in output use
-  forward slashes and keep the drive letter (UNC: `//server/share/x`). `/` is `C:/` and `/tmp` is `%TEMP%`. ps-bash's
+  forward slashes and keep the drive letter (UNC: `//server/share/x`). `/` is `C:/`. ps-bash's
   own commands, `cd` and redirections accept `C:/x`, `C:\x`, `/c/x` and `/mnt/c/x`; a native program's argument
   is rewritten from `/c/x` or `/mnt/c/x` only with `--unix-paths` or `PSBASH_UNIX_PATHS=1`. See [Cross-platform](/ps-bash/reference/cross-platform/).
+- **`/tmp` is the folder `TEMP` names when the command starts.** Changing `TEMP` in a script changes what the programs it
+  starts are given, not where `/tmp` is. When `TEMP` is empty, relative or the root of a drive, `TMP` and then your account's
+  own temporary folder are used. Git Bash asks `TMP` before `TEMP`.
+- **`~` is your Windows profile folder** (`USERPROFILE`), also when the environment ps-bash is started with has another
+  `HOME`. Git Bash uses that `HOME`. A `HOME=...` in the script counts.
+- **`cmd //c` is not rewritten to `cmd /c`.** Write `cmd /c "..."`.
 - **`PATH` keeps the Windows `;` separator.** A `:` that a script writes between entries
   (`export PATH="$HOME/bin:$PATH"`) becomes `;`. A drive colon (`C:\x`) is kept.
 - **Variable names are case-insensitive.** `x=1; X=2` is one variable, because bash variables live in the process

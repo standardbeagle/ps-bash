@@ -140,7 +140,7 @@ public sealed class InvokeBashSourceCommand : BashCmdlet
     }
 
     // The shared runtime path policy (ProviderPath → RuntimePath.Map). This used to carry its own
-    // copy — /tmp → GetTempPath (not $env:TEMP) and /c/ — only under PSBASH_UNIX_PATHS=1, so
+    // copy — another folder for /tmp, and /c/ — only under PSBASH_UNIX_PATHS=1, so
     // `. $d/f` (d=/tmp) and `cat $d/f` could name different files.
     private string ResolveSourcePath(string rawPath) => FileSystemHelpers.ProviderPath(this, rawPath);
 
