@@ -406,10 +406,10 @@ public sealed class SessionDirectoryTests : IClassFixture<TwoSessionsFixture>, I
     [InlineData("time /bin/sh -c 'echo x > zo'")]
     [InlineData("timeout 20 /bin/sh -c 'echo x > zo'")]
     [InlineData("nohup /bin/sh -c 'echo x > zo' > /dev/null 2>&1")]
-    [InlineData("echo zo | xargs /bin/touch")]
+    [InlineData("echo zo | xargs /usr/bin/touch")]
     [InlineData("echo zo | xargs touch")]
     [InlineData("echo 1 | awk '{ system(\"echo x > zo\") }'")]
-    [InlineData("cd zbuild; cd ..; /bin/touch zo")]
+    [InlineData("cd zbuild; cd ..; /usr/bin/touch zo")]
     [InlineData("f() { echo x > zo; }; f")]
     [InlineData("n=$(echo x | tee zo)")]
     [InlineData("git init -q zo")]
@@ -702,7 +702,7 @@ public sealed class SessionDirectoryTests : IClassFixture<TwoSessionsFixture>, I
         string left = Path.Combine(_root, "left"), before = Contents(odd);
         PowerShellRuns(_one, script, left, Path.Combine(_a, "zempty"));
         Assert.Equal(Shell(left), A("pwd"));
-        A("echo x > zo; /bin/touch zp; touch zq; { echo x > zr; } & wait; bash -c 'echo x > zs'");
+        A("echo x > zo; /usr/bin/touch zp; touch zq; { echo x > zr; } & wait; bash -c 'echo x > zs'");
         Assert.Equal(["zo", "zp", "zq", "zr", "zs"], Directory.GetFiles(left).Select(Path.GetFileName).Order(StringComparer.Ordinal));
         Assert.Equal(before, Contents(odd));
         PowerShellRuns(_one, "Get-Location -Stack | ForEach-Object { Pop-Location }");
@@ -761,6 +761,24 @@ public sealed class SessionDirectoryTests : IClassFixture<TwoSessionsFixture>, I
         Assert.Equal("from-odd\nfrom-odd\nfrom-odd\n", A("cat zf; /bin/cat zf; bash -c 'cat zf'"));
     }
 
+    private static readonly string[] RelativeWrites =
+        ["echo x > zo", "touch zo", "/usr/bin/touch zo", "/bin/sh -c 'echo x > zo'", "{ /usr/bin/touch zo; } & wait", "bash -c '/usr/bin/touch zo'"];
+
+    private const string ReadsAndAProgram = "cat zf 2>/dev/null; /bin/cat zf 2>/dev/null; /bin/echo ran 2>/dev/null";
+
+    /// <summary>Session B runs them in its own folder first: where a program is missing, "nothing happened" proves nothing.</summary>
+    private void TheyWorkWhereTheFolderExists()
+    {
+        string made = Path.Combine(_b, "zo");
+        foreach (var write in RelativeWrites)
+        {
+            Bash(_two, write);
+            Assert.True(File.Exists(made), write);
+            File.Delete(made);
+        }
+        Assert.Equal("from-b\nfrom-b\nran\n", Bash(_two, ReadsAndAProgram));
+    }
+
     /// <summary>
     /// The folder is gone: a relative name fails there, as in bash. It may not mean the folder the location is in, or the
     /// process's. The test renames it by its full path, from the session itself or from a subshell
@@ -777,14 +795,15 @@ public sealed class SessionDirectoryTests : IClassFixture<TwoSessionsFixture>, I
     {
         ChangesFiles.OnlyOnGitHubsMachines();
         var (odd, folded) = EnterOdd(readable: readable);
+        TheyWorkWhereTheFolderExists();
         PowerShellRuns(_one, "$global:odd = $args[0]; function global:GoneNow { [IO.Directory]::Move($global:odd, $global:odd + 'gone') }", odd);
         string stale = StaleContents(), other = readable ? Contents(folded) : "";
         A(bash.Replace("LEFT", Path.Combine(_root, "left")));
         Assert.False(Directory.Exists(odd));
 
-        foreach (var write in new[] { "echo x > zo", "touch zo", "/bin/touch zo", "/bin/sh -c 'echo x > zo'", "{ /bin/touch zo; } & wait", "bash -c '/bin/touch zo'" })
+        foreach (var write in RelativeWrites)
             Tolerant(write);
-        Assert.Equal("", Tolerant("cat zf 2>/dev/null; /bin/cat zf 2>/dev/null; /bin/echo ran 2>/dev/null"));
+        Assert.Equal("", Tolerant(ReadsAndAProgram));
         Assert.Equal(stale, StaleContents());
         Assert.Equal(other, readable ? Contents(folded) : "");
         Assert.Contains("the current folder is gone", Tolerant("/bin/echo ran 2>&1"));
@@ -803,8 +822,11 @@ public sealed class SessionDirectoryTests : IClassFixture<TwoSessionsFixture>, I
         Directory.CreateDirectory(gone);
         Move(_one, gone);
         Move(_two, _b);
+        string[] programs = ["command /bin/echo ran 2>&1", "bash -c '/bin/echo ran' 2>&1"];
+        foreach (var program in programs)
+            Assert.Equal("ran\n", Bash(_two, program));   // there is such a program
         Directory.Delete(gone);
-        foreach (var program in new[] { "command /bin/echo ran 2>&1", "bash -c '/bin/echo ran' 2>&1" })
+        foreach (var program in programs)
         {
             string said = Tolerant(program);
             Assert.DoesNotContain("ran", said.Split('\n'));
@@ -865,7 +887,7 @@ public sealed class SessionDirectoryTests : IClassFixture<TwoSessionsFixture>, I
     {
         var (odd, _) = EnterOdd();
         Assert.Equal("from-a\nfrom-a\nfrom-a\n", A("cd ..; cat zf; /bin/cat zf; bash -c 'cat zf'"));
-        A("( cd 'x\\y'; echo x > zo ); echo x > zp; /bin/touch zq");
+        A("( cd 'x\\y'; echo x > zo ); echo x > zp; /usr/bin/touch zq");
         Assert.True(File.Exists(Path.Combine(odd, "zo")));
         Assert.True(File.Exists(Path.Combine(_a, "zp")));
         Assert.True(File.Exists(Path.Combine(_a, "zq")));
