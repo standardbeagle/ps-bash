@@ -17,11 +17,13 @@ public class RuntimePathShortNameTests
     {
         Skip.IfNot(OperatingSystem.IsWindows(), "8.3 names are Windows-only");
         var root = Directory.CreateTempSubdirectory("ps-bash-a-rather-long-name-").FullName;
+        var (tmp, scratch) = (ShellTmp.TryDir(), ShellTmp.TryScratch());
         try
         {
             var shortName = ShortPath.Of(root);
             Skip.If(shortName is null, ShortPath.None);
-            using var env = ProcessEnv.Set("TEMP", shortName);
+            // Not Fix: it would store the long name, and the comparison of the two spellings would not be reached.
+            ShellTmp.Adopt(shortName, shortName);
 
             Assert.True(RuntimePath.TryUnmapTmp(root, out var bash), "long spelling of the short TEMP");
             Assert.Equal("/tmp", bash);
@@ -33,6 +35,7 @@ public class RuntimePathShortNameTests
         }
         finally
         {
+            ShellTmp.Adopt(tmp, scratch);
             try { Directory.Delete(root, recursive: true); } catch { }
         }
     }
