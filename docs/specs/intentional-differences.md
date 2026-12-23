@@ -130,6 +130,7 @@ model in [runtime-functions.md](runtime-functions.md) "Raw bytes".
 | A program started from a folder that was removed | Refused with status 126, `the current folder is gone: <folder>: No such file or directory`, where the process stands elsewhere by then (another session moved it, a subshell left the folder); bash starts it in the removed folder. Where the process stands in the removed folder too, it runs, as in bash | A process needs a folder by name to start in, and the host process's own can be another session's ([paths.md](paths.md)) |
 | The session's folder was renamed | It counts as removed: relative names fail. bash follows it to its new name | A session keeps its folder by path, because the process has one current folder for all sessions |
 | The session's folder was removed, and a new one has the same path | Relative names work in the new one; bash stays in the removed one until `cd .` | As above |
+| Returning to a folder that was removed, with a PowerShell `LocationChangedAction` set | The handler is not called for that return. bash has no such handler | PowerShell refuses to enter a folder that is gone, so the location is set directly; a step on the way through another folder calls no handler, which could run commands there |
 
 ## Interactive shell
 
