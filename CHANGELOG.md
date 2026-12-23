@@ -46,6 +46,10 @@ one of them when the two differ. On Windows a script that points `HOME` at its o
 (`HOME=$d; ...; rm -rf "$d"`) is therefore refused now, as it already was on Linux and macOS. Use a folder inside it as the home:
 `mkdir "$d/home"; HOME=$d/home; ...; rm -rf "$d"`.
 
+**The host log says when a host could not write its own file.** ps-bash's shared host writes a small file with its process id, by which
+`ps-bash host list` and `kill` find it. When that failed, the host kept working and nothing told you why it was missing. It still keeps
+working, and the host log now has a line `host metadata not written` with the path and the error.
+
 ## v0.15.13
 
 0.15.12 was tagged but never published; its changes, listed below, are new in this release too.
