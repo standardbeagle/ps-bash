@@ -69,6 +69,11 @@ host's process, which another shell may have moved.
 **On macOS, closing a terminal no longer hangs.** When a program outlived the interactive shell that had started it, `ps-bash` could wait
 forever while it closed the terminal. Seen in 0.15.7 in our tests; 0.15.13 was not checked.
 
+**`history` keeps listing new commands after `( ... )` in a terminal that embeds ps-bash.** Such a terminal can give ps-bash its own
+history list. The first subshell replaced that list with a copy, so `history` stopped at the commands before it. The terminal's list now
+stays in place, and what the subshell did to the history is still undone. `( history -w file )` no longer makes a later `history -a`
+skip the commands before the subshell.
+
 **Differs from bash:** `pushd` from a folder whose name holds a backslash is refused with status 1 and moves nothing (`pushd` into one
 works).
 

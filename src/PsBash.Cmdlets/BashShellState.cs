@@ -355,6 +355,8 @@ public static class BashShellState
         // The session history list (InvokeBashHistoryCommand.StateVariable): `( history -s x )`, `fc -s | cat` change only the
         // subshell's copy (bash 5.2).
         "__BashHistoryList",
+        // How much of it `history -a` has written: `( history -w f )` saves nothing for the parent.
+        InvokeBashHistoryCommand.MarkVariable,
         // $SECONDS' clock: `( SECONDS=5 )` leaves the shell's count alone (BashRuntime.SecondsClock).
         BashRuntime.SecondsClockVariable,
     ];
@@ -519,15 +521,27 @@ public static class BashShellState
             var v = session.PSVariable.Get("global:" + GlobalNames[i]);
             globals[i] = v is null ? (false, null) : (true, CloneMutable(v.Value));
         }
-        // The body starts without the ERR trap unless errtrace is on (bash does not hand it to a subshell); Restore puts
-        // it back with the rest of the globals.
-        ErrTrapInheritance.Hide(session);
+        // The history list may be the host's own object (BashHistoryList), which the host appends to: the body gets the
+        // copy and Restore puts back the list itself. REGRESSION: after one `( ... )` the parent held the copy, so
+        // `history` never listed a later command in a shell embedded in a terminal.
+        int history = Array.IndexOf(GlobalNames, PsBash.Core.BashHistoryList.VariableName);
+        var copy = globals[history].Item2;
+        if (copy is not null)
+            globals[history] = (true, session.PSVariable.GetValue("global:" + GlobalNames[history]));
 
-        return new Snapshot(env, globals, InvokeBashShoptCommand.SnapshotOptions(),
+        var saved = new Snapshot(env, globals, InvokeBashShoptCommand.SnapshotOptions(),
             IsTrue(session.PSVariable.GetValue("global:__BashXtrace")), SaveTables(), SaveAliasFunctions(session),
             VarFrameStack.Current.Save(), PsBash.Core.ShellExports.Save(), SaveWorkingDirectory(session))
         { Umask = InvokeBashUmaskCommand.ShellMask, ArrayWrites = BashVariableLookup.OpenJournal(session),
           Secrets = PsBash.Core.ShellSecrets.Current?.Save(), Home = session.PSVariable.GetValue("HOME") as string };
+
+        // The body's own state goes in last: a Save that throws (a removed working directory) has no Restore after it, so
+        // until here nothing of the parent's may have changed.
+        if (copy is not null) session.PSVariable.Set("global:" + GlobalNames[history], copy);
+        // The body starts without the ERR trap unless errtrace is on (bash does not hand it to a subshell); Restore puts
+        // it back with the rest of the globals.
+        ErrTrapInheritance.Hide(session);
+        return saved;
     }
 
     /// <summary>
@@ -657,6 +671,7 @@ public static class BashShellState
             BashSparseArray sp => sp.Copy(),   // keeps its holes (a Hashtable copy is no indexed array)
             IDictionary d => new Hashtable(d),
             List<string> ls => new List<string>(ls),   // the history list keeps its type (InvokeBashHistoryCommand.Entries)
+            InvokeBashHistoryCommand.HistoryMark m => m.Copy(),
             ArrayList l => new ArrayList(l),
             IList l => new ArrayList(l),
             _ => value,
