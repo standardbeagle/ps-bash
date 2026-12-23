@@ -187,15 +187,13 @@ internal static class SessionDirectory
         // Tried first, not checked first: a folder can go between a check and the move.
         // A location on another provider (a registry key) is no folder: its error is the caller's.
         bool isFolder = Path.IsPathFullyQualified(folder);
-        try
-        {
-            session.Path.SetLocation(WildcardPattern.Escape(location));
-            // Escape leaves a "`" as it is in some PowerShell versions, and SetLocation then means another name.
-            if (!isFolder || string.Equals(Path.TrimEndingDirectorySeparator(LocationOf(session) ?? ""),
-                    Path.TrimEndingDirectorySeparator(folder),
-                    OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)) return;
-        }
-        catch (Exception) when (isFolder) { }
+        try { session.Path.SetLocation(WildcardPattern.Escape(location)); }
+        // The second: PowerShell was there already when the user's location handler threw.
+        catch (Exception) when (isFolder || string.Equals(session.Path.CurrentLocation.Path, location, StringComparison.Ordinal)) { }
+        // Escape leaves a "`" as it is in some PowerShell versions, and SetLocation then means another name.
+        if (!isFolder || string.Equals(Path.TrimEndingDirectorySeparator(LocationOf(session) ?? ""),
+                Path.TrimEndingDirectorySeparator(folder),
+                OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)) return;
         StayIn(session, folder);
     }
 
@@ -208,12 +206,30 @@ internal static class SessionDirectory
         string root = Path.GetPathRoot(folder)!;
         // On Windows a share has no drive, and a drive can be gone itself: there the location names the provider only.
         bool noDrive = OperatingSystem.IsWindows() && (root.StartsWith(@"\\", StringComparison.Ordinal) || !Directory.Exists(root));
-        session.Path.SetLocation(noDrive
-            ? @"Microsoft.PowerShell.Core\FileSystem::" + WildcardPattern.Escape(Environment.SystemDirectory)
-            : WildcardPattern.Escape(root));
+        // Nearly always the folder's drive is the current one. Else PowerShell is sent to it, which it does by way of a folder.
+        if (noDrive || session.Drive.Current is not { Provider.Name: "FileSystem" } drive
+            || !string.Equals(drive.Root, root, StringComparison.OrdinalIgnoreCase))
+            Unannounced(session, () => session.Path.SetLocation(noDrive
+                ? @"Microsoft.PowerShell.Core\FileSystem::" + WildcardPattern.Escape(Environment.SystemDirectory)
+                : WildcardPattern.Escape(root)));
         session.Drive.Current.CurrentLocation = noDrive ? folder : folder[root.Length..];
+        if (Runspace.DefaultRunspace is { } rs) Left.Remove(rs);   // as after every move of the location (LocationHook)
         session.PSVariable.Set("global:PWD", session.Path.CurrentLocation);
         session.PSVariable.Set("global:__PsBashCwd", folder);
+    }
+
+    /// <summary>
+    /// Moves the location by way of folders that are not where it ends, with no location handler called: it can run commands,
+    /// which would work there, and what it throws PowerShell lets out, which would leave the session there. Ours neither:
+    /// the caller puts back what it keeps.
+    /// </summary>
+    internal static void Unannounced(SessionState session, Action moves)
+    {
+        var invoke = session.InvokeCommand;
+        var handler = invoke.LocationChangedAction;
+        invoke.LocationChangedAction = null;
+        try { moves(); }
+        finally { invoke.LocationChangedAction = handler; }
     }
 
     /// <summary>

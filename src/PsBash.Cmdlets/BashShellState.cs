@@ -457,14 +457,18 @@ public static class BashShellState
             {
                 // `( pushd sub )` / `( popd )`: rebuild the stack the parent had. Rare, so the slow cmdlets are fine.
                 moved = true;
-                // A pop onto a folder that is gone throws, with the entry off the stack all the same.
-                for (int n = stackNow.Count; n > 0; n--)
-                    try { path.PopLocation(null); } catch (Exception) { /* the next one */ }
-                for (int k = saved.Stack.Length - 1; k >= 0; k--)
+                SessionDirectory.Unannounced(session, () =>
                 {
-                    SessionDirectory.ReturnLocation(session, saved.Stack[k].Location, saved.Stack[k].ProviderPath);
-                    path.PushCurrentLocation(null);
-                }
+                    // A pop onto a folder that is gone throws, with the entry off the stack all the same.
+                    for (int n = stackNow.Count; n > 0; n--)
+                        try { path.PopLocation(null); } catch (Exception) { /* the next one */ }
+                    for (int k = saved.Stack.Length - 1; k >= 0; k--)
+                    {
+                        try { SessionDirectory.ReturnLocation(session, saved.Stack[k].Location, saved.Stack[k].ProviderPath); }
+                        catch (Exception) { continue; /* on a drive that is gone: no entry any more, and the parent's own folder is still to come */ }
+                        path.PushCurrentLocation(null);
+                    }
+                });
             }
             if (moved || !string.Equals(path.CurrentLocation.Path, saved.Location, StringComparison.Ordinal))
             {
