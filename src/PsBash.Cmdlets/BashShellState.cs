@@ -535,7 +535,7 @@ public static class BashShellState
         { Umask = InvokeBashUmaskCommand.ShellMask, ArrayWrites = BashVariableLookup.OpenJournal(session),
           Secrets = PsBash.Core.ShellSecrets.Current?.Save(), Home = session.PSVariable.GetValue("HOME") as string };
 
-        // The body's own state goes in last: a Save that throws (a removed working directory) has no Restore after it, so
+        // The body's own state goes in last: a Save that throws (an alias table it can't read) has no Restore after it, so
         // until here nothing of the parent's may have changed.
         if (copy is not null) session.PSVariable.Set("global:" + GlobalNames[history], copy);
         // The body starts without the ERR trap unless errtrace is on (bash does not hand it to a subshell); Restore puts
