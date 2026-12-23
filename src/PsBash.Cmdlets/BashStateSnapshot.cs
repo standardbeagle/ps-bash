@@ -45,6 +45,10 @@ public static class BashStateSnapshot
     {
         var sb = new StringBuilder();
 
+        // The job is this shell in a process of its own: its /tmp is this shell's, not what TEMP says by now.
+        sb.Append("[PsBash.Cmdlets.BashRuntime]::AdoptTmp(").Append(PsBuild.SingleQuote(PsBash.Core.ShellTmp.TryDir() ?? ""))
+            .Append(", ").Append(PsBuild.SingleQuote(PsBash.Core.ShellTmp.TryScratch() ?? "")).Append(")\n");
+
         // Set-Location moves the PowerShell location only; a relative path handed to .NET (cd, redirects, children) resolves against the process cwd, which a warm spare host still has from its own start.
         var folder = SessionDirectory.StartOf(session);
         var cwd = PsBuild.SingleQuote(folder);

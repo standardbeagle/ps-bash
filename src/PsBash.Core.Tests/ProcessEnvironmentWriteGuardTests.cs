@@ -27,6 +27,9 @@ public class ProcessEnvironmentWriteGuardTests
         ("PsBash.Host/Program.cs", 4,
             "startup, before the host serves anything: $PWD in shell form, PSBASH_INTERACTIVE for the interactive host's "
             + "life, and consuming the stateful-session switch so the commands it runs do not inherit it"),
+        ("PsBash.Core/Runtime/SettingsPaths.cs", 1,
+            "first thing in the launcher and the host, before anything reads them: the settings that name a relative path "
+            + "become whole ones, so that every process they start means the same file"),
         ("PsBash.Host/Runtime/SdkRunspace.cs", 1, "startup: the execution policy every runspace of the process uses"),
         ("PsBash.Host/Runtime/UsableHome.cs", 1,
             "startup, before the first runspace opens: PowerShell reads HOME of the process and cannot start with one it "

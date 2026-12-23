@@ -133,4 +133,42 @@ public class WindowsPathTests
     [Fact]
     public void Normalize_NullReturnsEmpty()
         => Assert.Equal(string.Empty, WindowsPath.Normalize(null));
+
+    // --- IsFullOrBelowTmp: one folder, whatever drive and folder are current ---
+
+    [Theory]
+    [InlineData(@"C:\Users\u")]
+    [InlineData("C:/Users/u")]
+    [InlineData(@"C:\")]
+    [InlineData("/c/Users/u")]
+    [InlineData("/c")]
+    [InlineData("/mnt/c/Users/u")]
+    [InlineData(@"\\server\share\u")]
+    [InlineData("//server/share/u")]
+    [InlineData("/tmp")]
+    [InlineData("/tmp/u")]
+    [InlineData(@"/tmp\u")]
+    [InlineData("/tmp/a/../u")]
+    public void IsFullOrBelowTmp_True(string path) => Assert.True(WindowsPath.IsFullOrBelowTmp(path));
+
+    [Theory]
+    [InlineData("/tmp/..")]
+    [InlineData("/tmp/../u")]
+    [InlineData(@"/tmp\..\u")]
+    [InlineData("/tmp/./../u")]
+    [InlineData("/tmp//../u")]
+    [InlineData("/tmp/a/../../u")]
+    [InlineData("/tmp/../tmp/u")] // the folder beside the temporary one
+    [InlineData("/tmpx")]
+    [InlineData("/home/u")]
+    [InlineData("/")]
+    [InlineData(@"\u")]
+    [InlineData(@"\")]
+    [InlineData("C:u")]
+    [InlineData("C:")]
+    [InlineData("u")]
+    [InlineData("./u")]
+    [InlineData("")]
+    [InlineData(null)]
+    public void IsFullOrBelowTmp_False(string? path) => Assert.False(WindowsPath.IsFullOrBelowTmp(path));
 }

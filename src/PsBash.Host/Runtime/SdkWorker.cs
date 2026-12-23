@@ -286,6 +286,7 @@ public sealed class SdkWorker : IWorker, ICompletionWorker
         if ((environment is null || StatefulSession) && Interlocked.Exchange(ref s_shellVariablesSeeded, 1) == 0)
         {
             PsBash.Core.ShellVariables.SeedShellStart();
+            PsBash.Core.ShellTmp.Fix();
             StartShellClock();
         }
         if (environment is not null)
@@ -297,6 +298,8 @@ public sealed class SdkWorker : IWorker, ICompletionWorker
             else
             {
                 ResetEnvironment(environment);
+                // Before any line of the script: /tmp is where this caller's environment puts it, whatever the script does to TEMP.
+                PsBash.Core.ShellTmp.Fix();
                 ClearReadonlyNames();
                 // A new shell: what the launcher handed over is what it inherited, so all of it is exported.
                 PsBash.Core.ShellExports.Reset();
@@ -886,7 +889,7 @@ public sealed class SdkWorker : IWorker, ICompletionWorker
                 // The invocation preamble moved the PROCESS cwd into the caller's directory; a
                 // persistent (daemon / executor slot) host must not keep that directory open, or
                 // on Windows the caller cannot delete or rename it after the command finishes.
-                try { Environment.CurrentDirectory = Path.GetTempPath(); } catch { /* best effort */ }
+                try { Environment.CurrentDirectory = PsBash.Core.HostTempPath.Get(); } catch { /* best effort */ }
             }
         }
     }
@@ -1018,8 +1021,11 @@ public sealed class SdkWorker : IWorker, ICompletionWorker
         var home = Environment.GetEnvironmentVariable(OperatingSystem.IsWindows() ? "USERPROFILE" : "HOME");
         // No HOME in the launcher's environment: bash's `~` is then the account's home folder. Never leave what the caller
         // before this one had.
-        if (string.IsNullOrEmpty(home)) home = PsBash.Core.Platform.AccountNames.CurrentHomeFolder();
-        if (string.IsNullOrEmpty(home)) return;
+        // A relative USERPROFILE names no profile folder. HOME elsewhere is bash's own variable: used as it is.
+        if (string.IsNullOrEmpty(home) || OperatingSystem.IsWindows() && !Path.IsPathFullyQualified(home))
+            home = PsBash.Core.Platform.AccountNames.CurrentHomeFolder();
+        // An account the system does not know: no home at all, and `~` is then an error (PsBuild.Home).
+        home ??= "";
         // $HOME (bash `$HOME`, `~`) holds the script-visible shell form, C:/Users/x (docs/specs/paths.md);
         // the provider's Home (PowerShell's own `~`) stays native.
         var shellHome = PsBash.Core.BashPath.ToShell(home);

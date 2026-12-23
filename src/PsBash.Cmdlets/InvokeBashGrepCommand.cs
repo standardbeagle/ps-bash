@@ -684,7 +684,7 @@ public sealed class InvokeBashGrepCommand : BashCmdlet
             path = FileSystemHelpers.ProviderPath(this, 
                 FileSystemHelpers.NormalizeOperandPath(rawPath));
         }
-        catch
+        catch (Exception ex) when (ex is not PsBash.Core.NoTempFolderException)
         {
             path = rawPath;
         }

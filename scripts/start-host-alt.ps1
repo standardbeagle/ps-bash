@@ -51,6 +51,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'paths.ps1')
 
 function Resolve-HostBinary {
     param([string]$Override)
@@ -81,7 +82,7 @@ function Resolve-HostBinary {
 function Resolve-EndpointSpec {
     param([string]$Suffix)
 
-    $sockDir = Join-Path ([System.IO.Path]::GetTempPath()) 'ps-bash'
+    $sockDir = Join-Path (Get-TempFolder) 'ps-bash'
     New-Item -ItemType Directory -Path $sockDir -Force | Out-Null
     return @{ Scheme = 'unix'; Endpoint = (Join-Path $sockDir "host-alt-$Suffix.sock") }
 }

@@ -60,7 +60,7 @@ public class InvokeBashMktempCommandTests : IDisposable, IClassFixture<SharedPws
     }
 
     private static readonly string ExpectedRoot =
-        Path.Combine(Path.GetTempPath(), "ps-bash", "proc-sub");
+        Path.Combine(PsBash.Core.ShellTmp.Scratch(), "ps-bash", "proc-sub");
 
     [SkippableFact]
     public void Mktemp_DashP_HonorsDirectory_NoBinderCrash()
@@ -90,7 +90,7 @@ public class InvokeBashMktempCommandTests : IDisposable, IClassFixture<SharedPws
         var path = lines[0];
         Assert.True(File.Exists(path), $"expected file to exist: {path}");
         Assert.Equal(0, new FileInfo(path).Length);
-        // Path lives under an exported $TMPDIR (GNU; macOS always sets it), else {Temp}/ps-bash/proc-sub/...
+        // Path lives under an exported $TMPDIR (GNU; macOS always sets it), else under the caller's temporary folder (ShellTmp.Scratch)
         string? tmpdir = Environment.GetEnvironmentVariable("TMPDIR");
         string root = string.IsNullOrEmpty(tmpdir) ? ExpectedRoot : Path.TrimEndingDirectorySeparator(tmpdir);
         Assert.StartsWith(root, path,

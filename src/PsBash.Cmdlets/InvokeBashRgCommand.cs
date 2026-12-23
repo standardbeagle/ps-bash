@@ -841,7 +841,7 @@ public sealed class InvokeBashRgCommand : BashCmdlet
         }
         string path;
         try { path = FileSystemHelpers.ProviderPath(this, raw); }
-        catch { path = raw; }
+        catch (Exception ex) when (ex is not PsBash.Core.NoTempFolderException) { path = raw; }
         try
         {
             foreach (var l in BashFileSystem.ReadLines(path)) dest.Add(l.TrimEnd('\r'));

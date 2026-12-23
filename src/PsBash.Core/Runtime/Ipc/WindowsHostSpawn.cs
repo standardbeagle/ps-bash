@@ -224,7 +224,7 @@ internal static unsafe partial class WindowsHostSpawn
         }
         catch (Exception)
         {
-            return Path.GetTempPath();
+            return HostTempPath.Get();
         }
     }
 

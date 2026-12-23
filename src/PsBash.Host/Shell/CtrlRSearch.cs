@@ -89,7 +89,7 @@ public sealed class CtrlRSearch : IDisposable
         _historyStore = historyStore ?? throw new ArgumentNullException(nameof(historyStore));
         _currentCwd = cwd;
         _originalPrompt = prompt;
-        _homeDir = homeDir ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        _homeDir = homeDir ?? InteractiveShell.HomeDir;
         // Seed the search with the line the user was typing, so Ctrl-R immediately filters by it
         // (and Backspace narrows back from there) instead of starting blank.
         if (!string.IsNullOrEmpty(initialQuery))

@@ -31,9 +31,7 @@ public static class StartupWarnings
         {
             var active = Active();
             if (active.Count == 0) return;
-            var home = Environment.GetEnvironmentVariable("PSBASH_HOME") is { Length: > 0 } configured
-                ? configured : Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-            if (home.Length == 0) return;
+            if (SettingsPaths.HomeFolder() is not { } home) return;
             var state = Path.Combine(home, ".psbash");
             PrivateUserFiles.EnsureDirectory(state);
             foreach (var (id, line) in active)

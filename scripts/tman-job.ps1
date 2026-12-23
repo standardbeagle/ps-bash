@@ -48,6 +48,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'paths.ps1')
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 Set-Location $repo
 $isInner = $env:PSBASH_TMAN_GATE_INNER -eq '1'
@@ -59,7 +60,7 @@ $common = @('--nologo', '-m:1', '-nodeReuse:false', '-p:UseSharedCompilation=fal
 
 # --- per-checkout mutual exclusion across ALL verbs -------------------------------------------
 $hash = [BitConverter]::ToString([Security.Cryptography.SHA1]::HashData([Text.Encoding]::UTF8.GetBytes($repo.ToLowerInvariant()))).Replace('-', '').Substring(0, 12)
-$lockPath = Join-Path ([IO.Path]::GetTempPath()) "psbash-tman-$hash.lock"
+$lockPath = Join-Path (Get-TempFolder) "psbash-tman-$hash.lock"
 $lock = $null
 $waited = 0
 # The inner (gated) run inherits the lock its outer run holds; taking it again would deadlock.

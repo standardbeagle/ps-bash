@@ -2494,7 +2494,7 @@ public static partial class PsEmitter
     }
 
     private static readonly System.Text.RegularExpressions.Regex TildeBarewordItem =
-        new(@"^(\$(?:HOME|env:PWD|env:OLDPWD))([/\\][^$`""'()@{}]*)$");
+        new(@"^(\$HOME)([/\\][^$`""'()@{}]*)$");
 
     /// <summary>
     /// One <c>for</c>-list item. A word that glues text, quotes, variables and command substitutions together
@@ -6420,7 +6420,7 @@ public static partial class PsEmitter
     /// The file of a <c>&lt; file</c> redirect, as an argument for the <c>Invoke-BashCat</c> that
     /// reads it. A literal was mapped by <see cref="TransformRedirectTarget"/>; a target known only at
     /// run time (<c>&lt; $d/f</c>, d=/tmp) goes through the runtime path policy, or Get-Content —
-    /// which no ps-bash resolver sees — read <c>C:\tmp\f</c> where every cmdlet reads <c>$env:TEMP\f</c>.
+    /// which no ps-bash resolver sees — read <c>C:\tmp\f</c> where every cmdlet reads the caller's temporary folder.
     /// </summary>
     private static string EmitInputRedirectTarget(CompoundWord word)
     {
@@ -9834,7 +9834,7 @@ public static partial class PsEmitter
                 sb.Append(EmitCommandSubString(ncs));
             else if (part is WordPart.TildeSub { User: null, SlashConsumed: false }
                      && i + 1 < parts.Length && parts[i + 1] is WordPart.Literal { Value: [':' or '_' or (>= '0' and <= '9') or (>= 'A' and <= 'Z') or (>= 'a' and <= 'z'), ..] })
-                sb.Append("${HOME}"); // braced: "$HOME:x" would read `$HOME:` as a drive reference
+                sb.Append(PsBuild.Home == "$HOME" ? "${HOME}" : PsBuild.Home); // braced: "$HOME:x" would read `$HOME:` as a drive reference
             else
                 sb.Append(EmitWordPart(part));
 
@@ -10223,9 +10223,9 @@ public static partial class PsEmitter
         WordPart.ArithSub arith => EmitArithSub(arith),
         WordPart.TildeSub ts => ts.User switch
         {
-            null => "$HOME",
-            "+" => "$env:PWD",      // ~+  -> $PWD (the shell form, docs/specs/paths.md)
+            null => PsBuild.Home,
             // Unset, bash leaves the text: `rm -rf ~-/x` must not become `/x`.
+            "+" => "$($env:PWD ?? '~+')",      // ~+  -> $PWD (the shell form, docs/specs/paths.md)
             "-" => "$($env:OLDPWD ?? '~-')",   // ~-  -> $OLDPWD
             // ~user / ~N (dirstack) have no faithful PowerShell equivalent; keep
             // the literal `~user` (degrade) rather than emitting a bogus var.
@@ -12631,7 +12631,7 @@ public static partial class PsEmitter
 
         // A leading unquoted `~` / `~/` of the pattern is the home directory (matched literally).
         static string TildeFind(string find)
-            => find == "~" || find.StartsWith("~/", StringComparison.Ordinal) ? "\"$HOME\"" + find[1..] : find;
+            => find == "~" || find.StartsWith("~/", StringComparison.Ordinal) ? "\"" + PsBuild.Home + "\"" + find[1..] : find;
 
         // A leading unquoted `~user` of the replacement is that user's home folder.
         static string TildeUser(string replace)
@@ -14601,7 +14601,7 @@ public static partial class PsEmitter
         var isDash = false;
         if (args.IsEmpty)
         {
-            targetExpr = "$HOME";
+            targetExpr = PsBuild.Home;
         }
         else if (GetLiteralValue(args[0]) is { } literal)
         {
@@ -14611,9 +14611,9 @@ public static partial class PsEmitter
                 isDash = true;
             }
             else if (literal == "~")
-                targetExpr = "$HOME";
+                targetExpr = PsBuild.Home;
             else if (literal.StartsWith("~/") || literal.StartsWith("~\\"))
-                targetExpr = "$HOME + " + QuotePsString("/" + literal[2..]);
+                targetExpr = PsBuild.Home + " + " + QuotePsString("/" + literal[2..]);
             else if (TryTranslateMsysDrivePath(literal, out var winPath, allowBareDriveRoot: true))
                 targetExpr = QuotePsString(winPath);
             else
@@ -14640,8 +14640,8 @@ public static partial class PsEmitter
         else
         {
             var emitted = EmitWord(args[0]);
-            if (emitted.StartsWith("$HOME/", StringComparison.Ordinal))
-                targetExpr = "$HOME + " + QuotePsString(emitted["$HOME".Length..]);
+            if (emitted.StartsWith(PsBuild.Home + "/", StringComparison.Ordinal))
+                targetExpr = PsBuild.Home + " + " + QuotePsString(emitted[PsBuild.Home.Length..]);
             else if (emitted.StartsWith('~'))
                 // Unresolved ~user / ~N (dirstack) has no PowerShell equivalent and degrades
                 // to the literal bareword text (WordPart.TildeSub's `_ => $"~{ts.User}"`
@@ -14659,18 +14659,19 @@ public static partial class PsEmitter
 
         // CDPATH (`CDPATH=/srv; cd app` lands in /srv/app and echoes it) only matters for a target that may be relative
         // and does not start with `.`: the runtime (BashRuntime.CdPathLookup) decides; a literal that cannot use it skips it.
-        bool useCdPath = !isDash && !args.IsEmpty && !targetExpr.StartsWith("$HOME", StringComparison.Ordinal)
+        bool useCdPath = !isDash && !args.IsEmpty && !targetExpr.StartsWith(PsBuild.Home, StringComparison.Ordinal)
             && args[0].Parts is not [WordPart.TildeSub, ..]
             && !(GetLiteralValue(args[0]) is { } cdLiteral
                  && (cdLiteral.Length == 0 || cdLiteral[0] is '/' or '\\' or '.' or '~' || cdLiteral.Contains(':')));
 
         // The success branch captures the dir we are leaving into $OLDPWD BEFORE
         // overwriting CurrentDirectory, so the next `cd -` can return to it.
-        // The target goes through the runtime path policy (BashRuntime.MapPath: /tmp → $env:TEMP,
+        // The target goes through the runtime path policy (BashRuntime.MapPath: /tmp → the caller's temporary folder,
         // unix drive paths) — an expanded `cd $d` (d=/tmp) must reach the directory `cd /tmp` and
         // every cmdlet resolve, not GetFullPath's `C:\tmp`.
+        // Emptied first: where the policy throws (no folder for /tmp), it would still name the folder of the last cd.
         var resolveAndAct =
-            "$__psbash_cd_resolved = [System.IO.Path]::GetFullPath(" + PsBuild.RuntimeMapPath("[string]$__psbash_cd_target") + ", $__psbash_cd_base); " +
+            "$__psbash_cd_resolved = $null; $__psbash_cd_resolved = [System.IO.Path]::GetFullPath(" + PsBuild.RuntimeMapPath("[string]$__psbash_cd_target") + ", $__psbash_cd_base); " +
             "if ([System.IO.Directory]::Exists($__psbash_cd_resolved) -and [PsBash.Cmdlets.BashRuntime]::CdPathWalkExists(" + PsBuild.RuntimeMapPath("[string]$__psbash_cd_target") + ", $__psbash_cd_base)) { " +
             // The process moves first: the OS can refuse a directory that exists, and then nothing else may move.
             "$__psbash_cd_why = [PsBash.Cmdlets.BashRuntime]::EnterDirectory($__psbash_cd_resolved, $ExecutionContext.SessionState); " +
@@ -16204,9 +16205,9 @@ public static partial class PsEmitter
             // quotes mixed into a glob) keeps its bare emission.
             if (word.Parts.All(p => p is WordPart.Literal or WordPart.GlobPart))
             {
-                var globText = TransformWordPath(emitted);
-                if (!globText.StartsWith("$env:TEMP\\", StringComparison.Ordinal))
-                    return PsBuild.SingleQuote(globText);
+                // `/tmp/*,x` was rendered as a string already (TryEmitTmpRootedWord), so it never gets here.
+                if (!emitted.StartsWith('"'))
+                    return PsBuild.SingleQuote(TransformWordPath(emitted));
             }
             return emitted;
         }

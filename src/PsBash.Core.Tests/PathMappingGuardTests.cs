@@ -127,6 +127,19 @@ public class PathMappingGuardTests
         Assert.DoesNotMatch(HandJoinedPath, "cwd.StartsWith(full + Path.DirectorySeparatorChar)");
     }
 
+    // HOME plus the name of a history file: on Windows a HOME such as `/home/u` is a folder on the current drive.
+    [Fact]
+    public void ProductCode_NamesAHistoryFileOnlyWhereTheHomeIsChecked()
+    {
+        var src = Path.Combine(RepoRoot(), "src");
+        var files = ProductDirs.SelectMany(project => Directory.EnumerateFiles(Path.Combine(src, project), "*.cs", SearchOption.AllDirectories))
+            .Where(file => Regex.IsMatch(File.ReadAllText(file), @"\.(bash_)?history"""))
+            .ToList();
+
+        Assert.Equal(["Args.cs", "InvokeBashHistoryCommand.cs"], files.Select(Path.GetFileName).Order(StringComparer.Ordinal));
+        Assert.All(files, file => Assert.Contains("WindowsPath.IsFullOrBelowTmp(home)", File.ReadAllText(file)));
+    }
+
     [Theory]
     [InlineData("src", "a.txt", "src/a.txt")]
     [InlineData("src/", "a.txt", "src/a.txt")]

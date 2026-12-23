@@ -259,7 +259,7 @@ public sealed class InvokeBashRmCommand : BashCmdlet
 
         bool hadError = false;
         bool isWindows = RuntimeInformation.IsOSPlatform(OSPlatform.Windows);
-        var homeDir = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        var homes = RmRootPolicyResolver.ProtectedHomes(SessionState.PSVariable.GetValue("HOME")?.ToString());
 
         foreach (var operand in resolved)
         {
@@ -324,7 +324,7 @@ public sealed class InvokeBashRmCommand : BashCmdlet
                 hadError = true;
                 continue;
             }
-            if (RmRootPolicyResolver.Refusal(display, resolvedFull, homeDir, recursive, rootPolicy, isWindows) is { } refusal)
+            if (RmRootPolicyResolver.Refusal(display, resolvedFull, homes, recursive, rootPolicy, isWindows) is { } refusal)
             {
                 FileSystemHelpers.WriteBashError(this, refusal);
                 hadError = true;

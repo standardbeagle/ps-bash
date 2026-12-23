@@ -86,15 +86,32 @@ internal static class RmRootPolicyResolver
         => SamePath(fullPath, home, windows) || SamePath(fullPath, TestHome, windows);
 
     /// <summary>
+    /// The home folders rm never removes: the one <c>~</c> names now (<paramref name="shellHome"/>, the shell's <c>$HOME</c>),
+    /// the one the system calls the user's, and the account's own, which a HOME that names another folder does not change.
+    /// </summary>
+    public static IReadOnlyList<string?> ProtectedHomes(string? shellHome)
+        => [Whole(shellHome), Whole(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)),
+            Whole(PsBash.Core.Platform.AccountNames.CurrentHomeFolder())];
+
+    /// <summary>The folder in the spelling the guards compare, or null when it is no whole path and so names no one folder.</summary>
+    private static string? Whole(string? folder)
+    {
+        if (string.IsNullOrEmpty(folder)) return null;
+        try { folder = PsBash.Core.RuntimePath.Map(folder); }
+        catch (PsBash.Core.NoTempFolderException) { return null; }   // /tmp/x where /tmp names nothing
+        return Path.IsPathFullyQualified(folder) && TryFullPath(folder, out var full, out _) ? full : null;
+    }
+
+    /// <summary>
     /// What rm says instead of removing an operand it must never remove, or null when it may go on: GNU's refusal of a
     /// recursive removal of the root (unless <c>--no-preserve-root</c>), then ps-bash's own guard, which no option lifts:
     /// a root and the home folder are never removed. rm asks this before it does anything to the operand.
     /// </summary>
-    public static string? Refusal(string typed, string fullPath, string? home, bool recursive, RmRootPolicy policy, bool windows)
+    public static string? Refusal(string typed, string fullPath, IReadOnlyList<string?> homes, bool recursive, RmRootPolicy policy, bool windows)
     {
         bool isRoot = IsRootOperand(typed, fullPath, windows);
         if (recursive && isRoot && policy != RmRootPolicy.None) return DangerousMessage(typed);
-        return isRoot || IsHomeOperand(fullPath, home, windows) ? $"rm: refusing to remove '{typed}': protected path" : null;
+        return isRoot || homes.Any(home => IsHomeOperand(fullPath, home, windows)) || IsHomeOperand(fullPath, null, windows) ? $"rm: refusing to remove '{typed}': protected path" : null;
     }
 
     /// <summary>

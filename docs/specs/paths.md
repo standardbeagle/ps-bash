@@ -51,12 +51,12 @@ names the only exceptions: tar member names, which are archive data, not filesys
 | `$PWD` | emitter `EmitCd`; `BashShellState.RestoreWorkingDirectory` (every subshell form: `( )`, `$( )`, pipe stages); `InvokeBashPushdCommand.SyncProcessWorkingDirectory` (pushd/popd, module-mode cd); launcher `Program.BuildInvocationCwdPreamble`; host startup (`Host/Program.cs`, interactive and stateful sessions); `Spec.Tests/InHostExecutor` | bash `$PWD` / `${PWD}` read `$env:PWD` (`PsBuild.TryMapSpecialVar`), not PowerShell's automatic `$PWD` (a native `PathInfo`). Native children inherit the same `PWD`. |
 | `$OLDPWD` | `EmitCd`, `SyncProcessWorkingDirectory` | `cd -` reads it back through the inbound mapper. |
 | `$HOME`, `~`, `~/x` | `SdkRunspaceSetup.ps1` (runspace creation), `SdkWorker.SyncHomeToEnvironment` (per request) | The PowerShell `$HOME` variable (ReadOnly, AllScope) holds the shell form; the FileSystem provider's Home stays native. A script's own `HOME=...` is kept as written. |
-| `~+`, `~-` | emitter `TildeSub`, `BashParser.Simple` tilde-in-assignment | read `$env:PWD` / `$env:OLDPWD`. |
+| `~+`, `~-` | emitter `TildeSub`, `BashParser.Simple` tilde-in-assignment | read `$env:PWD` / `$env:OLDPWD`; the text as typed when the variable is unset, as in bash. |
 | `$0`, `BASH_SOURCE[0]` (script file) | launcher `Program.BuildPositionalPreamble` | `ps-bash sub\s.sh` → `sub/s.sh`; `-c CMD NAME` keeps NAME as given. |
 | `BASH_SOURCE` (sourced file) | `InvokeBashSourceCommand` | the operand, through `ToShell`. |
 | `$SHELL` default | `BashRuntime.DefaultShell` | |
 | `<(cmd)`, `>(cmd)` (the temp file word) | psm1 `Invoke-ProcessSub`, `New-BashProcessSubPath` | through `BashRuntime.ToShellPath`: `wc -l <(cmd)` printed `C:\…\psub-…` |
-| temp dir in a glob pattern | `PsEmitter.EmitGlobPatternExpr` (`PsBuild.TempDirExpr`) | |
+| `/tmp` in a glob pattern | `PsEmitter.EmitGlobPatternExpr` (`PsBuild.TempDirExpr`) | |
 | `PATH` | not changed | see "PATH" below. |
 
 ### Command output
@@ -93,7 +93,7 @@ expands itself in a direct module call (`FileSystemHelpers.IsCmdletGlobOperand`,
 
 ### Inbound mappers (one helper)
 
-`RuntimePath.Map` (Windows: `/tmp` → `%TEMP%`, then `WindowsPath.Normalize`: `/c/x`, `/mnt/c/x`, `C:/x` → `C:\x`;
+`RuntimePath.Map` (Windows: `/tmp` → the caller's temporary folder, see below, then `WindowsPath.Normalize`: `/c/x`, `/mnt/c/x`, `C:/x` → `C:\x`;
 `PSBASH_UNIX_PATHS=1` also maps other `/x` forms). Callers: `FileSystemHelpers.NormalizeOperandPath` /
 `ProviderPath` (every cmdlet operand), `BashRuntime.MapPath` (emitted `cd`, `[ -f ]` / `[[ -f ]]` — a literal `/c/x` too, as `test` maps it — redirects), the
 interactive shell's cwd sync. Under `PSBASH_UNIX_PATHS=1` the emitter leaves a literal drive operand of a command
@@ -102,6 +102,34 @@ unchanged, so `ls -d /c/Windows` prints `/c/Windows` in both modes.
 
 One comparison-only inverse exists: `RuntimePath.TryUnmapTmp` lets `[[ $PWD == /tmp* ]]` and `case` match a
 temp-directory value against the `/tmp` spelling (`BashPatternMatch`). It never produces output.
+
+### Folders that a variable names
+
+A path is never built from a variable that is empty, relative or the root of a drive: `"$TEMP" + "/x"` with an empty `TEMP`
+is a file in the root. Each such folder has one owner, which answers with a usable folder or with nothing, and "nothing" is
+an error for the command that needs it.
+
+| Folder | Owner | Rule |
+|---|---|---|
+| the folder for temporary files | `TempFolder` | Windows: the first of `TEMP`, `TMP`, `LOCALAPPDATA\Temp`, `USERPROFILE\AppData\Local\Temp`, the account's `Temp`, and the system's `Temp` (only if it can be written). A variable counts when it holds a whole path that is not a root; a folder derived from another variable must also exist. Linux and macOS: `TMPDIR` when it is absolute and not `/`, else `/tmp`. `Path.GetTempPath()` is not used: with an empty `TMP` or `TEMP` it returns text that is no path. Windows only: the folder is then spelled as the system does (`Path.GetFullPath`), so a short name such as `RUNNER~1` becomes the long one and `/tmp`, `mktemp` and `pwd` agree. |
+| `/tmp`, `mktemp`, `<( )`, scratch files of a command | `ShellTmp` | The caller's folder, fixed when its command starts. `TEMP=`, `unset TEMP` or `export TEMP=...` in the script changes what a child program is given, not where `/tmp` is. `mktemp -t` and `-p` still read `TMPDIR` at that moment, as in GNU. Off Windows `/tmp` is `/tmp`, and only the scratch files follow `TMPDIR`. |
+| files that outlive a command (module copies, sockets, `less` pages) | `HostTempPath` | The host's own folder, fixed when it starts. |
+| `~`, `$HOME` | `SdkWorker.SyncHomeToEnvironment`, `PsBuild.Home` | The caller's `HOME` (`USERPROFILE` on Windows, when it is a whole path), else the account's home folder, else nothing: `$HOME` is empty and `~` is an error. Never the home of the caller before. |
+| the history file (`HISTFILE` of `bash -i -c`, `history` without a `HISTFILE`) | `ShellArgs.HistoryHome`, `InvokeBashHistoryCommand.DefaultFile` | In `HOME`. On Windows only when that is a full path or `/tmp` and below (`WindowsPath.IsFullOrBelowTmp`); otherwise there is no history file, and never the account's own. |
+| settings (`PSBASH_TRACE`, `PSBASH_HOST_LOG`, `PSBASH_STYLE_PATH`, ...) | `SettingsPaths` | A relative path is made absolute once, against the folder the process starts in. `PSBASH_HOME` must be absolute; otherwise the default folder is used. |
+
+`/tmp` belongs to the caller, so two callers of one host with different `TEMP`s each get their own. `sh -c`, `bash -c` and
+background jobs keep the `/tmp` of the shell that started them. A separate `ps-bash` process is a new caller and reads the
+variables it is given.
+
+Without any folder, `/tmp/x` ends the shell with status 1 and
+`/tmp: no folder for temporary files: set TEMP to a full path that is not the root of a drive`.
+
+Git Bash fixes its `/tmp` when it starts too, but asks `TMP` before `TEMP`, and without both it takes the profile folder.
+ps-bash asks `TEMP` first, because that is where its `/tmp` has always been.
+
+Tests: `TempFolderTests`, `ShellTmpTests`, `SettingsPathsTests` (Core), `FolderSettingsTests`, `NoTempFolderTests` (Host),
+`TmpFolderEndToEndTests`, `SettingsPathEndToEndTests` (Shell).
 
 ### A backslash off Windows (one call into the provider)
 
@@ -257,7 +285,7 @@ oracle: `DeviceNameDifferentialTests`):
 - Off Windows, `cd` into a directory whose name holds `\` changes the process directory but not PowerShell's location
   (`Set-Location` folds the name). A redirect there writes into the right directory, but a cmdlet that resolves a
   relative operand (`cat f`, `ls`) still reads from the previous one.
-- `/` is `C:/`, `/tmp` is `%TEMP%`: an absolute path a script prints starts with a drive letter, not `/`.
+- `/` is `C:/`, `/tmp` is the caller's temporary folder: an absolute path a script prints starts with a drive letter, not `/`.
   Spec cases that compare an absolute path with a Linux literal carry `## XFAIL ps-bash platform-windows-paths`.
 - A path a native program prints (`git rev-parse --show-toplevel`, `cmd /c cd`) is that program's output and
   is not rewritten.

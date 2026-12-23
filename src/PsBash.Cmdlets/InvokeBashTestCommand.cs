@@ -172,7 +172,7 @@ public sealed class InvokeBashTestCommand : BashCmdlet
     private string Resolve(string raw)
     {
         try { return FileSystemHelpers.ProviderPath(this, raw); }
-        catch { return raw; }
+        catch (Exception ex) when (ex is not PsBash.Core.NoTempFolderException) { return raw; } // never a /tmp of the drive
     }
 
     private static bool IsLink(string path)

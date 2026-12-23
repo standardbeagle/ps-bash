@@ -11,8 +11,20 @@ set -euo pipefail
 # version directories are kept so an upgrade can be rolled back.
 
 VERSION="${VERSION:-latest}"
-INSTALL_DIR="${INSTALL_DIR:-$HOME/.local/bin}"
-INSTALL_ROOT="${INSTALL_ROOT:-$HOME/.local/opt/ps-bash}"
+
+# Prints $2, or $HOME/$3 when it is empty. Stops when that is no full path: it ends up in the entry point and in PATH,
+# which are used from any folder.
+install_folder() {
+    local folder="${2:-${HOME:+$HOME/$3}}"
+    case "$folder" in
+        /*) printf '%s\n' "$folder" ;;
+        '') echo "HOME is not set: set it, or set $1 to a full path." >&2; exit 1 ;;
+        *) echo "$1 must be a full path; it is '$folder'." >&2; exit 1 ;;
+    esac
+}
+
+INSTALL_DIR=$(install_folder INSTALL_DIR "${INSTALL_DIR:-}" .local/bin)
+INSTALL_ROOT=$(install_folder INSTALL_ROOT "${INSTALL_ROOT:-}" .local/opt/ps-bash)
 NO_ADD_TO_PATH="${NO_ADD_TO_PATH:-}"
 
 # Detect OS and architecture

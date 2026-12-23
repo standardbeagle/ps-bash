@@ -43,7 +43,7 @@ internal static class FileSystemHelpers
         // A device name is not a path (DevicePath): it is returned as written, never resolved against the current
         // drive - `/dev/stdout` became `C:\dev\stdout`, or `<root>\dev\stdout` on a PSDrive, a file to create.
         if (DevicePath.IsDevice(psPath)) return psPath;
-        // The runtime path policy (RuntimePath.Map: /tmp → $env:TEMP, unix drive paths) — this is
+        // The runtime path policy (RuntimePath.Map: /tmp → the caller's temporary folder, unix drive paths) — this is
         // the chokepoint most cmdlets resolve operands through, so an expanded `$d/f` (d=/tmp) reaches
         // the same file the emitter's literal /tmp rewrite does. Idempotent on an already-mapped path.
         string typed = psPath;

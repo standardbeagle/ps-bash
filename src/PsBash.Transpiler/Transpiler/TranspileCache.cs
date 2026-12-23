@@ -149,7 +149,9 @@ public static class TranspileCache
     {
         var pathMode = Environment.GetEnvironmentVariable("PSBASH_UNIX_PATHS") == "1" ? "u" : "w";
         var hash = Convert.ToHexString(SHA256.HashData(RawBytes.GetBytes(content)));
-        return $"{ModuleId}-{pathMode}-{(int)context}-{hash}";
+        // `~` is emitted differently for an account without a home folder (PsBuild.Home).
+        var home = PsBash.Core.Platform.AccountNames.CurrentHomeFolder() is null ? "n" : "";
+        return $"{ModuleId}-{pathMode}{home}-{(int)context}-{hash}";
     }
 
     private static string? EnsureCacheDir()
@@ -157,7 +159,7 @@ public static class TranspileCache
         if (_cacheDirResolved) return _cacheDir;
         try
         {
-            var dir = Path.Combine(Path.GetTempPath(), "ps-bash", "transpile-cache");
+            var dir = Path.Combine(HostTempPath.Get(), "ps-bash", "transpile-cache");
             Directory.CreateDirectory(dir);
             _cacheDir = dir;
         }

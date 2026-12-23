@@ -10,6 +10,8 @@ internal sealed class Program
 {
     static async Task<int> Main(string[] args)
     {
+        // A relative setting is relative to the folder the host was started in; the log's own path is one of them.
+        SettingsPaths.MakeAbsolute();
         // Before anything that can fail: every exit (and unhandled crash) is logged with its reason.
         HostLog.InstallProcessHandlers();
         StartupTrace.Mark("main");
@@ -20,7 +22,13 @@ internal sealed class Program
         // pathological match fails that command (RegexMatchTimeoutException) instead.
         HostRegexTimeout.Install();
         // Before any script can assign `tmp=…` (on Windows that is TMP): the host's own scratch files stay put.
-        PsBash.Core.HostTempPath.Capture();
+        try { PsBash.Core.HostTempPath.Capture(); }
+        catch (PsBash.Core.NoTempFolderException ex)
+        {
+            // Nothing works without it (the socket's folder, the extracted module). Say so and end; a launcher says the same.
+            Console.Error.WriteLine(ex.Message);
+            return 1;
+        }
         // $PWD for the interactive shell and a stateful session (which skip the launcher's per-call cwd preamble):
         // the script-visible shell form, C:/x (docs/specs/paths.md), not whatever the parent left in PWD.
         Environment.SetEnvironmentVariable("PWD", PsBash.Core.BashPath.ToShell(Environment.CurrentDirectory));

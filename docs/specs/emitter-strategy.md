@@ -1328,11 +1328,11 @@ Maps redirects to PowerShell: `>file`, `>>file`, `2>&1`, etc. Calls
 
 ### `TransformWordPath` / `TransformRedirectTarget`
 
-- `/tmp/file` -> `PsBuild.TempPath("file")` = `"$($env:OS -eq 'Windows_NT' ? $env:TEMP : '/tmp')/file"` (both; double-quoted because a bare `$(…)/file` is two PowerShell arguments; a REST containing `"` keeps the legacy Windows-only `$env:TEMP\rest`).
+- `/tmp/file` -> `PsBuild.TempPath("file")` = `"$([PsBash.Cmdlets.BashRuntime]::TmpDir() ?? (Stop-BashWithoutTmp))/file"` (both; double-quoted because a bare `$(…)/file` is two PowerShell arguments).
   The rewrite is decided at RUNTIME, not transpile time: the emitted text may run on any OS.
-  Windows maps `/tmp` to `$env:TEMP`; Linux/macOS keep the literal `/tmp` (`$env:TEMP` is usually
-  unset there, and the old unconditional `$env:TEMP\file` collapsed to `\file` at the filesystem
-  root). Build it only via `PsBuild.TempPath` / `TempDirExpr`; never hand-concatenate.
+  Windows maps `/tmp` to the folder the command started with (`ShellTmp`, `paths.md` "Folders that a variable
+  names"); Linux/macOS keep the literal `/tmp`. Never emit `$env:TEMP`: a script may have emptied it, and
+  `/tmp/file` was then `\file` at the root of the drive. Without a folder the shell ends with an error. Build it only via `PsBuild.TempPath` / `TempDirExpr`; never hand-concatenate.
   **The rewrite is decided on the word's PARTS, not its emitted text** (`TryEmitTmpRootedWord` /
   `TryEmitTmpBraceWord` in `EmitWord`): the leading `/tmp/` of the first part (bare, `'…'`, or inside
   `"…"`) is removed and the rest is rendered through `AppendFlattenedParts` (the body of
@@ -1344,7 +1344,7 @@ Maps redirects to PowerShell: `>file`, `>>file`, `2>&1`, etc. Calls
   rewritten. Splicing emitted text into a string (the old `TempPath(emitted)`) is the bug class
   this replaced — the text still carried bash's quote characters.
   **Runtime twin — one policy for paths known only at run time** (`d=/tmp; … $d/f`):
-  `PsBash.Core.RuntimePath.Map` (Windows: `/tmp[/…]` → `$env:TEMP[\…]`, then
+  `PsBash.Core.RuntimePath.Map` (Windows: `/tmp[/…]` → the same folder, then
   `WindowsPath.Normalize`'s unix-drive rules; elsewhere unchanged). Every resolver uses it, so a
   redirect, `cat`, `rm`, `cd` and `[ -e ]` agree on which file a spelling names:
   cmdlet operands via `FileSystemHelpers.NormalizeOperandPath` / `ProviderPath` (the chokepoint

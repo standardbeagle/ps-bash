@@ -217,6 +217,13 @@ public sealed class InvokeBashHistoryCommand : BashCmdlet
     internal static int EntryCount(SessionState state)
         => state.PSVariable.GetValue("global:" + StateVariable) is List<string> list ? list.Count : 0;
 
+    /// <summary>The file <c>history</c> uses without a <c>HISTFILE</c>: <c>$HOME/.history</c>, or none when HOME is
+    /// empty or, on Windows, neither a full path nor below <c>/tmp</c>.</summary>
+    internal static string? DefaultFile(string? home, bool windows)
+        => string.IsNullOrEmpty(home) || (windows && !PsBash.Core.WindowsPath.IsFullOrBelowTmp(home))
+            ? null
+            : home.TrimEnd('/', '\\') + "/.history";
+
     protected override void EndProcessing()
     {
         var args = new List<string>();
@@ -234,7 +241,7 @@ public sealed class InvokeBashHistoryCommand : BashCmdlet
         if (mark is null) { mark = new HistoryMark(); SessionState.PSVariable.Set("global:" + MarkVariable, mark); }
         var histFile = BashVariableStore.Get("HISTFILE");
         var home = BashVariableStore.Get("HOME");
-        var defaultFile = string.IsNullOrEmpty(home) ? null : home.TrimEnd('/', '\\') + "/.history";
+        var defaultFile = DefaultFile(home, OperatingSystem.IsWindows());
 
         string Resolve(string f) =>
             FileSystemHelpers.ResolveOperands(this, f, expandWildcards: false).Select(op => op.Path).FirstOrDefault() ?? f;

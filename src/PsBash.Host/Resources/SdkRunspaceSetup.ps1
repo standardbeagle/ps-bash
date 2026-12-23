@@ -100,8 +100,7 @@ function Get-BashAutoloadIndexCached {
     [System.AppContext]::SetData('PsBash.AutoloadIndexLoads', [int]([System.AppContext]::GetData('PsBash.AutoloadIndexLoads')) + 1)
 
     # The host's temp dir, not the live TMP: a script's `tmp=x` is TMP on Windows (PsBash.Core.HostTempPath).
-    $hostTemp = [System.AppContext]::GetData('PsBash.HostTempPath')
-    if (-not $hostTemp) { $hostTemp = [IO.Path]::GetTempPath() }
+    $hostTemp = [PsBash.Core.HostTempPath]::Get()
     $file = Join-Path $hostTemp "ps-bash/autoload-index-$fp.json"
     $index = $null
     try {

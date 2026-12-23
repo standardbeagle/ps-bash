@@ -1026,9 +1026,10 @@ public class PsEmitterTests
     public void Transpile_TildePlus_MapsToPwd()
     {
         // ~+ -> $PWD (was emitted as the literal ~+): the env value, the shell form C:/x (docs/specs/paths.md).
+        // The word itself is what bash keeps when PWD is unset, so it stands behind `??` and nowhere else.
         var result = PsEmitter.Transpile("echo ~+");
-        Assert.Contains("$env:PWD", result);
-        Assert.DoesNotContain("~+", result);
+        Assert.Contains("$($env:PWD ?? '~+')", result);
+        Assert.DoesNotContain("~+", result.Replace("?? '~+'", ""));
     }
 
     [Fact]
@@ -1970,7 +1971,7 @@ public class PsEmitterTests
     {
         var result = PsEmitter.Transpile("cmd > /tmp/out.log");
 
-        Assert.Equal("cmd | Invoke-BashRedirect -Path \"$($env:OS -eq 'Windows_NT' ? $env:TEMP : '/tmp')/out.log\"", result);
+        Assert.Equal("cmd | Invoke-BashRedirect -Path \"$([PsBash.Cmdlets.BashRuntime]::TmpDir() ?? (Stop-BashWithoutTmp))/out.log\"", result);
     }
 
     [Fact]
@@ -2532,7 +2533,7 @@ public class PsEmitterTests
     {
         var result = PsEmitter.Transpile("cat /tmp/log.txt");
 
-        Assert.Equal("Invoke-BashCat \"$($env:OS -eq 'Windows_NT' ? $env:TEMP : '/tmp')/log.txt\"", result);
+        Assert.Equal("Invoke-BashCat \"$([PsBash.Cmdlets.BashRuntime]::TmpDir() ?? (Stop-BashWithoutTmp))/log.txt\"", result);
     }
 
     // The /tmp rewrite works on the word's PARTS: the leading `/tmp/` of the first part is
@@ -2540,7 +2541,7 @@ public class PsEmitterTests
     // the normal double-quote part emitters. It used to splice already-EMITTED text (which still
     // carried bash's quote characters) into a PowerShell string, so `/tmp/psb_'s p'` named a file
     // with LITERAL single quotes in it.
-    private const string TmpDir = "$($env:OS -eq 'Windows_NT' ? $env:TEMP : '/tmp')";
+    private const string TmpDir = "$([PsBash.Cmdlets.BashRuntime]::TmpDir() ?? (Stop-BashWithoutTmp))";
 
     [Theory]
     [InlineData("cat /tmp/psb_'s p'", "Invoke-BashCat \"" + TmpDir + "/psb_s p\"")]
@@ -2562,7 +2563,7 @@ public class PsEmitterTests
         var result = PsEmitter.Transpile("cat /tmp/$(echo hi).txt");
 
         // The temp directory is the split word's prefix; the substitution's fields keep the suffix.
-        Assert.Contains("-Prefix ($($env:OS -eq 'Windows_NT' ? $env:TEMP : '/tmp') + '/')", result);
+        Assert.Contains("-Prefix ($([PsBash.Cmdlets.BashRuntime]::TmpDir() ?? (Stop-BashWithoutTmp)) + '/')", result);
         Assert.Contains("-Suffix \".txt\" -Fields @($(Invoke-BashEcho hi | ConvertTo-BashCapture))", result);
     }
 
@@ -6777,8 +6778,8 @@ public class PsEmitterTests
     {
         var result = PsEmitter.Transpile("echo line1 > /tmp/test.txt && echo append >> /tmp/test.txt");
 
-        Assert.Contains("Invoke-BashEcho line1 | Invoke-BashRedirect -Path \"$($env:OS -eq 'Windows_NT' ? $env:TEMP : '/tmp')/test.txt\"", result);
-        Assert.Contains("Invoke-BashEcho append | Invoke-BashRedirect -Path \"$($env:OS -eq 'Windows_NT' ? $env:TEMP : '/tmp')/test.txt\" -Append", result);
+        Assert.Contains("Invoke-BashEcho line1 | Invoke-BashRedirect -Path \"$([PsBash.Cmdlets.BashRuntime]::TmpDir() ?? (Stop-BashWithoutTmp))/test.txt\"", result);
+        Assert.Contains("Invoke-BashEcho append | Invoke-BashRedirect -Path \"$([PsBash.Cmdlets.BashRuntime]::TmpDir() ?? (Stop-BashWithoutTmp))/test.txt\" -Append", result);
     }
 
     [Fact]
@@ -8018,7 +8019,7 @@ public class PsEmitterTests
 
     [Theory]
     [InlineData("echo hi > a,b", "Invoke-BashEcho hi | Invoke-BashRedirect -Path 'a,b'")]
-    [InlineData("echo /tmp/a,b", "Invoke-BashEcho \"$($env:OS -eq 'Windows_NT' ? $env:TEMP : '/tmp')/a,b\"")]
+    [InlineData("echo /tmp/a,b", "Invoke-BashEcho \"$([PsBash.Cmdlets.BashRuntime]::TmpDir() ?? (Stop-BashWithoutTmp))/a,b\"")]
     [InlineData("echo a\\,b", "Invoke-BashEcho a`,b")]
     [InlineData("x=a,b", "$env:x = \"a,b\"")]
     [InlineData("arr=(a,b c)", "$arr = @(\"a,b\",\"c\")")]
