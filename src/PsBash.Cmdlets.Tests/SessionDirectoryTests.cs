@@ -817,7 +817,7 @@ public sealed class SessionDirectoryTests : IClassFixture<TwoSessionsFixture>, I
     public void CommandWithBothOutputs_AndBashC_AreNotStartedInAFolderThatIsGone()
     {
         ChangesFiles.OnlyOnGitHubsMachines();
-        Skip.If(OperatingSystem.IsWindows(), "/bin/echo");
+        Skip.If(OperatingSystem.IsWindows(), "no /bin/echo on Windows");
         var gone = Path.Combine(_a, "zgone");
         Directory.CreateDirectory(gone);
         Move(_one, gone);
