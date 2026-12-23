@@ -513,20 +513,23 @@ public static class BashShellState
         // copy and Restore puts back the list itself. REGRESSION: after one `( ... )` the parent held the copy, so
         // `history` never listed a later command in a shell embedded in a terminal.
         int history = Array.IndexOf(GlobalNames, PsBash.Core.BashHistoryList.VariableName);
-        if (globals[history] is (true, { } copy))
-        {
+        var copy = globals[history].Item2;
+        if (copy is not null)
             globals[history] = (true, session.PSVariable.GetValue("global:" + GlobalNames[history]));
-            session.PSVariable.Set("global:" + GlobalNames[history], copy);
-        }
-        // The body starts without the ERR trap unless errtrace is on (bash does not hand it to a subshell); Restore puts
-        // it back with the rest of the globals.
-        ErrTrapInheritance.Hide(session);
 
-        return new Snapshot(env, globals, InvokeBashShoptCommand.SnapshotOptions(),
+        var saved = new Snapshot(env, globals, InvokeBashShoptCommand.SnapshotOptions(),
             IsTrue(session.PSVariable.GetValue("global:__BashXtrace")), SaveTables(), SaveAliasFunctions(session),
             VarFrameStack.Current.Save(), PsBash.Core.ShellExports.Save(), SaveWorkingDirectory(session))
         { Umask = InvokeBashUmaskCommand.ShellMask, ArrayWrites = BashVariableLookup.OpenJournal(session),
           Secrets = PsBash.Core.ShellSecrets.Current?.Save(), Home = session.PSVariable.GetValue("HOME") as string };
+
+        // The body's own state goes in last: a Save that throws (a removed working directory) has no Restore after it, so
+        // until here nothing of the parent's may have changed.
+        if (copy is not null) session.PSVariable.Set("global:" + GlobalNames[history], copy);
+        // The body starts without the ERR trap unless errtrace is on (bash does not hand it to a subshell); Restore puts
+        // it back with the rest of the globals.
+        ErrTrapInheritance.Hide(session);
+        return saved;
     }
 
     /// <summary>
