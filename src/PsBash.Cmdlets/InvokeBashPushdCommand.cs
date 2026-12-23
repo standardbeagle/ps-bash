@@ -104,7 +104,7 @@ public sealed class InvokeBashPushdCommand : BashCmdlet
         }
 
         // Default: push current location and chdir to the given path (or '.').
-        // The path token is bound as a positional $args[0] so a path containing
+        // The path is bound as a parameter so one containing
         // ; / $() / scriptblock chars stays a literal path (Directive 12).
         var path = args.Length > 0 ? args[0] : ".";
         // A bare `/tmp` (or `/tmp/x` built at run time) is the temp dir, as for `cd`; the emitter only rewrites literal `/tmp/…` words.
@@ -134,7 +134,8 @@ public sealed class InvokeBashPushdCommand : BashCmdlet
             }
             else
             {
-                InvokeCommand.InvokeScript("param($p) Push-Location -Path $p", target);
+                // The full path, as it is written: PowerShell reads no relative one where its location is gone, and -Path is a pattern.
+                InvokeCommand.InvokeScript("param($p) Push-Location -LiteralPath $p -ErrorAction Stop", full);
                 SyncProcessWorkingDirectory(this, before);
             }
             InvokeBashDirsCommand.PrintStack(this);
