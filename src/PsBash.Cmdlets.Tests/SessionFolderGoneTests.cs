@@ -384,6 +384,12 @@ public sealed class SessionFolderGoneTests : IClassFixture<TwoSessionsFixture>, 
     public void WhereALocationHandlerThrows_NothingLandsElsewhere(string bash, How how)
     {
         ChangesFiles.OnlyOnGitHubsMachines();
+        NothingLandsElsewhereWithAHandler(bash, how);
+    }
+
+    // On its own: a method whose lambda captures its arguments makes the closure before its first call.
+    private void NothingLandsElsewhereWithAHandler(string bash, How how)
+    {
         var seen = new List<string>();
         string said = "";
         Arm(how);
