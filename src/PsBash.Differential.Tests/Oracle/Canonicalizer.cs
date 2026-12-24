@@ -18,7 +18,7 @@ namespace PsBash.Differential.Tests.Oracle;
 ///      collapse them to <c>&lt;PROC_SUB&gt;</c> so consumers that echo the
 ///      operand path (e.g. <c>wc -l &lt;(cmd)</c>) can byte-diff cleanly.
 ///   7. Collapse the process id in a message about a job a signal ended
-///      ("bash: line 1: 118251 Killed   sleep 30"): it differs in every run.
+///      ("bash: line 1: 118251 Killed   sleep 30"): it differs in every run, and bash pads it to five columns.
 /// </summary>
 public static class Canonicalizer
 {
@@ -46,7 +46,7 @@ public static class Canonicalizer
         RegexOptions.Compiled);
 
     private static readonly Regex EndedJobPid = new(
-        @"(?<=: line \d+: +)\d+(?= +(?:Killed|Terminated|Hangup|Quit|Aborted|Segmentation fault)\b)",
+        @"(?<=: line \d+:) +\d+(?= +(?:Killed|Terminated|Hangup|Quit|Aborted|Segmentation fault)\b)",
         RegexOptions.Compiled);
 
     public static string Canonicalize(string text)
@@ -65,7 +65,7 @@ public static class Canonicalizer
         // it (defensive; the patterns don't actually overlap today).
         text = PsBashProcSubPath.Replace(text, "<PROC_SUB>");
         text = BashProcSubPath.Replace(text, "<PROC_SUB>");
-        text = EndedJobPid.Replace(text, "<PID>");
+        text = EndedJobPid.Replace(text, " <PID>");
 
         // 2. Normalize CRLF -> LF
         text = text.Replace("\r\n", "\n").Replace("\r", "\n");

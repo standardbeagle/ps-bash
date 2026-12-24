@@ -70,6 +70,8 @@ public class OracleTests
     {
         Assert.Equal("bash: line 1: <PID> Killed                  sleep 30\n",
             Canonicalizer.Canonicalize("bash: line 1: 118251 Killed                  sleep 30\n"));
+        Assert.Equal("bash: line 1: <PID> Killed                  sleep 30\n",
+            Canonicalizer.Canonicalize("bash: line 1:   842 Killed                  sleep 30\n"));
         const string other = "bash: line 1: kill: (118251) - No such process\n12 Killed\n";
         Assert.Equal(other, Canonicalizer.Canonicalize(other));
     }

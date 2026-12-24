@@ -40,7 +40,7 @@ public class DuDifferentialTests
         "-bs d", "-bsl d", "-bs d/a d/sub/hard", "-bsl d/a d/sub/hard");
 
     [SkippableFact] public Task HardLinks_AndRepeatedOperands() => Each(Setup + "; ln d/a d/hard",
-        "-b d", "-bl d", "-b d d", "-b d d/sub", "-bl d d/sub", "-b d/sub d", "-b d/a d/a", "-bc d o");
+        "-b d", "-bl d", "-b d d", "-b d d/sub", "-bl d d/sub", "-b d/sub d", "-b d/a d/a", "-bc d o", "-bS d", "--inodes d");
 
     [SkippableFact] public Task SymbolicLinks() => Each(Setup + Links,
         "-b dl", "-b dl/", "-bD dl", "-bH dl", "-bL o", "-bLl o", "-bLP d/lnk", "-bL d/lnk", "-b bl", "-bL bl", "-bD bl");
