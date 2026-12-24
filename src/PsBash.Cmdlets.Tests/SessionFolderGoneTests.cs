@@ -21,7 +21,7 @@ public sealed class SessionFolderGoneTests : IClassFixture<TwoSessionsFixture>, 
     private readonly PowerShell _one, _two;
     private readonly string _root, _x, _b;
     private readonly string _new = "zo" + Guid.NewGuid().ToString("N")[..8];   // one landing in the temp folder is this test's
-    private readonly IDisposable _env = PsBash.Testing.ProcessEnv.PreserveAll();
+    private readonly PsBash.Testing.ProcessEnv _env = PsBash.Testing.ProcessEnv.PreserveAll();
 
     public SessionFolderGoneTests(TwoSessionsFixture sessions)
     {
@@ -307,7 +307,7 @@ public sealed class SessionFolderGoneTests : IClassFixture<TwoSessionsFixture>, 
     }
 
     // $PWD is an environment variable, so the process's: session B's cd wrote it last.
-    private void PwdVariableIsThisSessions() => Environment.SetEnvironmentVariable("PWD", PsBash.Core.BashPath.ToShell(_x));
+    private void PwdVariableIsThisSessions() => _env.Change("PWD", PsBash.Core.BashPath.ToShell(_x));
 
     /// <summary>A session whose folder is gone can still go elsewhere for a while, and is back in that folder after it.</summary>
     [SkippableTheory, Trait("Category", ChangesFiles.Category)]
