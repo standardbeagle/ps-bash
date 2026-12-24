@@ -132,8 +132,9 @@ internal static class SessionDirectory
     /// <summary>
     /// The folder a program of this session starts in; null when the session has none (no file system location): it
     /// inherits the process's. Throws when there is no such folder: the program must not
-    /// start in another one. Null also when the process itself stands in a removed folder: that one holds no names, so a
-    /// program inherits it as in bash and finds and leaves nothing.
+    /// start in another one. Null also when the process is shown to stand in that very folder, removed: a program inherits it
+    /// as in bash, finds no names there, and its <c>..</c> is the session's. Another removed folder holds no names
+    /// either, but <c>../f</c> from there is a file the session never meant.
     /// </summary>
     public static string? ForProgram(SessionState session)
     {
@@ -155,12 +156,27 @@ internal static class SessionDirectory
     private static bool ProcessStandsIn(string folder)
     {
         try { _ = Environment.CurrentDirectory; return false; }
-        catch (IOException) { return IsRemoved(null, folder); } // its name is gone, the process still stands in it (never on Windows)
+        catch (IOException) { /* its name is gone, the process still stands in it (never on Windows) */ }
+        return IsRemovedFolderOfProcess(folder);
     }
 
     /// <summary>Whether <paramref name="link"/>, the kernel's name for the folder the process stands in, says that it is
     /// <paramref name="folder"/> and was removed.</summary>
-    internal static bool IsRemoved(string? link, string folder) => true;
+    internal static bool IsRemoved(string? link, string folder)
+    {
+        const string removed = " (deleted)";
+        return link is not null && link.EndsWith(removed, StringComparison.Ordinal)
+            && string.Equals(link[..^removed.Length], PsBash.Core.PhysicalPath.Of(folder), StringComparison.Ordinal);
+    }
+
+    // Only Linux tells which folder that was. Not inlined: PhysicalPath's assembly is loaded only where a folder is gone.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static bool IsRemovedFolderOfProcess(string folder)
+    {
+        if (!OperatingSystem.IsLinux()) return false;
+        try { return IsRemoved(new FileInfo("/proc/self/cwd").LinkTarget, folder); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; }
+    }
 
     /// <summary>Where the session is, to go back to with <see cref="GoBack"/> after the location moved.</summary>
     internal readonly record struct Place(string Location, string Folder, object? Stand, string? Logical);
