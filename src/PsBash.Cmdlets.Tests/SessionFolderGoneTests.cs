@@ -711,13 +711,13 @@ public sealed class SessionFolderGoneTests : IClassFixture<TwoSessionsFixture>, 
     /// starts it before the first stage's body runs, and so does what starts one for it (Invoke-BashNative).
     /// </summary>
     [SkippableTheory]
-    [InlineData("{ cd 'B'; echo x; } | /bin/sh -c 'cat > /dev/null; /bin/pwd'")]
-    [InlineData("{ cd 'B'; echo x; } | command /bin/sh -c 'cat > /dev/null; /bin/pwd'")]
-    [InlineData("( cd 'B'; echo x ) | /bin/sh -c 'cat > /dev/null; /bin/pwd'")]
-    [InlineData("{ cd 'B'; echo x; } | cat | /bin/sh -c 'cat > /dev/null; /bin/pwd'")]
-    [InlineData("while read l; do cd 'B'; echo x; done <<< 1 | /bin/sh -c 'cat > /dev/null; /bin/pwd'")]
-    [InlineData("{ StayElsewhere; echo x; } | /bin/sh -c 'cat > /dev/null; /bin/pwd'")]
-    [InlineData("{ StayElsewhere; echo x; } | command /bin/sh -c 'cat > /dev/null; /bin/pwd'")]
+    [InlineData("{ cd 'B'; echo x; } | /bin/sh -c 'cat > /dev/null; /bin/pwd -P'")]
+    [InlineData("{ cd 'B'; echo x; } | command /bin/sh -c 'cat > /dev/null; /bin/pwd -P'")]
+    [InlineData("( cd 'B'; echo x ) | /bin/sh -c 'cat > /dev/null; /bin/pwd -P'")]
+    [InlineData("{ cd 'B'; echo x; } | cat | /bin/sh -c 'cat > /dev/null; /bin/pwd -P'")]
+    [InlineData("while read l; do cd 'B'; echo x; done <<< 1 | /bin/sh -c 'cat > /dev/null; /bin/pwd -P'")]
+    [InlineData("{ StayElsewhere; echo x; } | /bin/sh -c 'cat > /dev/null; /bin/pwd -P'")]
+    [InlineData("{ StayElsewhere; echo x; } | command /bin/sh -c 'cat > /dev/null; /bin/pwd -P'")]
     public void AProgramInAPipeline_StartsWhereThePipelineDid(string bash)
     {
         Skip.If(OperatingSystem.IsWindows(), "no /bin/sh");
