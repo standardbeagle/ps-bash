@@ -215,6 +215,76 @@ public sealed class SessionFolderGoneTests : IClassFixture<TwoSessionsFixture>, 
         Assert.Equal(PsBash.Core.BashPath.ToShell(_root) + "\nfrom-root\n", Run("cd ..; pwd; cat zf"));
     }
 
+    /// <summary>
+    /// <c>pwd</c>, <c>$PWD</c> and the folder a relative write lands in are one folder, each way the session came to stand in
+    /// one that is gone. Where a write would land shows once a folder of that name is there again.
+    /// REGRESSION: <c>( cd B; GONE ); pwd</c> named the session's folder, and <c>echo n > f</c> wrote <c>B/f</c>: a script
+    /// that looks at <c>pwd</c> before it changes files was told the wrong folder.
+    /// </summary>
+    public static TheoryData<string, How> WaysToStandInIt => BothWays(
+        "( cd 'B'; GoneNow )",
+        "( pushd 'B' > /dev/null; GoneNow )",
+        "( cd 'B'; ( cd ..; GoneNow ) )",
+        "v=$(cd 'B'; GoneNow)",
+        "{ cd 'B'; GoneNow; } | cat",
+        "env -C 'B' GoneNow",
+        "find 'B' -name zf -execdir GoneNow \\;",
+        "GoneNow",
+        "GoneNow; ( cd 'B'; true )",
+        "GoneNow; ( pushd 'B' > /dev/null )",
+        "GoneNow; v=$(cd 'B'; true)",
+        "GoneNow; env -C 'B' true",
+        "GoneNow; find 'B' -name zf -execdir true \\;",
+        "GoneNow; dirs -c");
+
+    [SkippableTheory, Trait("Category", ChangesFiles.Category)]
+    [MemberData(nameof(WaysToStandInIt))]
+    public void PwdAndWhereAWriteLands_AreOneFolder(string bash, How how)
+    {
+        ChangesFiles.OnlyOnGitHubsMachines();
+        PwdVariableIsThisSessions();
+        string here = PsBash.Core.BashPath.ToShell(_x) + "\n";
+        Assert.StartsWith(here + here, RunNothingLands(bash + "; pwd; echo \"$PWD\"; echo x > zo", how));
+        Directory.CreateDirectory(_x);
+        string before = Others();
+        Assert.Equal(here + here, Run("pwd; echo \"$PWD\"; echo x > zo"));
+        Assert.Equal(before, Others().Replace(Path.Combine("x", _new) + "=780A\n", ""));
+        Assert.Equal("x\n", File.ReadAllText(Path.Combine(_x, _new)));
+    }
+
+    /// <summary>The same where <c>popd</c> cannot go back, and the session stays in the folder <c>pushd</c> took it to.</summary>
+    [SkippableTheory, Trait("Category", ChangesFiles.Category)]
+    [InlineData(How.Rename)]
+    [InlineData(How.Delete)]
+    public void AfterAPopdThatCannotGoBack_PwdAndWhereAWriteLands_AreOneFolder(How how)
+    {
+        ChangesFiles.OnlyOnGitHubsMachines();
+        PwdVariableIsThisSessions();
+        RunNothingLands("pushd 'B' > /dev/null; GoneNow; popd > /dev/null", how);
+        string there = PsBash.Core.BashPath.ToShell(_b) + "\n";
+        Assert.Equal(there + there, Run("pwd; echo \"$PWD\"; echo x > zo"));
+        Assert.True(File.Exists(Path.Combine(_b, _new)));
+    }
+
+    /// <summary>The same where nothing disappears, everywhere.</summary>
+    [Theory]
+    [InlineData("( cd 'B'; true )")]
+    [InlineData("( pushd 'B' > /dev/null )")]
+    [InlineData("v=$(cd 'B'; true)")]
+    [InlineData("env -C 'B' true")]
+    [InlineData("pushd 'B' > /dev/null; popd > /dev/null")]
+    public void WhereNothingDisappears_PwdAndWhereAWriteLands_AreOneFolder(string bash)
+    {
+        PwdVariableIsThisSessions();
+        string here = PsBash.Core.BashPath.ToShell(_x) + "\n";
+        Assert.Equal(here + here, Run(bash + "; pwd; echo \"$PWD\"; echo x > zo"));
+        Assert.True(File.Exists(Path.Combine(_x, _new)));
+        Assert.False(Path.Exists(Path.Combine(_b, _new)));
+    }
+
+    // $PWD is an environment variable, so the process's: session B's cd wrote it last.
+    private void PwdVariableIsThisSessions() => Environment.SetEnvironmentVariable("PWD", PsBash.Core.BashPath.ToShell(_x));
+
     /// <summary>A session whose folder is gone can still go elsewhere for a while, and is back in that folder after it.</summary>
     [SkippableTheory, Trait("Category", ChangesFiles.Category)]
     [InlineData("GoneNow; ( cd 'B'; cat zf )", How.Rename)]
