@@ -482,7 +482,7 @@ public static class InteractiveShell
         catch (Exception) { /* routine: history is best-effort, DB may be locked/busy */ }
     }
 
-    private static bool TryRunDirect(string bashInput, out int exitCode)
+    internal static bool TryRunDirect(string bashInput, out int exitCode)
     {
         exitCode = 0;
         Command? ast;
@@ -788,7 +788,7 @@ public static class InteractiveShell
         => ExecutableLookup.Find("pwsh.exe", ExecutableLookup.PathDirectories()) ?? "powershell.exe";
 
     /// <summary>The current folder and HOME of the session, after a command that may have changed them.</summary>
-    private static async Task SyncWorkerStateAsync(IWorker worker)
+    internal static async Task SyncWorkerStateAsync(IWorker worker)
     {
         try
         {
