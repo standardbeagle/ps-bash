@@ -37,9 +37,7 @@ jobs:
         continue-on-error: true
         env:
           PSBASH_ORACLE_RECORD: '1'
-        # The runner starts every step with SIGPIPE ignored, and children inherit that: `yes | head -1` then prints
-        # "Broken pipe", which no terminal shows. Record as a normal shell runs.
-        run: env --default-signal=PIPE ./scripts/test.sh src/PsBash.Differential.Tests
+        run: ./scripts/test.sh src/PsBash.Differential.Tests
 
       - name: Capture cassette drift
         id: diff
