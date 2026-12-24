@@ -218,16 +218,27 @@ public static class AssertOracle
     /// cassetted: they run live under Live/Record and skip-with-reason under
     /// Replay rather than diffing against a stale frozen value.
     /// </param>
+    /// <param name="knownGap">
+    /// Why ps-bash is known to differ here. The case is skipped with that reason; Record still refreshes the cassette
+    /// first, so the bash side stays audited.
+    /// </param>
+    /// <param name="sinceBash">
+    /// The first bash (<c>major.minor</c>) that behaves this way. Live and Record skip on an older one, whose answer
+    /// would replace the recorded one; Replay always compares.
+    /// </param>
     /// <exception cref="XunitException">When outputs differ, or (Replay) the cassette is missing.</exception>
     public static async Task EqualAsync(
         string script,
         TimeSpan? timeout = null,
-        bool liveOnly = false)
+        bool liveOnly = false,
+        string? knownGap = null,
+        string? sinceBash = null)
     {
         if (PsBash.Testing.ScriptCapture.TryCapture(script, liveOnly)) return;
         Skip.If(Fixture.PsBashPath is null, "ps-bash binary not found -- build PsBash.Shell first");
 
         var mode = OracleCassette.CurrentMode;
+        Skip.If(knownGap is not null && mode != OracleRunMode.Record, "known gap: " + knownGap);
 
         if (mode == OracleRunMode.Replay)
         {
@@ -258,6 +269,7 @@ public static class AssertOracle
         // Live or Record: both need a bash host.
         var host = BashLocator.Find();
         Skip.If(!host.IsAvailable, "oracle: no bash available");
+        Skip.If(IsOlder(host.Version, sinceBash), $"oracle: bash {host.Version} is older than {sinceBash}, which this case records");
 
         var (bashResult, psBashResult) = await Fixture.RunBothAsync(script, timeout);
 
@@ -275,7 +287,19 @@ public static class AssertOracle
                 ExitCode: bashResult.ExitCode));
         }
 
+        Skip.If(knownGap is not null, "known gap: " + knownGap);
         AssertMatches(script, bashResult, psBashResult);
+    }
+
+    /// <summary>
+    /// Whether bash <paramref name="version"/> (<c>5.2.21(1)-release</c>) precedes <paramref name="since"/>
+    /// (<c>5.3</c>). A version that cannot be read counts as new enough: the comparison then speaks for itself.
+    /// </summary>
+    internal static bool IsOlder(string? version, string? since)
+    {
+        if (since is null) return false;
+        var digits = System.Text.RegularExpressions.Regex.Match(version ?? "", @"^\d+\.\d+").Value;
+        return Version.TryParse(digits, out var have) && have < Version.Parse(since);
     }
 
     /// <summary>

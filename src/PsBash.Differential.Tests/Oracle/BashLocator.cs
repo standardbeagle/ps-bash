@@ -296,7 +296,19 @@ public static class BashLocator
             // bash names itself by argv[0] in its messages ("/usr/bin/bash: line 1: ..."); started by path it would
             // print the path, where wsl.exe -e bash (and every recorded cassette, and ps-bash) prints "bash:".
             // exec -a gives the script's bash argv[0] "bash", so $0 and the message prefix match on every host.
-            psi.FileName = host.Path!;
+            if (OperatingSystem.IsLinux())
+            {
+                // .NET ignores SIGPIPE and its children inherit that: `yes | head -1` then prints "Broken pipe", which
+                // no terminal shows. env gives bash the default back. (Through wsl.exe the default is there already.)
+                psi.FileName = "env";
+                psi.ArgumentList.Add("--default-signal=PIPE");
+                psi.ArgumentList.Add(host.Path!);
+            }
+            else
+            {
+                psi.FileName = host.Path!;
+            }
+
             psi.ArgumentList.Add("-c");
             psi.ArgumentList.Add(NativeArgv0Bash);
             psi.ArgumentList.Add(host.Path!);
