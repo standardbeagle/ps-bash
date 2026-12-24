@@ -84,4 +84,25 @@ public class PhysicalPathGuardTests
         }
         finally { try { Directory.Delete(root, recursive: true); } catch { } }
     }
+
+    // REGRESSION: off Windows a `\` is part of a name, and `x\y` became `y` in `x`: `pwd -P` and `realpath f` in such a
+    // folder named another one. Both copies.
+    [SkippableFact]
+    public void Of_OffWindowsABackslashIsPartOfAName()
+    {
+        Skip.If(OperatingSystem.IsWindows(), "a backslash separates on Windows");
+        var root = Path.Combine(Path.GetTempPath(), "ps-bash", "physpath-" + Guid.NewGuid().ToString("N")[..8]);
+        var real = Directory.CreateDirectory(Path.Combine(root, "real")).FullName;
+        try
+        {
+            Directory.CreateSymbolicLink(Path.Combine(root, "l\\k"), real);
+            foreach (var of in new Func<string, string>[] { PsBash.Core.PhysicalPath.Of, PsBash.Testing.PhysicalPath.Of })
+            {
+                Assert.Equal(of(root) + "/x\\y/z", of(root + "/x\\y/z"));
+                Assert.Equal(of(root) + "/a\\", of(root + "/a\\"));
+                Assert.Equal(of(real) + "/z", of(root + "/l\\k/z"));
+            }
+        }
+        finally { try { Directory.Delete(root, recursive: true); } catch { } }
+    }
 }

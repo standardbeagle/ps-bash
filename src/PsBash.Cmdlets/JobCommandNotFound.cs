@@ -35,7 +35,7 @@ internal static class JobCommandNotFound
         return "$__psbash_p = 'bash: '; try { $__psbash_p = [PsBash.Cmdlets.ShellDiagnostic]::Prefix($global:BASH_SOURCE, $global:BashPositional0) } catch { }; $__psbash_m = $__psbash_p + " + n + " + ': command not found'; $__psbash_s = 127; "
             + (name.IndexOfAny(['/', '\\']) >= 0
                 ? "try { $__psbash_r = [PsBash.Cmdlets.CommandNotFoundReport]::DescribeIn(" + n
-                  + ", $ExecutionContext.SessionState.Path.CurrentFileSystemLocation.ProviderPath); $__psbash_m = $__psbash_p + [string]$__psbash_r[0]; $__psbash_s = [int]$__psbash_r[1] } catch { }; "
+                  + ", [PsBash.Cmdlets.BashRuntime]::StartFolder($ExecutionContext.SessionState)); $__psbash_m = $__psbash_p + [string]$__psbash_r[0]; $__psbash_s = [int]$__psbash_r[1] } catch { }; "
                 : "")
             + "$global:LASTEXITCODE = $__psbash_s; try { [PsBash.Cmdlets.InvokeBashPipeStageCommand]::NoteStatus($__psbash_s) } catch { }; "
             + "Write-Error -Message $__psbash_m -Category ObjectNotFound -TargetObject " + n + " -ErrorAction Continue";

@@ -474,7 +474,7 @@ public class StyledShellPipelineTests : IClassFixture<SharedPwshFixture>
             var pwsh = _fixture.AcquireFresh();
             pwsh.AddCommand("Set-Location").AddParameter("LiteralPath", Path.Combine(dir, "sub")).Invoke();
             pwsh.Commands.Clear();
-            var css = ShowStyledCommand.StylesheetText(pwsh.Runspace.SessionStateProxy.Path, "../rel.pcss");
+            var css = ShowStyledCommand.StylesheetText(((EngineIntrinsics)pwsh.Runspace.SessionStateProxy.GetVariable("ExecutionContext")).SessionState, "../rel.pcss");
             Assert.Contains(".hot", css);
         }
         finally { TryDelete(dir); }

@@ -668,7 +668,10 @@ paid this:
    runs of `shell-grammar.spec.sh` "a & b &"). The old pool serialized this by accident: each `BeginInvoke` waited for
    its runspace to open. Now `NewJob` puts `Enter-BashJobTurn` before the body. It is a cmdlet, so it makes no AMSI
    report. A job holds one ticket in two launch-order lines (`BashJobRunspaces.JobTurn`), per launching runspace.
-   **Invariant 1 (begin): a job's body begins only after every earlier job's body has begun.** **Invariant 2 (first
+   **Invariant 1 (begin): a job's turn comes, and its body can begin, only after every earlier job has had its turn or
+   ended.** The turns are in launch order (`JobTurn.BeginOrder`, taken before the next job may go). The first statements
+   of the bodies are not: a job lets the next one go on its own way to its body, and then both run side by side, as in
+   bash (job 4's first statement ran 0.33 ms before job 3's on a macOS runner). **Invariant 2 (first
    write): a job's first record reaches the shell's output only after every earlier job has written its first record,
    blocked in a `sleep`, ended, or used up a 100 ms grace counted from its body's start** (a CPU loop, output sent to
    a file). The write line is passed after the record is in the mux (`BashJobOutput.BeginLive`: `WaitToWrite`, write,
@@ -677,10 +680,11 @@ paid this:
    silent job held the next one's *start* for its whole grace, and the grace cascaded (job 3 of 4 silent jobs began
    215 ms after its `&`, Windows fleet s22e). Passing the one line at the body's start instead let `echo word_b`
    reach the mux first, 1 of 3 runs on a loaded host (Windows fleet s22a). Every wait gives up after 2 s, for a job
-   whose start was refused and so never begins, and then skips the tickets before it; it stops at once when the job
+   whose start was refused and so never has its turn, and then skips the tickets before it; it stops at once when the job
    is stopped or its output abandoned. The grace is a deadline stored in the line and enforced by the waiter on
    each wake-up, never a timer callback: on a starved thread pool the callback did not run, and a 50 ms grace held the
-   next write for the whole 2 s (Windows fleet s22k). Tests: `JobTurnTests` (Cmdlets.Tests: silent jobs begin without
+   next write for the whole 2 s (Windows fleet s22k). Tests: `JobTurnTests` (Cmdlets.Tests: jobs that arrive in reverse
+   have their turns in launch order; the next job may go before `Enter` returns; silent jobs begin without
    waiting for each other's writes; a first write waits for the earlier job's; a silent earlier job holds it only for
    its grace, also with every pool thread busy; a `sleep` releases it), `BackgroundJobStartLatencyTests` (Host.Tests).
 6. *Start lag added to every sleep.* Even a warm job begins its body 13-27 ms after its `&` (24-88 ms on a loaded
@@ -771,7 +775,7 @@ and one case timeout ("Start background pipeline").
 It asserts that the job took the warm-up's runspace. It then launches `Spares` jobs back to back after the spares are
 idle and asserts:
 - no runspace opened on the launch path (`ColdOpens` unchanged);
-- starts in launch order.
+- turns to begin in launch order, one after the other (`JobTurn.BeginOrder`, read by each job's body).
 
 `ConnectionJobRunspaceWarmTests` pins which commands warm the runspaces. `BackgroundJobPoolLifetimeTests`
 covers teardown. `BackgroundJobPoolTests` covers the execution policy of a job runspace.

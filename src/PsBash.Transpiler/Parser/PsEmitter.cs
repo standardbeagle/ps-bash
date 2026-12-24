@@ -6417,7 +6417,7 @@ public static partial class PsEmitter
         r.Op == ">&" && r.Fd == 1 && GetLiteralValue(r.Target) == "2";
 
     /// <summary>
-    /// The file of a <c>&lt; file</c> redirect, as an argument for the native <c>Get-Content</c> that
+    /// The file of a <c>&lt; file</c> redirect, as an argument for the <c>Invoke-BashCat</c> that
     /// reads it. A literal was mapped by <see cref="TransformRedirectTarget"/>; a target known only at
     /// run time (<c>&lt; $d/f</c>, d=/tmp) goes through the runtime path policy, or Get-Content —
     /// which no ps-bash resolver sees — read <c>C:\tmp\f</c> where every cmdlet reads the caller's temporary folder.
@@ -6430,7 +6430,7 @@ public static partial class PsEmitter
             : PsBuild.RuntimeWindowsPath(target);
     }
 
-    // Input redirects (< file) become "Get-Content file | cmd".
+    // Input redirects (< file) become "Invoke-BashCat file | cmd".
     // Special case: `< /dev/null` means "no input" — `Get-Content $null`
     // throws in PowerShell, so the command runs inside an EMPTY stdin scope
     // (PsBuild.EmptyStdinScope) where every stdin reader sees end of input.
@@ -6464,7 +6464,7 @@ public static partial class PsEmitter
         }
 
         // `$(<file)` — bash's read-a-file shorthand: a redirect with NO command, whose
-        // value is the file's contents. Emitting the usual `Get-Content f | <cmd>` with
+        // value is the file's contents. Emitting the usual `Invoke-BashCat f | <cmd>` with
         // an empty <cmd> produced a dangling `|` ("An empty pipe element is not
         // allowed"), which failed the parse of the whole file. With no command the
         // redirect IS the command.
@@ -6486,11 +6486,13 @@ public static partial class PsEmitter
         {
             // Only a lone `$(< file)` reads the file out; any other bare redirect just opens it. Its other redirects
             // (`$(< f 2>/dev/null)`) still apply; emitted as a command they were an expression after a pipe.
+            // Get-Content only for a device path, which it alone knows: it reads a name from PowerShell's location, and `\` in it as `/`.
+            string reader = guarded ? "Invoke-BashCat" : "Get-Content";
             var read = new StringBuilder(ReferenceEquals(cmd, _captureBody) && !remaining.Any(r => r.Fd == 1 || r.Op is "&>" or "&>>")
-                ? $"Get-Content {target}" : $"Get-Content {target} | Out-Null");
+                ? $"{reader} {target}" : $"{reader} {target} | Out-Null");
             if (!remaining.IsDefaultOrEmpty) AppendRedirectTail(read, remaining);
             result = read.ToString();
-            // `x=$(< missing)`: reported (status 1), as for a command; Get-Content's own error was a PowerShell one, status 0.
+            // `x=$(< missing)`: reported (status 1), as for a command, before the file is read.
             if (guarded) result = InputRedirectGuarded(target, result, static r => r, failTail, clearsNested);
             return true;
         }
@@ -14672,7 +14674,7 @@ public static partial class PsEmitter
             "$__psbash_cd_resolved = $null; $__psbash_cd_resolved = [System.IO.Path]::GetFullPath(" + PsBuild.RuntimeMapPath("[string]$__psbash_cd_target") + ", $__psbash_cd_base); " +
             "if ([System.IO.Directory]::Exists($__psbash_cd_resolved) -and [PsBash.Cmdlets.BashRuntime]::CdPathWalkExists(" + PsBuild.RuntimeMapPath("[string]$__psbash_cd_target") + ", $__psbash_cd_base)) { " +
             // The process moves first: the OS can refuse a directory that exists, and then nothing else may move.
-            "$__psbash_cd_why = [PsBash.Cmdlets.BashRuntime]::EnterDirectory($__psbash_cd_resolved); " +
+            "$__psbash_cd_why = [PsBash.Cmdlets.BashRuntime]::EnterDirectory($__psbash_cd_resolved, $ExecutionContext.SessionState); " +
             "if ($null -eq $__psbash_cd_why) { " +
             // $PWD / $OLDPWD and the echoed directory are the script-visible shell form (C:/x, docs/specs/paths.md);
             // the process cwd and the PowerShell location stay native.
@@ -14689,7 +14691,7 @@ public static partial class PsEmitter
         // expression failed: the variable would still hold the last cd's) is an error, whatever the word was.
         if (!known && !isDash) resolveAndAct = PsBuild.CdUnlessEmpty(resolveAndAct, args.IsEmpty);
 
-        // Relative targets resolve against bash's logical $PWD (BashRuntime.CdBase), not getcwd: on macOS that is physical.
+        // Relative targets resolve against the session's own folder, bash's logical $PWD (BashRuntime.CdBase), never the process's.
         var prefix = (known || isDash ? "" : "$__psbash_cd_target = $null; ") + "$__psbash_cd_target = " + targetExpr + "; $__psbash_cd_base = [PsBash.Cmdlets.BashRuntime]::CdBase($ExecutionContext.SessionState); " + (useCdPath
             ? "$__psbash_cd_via = [PsBash.Cmdlets.BashRuntime]::CdPathLookup([string]$__psbash_cd_target, $__psbash_cd_base); "
               + "if ($__psbash_cd_via) { $__psbash_cd_target = $__psbash_cd_via }; "

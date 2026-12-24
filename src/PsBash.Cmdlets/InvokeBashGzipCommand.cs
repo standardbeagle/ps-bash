@@ -609,7 +609,7 @@ public class InvokeBashGzipCommand : BashCmdlet
 
     private string ShellRelative(string resolved)
     {
-        string cwd = SessionState.Path.CurrentFileSystemLocation.ProviderPath;
+        string cwd = SessionDirectory.StartOf(SessionState);
         string rel = Path.GetRelativePath(cwd, resolved);
         return BashPath.ToShell(rel.StartsWith("..", StringComparison.Ordinal) || Path.IsPathRooted(rel) ? resolved : rel);
     }

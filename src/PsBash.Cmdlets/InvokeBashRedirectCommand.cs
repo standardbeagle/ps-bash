@@ -173,10 +173,11 @@ public sealed class InvokeBashRedirectCommand : BashCmdlet, IStatusTransparentSt
     /// can only rewrite a literal word — so <see cref="FileSystemHelpers.NormalizeOperandPath"/>
     /// maps it. Null for the null device (<c>f=/dev/null; cmd &gt; $f</c>), which operands also
     /// read as empty. NOT <c>/tmp</c>: an expanded <c>/tmp/x</c> operand is not mapped either, and
-    /// <c>echo &gt; "$f"; cat "$f"</c> must agree on the file.
+    /// <c>echo &gt; "$f"; cat "$f"</c> must agree on the file. A relative name is one in the SESSION's folder
+    /// (<see cref="SessionDirectory"/>), not in the process's.
     /// </summary>
-    internal static string? ResolveTarget(string raw)
-        => FileSystemHelpers.IsNullDevice(raw) ? null : FileSystemHelpers.NormalizeOperandPath(raw);
+    private string? ResolveTarget(string raw)
+        => FileSystemHelpers.IsNullDevice(raw) ? null : SessionDirectory.FullPath(SessionState, FileSystemHelpers.NormalizeOperandPath(raw));
 
     /// <summary>
     /// Open the targets in <paramref name="plan"/>'s order (bash's), each open error reported where fd 2 pointed when

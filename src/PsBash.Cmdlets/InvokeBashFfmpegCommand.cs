@@ -543,7 +543,7 @@ public sealed class InvokeBashFfmpegCommand : BashCmdlet
     /// <summary>The session's current filesystem location, or null in host states that have none.</summary>
     private string? CurrentDirectory()
     {
-        try { return SessionState.Path.CurrentFileSystemLocation.Path; }
+        try { return SessionDirectory.StartOf(SessionState); }
         catch { return null; }
     }
 
@@ -562,11 +562,11 @@ public sealed class InvokeBashFfmpegCommand : BashCmdlet
 
         try
         {
-            return Path.GetFullPath(Path.Combine(SessionState.Path.CurrentFileSystemLocation.Path, path));
+            return Path.GetFullPath(Path.Combine(SessionDirectory.StartOf(SessionState), path));
         }
         catch
         {
-            return Path.GetFullPath(path);
+            return SessionDirectory.FullPath(SessionState, path);
         }
     }
 

@@ -55,7 +55,7 @@ public sealed class InvokeBashGitTuiCommand : BashCmdlet
         }
 
         string? cwd = null;
-        try { cwd = SessionState.Path.CurrentFileSystemLocation.Path; }
+        try { cwd = SessionDirectory.StartOf(SessionState); }
         catch { /* provider path unavailable — git inherits the process cwd */ }
 
         StyledInteractiveSession.RunGitStatus(cwd, _stop.Token);

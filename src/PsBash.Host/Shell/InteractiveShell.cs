@@ -792,7 +792,7 @@ public static class InteractiveShell
     {
         try
         {
-            var state = (await worker.QueryAsync("\"$((Get-Location).Path)`0$HOME\"") ?? "").Split('\0');
+            var state = (await worker.QueryAsync("\"$([PsBash.Cmdlets.BashRuntime]::ShownFolder($ExecutionContext.SessionState))`0$HOME\"") ?? "").Split('\0');
             var pwd = state[0];
             if (state.Length > 1) _homeDir = PsBash.Core.Runtime.SettingsPaths.Whole(state[1].Trim()) ?? "";
             if (!string.IsNullOrWhiteSpace(pwd))

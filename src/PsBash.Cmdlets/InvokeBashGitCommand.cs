@@ -474,7 +474,7 @@ public sealed class InvokeBashGitCommand : BashCmdlet
     {
         result = default;
         string? cwd = null;
-        try { cwd = SessionState.Path.CurrentFileSystemLocation.Path; }
+        try { cwd = SessionDirectory.StartOf(SessionState); }
         catch { /* provider path unavailable — inherit the process cwd */ }
 
         try

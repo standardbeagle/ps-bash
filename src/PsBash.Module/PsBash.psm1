@@ -691,7 +691,8 @@ function Invoke-ProcessSub {
     }
     catch {
         if ($null -ne $writer) { $writer.Dispose() }
-        Remove-Item -Path $tmp -Force -ErrorAction SilentlyContinue
+        # Not Remove-Item: a `\` or `[` in the temp folder's name leaves the file behind.
+        try { [System.IO.File]::Delete($tmp) } catch { }
         throw
     }
 }
@@ -961,7 +962,7 @@ function Get-BashItem {
         # so `find $d` (d=/tmp) walks the directory `cat $d/f` reads. Errors keep the typed $Path.
         $native = [PsBash.Cmdlets.BashRuntime]::MapPath($Path)
         # Off Windows a '\' is a file-name character that Get-Item would fold to '/' (docs/specs/paths.md).
-        if ([PsBash.Cmdlets.BashRuntime]::FoldsBackslash($native)) { [PsBash.Cmdlets.BashRuntime]::LiteralItem($ExecutionContext.SessionState, $native) }
+        if ([PsBash.Cmdlets.BashRuntime]::FoldsBackslash($ExecutionContext.SessionState, $native)) { [PsBash.Cmdlets.BashRuntime]::LiteralItem($ExecutionContext.SessionState, $native) }
         else { Get-Item -LiteralPath $native -Force -ErrorAction Stop }
     } catch {
         $normalized = [PsBash.Cmdlets.BashRuntime]::ToShellPath($Path)
@@ -986,7 +987,7 @@ function Get-BashTestItem {
         there. Off Windows a name holding '\' is looked up as written (Get-Item would fold it to '/').
     #>
     param([Parameter(Position = 0)] $Path)
-    if ($Path -is [string] -and [PsBash.Cmdlets.BashRuntime]::FoldsBackslash([string]$Path)) {
+    if ($Path -is [string] -and [PsBash.Cmdlets.BashRuntime]::FoldsBackslash($ExecutionContext.SessionState, [string]$Path)) {
         try { return [PsBash.Cmdlets.BashRuntime]::LiteralItem($ExecutionContext.SessionState, $Path) } catch { return $null }
     }
     Get-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue
@@ -1007,7 +1008,7 @@ function Test-BashPath {
         [switch]$NonEmpty,
         [switch]$Link
     )
-    if ($Path -is [string] -and [PsBash.Cmdlets.BashRuntime]::FoldsBackslash([string]$Path)) {
+    if ($Path -is [string] -and [PsBash.Cmdlets.BashRuntime]::FoldsBackslash($ExecutionContext.SessionState, [string]$Path)) {
         $op = if ($Link) { '-h' } elseif ($NonEmpty) { '-s' } elseif ($PathType -eq 'Leaf') { '-f' } elseif ($PathType -eq 'Container') { '-d' } else { '-e' }
         $saved = $global:LASTEXITCODE
         $null = Invoke-BashTest $op $Path
@@ -1204,7 +1205,9 @@ function Resolve-BashGlob {
         # *, ?, or a [..] character class → glob. A lone unmatched '[' resolves to
         # nothing and falls through as a literal path (bash treats it literally too).
         if ($p -match '[*?[]') {
-            $expanded = @(Resolve-Path -Path $p -ErrorAction SilentlyContinue | ForEach-Object { $_.Path })
+            $expanded = @(if ([PsBash.Cmdlets.BashRuntime]::FoldsBackslash($ExecutionContext.SessionState, $p)) {
+                [PsBash.Cmdlets.BashRuntime]::ResolvedProviderPaths($ExecutionContext.SessionState, $p)
+            } else { Resolve-Path -Path $p -ErrorAction SilentlyContinue | ForEach-Object { $_.Path } })
             if ($expanded.Count -eq 0) {
                 # No matches — pass through literally so the caller can emit its own error
                 $resolved.Add($p)
@@ -1675,8 +1678,11 @@ function Get-BashLsProviderEntries {
     }
 
     # Tier 3: PS provider fallback (Registry:, Cert:, custom PSDrives).
+    # Get-Item would look a relative name up in the folder before, after a cd its location could not follow.
     $psItem = $null
-    try { $psItem = Get-Item -LiteralPath $Target -Force -ErrorAction Stop } catch { }
+    if (-not [PsBash.Cmdlets.BashRuntime]::FoldsBackslash($ExecutionContext.SessionState, $Target)) {
+        try { $psItem = Get-Item -LiteralPath $Target -Force -ErrorAction Stop } catch { }
+    }
 
     if ($null -ne $psItem) {
         if ($psItem.PSIsContainer -and -not $DirOnly) {
@@ -4142,7 +4148,12 @@ function Initialize-BrowseAdapters {
         param($Current, [object[]]$Items)
         foreach ($item in $Items) {
             $path = Get-BrowseTargetText -InputObject $item
-            Remove-Item -LiteralPath $path -Force
+            if ([PsBash.Cmdlets.BashRuntime]::FoldsBackslash($ExecutionContext.SessionState, $path)) {
+                # Remove-Item reads `\` as `/` and would delete another file. A folder that isn't empty is refused.
+                try { [PsBash.Cmdlets.BashRuntime]::LiteralItem($ExecutionContext.SessionState, $path).Delete() }
+                catch { Write-Error -ErrorRecord $_ }
+            }
+            else { Remove-Item -LiteralPath $path -Force }
         }
     }
 
@@ -4711,7 +4722,7 @@ function Enable-BashHookPrompt {
 
     # Install the wrapper as the global 'prompt' function.
     Set-Item -Path Function:\global:prompt -Value {
-        $currentPath = (Get-Location).Path
+        $currentPath = [PsBash.Cmdlets.BashRuntime]::ShownFolder($ExecutionContext.SessionState)
         $oldPath = $script:__BashLastCwd
 
         # Delegate to HookRegistry.FirePrompt (fires chpwd + prompt hooks).

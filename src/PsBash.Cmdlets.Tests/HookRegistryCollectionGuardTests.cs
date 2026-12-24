@@ -25,6 +25,8 @@ public class HookRegistryCollectionGuardTests
             var sep = Path.DirectorySeparatorChar;
             if (file.Contains($"{sep}bin{sep}") || file.Contains($"{sep}obj{sep}")) continue;
             if (Path.GetFileName(file) is nameof(HookRegistryCollection) + ".cs" or nameof(HookRegistryCollectionGuardTests) + ".cs") continue;
+            // Lists the names of all commands, the hook ones too; it registers nothing.
+            if (Path.GetFileName(file) is nameof(RelativeNameTableTests) + ".cs") continue;
             var text = File.ReadAllText(file);
             // ProcessEnvironmentCollection runs alone, so its members are serialized against every class, hooks included.
             if (RegistryUse.IsMatch(text) && !text.Contains("[Collection(HookRegistryCollection.Name)]", StringComparison.Ordinal)

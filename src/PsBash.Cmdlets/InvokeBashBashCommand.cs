@@ -235,15 +235,6 @@ public sealed class InvokeBashBashCommand : BashCmdlet
         {
             psi.ArgumentList.Add(a);
         }
-        // The session's location, not the process cwd: an embedding runs several sessions in
-        // one process, so `bash -c ls` listed wherever the process happened to stand (awk's
-        // pipes already do this).
-        try
-        {
-            var loc = SessionState.Path.CurrentFileSystemLocation.ProviderPath;
-            if (!string.IsNullOrEmpty(loc) && System.IO.Directory.Exists(loc)) psi.WorkingDirectory = loc;
-        }
-        catch { /* not a filesystem location: inherit */ }
         // bash puts no time limit on a child shell. PSBASH_TIMEOUT is the launcher's idle bound for the OUTER call,
         // which already covers this child's silence (the child's output is the outer call's output); inherited, it
         // killed a quiet nested `bash script.sh` (a `sleep`, a long compile step) with 124 and no message.
@@ -254,6 +245,7 @@ public sealed class InvokeBashBashCommand : BashCmdlet
 
         try
         {
+            if (SessionDirectory.ForProgram(SessionState) is { } folder) psi.WorkingDirectory = folder;
             // Streaming spawn: output is emitted while the child runs (progress shows, `2>&1` keeps its order), no
             // time budget, kill-tree on StopProcessing. Without piped input the child's stdin is closed at once, so a
             // no-args / REPL-mode child sees EOF and exits instead of hanging on a read. Under `2>&1` (or any merge) the
@@ -276,7 +268,7 @@ public sealed class InvokeBashBashCommand : BashCmdlet
     private bool TryStartInHost(IReadOnlyList<string> argv, bool feedsStdin)
     {
         string location;
-        try { location = SessionState.Path.CurrentFileSystemLocation.ProviderPath; }
+        try { location = SessionDirectory.StartOf(SessionState); }
         catch (Exception) { return false; }
         if (string.IsNullOrEmpty(location) || !System.IO.Directory.Exists(location)) return false;
         if (NestedShell.TryPlan(argv, location, feedsStdin) is not { } plan) return false;

@@ -654,7 +654,15 @@ public static class BashRuntime
     /// (<see cref="ProviderPaths.Unresolved"/>): off Windows a file name's <c>\</c> reaches the filesystem unchanged.
     /// </summary>
     public static string UnresolvedProviderPath(SessionState session, string path) =>
-        ProviderPaths.Unresolved(session.Path, path);
+        ProviderPaths.Unresolved(session, path);
+
+    /// <summary><c>Resolve-Path</c> for the module, for a pattern <see cref="FoldsBackslash(SessionState, object?)"/> holds:
+    /// the files it matches, none when there are none (<see cref="ProviderPaths.Resolved"/>).</summary>
+    public static string[] ResolvedProviderPaths(SessionState session, string pattern)
+    {
+        try { return ProviderPaths.Resolved(session, pattern).ToArray(); }
+        catch (ItemNotFoundException) { return Array.Empty<string>(); }
+    }
 
     /// <summary>
     /// Off Windows, true for a name holding <c>\</c>: <c>Get-Item</c> / <c>Test-Path</c> would fold it to <c>/</c>, so
@@ -663,10 +671,14 @@ public static class BashRuntime
     /// </summary>
     public static bool FoldsBackslash(object? path) => ProviderPaths.FoldsBackslash(path);
 
+    /// <summary><see cref="FoldsBackslash(object?)"/>, and a relative name after a <c>cd</c> the location could not follow
+    /// (<see cref="ProviderPaths.Misreads"/>).</summary>
+    public static bool FoldsBackslash(SessionState session, object? path) => ProviderPaths.Misreads(session, path);
+
     /// <summary><c>Get-Item -LiteralPath -Force</c> for a name <see cref="FoldsBackslash"/> holds; throws
     /// <see cref="System.IO.FileNotFoundException"/> when nothing is there.</summary>
     public static System.IO.FileSystemInfo LiteralItem(SessionState session, string path) =>
-        ProviderPaths.LiteralItem(session.Path, path);
+        ProviderPaths.LiteralItem(session, path);
 
     /// <summary>
     /// The bash-visible spelling of a filesystem path (<c>C:\x</c> → <c>C:/x</c> on Windows):
@@ -690,20 +702,19 @@ public static class BashRuntime
     }
 
     /// <summary>
-    /// The directory a relative <c>cd</c> target resolves against, and the <c>$OLDPWD</c> it leaves: bash's logical
-    /// <c>$PWD</c> — the path <c>cd</c> went by, links kept (<c>$global:__PsBashCwd</c>) — while it still names the
-    /// process cwd, else the process cwd. REGRESSION (macOS): the process cwd is getcwd(3), physical, so after
-    /// <c>cd /var/folders/x</c> a <c>cd sub</c> landed in <c>/private/var/folders/x/sub</c> and <c>pwd</c> printed that.
+    /// The directory a relative <c>cd</c> target resolves against, and the <c>$OLDPWD</c> it leaves: the session's own
+    /// (<see cref="SessionDirectory.Of"/>), as bash's logical <c>$PWD</c> — the path <c>cd</c> went by, links kept.
+    /// REGRESSION (macOS): a physical path here (getcwd(3)) made <c>cd sub</c> after <c>cd /var/folders/x</c> land in
+    /// <c>/private/var/folders/x/sub</c>, and <c>pwd</c> printed that.
     /// </summary>
-    public static string CdBase(SessionState? state)
-        => CdBase(state?.PSVariable.GetValue("global:__PsBashCwd") as string, Environment.CurrentDirectory);
+    public static string CdBase(SessionState? state) => SessionDirectory.Of(state);
 
-    /// <summary>The decision of <see cref="CdBase(SessionState?)"/> on given logical and physical directories.</summary>
+    /// <summary>The logical directory while it names <paramref name="physical"/> (the session's location), else that.</summary>
     public static string CdBase(string? logical, string physical)
     {
         if (string.IsNullOrEmpty(logical) || !Path.IsPathRooted(logical)) return physical;
         var cmp = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
-        if (string.Equals(logical.TrimEnd('/', '\\'), physical.TrimEnd('/', '\\'), cmp)) return logical;
+        if (string.Equals(logical.TrimEnd(Separators), physical.TrimEnd(Separators), cmp)) return logical;
         try
         {
             return Directory.Exists(logical)
@@ -712,8 +723,20 @@ public static class BashRuntime
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException) { return physical; }
     }
 
-    /// <summary>For the emitted <c>cd</c>: <see cref="WorkingDirectory.TryEnter"/>.</summary>
-    public static string? EnterDirectory(string path) => WorkingDirectory.TryEnter(path);
+    /// <summary>For the emitted <c>cd</c>, whose <c>Set-Location</c> comes next: <see cref="SessionDirectory.Enter"/>.</summary>
+    public static string? EnterDirectory(string path, SessionState session) => SessionDirectory.Enter(path, session, followed: true);
+
+    /// <summary>For script text: the folder this session's work starts in (<see cref="SessionDirectory.StartOf"/>).</summary>
+    public static string StartFolder(SessionState session) => SessionDirectory.StartOf(session);
+
+    /// <summary>For script text that shows or compares it: <see cref="SessionDirectory.Shown"/>.</summary>
+    public static string ShownFolder(SessionState session) => SessionDirectory.Shown(session);
+
+    /// <summary>For the script text of a started shell: <see cref="SessionDirectory.StandIn"/>.</summary>
+    public static void StandIn(SessionState session, string folder) => SessionDirectory.StandIn(session, folder);
+
+    // Off Windows a `\` is part of a name.
+    private static readonly char[] Separators = OperatingSystem.IsWindows() ? ['/', '\\'] : ['/'];
 
     /// <summary>
     /// bash's logical <c>cd</c> checks each directory it walks through before applying a <c>..</c>:
@@ -723,7 +746,7 @@ public static class BashRuntime
     public static bool CdPathWalkExists(string path, string cwd)
     {
         if (string.IsNullOrEmpty(path) || path.IndexOf("..", StringComparison.Ordinal) < 0) return true;
-        var segments = path.Split('/', '\\');
+        var segments = path.Split(Separators);
         if (Array.IndexOf(segments, "..") < 0) return true;
         string current;
         int i = 0;
@@ -731,7 +754,7 @@ public static class BashRuntime
         {
             current = Path.GetPathRoot(path)!;
             var rest = path[current.Length..];
-            segments = rest.Split('/', '\\');
+            segments = rest.Split(Separators);
         }
         else
         {
@@ -741,7 +764,7 @@ public static class BashRuntime
         {
             var seg = segments[i];
             if (seg.Length == 0 || seg == ".") continue;
-            if (seg == "..") { current = Path.GetDirectoryName(current.TrimEnd('/', '\\')) ?? current; continue; }
+            if (seg == "..") { current = Path.GetDirectoryName(current.TrimEnd(Separators)) ?? current; continue; }
             current = Path.Combine(current, seg);
             if (!Directory.Exists(current)) return false;
         }
@@ -758,10 +781,7 @@ public static class BashRuntime
     /// </summary>
     public static string? CdPathLookup(string? target, string cwd)
     {
-        if (string.IsNullOrEmpty(target) || target[0] is '/' or '\\' || Path.IsPathRooted(target)) return null;
-        if (target == "." || target == ".." || target.StartsWith("./", StringComparison.Ordinal)
-            || target.StartsWith("../", StringComparison.Ordinal) || target.StartsWith(".\\", StringComparison.Ordinal)
-            || target.StartsWith("..\\", StringComparison.Ordinal)) return null;
+        if (string.IsNullOrEmpty(target) || Path.IsPathRooted(target) || target.Split(Separators, 2)[0] is "" or "." or "..") return null;
         string? cdpath = BashVariableStore.Get("CDPATH");
         if (string.IsNullOrEmpty(cdpath)) return null;
         var entries = OperatingSystem.IsWindows()

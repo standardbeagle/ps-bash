@@ -26,7 +26,7 @@ public static class BashPromptText
     /// number (<see cref="ShellReader"/>). Each is read only when the prompt uses it.
     /// </summary>
     public static string Expand(string? prompt, SessionState? session)
-        => ExpandParametersAndRemoveQuoting(Decode(prompt, c => Counter(c, session)), BashVariableStore.Get);
+        => ExpandParametersAndRemoveQuoting(Decode(prompt, c => Counter(c, session), session), BashVariableStore.Get);
 
     /// <summary>The value of the counter escape <paramref name="escape"/> (<c>j ! #</c>) in <paramref name="session"/>.</summary>
     private static int Counter(char escape, SessionState? session) => escape switch
@@ -84,7 +84,7 @@ public static class BashPromptText
     /// Decodes the prompt escapes. <paramref name="counter"/> gives the shell counters <c>\j</c>, <c>\!</c>, <c>\#</c>
     /// (called with that letter, only for an escape the prompt holds).
     /// </summary>
-    internal static string Decode(string? prompt, Func<char, int> counter)
+    internal static string Decode(string? prompt, Func<char, int> counter, System.Management.Automation.SessionState? session = null)
     {
         if (string.IsNullOrEmpty(prompt)) return string.Empty;
         var sb = new Quoting();
@@ -114,7 +114,7 @@ public static class BashPromptText
                 case 'w': case 'W':
                 {
                     // $PWD already holds the shell form (C:/x, docs/specs/paths.md); the fallback and HOME may be native.
-                    var pwd = BashVariableStore.Get("PWD") ?? PsBash.Core.BashPath.ToShell(Environment.CurrentDirectory);
+                    var pwd = BashVariableStore.Get("PWD") ?? PsBash.Core.BashPath.ToShell(SessionDirectory.Of(session));
                     var home = BashVariableStore.Get("HOME") is { } rawHome ? PsBash.Core.BashPath.ToShell(rawHome) : null;
                     // `\W`'s basename: off Windows a `\` is part of a directory's name, never a separator (docs/specs/paths.md).
                     if (n == 'W') { var t = pwd.TrimEnd(DirSeparators); int s = t.LastIndexOfAny(DirSeparators); sb.Append(pwd == home ? "~" : t.Length == 0 ? "/" : t[(s + 1)..]); break; }

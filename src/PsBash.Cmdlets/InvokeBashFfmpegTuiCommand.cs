@@ -40,13 +40,13 @@ public sealed class InvokeBashFfmpegTuiCommand : BashCmdlet
         }
 
         string? cwd = null;
-        try { cwd = SessionState.Path.CurrentFileSystemLocation.Path; }
+        try { cwd = SessionDirectory.StartOf(SessionState); }
         catch { /* provider path unavailable — ffprobe inherits the process cwd */ }
 
         var operand = args.FirstOrDefault(a => !a.StartsWith('-'));
         var target = operand is null
-            ? cwd ?? Directory.GetCurrentDirectory()
-            : Path.IsPathRooted(operand) ? operand : Path.Combine(cwd ?? Directory.GetCurrentDirectory(), operand);
+            ? cwd ?? SessionDirectory.Of(SessionState)
+            : Path.IsPathRooted(operand) ? operand : Path.Combine(cwd ?? SessionDirectory.Of(SessionState), operand);
 
         if (!File.Exists(target) && !Directory.Exists(target))
         {

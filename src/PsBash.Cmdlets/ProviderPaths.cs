@@ -21,10 +21,39 @@ namespace PsBash.Cmdlets;
 internal static class ProviderPaths
 {
     /// <summary>
-    /// <c>GetUnresolvedProviderPathFromPSPath</c> that keeps a file name's <c>\</c> off Windows. Throws what the
-    /// provider throws (<see cref="DriveNotFoundException"/> for an unknown drive, ...).
+    /// <c>GetUnresolvedProviderPathFromPSPath</c> that keeps a file name's <c>\</c> off Windows and starts a relative name in
+    /// the session's folder where the location could not follow <c>cd</c> (<see cref="SessionDirectory.Ahead"/>). Throws
+    /// what the provider throws (<see cref="DriveNotFoundException"/> for an unknown drive, ...).
     /// </summary>
-    public static string Unresolved(PathIntrinsics paths, string psPath)
+    public static string Unresolved(SessionState session, string psPath)
+        => Unresolved(session.Path, OwnStart(session, psPath, out var rest) is { } start ? rest.Length == 0 ? start : Path.Join(start, rest) : psPath);
+
+    /// <summary>
+    /// The folder <paramref name="psPath"/> starts in where the provider would start it in another one: a relative name
+    /// while the location is behind the session's folder, and <c>~</c> when the home folder's own name holds a <c>\</c>
+    /// (the provider folds it). <paramref name="rest"/> is the name from there. Null: the provider's answer is right.
+    /// </summary>
+    private static string? OwnStart(SessionState session, string psPath, out string rest)
+    {
+        rest = psPath;
+        if (System.OperatingSystem.IsWindows()) return null;
+        if (IsRelative(psPath)) return SessionDirectory.Ahead(session);
+        if (!IsHome(psPath) || session.Provider.GetOne("FileSystem").Home is not { } home || !HoldsBackslash(home)) return null;
+        rest = psPath.Length > 2 ? psPath[2..] : "";
+        return home;
+    }
+
+    private static bool IsHome(string psPath) => psPath == "~" || psPath.StartsWith("~/", System.StringComparison.Ordinal);
+
+    /// <summary>A name the provider resolves from the current location: not rooted, not <c>~</c>, not on a named drive or provider.</summary>
+    private static bool IsRelative(string psPath)
+    {
+        if (psPath.Length == 0 || psPath[0] == '/' || IsHome(psPath)) return false;
+        int colon = psPath.IndexOf(':');
+        return colon < 0 || psPath.IndexOf('/') is >= 0 and var slash && slash < colon;
+    }
+
+    private static string Unresolved(PathIntrinsics paths, string psPath)
     {
         if (!HoldsBackslash(psPath)) return paths.GetUnresolvedProviderPathFromPSPath(psPath);
         char token = TokenFor(paths, psPath);
@@ -40,16 +69,24 @@ internal static class ProviderPaths
     /// character) and the provider's rule that a wildcard does not match a dot file. Throws what the provider throws
     /// when nothing matches (<see cref="ItemNotFoundException"/>).
     /// </summary>
-    public static List<string> Resolved(PathIntrinsics paths, string pattern)
+    public static List<string> Resolved(SessionState session, string pattern)
     {
+        var paths = session.Path;
         var matches = new List<string>();
-        if (!HoldsBackslash(pattern))
+        // The folder's own name is no pattern: `cd 'a\b[1]'` and `*` list that folder.
+        var folder = OwnStart(session, pattern, out _);
+        if (folder is null && !HoldsBackslash(pattern))
         {
             foreach (var p in paths.GetResolvedProviderPathFromPSPath(pattern, out _)) matches.Add(p);
             return matches;
         }
-        var comps = Unresolved(paths, pattern).Split('/', System.StringSplitOptions.RemoveEmptyEntries);
-        var frontier = new List<string> { "/" };
+        string whole = Unresolved(session, pattern);
+        string start = folder ?? "/";
+        // `../*` starts above the folder.
+        while (start != "/" && whole != start && !whole.StartsWith(start + "/", System.StringComparison.Ordinal))
+            start = Path.GetDirectoryName(start) ?? "/";
+        var comps = whole[start.Length..].Split('/', System.StringSplitOptions.RemoveEmptyEntries);
+        var frontier = new List<string> { start };
         for (int i = 0; i < comps.Length && frontier.Count > 0; i++)
         {
             bool last = i == comps.Length - 1;
@@ -90,14 +127,19 @@ internal static class ProviderPaths
     /// </summary>
     public static bool FoldsBackslash(object? path) => path is string s && HoldsBackslash(s);
 
+    /// <summary><see cref="FoldsBackslash(object?)"/>, or a name a provider cmdlet would look up in another folder
+    /// (<see cref="OwnStart"/>).</summary>
+    public static bool Misreads(SessionState session, object? path)
+        => path is string s && (HoldsBackslash(s) || OwnStart(session, s, out _) is not null);
+
     /// <summary>
     /// The item <paramref name="path"/> names, as <c>Get-Item -LiteralPath -Force</c> returns it, for a name the
     /// provider would misread (<see cref="FoldsBackslash"/>). Throws <see cref="FileNotFoundException"/> when nothing
     /// is there.
     /// </summary>
-    public static FileSystemInfo LiteralItem(PathIntrinsics paths, string path)
+    public static FileSystemInfo LiteralItem(SessionState session, string path)
     {
-        string full = Unresolved(paths, path);
+        string full = Unresolved(session, path);
         if (Directory.Exists(full)) return new DirectoryInfo(full);
         var file = new FileInfo(full);
         if (file.Exists || file.LinkTarget is not null) return file;

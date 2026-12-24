@@ -14,7 +14,7 @@ namespace PsBash.Cmdlets;
 /// order. <see cref="Bind"/> gives a job a runspace that is already open: <see cref="Spares"/> are opened ahead on a
 /// background thread, and a runspace whose job is done goes back to the idle set (up to <see cref="MaxIdle"/>). When none
 /// is idle the launcher waits for the one the warm-up thread is opening, or, when none is opening, opens one itself; jobs
-/// still start in launch order, late.
+/// still get their turn to begin in launch order (<see cref="JobTurn"/>), late.
 /// </para>
 /// <para>
 /// A runspace goes back to the idle set only when its job completed and left it clean (<see cref="EndJob"/>): the
@@ -109,6 +109,7 @@ public static class BashJobRunspaces
                 .AddParameter("__bgStatus", status).AddParameter("__bgTurn", turn).AddParameter("__bgBody", block);
             Bind(ps, modulePath, turn, session.PSVariable.GetValue("HOME") as string);
             scalars.Attach(ps.Runspace);
+            BashFdTable.ShareWith(ps.Runspace);
             Inherit(ps, ps.Runspace, location, globals);
             // The launch: the job's sleeps count from here (JobClock), as a forked job's do in bash. After the bind: time the
             // launcher spent waiting for a runspace delays the shell as much as the job, so it is not the job's to pay back.
@@ -120,7 +121,12 @@ public static class BashJobRunspaces
         }
         catch
         {
-            if (ps.Runspace is { } bound) PsBash.Core.ScalarOverlay.Detach(bound);
+            if (ps.Runspace is { } bound)
+            {
+                PsBash.Core.ScalarOverlay.Detach(bound);
+                BashFdTable.Release(bound);
+                SessionDirectory.Forget(bound);
+            }
             ps.Dispose();
             throw;
         }
@@ -133,12 +139,14 @@ public static class BashJobRunspaces
     /// to the job's <c>Set-Location</c>, and only when the runspace is elsewhere (a pooled runspace keeps the last job's):
     /// a location change costs 1-10 ms (PowerShell checks each component of the path), which on the launcher would
     /// widen the gap between two launches (the jobs' clocks start at their launches), and in the job is start lag, which
-    /// its clock pays back from its sleeps (cause 6).
+    /// its clock pays back from its sleeps (cause 6). A folder the location cannot enter is noted for the runspace here
+    /// (<see cref="SessionDirectory.Stand"/>), so the job has no move to make.
     /// </summary>
     private static void Inherit(PowerShell ps, Runspace rs, string location, System.Collections.IDictionary globals)
     {
         var proxy = rs.SessionStateProxy;
         foreach (System.Collections.DictionaryEntry g in globals) proxy.SetVariable((string)g.Key, g.Value);
+        if (SessionDirectory.NeedsStand(location)) { SessionDirectory.Stand(rs, location); return; }
         string? here = null;
         try { here = proxy.Path.CurrentFileSystemLocation.ProviderPath; }
         catch (Exception) { }
@@ -325,6 +333,8 @@ public static class BashJobRunspaces
     private static void Release(Runspace rs, bool reusable)
     {
         PsBash.Core.ScalarOverlay.Detach(rs);
+        BashFdTable.Release(rs);
+        SessionDirectory.Forget(rs);
         reusable = reusable && rs.RunspaceStateInfo.State == RunspaceState.Opened
             && Baselines.TryGetValue(rs, out var baseline) && baseline.Clean;
         if (reusable)
@@ -378,6 +388,7 @@ public static class BashJobRunspaces
             // Compiled once per process, here on the warm-up thread, not by the first job on its way to its body.
             JobScript.CompileFunction();
             JobProgramLookup.Install(rs.SessionStateProxy.InvokeCommand);
+            ProgramPaths.Install(rs.SessionStateProxy.GetVariable("ExecutionContext"));
             JobCommandNotFound.Install(rs.SessionStateProxy.InvokeCommand);
             Baselines.AddOrUpdate(rs, Baseline.Capture(rs.SessionStateProxy.InvokeProvider, rs.SessionStateProxy.Path));
             lock (Gate) _owned++;
@@ -432,7 +443,10 @@ public static class BashJobRunspaces
     /// compiles on its own thread and waits on PowerShell's process-wide AMSI lock (section 12.4), which is not handed out
     /// in arrival order, so with ready runspaces <c>echo word_a &amp; echo word_b &amp;</c> printed word_b first.
     /// <para>Two orders, both in launch order. <b>Begin</b>: <c>Enter-BashJobTurn</c>, the statement before the job's body
-    /// (a cmdlet call: no AMSI report), waits until every earlier job has begun its body or ended. <b>First write</b>: a
+    /// (a cmdlet call: no AMSI report), waits until every earlier job has had its turn or ended. The turns are in order
+    /// (<see cref="BeginOrder"/>), the bodies' first statements are not: a job lets the next one go while it is still on
+    /// its way from the turn to its body, and from there on the two run side by side, as forked jobs do in bash (a later
+    /// job's first statement ran 0.33 ms before the earlier one's on a macOS runner). <b>First write</b>: a
     /// job's first record to the shell's output (<see cref="BashJobOutput"/>) waits until every earlier job has written
     /// its first record (passed after the write, so the order is fixed), blocked in a <c>sleep</c>
     /// (<see cref="JobClock.Blocking"/>), ended, or run <see cref="DefaultGrace"/> since its body began. Ordering only the
@@ -451,17 +465,28 @@ public static class BashJobRunspaces
         private static readonly ConditionalWeakTable<Runspace, Lines> Orders = new();
         private static readonly ConditionalWeakTable<PowerShell, JobTurn> ByJob = new();
 
+        private readonly Lines _lines;
         private readonly Place _begin;
         private readonly Place _write;
         private readonly TimeSpan _grace;
+        private long _beginOrder;
         private int _waitedToWrite;
 
         private JobTurn(Lines lines, long ticket, TimeSpan grace)
         {
+            _lines = lines;
             _begin = new Place(lines.Begin, ticket);
             _write = new Place(lines.Write, ticket);
             _grace = grace;
         }
+
+        /// <summary>
+        /// Tests and diagnostics: which turn of its launcher this one was, from 1; 0 until the job had its turn. Taken when
+        /// the wait is over and before the next job may go, so it is the order the turn enforces; a time read in the body is
+        /// not (<see cref="Enter"/>). Public, and a property: a job's body reads it as <c>$__bgTurn.BeginOrder</c> without
+        /// an AMSI report.
+        /// </summary>
+        public long BeginOrder => Interlocked.Read(ref _beginOrder);
 
         /// <summary>The next turn of jobs launched from <paramref name="launcher"/>; none without a runspace.</summary>
         internal static JobTurn? Next(Runspace? launcher) => Next(launcher, DefaultGrace);
@@ -493,8 +518,10 @@ public static class BashJobRunspaces
         internal void AttachTo(PowerShell job) => ByJob.AddOrUpdate(job, this);
 
         /// <summary>
-        /// Wait (bounded, ends early when <paramref name="stopping"/>) until the earlier jobs have begun, then begin. The
-        /// next job's first write may go once this one writes, sleeps or ends (<see cref="Pass"/>), or after the grace.
+        /// Wait (bounded, ends early when <paramref name="stopping"/>) until the earlier jobs have had their turn, then take
+        /// this one's and let the next job go. The next job may go before this returns, so only what happens before the pass
+        /// is in launch order. The next job's first write may go once this one writes, sleeps or ends (<see cref="Pass"/>),
+        /// or after the grace.
         /// </summary>
         internal void Enter(Func<bool> stopping)
         {
@@ -503,6 +530,7 @@ public static class BashJobRunspaces
                 _begin.Line.SkipBefore(_begin.Ticket);
                 _write.Line.SkipBefore(_write.Ticket);
             }
+            Interlocked.Exchange(ref _beginOrder, Interlocked.Increment(ref _lines.Begun));
             _begin.Pass();
             if (_grace <= TimeSpan.Zero) { _write.Pass(); return; }
             // The grace is a deadline the waiters check, not a timer: a timer callback runs on the thread pool, and a
@@ -532,6 +560,7 @@ public static class BashJobRunspaces
         private sealed class Lines(Func<long> clock)
         {
             public long Issued;   // last ticket handed out (the same ticket in both lines)
+            public long Begun;    // turns begun so far (JobTurn.BeginOrder)
             public readonly Line Begin = new(clock);
             public readonly Line Write = new(clock);
         }

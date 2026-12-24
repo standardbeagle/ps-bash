@@ -233,7 +233,7 @@ public sealed class InvokeBashSedCommand : BashCmdlet
         psi.CreateNoWindow = true;
         try
         {
-            var loc = SessionState.Path.CurrentFileSystemLocation.ProviderPath;
+            var loc = SessionDirectory.StartOf(SessionState);
             if (!string.IsNullOrEmpty(loc)) psi.WorkingDirectory = loc;
         }
         catch { /* inherit */ }

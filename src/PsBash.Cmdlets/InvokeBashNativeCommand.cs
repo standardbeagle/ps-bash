@@ -66,27 +66,33 @@ public sealed class InvokeBashNativeCommand : BashCmdlet
 
     protected override void BeginProcessing()
     {
+        // A program file PowerShell would look for in another folder is found here, and only here.
+        string? own = ProgramPaths.Own(SessionState, Name);
         // The one lookup of NAME (the host's command-lookup hook counts it as a use, as running it would).
-        CommandInfo? info;
+        CommandInfo? info = null;
         // A job runspace's hook would hand back the stand-in that calls this cmdlet (JobProgramLookup): look past it.
-        try { info = PsBash.Core.CommandLookupRaw.Run(() => InvokeCommand.GetCommand(Name, CommandTypes.All)); }
+        try { if (own is null) info = PsBash.Core.CommandLookupRaw.Run(() => InvokeCommand.GetCommand(Name, CommandTypes.All)); }
         catch (Exception ex) when (!FileSystemHelpers.IsPipelineStop(ex)) { info = null; }
 
         var args = FlattenArguments(Arguments);
         // A program file the OS cannot start as it is runs as ProgramFile's stand-in (the host's lookup hook already
         // gave one; a runspace without the hook, Pester's, did not).
-        object? standIn = info is ApplicationInfo file && PsBash.Core.ProgramFile.Plan(file.Path) is { } launch
-            ? ScriptBlock.Create(launch.StandInScript(PsBash.Core.ProgramFile.Shown(Name, file.Path)))
-            : null;
+        object? standIn = own is not null
+            ? ProgramPaths.StandIn(own, Name) is { } instead ? ScriptBlock.Create(instead) : null
+            : info is ApplicationInfo file && PsBash.Core.ProgramFile.Plan(file.Path) is { } launch
+                ? ScriptBlock.Create(launch.StandInScript(PsBash.Core.ProgramFile.Shown(Name, file.Path)))
+                : null;
+        string? program = own ?? (info as ApplicationInfo)?.Path;
         // In a background job a program is always started here: PowerShell would give it the process environment,
         // the foreground's scalars, not the job's (ScalarOverlay, background-jobs.md section 3).
         bool merge = StderrMerge.JoinsStdout(this);
-        if (standIn is null && info is ApplicationInfo onTerminal && TryRunOnHostTerminal(onTerminal.Path, args, merge))
+        if (standIn is null && program is not null && TryRunOnHostTerminal(program, args, merge))
             return;
         // A batch file always: PowerShell's launcher passes its arguments to cmd.exe unescaped (PsBash.Core.Runtime.Processes.BatchFile).
-        if (standIn is null && info is ApplicationInfo app && (merge || OwnsEnvironment || IsBatchFile(app.Path) || ProgramArguments.Rewritten(this, args)))
+        if (standIn is null && program is not null
+            && (own is not null || merge || OwnsLaunch || IsBatchFile(program) || ProgramArguments.Rewritten(this, args)))
         {
-            StartProgram(app.Path, args, merge);
+            StartProgram(program, args, merge);
             return;
         }
 
@@ -234,14 +240,18 @@ public sealed class InvokeBashNativeCommand : BashCmdlet
     /// rather than from PowerShell's launcher, which copies the process environment: in a background job (its scalars
     /// are its own store) and in a session that holds secrets (they are never in the process environment).
     /// </summary>
-    internal static bool OwnsEnvironment
+    private static bool OwnsEnvironment
         => PsBash.Core.ScalarOverlay.Current is not null || PsBash.Core.ShellSecrets.Current is not null;
+
+    /// <summary>Whether ps-bash starts this session's programs itself: for their environment (<see cref="OwnsEnvironment"/>),
+    /// or because the session may be in a folder PowerShell's location, where it starts them, could not enter.</summary>
+    internal static bool OwnsLaunch => OwnsEnvironment || SessionDirectory.MayBeAhead;
 
     /// <summary>
     /// For a cmdlet that runs a command by name (<c>env</c>, <c>xargs</c>, <c>find -exec</c>, <c>command</c>): the program
     /// path to run through <see cref="RunMerged"/> when the cmdlet's stderr goes down the pipeline
     /// (<see cref="StderrMerge.Redirected"/>: merged, or split off to a file or <c>/dev/null</c>), the cmdlet runs in a
-    /// background job or a session holding secrets (<see cref="OwnsEnvironment"/>), PowerShell would rewrite one of
+    /// background job, a session holding secrets or a folder PowerShell cannot enter (<see cref="OwnsLaunch"/>), PowerShell would rewrite one of
     /// <paramref name="args"/> (<see cref="ProgramArguments"/>), or the program is a batch file
     /// (<see cref="PsBash.Core.Runtime.Processes.BatchFile"/>), and
     /// <paramref name="name"/> is a program the OS starts as it is; null otherwise (run it by name as before, where the
@@ -251,11 +261,12 @@ public sealed class InvokeBashNativeCommand : BashCmdlet
     {
         // In a background job always: PowerShell would start it with the process environment, not the job's scalars.
         if (string.IsNullOrEmpty(name)) return null;
-        bool ours = StderrMerge.Redirected(cmdlet) || OwnsEnvironment || ProgramArguments.Rewritten(cmdlet, args);
+        bool ours = StderrMerge.Redirected(cmdlet) || OwnsLaunch || ProgramArguments.Rewritten(cmdlet, args);
         // Off Windows there is no batch file: no lookup unless the program is ours to start anyway.
         if (!ours && !OperatingSystem.IsWindows()) return null;
         try
         {
+            if (ProgramPaths.Own(cmdlet.SessionState, name) is { } own) return ProgramPaths.StandIn(own, name) is null ? own : null;
             return PsBash.Core.CommandLookupRaw.Run(() => cmdlet.InvokeCommand.GetCommand(name, CommandTypes.All)) is ApplicationInfo app
                    && PsBash.Core.ProgramFile.Plan(app.Path) is null
                    && (ours || IsBatchFile(app.Path))
@@ -273,14 +284,13 @@ public sealed class InvokeBashNativeCommand : BashCmdlet
     /// status: ONE pipe for its stdout and stderr when <see cref="StderrMerge.JoinsStdout"/> (<see cref="ChildStdio"/>),
     /// else its stderr through the cmdlet's error stream, where the redirect downstream picks it up. Its stdin is <paramref name="input"/>'s
     /// records when given, else the process stdin when <paramref name="inheritStdin"/>, else empty (xargs:
-    /// <c>/dev/null</c>). <paramref name="workDir"/> defaults to the session's location. A program that cannot be started
-    /// throws, as running it through PowerShell would.
+    /// <c>/dev/null</c>). It starts in the session's folder. A program that cannot be started throws, as running it
+    /// through PowerShell would.
     /// </summary>
     internal static int RunMerged(PSCmdlet cmdlet, string path, IEnumerable<string> args, bool inheritStdin,
-        string? workDir = null, IEnumerable<object?>? input = null)
+        IEnumerable<object?>? input = null)
     {
         var psi = ProgramStartInfo(cmdlet, path, args);
-        if (workDir is not null) psi.WorkingDirectory = workDir;
         using var child = BashRuntime.StartChildProcessStreaming(psi, keepStdinOpen: input is not null,
             new ChildStdioMode(MergeStderr: StderrMerge.JoinsStdout(cmdlet), InheritStdin: input is null && inheritStdin));
         if (input is not null)
@@ -310,13 +320,7 @@ public sealed class InvokeBashNativeCommand : BashCmdlet
         {
             foreach (var a in args) psi.ArgumentList.Add(a);
         }
-        // The session's location, not the process cwd (one host process may run several sessions).
-        try
-        {
-            var loc = cmdlet.SessionState.Path.CurrentFileSystemLocation.ProviderPath;
-            if (!string.IsNullOrEmpty(loc) && Directory.Exists(loc)) psi.WorkingDirectory = loc;
-        }
-        catch { /* not a filesystem location: inherit */ }
+        if (SessionDirectory.ForProgram(cmdlet.SessionState) is { } folder) psi.WorkingDirectory = folder;
         return psi;
     }
 

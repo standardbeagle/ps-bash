@@ -31,6 +31,9 @@ public sealed class ResolveBashProgramCommand : BashCmdlet
         var command = Command is PSObject pso ? pso.BaseObject : Command;
         if (command is not string { Length: > 0 } name) return Command;
         if (!ProgramArguments.Rewritten(this, InvokeBashNativeCommand.FlattenArguments(Arguments))) return Command;
+        // One that cannot be started as it is stays a word: the lookup hook answers it (ProgramPaths).
+        if (ProgramPaths.Own(SessionState, name) is { } own)
+            return ProgramPaths.StandIn(own, name) is null ? ScriptBlock.Create(PsBuild.NativeProgramStandIn(own)) : Command;
         CommandInfo? info;
         try { info = PsBash.Core.CommandLookupRaw.Run(() => InvokeCommand.GetCommand(name, CommandTypes.All)); }
         catch (Exception ex) when (!FileSystemHelpers.IsPipelineStop(ex)) { return Command; }

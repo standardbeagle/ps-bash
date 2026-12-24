@@ -4,8 +4,8 @@ namespace PsBash.Cmdlets;
 
 /// <summary>
 /// The statement before an in-process job's body (<see cref="BashJobRunspaces.NewJob"/>): waits until the jobs launched
-/// before it from the same runspace have begun, so jobs begin in launch order (<see cref="BashJobRunspaces.JobTurn"/>,
-/// docs/specs/background-jobs.md section 12.5). A cmdlet, not a .NET method call from script: a method call is an AMSI
+/// before it from the same runspace have had their turn, so the turns come in launch order; the bodies' first statements
+/// may still overtake each other (<see cref="BashJobRunspaces.JobTurn"/>, docs/specs/background-jobs.md section 12.5). A cmdlet, not a .NET method call from script: a method call is an AMSI
 /// report under the process-wide lock this ordering works around. Without a turn it does not wait. Its last act begins the job's
 /// <see cref="JobClock"/>: the time from the launch to here is the start lag the job's sleeps pay back.
 /// </summary>

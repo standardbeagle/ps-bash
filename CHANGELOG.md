@@ -46,6 +46,41 @@ one of them when the two differ. On Windows a script that points `HOME` at its o
 (`HOME=$d; ...; rm -rf "$d"`) is therefore refused now, as it already was on Linux and macOS. Use a folder inside it as the home:
 `mkdir "$d/home"; HOME=$d/home; ...; rm -rf "$d"`.
 
+**Inside a folder whose name holds a backslash, commands no longer work in the folder before it (Linux, macOS).** After `cd 'a\b'`,
+`pwd` named `a\b`, but PowerShell's location cannot enter such a folder and stayed where it was, and most commands went by it. So
+`cd 'a\b' && rm notes` removed `notes` in the folder you came from. Confirmed in 0.15.7 and 0.15.13 on Linux and macOS:
+
+- Deleting, moving and overwriting: `rm`, `rmdir`, `mv`, `cp`, `install`, `ln -f`, `sed -i`, `gzip`, `tee`, `sort -o`, `uniq IN OUT`,
+  `find -delete`, `find -exec rm`, `xargs rm`, awk's `print >`, sed's `w`, `exec N>`, and every program (`/bin/rm`, `sh -c 'echo > f'`),
+  also in a subshell, a job, `bash -c`, `nohup` and `env`.
+- Creating: `touch`, `mkdir`, `mktemp`, `ln -s`, `split`, `tar`, `git init`; `chmod` changed the mode there.
+- Reading: `cat`, `ls`, `grep`, `head`, `tail`, `sort`, `sed`, `awk`, `find`, `< f`, `$(< f)`, globs, `. ./script`, `./prog`.
+- `[ -e f ]`, `[[ -f f ]]`, `stat`, `wc -c < f` and `du` did not find a file that was there.
+
+A plain `>` or `>>` wrote to the right folder. `bash -c 'echo x > f'` did not in 0.15.7. Windows isn't affected: `\` separates there.
+For earlier versions: use full paths in such a folder.
+
+In such a folder `pwd -P`, `realpath` and `readlink -f` now name it `a\b`, not `a/b`, and `cd` by a path with `..` that ends in such a
+folder is no longer refused.
+
+**A name with a colon (`a:b`) is a file in the current folder (Linux, macOS).** Some commands looked it up in the folder of the shared
+host's process, which another shell may have moved.
+
+**On macOS, closing a terminal no longer hangs.** When a program outlived the interactive shell that had started it, `ps-bash` could wait
+forever while it closed the terminal. Seen in 0.15.7 in our tests; 0.15.13 was not checked.
+
+**`history` keeps listing new commands after `( ... )` in a terminal that embeds ps-bash.** Such a terminal can give ps-bash its own
+history list. The first subshell replaced that list with a copy, so `history` stopped at the commands before it. The terminal's list now
+stays in place, and what the subshell did to the history is still undone. `( history -w file )` no longer makes a later `history -a`
+skip the commands before the subshell.
+
+**Differs from bash:** `pushd` from a folder whose name holds a backslash is refused with status 1 and moves nothing (`pushd` into one
+works).
+
+**The launch order of background jobs is tested by turn, not by clock.** Jobs start as before. A test failed on macOS because it compared
+the times that two jobs' first commands read, and those can swap by a fraction of a millisecond. ps-bash gives jobs their turns in launch
+order; the first commands of two jobs started right after each other can still run in either order.
+
 ## v0.15.13
 
 0.15.12 was tagged but never published; its changes, listed below, are new in this release too.

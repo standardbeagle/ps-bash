@@ -49,7 +49,7 @@ public sealed class InvokeBashExecFdCommand : BashCmdlet
                 ? Run(open)
                 : $"{name}: ambiguous redirect";
         }
-        int fd = BashFdTable.LowestFree(10);
+        int fd = BashFdTable.Current.LowestFree(10);
         string? error = Run(fd);
         if (error is null) BashVariableStore.Set(name, fd.ToString(System.Globalization.CultureInfo.InvariantCulture));
         return error;
@@ -58,19 +58,19 @@ public sealed class InvokeBashExecFdCommand : BashCmdlet
     private string? Run(int fd)
     {
         // `{ ...; } {name}<<< word`: Target is the here-string's text.
-        if (Operator == "<<<") return BashFdTable.OpenText(fd, Target ?? "");
+        if (Operator == "<<<") return BashFdTable.Current.OpenText(fd, Target ?? "");
         if (Operator is ">&" or "<&")
         {
             if (Target == "-")
             {
-                BashFdTable.Close(fd);
+                BashFdTable.Current.Close(fd);
                 return null;
             }
             return int.TryParse(Target, out var from)
-                ? BashFdTable.Dup(fd, from)
+                ? BashFdTable.Current.Dup(fd, from)
                 : $"{Target}: ambiguous redirect";
         }
-        return BashFdTable.Open(fd, FileSystemHelpers.ProviderPath(this, Target ?? ""), Operator);
+        return BashFdTable.Current.Open(fd, FileSystemHelpers.ProviderPath(this, Target ?? ""), Operator);
     }
 }
 
@@ -78,7 +78,7 @@ public sealed class InvokeBashExecFdCommand : BashCmdlet
 [Cmdlet(VerbsCommon.Clear, "BashFd")]
 public sealed class ClearBashFdCommand : BashCmdlet
 {
-    protected override void EndProcessing() => BashFdTable.CloseAll();
+    protected override void EndProcessing() => BashFdTable.Current.CloseAll();
 }
 
 /// <summary><c>cmd &gt;&amp;N</c>: the command's output goes to descriptor N (a pipeline sink).</summary>
@@ -98,8 +98,8 @@ public sealed class WriteBashFdCommand : BashCmdlet
 
     protected override void BeginProcessing()
     {
-        if (Descriptor is 1 or 2 && !BashFdTable.IsOpen(Descriptor)) _std = Descriptor;
-        else if (!BashFdTable.IsOpen(Descriptor))
+        if (Descriptor is 1 or 2 && !BashFdTable.Current.IsOpen(Descriptor)) _std = Descriptor;
+        else if (!BashFdTable.Current.IsOpen(Descriptor))
         {
             // bash fails the redirection before the command writes anything: one message, status 1 (set last, so the
             // command's own status cannot overwrite it).
@@ -113,7 +113,7 @@ public sealed class WriteBashFdCommand : BashCmdlet
         if (InputObject is null || _bad) return;
         try
         {
-            int std = _std != 0 ? _std : BashFdTable.Write(Descriptor, BashRuntime.RecordBytes(InputObject));
+            int std = _std != 0 ? _std : BashFdTable.Current.Write(Descriptor, BashRuntime.RecordBytes(InputObject));
             if (std == 1)
                 WriteObject(InputObject);   // a duplicate of stdout: the record just continues down the pipeline
             else if (std == 2)
@@ -130,7 +130,7 @@ public sealed class WriteBashFdCommand : BashCmdlet
     {
         if (_bad) FileSystemHelpers.SetLastExitCode(this, 1);
         // The command's writes are in the file once it ends, as bash's write(2)s are (BashFdTable.Flush).
-        else if (_std == 0) BashFdTable.Flush(Descriptor);
+        else if (_std == 0) BashFdTable.Current.Flush(Descriptor);
     }
 }
 
@@ -143,7 +143,7 @@ public sealed class ReadBashFdCommand : BashCmdlet
 
     protected override void EndProcessing()
     {
-        if (BashFdTable.ReadsShellStdin(Descriptor))
+        if (BashFdTable.Current.ReadsShellStdin(Descriptor))
         {
             // `exec 5<&0; cmd <&5`: the command reads the shell's stdin - the shared one when a scope or the launcher
             // forwards it (its records, through the one take); else there is nothing here to forward.
@@ -154,7 +154,7 @@ public sealed class ReadBashFdCommand : BashCmdlet
         try
         {
             string? line;
-            while ((line = BashFdTable.ReadLine(Descriptor)) is not null)
+            while ((line = BashFdTable.Current.ReadLine(Descriptor)) is not null)
                 WriteObject(line);
         }
         catch (InvalidOperationException ex)

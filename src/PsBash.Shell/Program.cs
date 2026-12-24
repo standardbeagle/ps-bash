@@ -821,7 +821,10 @@ static string BuildInvocationCwdPreamble()
         "$__psbash_invocation_cwd = '" + cwd + "'; " +
         "[System.Environment]::CurrentDirectory = $__psbash_invocation_cwd; " +
         "$env:PWD = '" + shellCwd + "'; " +
-        "Set-Location -LiteralPath $__psbash_invocation_cwd -ErrorAction SilentlyContinue; ";
+        // Off Windows PowerShell's location cannot enter a folder whose name holds a `\`: the shell stands in it as after `cd`.
+        (!OperatingSystem.IsWindows() && cwd.Contains('\\')
+            ? "[PsBash.Cmdlets.BashRuntime]::StandIn($ExecutionContext.SessionState, $__psbash_invocation_cwd); "
+            : "Set-Location -LiteralPath $__psbash_invocation_cwd -ErrorAction SilentlyContinue; ");
 }
 
 // Resolve the launcher version from the PsBash.Core assembly's

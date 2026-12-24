@@ -54,8 +54,10 @@ public class BackslashFileNameTests : IClassFixture<SharedPwshFixture>
     }
 
     [SkippableFact]
+    [Trait("Category", ChangesFiles.Category)]
     public void Mutators_ActOnTheNameAsWritten()
     {
+        ChangesFiles.OnlyOnGitHubsMachines();
         var dir = NewDir();
         try
         {
@@ -81,7 +83,7 @@ public class BackslashFileNameTests : IClassFixture<SharedPwshFixture>
             var pwsh = _fixture.AcquireFresh();
             pwsh.AddScript($"Set-Location -LiteralPath '{dir}'").Invoke();
             pwsh.Commands.Clear();
-            var paths = pwsh.Runspace.SessionStateProxy.Path;
+            var paths = ((EngineIntrinsics)pwsh.Runspace.SessionStateProxy.GetVariable("ExecutionContext")).SessionState;
             Assert.Equal(Path.Combine(dir, "a\\b"), ProviderPaths.Unresolved(paths, "a\\b"));
             Assert.Equal(Path.Combine(dir, "a\\b"), ProviderPaths.Unresolved(paths, "x/../a\\b"));   // `..` still folds
             Assert.Equal("/a\\b", ProviderPaths.Unresolved(paths, "/../a\\b"));                    // past the root

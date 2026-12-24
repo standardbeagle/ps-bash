@@ -77,7 +77,7 @@ public sealed class ShowStyledCommand : BashCmdlet
         {
             styleName = string.IsNullOrEmpty(Css)
                 ? StyledStyles.AutoStyleForKind(StyledInteractiveSession.KindOf(_rows[0]))
-                : StylesheetText(SessionState.Path, Css!);
+                : StylesheetText(SessionState, Css!);
         }
         catch (StyledSheetException ex)
         {
@@ -99,10 +99,10 @@ public sealed class ShowStyledCommand : BashCmdlet
 
     /// <summary>
     /// The stylesheet argument for the viewer: inline CSS and sheet names unchanged; a path (resolved against
-    /// <paramref name="path"/>'s current location) read to its CSS text. A path-looking value that does not exist is
+    /// <paramref name="session"/>'s folder) read to its CSS text. A path-looking value that does not exist is
     /// an error rather than a sheet name.
     /// </summary>
-    internal static string StylesheetText(PathIntrinsics path, string value)
+    internal static string StylesheetText(SessionState session, string value)
     {
         if (value.Contains('{') || value.Contains('\n'))
         {
@@ -112,7 +112,7 @@ public sealed class ShowStyledCommand : BashCmdlet
         string? resolved = null;
         try
         {
-            resolved = ProviderPaths.Unresolved(path, BashRuntime.MapPath(value));
+            resolved = ProviderPaths.Unresolved(session, BashRuntime.MapPath(value));
         }
         catch (Exception ex) when (ex is System.Management.Automation.DriveNotFoundException or ProviderNotFoundException or ItemNotFoundException
                                        or NotSupportedException or ArgumentException or PSInvalidOperationException)

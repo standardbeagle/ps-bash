@@ -232,6 +232,7 @@ public sealed class NestedShell : IDisposable
             });
             var rs = ps.Runspace;
             store.Attach(rs);
+            BashFdTable.ShareWith(rs);
             tables = BashShellState.ShellNameTables.Own(rs);
             ownPid = BashRuntime.OwnShellPid(rs, pid);
             VarFrameStack.ResetFor(rs);
@@ -245,7 +246,9 @@ public sealed class NestedShell : IDisposable
                 stdin is null ? null : new StdinCursor(new QueueSource(stdin, shell._stop.Token)) { IsShellStdin = true });
 
             var quotedLocation = PsBuild.SingleQuote(location);
-            var text = "Set-Location -LiteralPath " + quotedLocation + " -ErrorAction SilentlyContinue; $global:__PsBashCwd = " + quotedLocation + "; "
+            bool stands = SessionDirectory.NeedsStand(location);
+            if (stands) SessionDirectory.Stand(rs, location);
+            var text = (stands ? "" : "Set-Location -LiteralPath " + quotedLocation + " -ErrorAction SilentlyContinue; $global:__PsBashCwd = " + quotedLocation + "; ")
                 + Preamble(plan) + "\n" + plan.Script + "\n$global:" + RanToEndVariable + " = $true";
             // End is NOT the script's `finally`: inside a `try`, PowerShell turns a statement-terminating error (failglob's no
             // match, a refused assignment) into one that unwinds the whole block, so a script bash goes on with past that line
@@ -286,6 +289,11 @@ public sealed class NestedShell : IDisposable
         {
             tables?.Dispose();
             ownPid?.Dispose();
+            if (ps.Runspace is { } bound)
+            {
+                BashFdTable.Release(bound);
+                SessionDirectory.Forget(bound);
+            }
             shell.Dispose();
             throw;
         }
