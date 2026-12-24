@@ -63,6 +63,16 @@ For earlier versions: use full paths in such a folder.
 In such a folder `pwd -P`, `realpath` and `readlink -f` now name it `a\b`, not `a/b`, and `cd` by a path with `..` that ends in such a
 folder is no longer refused.
 
+**When the folder a script stands in is removed or renamed, later commands report an error instead of working in another folder.** After
+`( cd /other; rmdir "$dir" )`, for example, a relative name in the script itself meant one in `/other`, with status 0. Seen in 0.15.7 and
+0.15.13 on Linux, macOS and Windows. The script now stays in the folder that is gone: `pwd` and `$PWD` name it, relative names fail, and
+`cd` to a full path leads out of it. Two things are stricter than bash:
+
+- After a rename, relative names fail. bash follows the renamed folder.
+- A program (`git`, `/bin/ls`) started from such a folder can be refused with status 126, `the current folder is gone`. bash starts it.
+
+A script that stops for this reason needs a `cd` to a full path before the next command: `cd /; rm -rf "$tmp"; git -C "$repo" status`.
+
 **A name with a colon (`a:b`) is a file in the current folder (Linux, macOS).** Some commands looked it up in the folder of the shared
 host's process, which another shell may have moved.
 
