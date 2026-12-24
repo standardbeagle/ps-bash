@@ -44,7 +44,6 @@ public class TrailingSlashOperandGuardTests : IDisposable
         ["AwkOutput.cs"] = "`print | \"cmd\"`: a writer over a child's stdin pipe; `print > f` goes through RedirectFileWriter.OpenText",
         ["ChildStdio.cs"] = "a merged child's stdin pipe, not a file",
         ["ProcessSubFileWriter.cs"] = "the `>( )`/`<( )` backing file: a generated temp name",
-        ["InvokeBashSplitCommand.cs"] = "output names are PREFIX + suffix letters, never ending in '/'",
         ["InvokeBashSedCommand.cs"] = "sed -i: a temp file beside the input; `w` files use RedirectFileWriter.OpenText",
         ["InvokeBashGzipCommand.cs"] = "a staging file named after the input plus the suffix",
         ["InvokeBashLessCommand.cs"] = "the pager's temp file",

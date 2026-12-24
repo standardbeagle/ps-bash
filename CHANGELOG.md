@@ -53,6 +53,7 @@ gave every file in the folder. Only unquoted text and the value of an unquoted v
 In a bash script they now mean the file of that name, as in bash. On Windows `C:/x` is still the drive. A ps-bash command that you call
 from PowerShell yourself still reads both the way PowerShell does. `[ -e 'q[b]' ]` no longer says yes for a file `qb`, and `pushd 'd[1]'`
 no longer enters `d1`.
+On Windows, which keeps the `:` for hidden streams, a command that would create `Temp:x` stops with an error instead of hiding the text in one.
 
 ## v0.15.13
 
