@@ -531,6 +531,27 @@ public sealed class SessionFolderGoneTests : IClassFixture<TwoSessionsFixture>, 
         Assert.Equal(before, Contents(_b));
     }
 
+    /// <summary>
+    /// PowerShell's own move can fail after <c>cd</c> has entered the folder: it disappeared in between, or PowerShell may not
+    /// read it. <c>cd</c> did succeed, so the names after it are that folder's, not the one before's. Here PowerShell
+    /// refuses every move; nothing disappears.
+    /// </summary>
+    [Theory]
+    [InlineData("cd 'B'; echo \"rc=$?\"; pwd; cat zf", "rc=0\nB\nfrom-b\n")]
+    [InlineData("cd ../b && cat zf; ls", "from-b\nzf\n")]
+    [InlineData("cd 'B'; cd - > /dev/null; pwd", "X\n")]
+    [InlineData("( cd 'B'; cat zf ); pwd", "from-b\nX\n")]
+    public void Cd_WhereTheLocationCannotFollow_IsInTheFolderItEntered(string bash, string expected)
+    {
+        PowerShellRuns(_one, "function global:Set-Location { [CmdletBinding()] param([string]$LiteralPath) "
+            + "$PSCmdlet.WriteError([System.Management.Automation.ErrorRecord]::new([Exception]::new('no'), 'no', 'NotSpecified', $null)) }");
+        string said;
+        try { said = Run(bash); }
+        finally { PowerShellRuns(_one, "Remove-Item function:Set-Location"); }
+        Assert.Equal(expected.Replace("B\n", PsBash.Core.BashPath.ToShell(_b) + "\n").Replace("X\n", PsBash.Core.BashPath.ToShell(_x) + "\n"),
+            said.Replace("no\n", ""));
+    }
+
     /// <summary>What visits the entries of the directory stack to rebuild or to empty it tells no handler of them.</summary>
     [Theory]
     [InlineData("dirs -c", "")]
