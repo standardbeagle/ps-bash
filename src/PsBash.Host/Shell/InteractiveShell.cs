@@ -23,6 +23,8 @@ public static class InteractiveShell
 
     // The session's $HOME, which a script may change (SyncWorkerStateAsync); empty when there is none.
     private static string _homeDir = PsBash.Core.Runtime.SettingsPaths.UserFolder() ?? "";
+    // The session's folder as it last answered (SyncWorkerStateAsync), also when that folder is gone: what the prompt does
+    // itself by a relative name must mean the same file as in the session, or none.
     private static string _lastDir = Environment.CurrentDirectory;
     private static LineEditor? _lineEditor;
     private static IHistoryStore? _historyStore;
@@ -363,6 +365,7 @@ public static class InteractiveShell
                     {
                         Console.Error.WriteLine("^C");
                         sourceExit = null;
+                        await SyncWorkerStateAsync(worker);   // it may have moved before it was stopped
                     }
                     finally
                     {
@@ -422,6 +425,7 @@ public static class InteractiveShell
                     stopwatch.Stop();
                     exitCodeResult = null;
                     // SdkWorker: _ps.Stop() already fired via ct.Register; runspace still alive.
+                    await SyncWorkerStateAsync(worker);   // it may have moved before it was stopped
                 }
                 finally
                 {
@@ -518,6 +522,10 @@ public static class InteractiveShell
         if (PsEmitter.IsKnownCommand(cmdName))
             return false;
 
+        // The session's own rule (SessionDirectory.ForProgram) says what becomes of a program where the folder is gone.
+        if (!Directory.Exists(_lastDir))
+            return false;
+
         var args = new List<string>();
         for (int i = 1; i < simple.Words.Length; i++)
         {
@@ -530,8 +538,7 @@ public static class InteractiveShell
 
         try
         {
-            var workDir = Directory.Exists(_lastDir) ? _lastDir : null;
-            var resolvedCmd = ResolveCommand(cmdName, workDir);
+            var resolvedCmd = ResolveCommand(cmdName, _lastDir);
             if (resolvedCmd is null)
                 return false;
             // A file the OS cannot start as it is (a #! script on Windows, no execute bit on Unix) takes the normal path,
@@ -539,7 +546,7 @@ public static class InteractiveShell
             if (!resolvedCmd.EndsWith(".ps1", StringComparison.OrdinalIgnoreCase) && ProgramFile.Plan(resolvedCmd) is not null)
                 return false;
 
-            var psi = BuildDirectProcessStartInfo(resolvedCmd, args, workDir);
+            var psi = BuildDirectProcessStartInfo(resolvedCmd, args, _lastDir);
             // The child gets the exported variables only (ShellExports: the one child-environment primitive); the
             // command's own NAME=v prefixes are added after, so they always reach it.
             PsBash.Core.ShellExports.RemoveUnexported(psi.Environment);
@@ -590,7 +597,7 @@ public static class InteractiveShell
             {
                 try
                 {
-                    var dir = Directory.Exists(_lastDir) ? _lastDir : ".";
+                    var dir = _lastDir;
                     var pattern = Path.IsPathRooted(lit) ? lit : Path.Combine(dir, lit);
                     var dirPart = Path.GetDirectoryName(pattern) ?? ".";
                     var filePart = Path.GetFileName(pattern);
@@ -715,10 +722,9 @@ public static class InteractiveShell
         else if (raw.StartsWith("~/", StringComparison.Ordinal) || raw.StartsWith("~\\", StringComparison.Ordinal))
             raw = _homeDir + raw[1..];
 
-        var baseDir = Directory.Exists(_lastDir) ? _lastDir : Environment.CurrentDirectory;
         try
         {
-            resolvedPath = Path.GetFullPath(raw, baseDir);
+            resolvedPath = Path.GetFullPath(raw, _lastDir);
         }
         catch
         {
@@ -792,7 +798,7 @@ public static class InteractiveShell
     {
         try
         {
-            var state = (await worker.QueryAsync("\"$([PsBash.Cmdlets.BashRuntime]::ShownFolder($ExecutionContext.SessionState))`0$HOME\"") ?? "").Split('\0');
+            var state = (await worker.QueryAsync("\"$([PsBash.Cmdlets.BashRuntime]::StartFolder($ExecutionContext.SessionState))`0$HOME\"") ?? "").Split('\0');
             var pwd = state[0];
             if (state.Length > 1) _homeDir = PsBash.Core.Runtime.SettingsPaths.Whole(state[1].Trim()) ?? "";
             if (!string.IsNullOrWhiteSpace(pwd))
@@ -801,21 +807,20 @@ public static class InteractiveShell
                 // so the unconditional replace turned "/home/user" into "\home\user",
                 // Directory.Exists failed, and the prompt/frecency/child-cwd all went
                 // stale after every cd.
-                var path = pwd.Trim();
+                var path = pwd;   // as it is: a name may end in a blank
                 if (OperatingSystem.IsWindows())
                     path = PsBash.Core.WindowsPath.Normalize(path);
-                if (Directory.Exists(path))
-                {
-                    // Record the visit in the frecency DB only when the directory
-                    // actually changed (sitting at one prompt shouldn't inflate its
-                    // rank). Awaited so the write commits before the next prompt —
-                    // a `z` immediately after a `cd` must see the visit. Only costs
-                    // on an actual directory change, and AddAsync swallows errors.
-                    if (_frecencyStore is not null
-                        && !string.Equals(path, _lastDir, StringComparison.OrdinalIgnoreCase))
-                        await _frecencyStore.AddAsync(path);
-                    _lastDir = path;
-                }
+                // Followed first, whether or not the folder is there: staying at the one before would send the
+                // next relative name into it.
+                bool moved = !string.Equals(path, _lastDir, StringComparison.OrdinalIgnoreCase);
+                _lastDir = path;
+                // Record the visit in the frecency DB only when the directory
+                // actually changed (sitting at one prompt shouldn't inflate its
+                // rank). Awaited so the write commits before the next prompt —
+                // a `z` immediately after a `cd` must see the visit. Only costs
+                // on an actual directory change, and AddAsync swallows errors.
+                if (moved && _frecencyStore is not null && Directory.Exists(path))
+                    await _frecencyStore.AddAsync(path);
             }
         }
         catch (Exception) { /* routine: cwd may have been removed underneath us */ }
@@ -839,34 +844,6 @@ public static class InteractiveShell
             }
         }
         catch (Exception ex) { Console.Error.WriteLine($"[ps-bash] warning: prompt command failed: {ex.Message}"); }
-    }
-
-    private static void UpdateCwd(string bashInput)
-    {
-        var trimmedInput = bashInput.TrimStart();
-        if (!trimmedInput.StartsWith("cd ") && trimmedInput != "cd" && !trimmedInput.StartsWith("cd\t"))
-            return;
-
-        var arg = trimmedInput[2..].Trim();
-        if (arg.Length == 0 || arg == "~")
-        {
-            if (_homeDir.Length > 0) _lastDir = _homeDir;
-            return;
-        }
-
-        if (arg == "-" || (arg[0] == '~' && _homeDir.Length == 0))
-            return;
-
-        try
-        {
-            var target = arg.StartsWith("~") ? _homeDir + arg[1..] : arg;
-            if (!Path.IsPathRooted(target))
-                target = Path.GetFullPath(Path.Combine(_lastDir, target));
-
-            if (Directory.Exists(target))
-                _lastDir = target;
-        }
-        catch (Exception) { /* routine: cd target inaccessible; shell continues */ }
     }
 
     // ─────────────────────────────────────────────────────────────────────────
