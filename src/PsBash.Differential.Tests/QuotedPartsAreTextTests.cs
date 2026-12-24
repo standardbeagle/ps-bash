@@ -59,6 +59,36 @@ public class QuotedPartsAreTextTests
     public Task FileTests_TakeAName()
         => Eq("cd \"$(mktemp -d)\" || exit 1; LC_ALL=C; mkdir sub \"d[1]\" d1; for n in \"a[b]\" ab \"photo[1].jpg\" photo1.jpg z.txt sub/m.txt \"d[1]/f\" d1/f; do echo \"in $n\" > \"$n\"; done; echo q > qb; for t in 'q[b]' 'q*' '*' 'd[1]' 'a[b]' 'd?'; do for o in -e -f -d -s -r -L; do [ $o \"$t\" ] && printf '%s ' \"$t$o\"; test $o \"$t\" && printf '%s ' \"$t$o\"; done; [[ -e $t ]] && printf '%s ' \"[[-e $t\"; [[ -f \"$t\" ]] && printf '%s ' \"[[-f $t\"; [[ -d $t ]] && printf '%s ' \"[[-d $t\"; done; echo");
 
+    // No match, one, two; a name that is no file, a folder, an empty file; the pattern beside a quoted variable.
+    private static readonly string[] PatternWords =
+        ["*.none", "*.log", "*.txt", "fold*", "dirs*", "*.empty", "?ne.log", "[o]ne.log", "sub/*", "\"$d\"/*.log", "$d/*.log", "\"$d\"/*.txt", "\"$d\"/*.none"];
+
+    private const string PatternFiles =
+        "cd \"$(mktemp -d)\" || exit 1; LC_ALL=C; mkdir folder dirs1 dirs2 sub two; for n in one.log a.txt b.txt sub/m.log two/a.txt two/b.txt; do echo x > $n; done; : > no.empty; d=sub; s() { printf '%s ' $1; }; ";
+
+    /// <summary>
+    /// <c>[ -e *.log ]</c>: the shell expands the pattern before <c>[</c> sees it, so one match is that file, and two are
+    /// one word too many (status 2, also behind <c>!</c>). <c>[[ -e *.log ]]</c> expands nothing.
+    /// </summary>
+    [SkippableTheory]
+    [InlineData("-e")]
+    [InlineData("-f")]
+    [InlineData("-d")]
+    [InlineData("-s")]
+    public Task FileTests_ExpandAPattern(string op)
+        => Eq(PatternFiles + "{\n" + string.Concat(PatternWords.Select(w => (w.Contains("*.txt") && w != "*.txt" ? "d=two; " : "")
+            + $"[ {op} {w} ]; s $?; [ ! {op} {w} ]; s $?; test {op} {w}; s $?; if [ {op} {w} ]; then s y; else s n; fi; [[ {op} {w} ]]; s $?; [[ ! {op} {w} ]]; s $?; echo\n"))
+            + "} 2>/dev/null");
+
+    /// <summary>The same words in the other places of an expression.</summary>
+    [SkippableFact]
+    public Task Tests_ExpandAPattern_WhereverItStands()
+        => Eq(PatternFiles + "{\n"
+            + "[ -n *.log ]; s $?; [ -z *.log ]; s $?; [ *.log ]; s $?; [ *.none ]; s $?; [ *.txt ]; s $?; [ *.log = one.log ]; s $?; [ one.log = *.log ]; s $?; [ one.log != *.log ]; s $?; [ '*.log' = *.log ]; s $?; [ '*.none' = *.none ]; s $?; echo\n"
+            + "[ -e *.log -a -f a.txt ]; s $?; [ -d *.log -o -d fold* ]; s $?; [ -e *.log ] && s and; [ -e *.none ] || s or; [ \\( -e *.log \\) ]; s $?; [ ! \\( -e *.log \\) ]; s $?; while [ -d fold* ]; do s loop; break; done; echo\n"
+            + "p='*.log'; [ -e $p ]; s $?; [ -e \"$p\" ]; s $?; [ -e '*.log' ]; s $?; [ -e \\*.log ]; s $?; [ \"$d\"/*.log = sub/m.log ]; s $?; set -f; [ -e *.log ]; s $?; set +f; echo\n"
+            + "} 2>/dev/null");
+
     /// <summary><c>pushd 'd[1]'</c> entered <c>d1</c>.</summary>
     [SkippableFact]
     public Task EnteringAFolder_TakesAName()
