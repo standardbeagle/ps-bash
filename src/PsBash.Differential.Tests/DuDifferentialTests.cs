@@ -15,7 +15,7 @@ public class DuDifferentialTests
 {
     private const string Setup =
         "export TZ=UTC0 LC_ALL=C; mkdir -p d/sub/deep d/empty o; printf '%3000s' x > d/a; printf '%5000s' x > d/sub/b.o; printf '%10s' x > d/sub/deep/c; "
-        + "printf abc > o/x; ln d/a d/sub/hard; "
+        + "printf abc > o/x; "
         + "touch -d '2020-01-02 03:04:05Z' d/a o/x d/sub/deep/c; touch -d '2021-05-06 07:08:09Z' d/sub/b.o; "
         + "touch -d '2019-01-01 00:00:00Z' d/sub/deep d/empty; touch -d '2019-01-01 00:00:00Z' d/sub; touch -d '2019-01-01 00:00:00Z' d o";
 
@@ -34,15 +34,18 @@ public class DuDifferentialTests
         "DU_BLOCK_SIZE=1 du --apparent-size d/a; BLOCK_SIZE=1 du --apparent-size d/a; BLOCKSIZE=1 du --apparent-size d/a; "
         + "DU_BLOCK_SIZE=x du --apparent-size d/a; POSIXLY_CORRECT=1 du --apparent-size d/a; DU_BLOCK_SIZE=1 du --apparent-size -k d/a");
 
-    [SkippableFact] public Task HardLinks_AndRepeatedOperands() => Each(Setup,
-        "-b d", "-bl d", "-b d d", "-b d d/sub", "-bl d d/sub", "-b d/sub d", "-b d/a d/a", "-bc d o");
+    // du counts a file once, under the name readdir gives it first, so a listing may not depend on which one that is:
+    // both names are in one folder here, and across folders only the total is asked for.
+    [SkippableFact] public Task HardLinks_AcrossFolders() => Each(Setup + "; ln d/a d/sub/hard",
+        "-bs d", "-bsl d", "-bs d/a d/sub/hard", "-bsl d/a d/sub/hard");
+
+    [SkippableFact] public Task HardLinks_AndRepeatedOperands() => Each(Setup + "; ln d/a d/hard",
+        "-b d", "-bl d", "-b d d", "-b d d/sub", "-bl d d/sub", "-b d/sub d", "-b d/a d/a", "-bc d o", "-bS d", "--inodes d");
 
     [SkippableFact] public Task SymbolicLinks() => Each(Setup + Links,
         "-b dl", "-b dl/", "-bD dl", "-bH dl", "-bL o", "-bLl o", "-bLP d/lnk", "-bL d/lnk", "-b bl", "-bL bl", "-bD bl");
 
-    [SkippableFact] public Task FollowingLinks_CountsEachFileOnce_AndEndsAtACycle() => Each(
-        // No hard link: which of its names is counted depends on readdir order.
-        Setup + "; rm d/sub/hard" + Links,
+    [SkippableFact] public Task FollowingLinks_CountsEachFileOnce_AndEndsAtACycle() => Each(Setup + Links,
         "-bL d/sub", "-bLl d/sub");
 
     [SkippableFact] public Task SeparateDirs_Threshold_Depth() => Each(Setup,

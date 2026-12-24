@@ -1,17 +1,17 @@
 PSBASH-ORACLE-CASSETTE v1
 bash-version: 5.2.21(1)-release
 exit-code: 0
-script-length: 792
-stdout-length: 14964
+script-length: 1102
+stdout-length: 14911
 stderr-length: 0
 ==== SCRIPT ====
 __fs_snap() { find . | LC_ALL=C sort | while IFS= read -r p; do if [ -d "$p" ]; then echo "D $p"; else echo "F $p $(base64 -w0 "$p")"; fi; done; }
 d=$(mktemp -d) && cd "$d" && { :
-export TZ=UTC0 LC_ALL=C; mkdir -p d/sub/deep d/empty o; printf '%3000s' x > d/a; printf '%5000s' x > d/sub/b.o; printf '%10s' x > d/sub/deep/c; printf abc > o/x; ln d/a d/sub/hard; touch -d '2020-01-02 03:04:05Z' d/a o/x d/sub/deep/c; touch -d '2021-05-06 07:08:09Z' d/sub/b.o; touch -d '2019-01-01 00:00:00Z' d/sub/deep d/empty; touch -d '2019-01-01 00:00:00Z' d/sub; touch -d '2019-01-01 00:00:00Z' d o
+export TZ=UTC0 LC_ALL=C; mkdir -p d/sub/deep d/empty o; printf '%3000s' x > d/a; printf '%5000s' x > d/sub/b.o; printf '%10s' x > d/sub/deep/c; printf abc > o/x; touch -d '2020-01-02 03:04:05Z' d/a o/x d/sub/deep/c; touch -d '2021-05-06 07:08:09Z' d/sub/b.o; touch -d '2019-01-01 00:00:00Z' d/sub/deep d/empty; touch -d '2019-01-01 00:00:00Z' d/sub; touch -d '2019-01-01 00:00:00Z' d o; ln d/a d/sub/hard
 } >/dev/null 2>&1
 echo '== stdout'
 { :
-for s in posix-full-iso locale +%Y iso bad; do TIME_STYLE=$s du -b --time d/a; echo rc=$?; done
+s() { LC_ALL=C sort -k2; }; echo '# '; du -bs d 2>err | s; du -bs d >/dev/null 2>&1; echo rc=$?; cat err; echo '# '; du -bsl d 2>err | s; du -bsl d >/dev/null 2>&1; echo rc=$?; cat err; echo '# '; du -bs d/a d/sub/hard 2>err | s; du -bs d/a d/sub/hard >/dev/null 2>&1; echo rc=$?; cat err; echo '# '; du -bsl d/a d/sub/hard 2>err | s; du -bsl d/a d/sub/hard >/dev/null 2>&1; echo rc=$?; cat err; rm -f err
 } 2>/dev/null
 echo "== exit $?"
 echo '== fs'
@@ -19,15 +19,19 @@ __fs_snap
 cd /; rm -rf "$d"
 ==== STDOUT ====
 == stdout
-3000	2020-01-02 03:04:05.000000000 +0000	d/a
+#
+8010	d
 rc=0
-3000	2020-01-02 03:04	d/a
+#
+11010	d
 rc=0
-3000	2020	d/a
+#
+3000	d/a
 rc=0
-3000	2020-01-02	d/a
+#
+3000	d/a
+3000	d/sub/hard
 rc=0
-rc=1
 == exit 0
 == fs
 D .

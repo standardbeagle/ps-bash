@@ -9,6 +9,15 @@ namespace PsBash.Differential.Tests.Oracle;
 /// </summary>
 public class OracleCassetteTests
 {
+    [Theory]
+    [InlineData("5.2.21(1)-release", "5.3", true)]
+    [InlineData("5.3.9(1)-release", "5.3", false)]
+    [InlineData("5.10.0(1)-release", "5.3", false)]
+    [InlineData("5.2.21(1)-release", null, false)]
+    [InlineData("wsl", "5.3", false)]
+    public void IsOlder_ComparesMajorAndMinor(string version, string? since, bool older) =>
+        Assert.Equal(older, AssertOracle.IsOlder(version, since));
+
     [Fact]
     public void Serialize_RoundTrips_AllFields()
     {
