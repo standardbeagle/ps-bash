@@ -278,7 +278,7 @@ to start and stayed unreaped (`ps` listed no process). Guard: `ProcessIdentityTe
 Questions about another process go through `PsBash.Core.Platform.ProcessInfo` (`src/PsBash.Transpiler/Platform/`),
 never a private `/proc` parser: `ParentPid` (nested-launcher detection `ProcessAncestry`, `ps-bash host gc`),
 `IsZombie` (`kill -0`), `GroupMembers` (`JobProcess.TreePids` on POSIX), `TryGetRealUid` (host ownership),
-`ProcessUmask` (the `umask` builtin's starting value).
+`ProcessUmask` (the `umask` builtin's starting value), `OwnFolderLink` (which removed folder the process stands in).
 
 | Question | Windows | Linux | macOS |
 |---|---|---|---|
@@ -286,6 +286,7 @@ never a private `/proc` parser: `ParentPid` (nested-launcher detection `ProcessA
 | zombie | never | stat state `Z` | `pbi_status == SZOMB` (5) |
 | group members | none (Job Object instead) | walk `/proc`, stat field 5 | `proc_listpids(PROC_ALL_PIDS)` + `pbi_pgid`, zombies excluded |
 | real uid | no opinion | `/proc/<pid>/status` `Uid:` | `pbi_ruid` |
+| removed folder the process stands in | none (a folder in use cannot be removed) | link `/proc/self/cwd`, ` (deleted)` after the name | not told: null |
 | umask | 022 | `/proc/self/status` `Umask:` | mkdir a 0777 probe dir and read back (no `getumask`; `umask(0)`/`umask(old)` races other threads) |
 
 `struct proc_bsdinfo` (XNU `bsd/sys/proc_info.h`, 136 bytes): `pbi_status`@4, `pbi_pid`@12, `pbi_ppid`@16,

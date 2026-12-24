@@ -5,7 +5,7 @@ using System.Runtime.InteropServices;
 namespace PsBash.Core.Platform;
 
 /// <summary>
-/// The one place ps-bash asks the OS about ANOTHER process (or its own creation mask): parent pid, zombie state,
+/// The one place ps-bash asks the OS about ANOTHER process (or its own creation mask and removed folder): parent pid, zombie state,
 /// process-group members, real uid, umask. Every caller that used to parse <c>/proc</c> privately goes through here,
 /// so each question has an answer on every shipped OS instead of a silent "unknown" off Linux.
 /// <list type="bullet">
@@ -119,6 +119,17 @@ public static partial class ProcessInfo
         if (!OperatingSystem.IsWindows()) return ParentPid(Environment.ProcessId);
         using var self = Process.GetCurrentProcess();
         return ParentPidOfHandle(self.Handle);
+    }
+
+    /// <summary>
+    /// The kernel's name for the folder THIS process stands in, which ends in <c> (deleted)</c> once the folder is
+    /// removed. Only Linux still names a removed folder; null on macOS and Windows, and when unknown.
+    /// </summary>
+    public static string? OwnFolderLink()
+    {
+        if (!OperatingSystem.IsLinux()) return null;
+        try { return new FileInfo("/proc/self/cwd").LinkTarget; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }
     }
 
     /// <summary>

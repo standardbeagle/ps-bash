@@ -200,12 +200,11 @@ internal static class SessionDirectory
             && string.Equals(link[..^removed.Length], PsBash.Core.PhysicalPath.Of(folder), StringComparison.Ordinal);
     }
 
-    // Only Linux tells which folder that was. Not inlined: PhysicalPath's assembly is loaded only where a folder is gone.
+    // Not inlined: the assembly of ProcessInfo and PhysicalPath is loaded only where a folder is gone.
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static bool IsRemovedFolderOfProcess(string folder)
     {
-        if (!OperatingSystem.IsLinux()) return false;
-        try { return IsRemoved(new FileInfo("/proc/self/cwd").LinkTarget, folder); }
+        try { return IsRemoved(PsBash.Core.Platform.ProcessInfo.OwnFolderLink(), folder); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; }
     }
 
