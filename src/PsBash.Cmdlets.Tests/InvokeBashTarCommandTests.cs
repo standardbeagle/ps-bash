@@ -57,6 +57,24 @@ public class InvokeBashTarCommandTests : IDisposable, IClassFixture<SharedPwshFi
 
     private static string PsQuote(string p) => p.Replace("'", "''");
 
+    /// <summary>A member <c>Temp:x</c> made an empty file <c>Temp</c> with its text in a hidden stream; the others are unpacked.</summary>
+    [SkippableFact]
+    public void OnWindows_AMemberWithAColon_IsSkippedWithAnError()
+    {
+        Skip.IfNot(OperatingSystem.IsWindows(), "a colon in a name opens a stream on Windows only");
+        var archive = Path.Combine(_tmpDir, "a.tar");
+        var dest = Directory.CreateDirectory(Path.Combine(_tmpDir, "dest")).FullName;
+        using (var writer = new System.Formats.Tar.TarWriter(File.Create(archive)))
+            foreach (var name in new[] { "Temp:x", "ok.txt" })
+                writer.WriteEntry(new System.Formats.Tar.PaxTarEntry(System.Formats.Tar.TarEntryType.RegularFile, name)
+                    { DataStream = new MemoryStream(Encoding.UTF8.GetBytes(name)) });
+
+        var (_, errors) = RunWithErrors($"Invoke-BashTar -xf '{PsQuote(archive)}' -C '{PsQuote(dest)}'");
+
+        Assert.Contains(errors, e => e.Contains("tar: Temp:x: Cannot open: Invalid argument"));
+        Assert.Equal(["ok.txt"], Directory.GetFileSystemEntries(dest).Select(Path.GetFileName));
+    }
+
     private (string[] outLines, string[] errors) RunWithErrors(string script)
     {
         var pwsh = _fixture.AcquireFresh();

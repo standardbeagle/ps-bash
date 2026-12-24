@@ -835,6 +835,14 @@ public sealed class InvokeBashTarCommand : BashCmdlet
                     continue;
                 }
 
+                // Windows: the member `a.txt:b` would be a hidden stream of `a.txt`.
+                if (ProviderPaths.NamesStream(targetPath, OperatingSystem.IsWindows()))
+                {
+                    FileSystemHelpers.WriteBashError(this, $"tar: {name}: Cannot open: {FileSystemHelpers.ColonInName}");
+                    FileSystemHelpers.SetLastExitCode(this, 2);
+                    continue;
+                }
+
                 switch (entry.EntryType)
                 {
                     case TarEntryType.Directory:
