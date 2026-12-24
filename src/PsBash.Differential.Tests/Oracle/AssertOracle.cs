@@ -108,32 +108,40 @@ public static class AssertOracle
     //      mid-run cannot leak recording mode into another test's comparison.
     //   2. BeginUpdateGoldens(), an AsyncLocal scope only the current async flow
     //      observes. A concurrently running test captured its own
-    //      ExecutionContext and stays in compare mode.
+    //      ExecutionContext and stays in the mode it was in.
+    // BeginCompareGoldens() is the opposite scope: it holds a flow in compare
+    // mode even in an UPDATE_GOLDENS=1 run, for a test about comparing.
     private static readonly bool EnvUpdateGoldens = string.Equals(
         Environment.GetEnvironmentVariable("UPDATE_GOLDENS"),
         "1",
         StringComparison.Ordinal);
 
-    private static readonly AsyncLocal<bool> ScopedUpdateGoldens = new();
+    // null: no scope is open, so EnvUpdateGoldens decides.
+    private static readonly AsyncLocal<bool?> ScopedUpdateGoldens = new();
 
     /// <summary>
     /// Enters golden-recording mode for the current async flow only; dispose to
     /// leave. Use for the self-tests and any in-process recording workflow.
     /// Other tests running concurrently in their own flows are unaffected.
     /// </summary>
-    public static IDisposable BeginUpdateGoldens()
-    {
-        var prior = ScopedUpdateGoldens.Value;
-        ScopedUpdateGoldens.Value = true;
-        return new RecordingScope(prior);
-    }
+    public static IDisposable BeginUpdateGoldens() => new RecordingScope(record: true);
+
+    /// <summary>
+    /// Holds the current async flow in compare mode, also when the process
+    /// started with <c>UPDATE_GOLDENS=1</c>; dispose to leave.
+    /// </summary>
+    internal static IDisposable BeginCompareGoldens() => new RecordingScope(record: false);
 
     private sealed class RecordingScope : IDisposable
     {
-        private readonly bool _prior;
+        private readonly bool? _prior;
         private bool _disposed;
 
-        public RecordingScope(bool prior) => _prior = prior;
+        public RecordingScope(bool record)
+        {
+            _prior = ScopedUpdateGoldens.Value;
+            ScopedUpdateGoldens.Value = record;
+        }
 
         public void Dispose()
         {
@@ -315,10 +323,11 @@ public static class AssertOracle
     ///
     /// Recording is enabled per call by <paramref name="updateGoldens"/> when it
     /// is not null, otherwise by the current recording mode: the
-    /// <c>UPDATE_GOLDENS=1</c> environment variable read at process start, or an
-    /// active <see cref="BeginUpdateGoldens"/> scope. Recording refuses a failed
-    /// spawn (non-zero exit or crash stderr) rather than overwrite a tracked
-    /// golden with empty output.
+    /// innermost open <see cref="BeginUpdateGoldens"/> or
+    /// <see cref="BeginCompareGoldens"/> scope, or without one the
+    /// <c>UPDATE_GOLDENS=1</c> environment variable read at process start. Recording refuses
+    /// a failed spawn (non-zero exit or crash stderr) rather than overwrite a
+    /// tracked golden with empty output.
     ///
     /// Never skips due to bash unavailability — golden mode is designed for
     /// platforms without live bash.
@@ -348,7 +357,7 @@ public static class AssertOracle
         Skip.If(Fixture.PsBashPath is null, "ps-bash binary not found -- build PsBash.Shell first");
 
         var goldenPath = GoldenFilePath(testName);
-        var recording = updateGoldens ?? (ScopedUpdateGoldens.Value || EnvUpdateGoldens);
+        var recording = updateGoldens ?? ScopedUpdateGoldens.Value ?? EnvUpdateGoldens;
 
         // QA rubric Directive 6: golden output must be machine-independent.
         // Spawn ps-bash under a canonical environment — the inherited block is
