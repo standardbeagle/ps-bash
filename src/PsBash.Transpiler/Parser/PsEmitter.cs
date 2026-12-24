@@ -4362,7 +4362,12 @@ public static partial class PsEmitter
                 // from the device (DevicePath), where Test-Path would stat C:\dev\stdout.
                 if (TryGetPureLiteralText(words[1].Parts, out var deviceOperand) && DevicePath.Classify(deviceOperand, windows: false, out _) != DeviceKind.None)
                     return PsBuild.ExitCodeTest($"Invoke-BashTest {PsBuild.SingleQuote(flag)} {PsBuild.SingleQuote(deviceOperand)}", negate: false);
-                var operand = EmitWord(words[1]);
+                // A pattern gets here from `[[ ]]` only, where it is text. Beside a quoted part or an expansion it must be one
+                // string: `[[ -e "$d"/*.log ]]` gave the test two arguments, and it looked at "$d" alone.
+                var operand = words[1].Parts.Any(p => p is WordPart.GlobPart) && words[1].Parts.All(p => p is not (WordPart.TildeSub or WordPart.ProcessSub))
+                    && words[1].Parts.Any(p => p is not (WordPart.GlobPart or WordPart.Literal))
+                    ? FlattenPartsToDoubleQuotedString(PatternsAsText(words[1].Parts))
+                    : EmitWord(words[1]);
                 var path = operand.Length > 0 && operand[0] is '"' or '\'' or '$' or '('
                     ? operand
                     : $"\"{operand}\"";
@@ -4781,6 +4786,10 @@ public static partial class PsEmitter
             or WordPart.BracedVarSub
             or WordPart.CommandSub
             or WordPart.ArithSub;
+
+    /// <summary>The parts of a word that is not expanded (<c>[[ ]]</c>): <c>*</c> is a character.</summary>
+    private static ImmutableArray<WordPart> PatternsAsText(ImmutableArray<WordPart> parts)
+        => parts.Select(p => p is WordPart.GlobPart g ? new WordPart.Literal(g.Pattern) : p).ToImmutableArray();
 
     private static string StripQuotes(string value)
     {
