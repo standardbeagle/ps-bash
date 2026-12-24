@@ -58,7 +58,7 @@ On Windows, which keeps the `:` for hidden streams, a command that would create 
 **A partly quoted name works in tests and `case`.** `[ -f ./"$name" ]` said no although the file was there, and `[ a'b'c = abc ]` and
 `case a'b'c in abc)` did not match. The quote marks were taken for part of the name.
 
-**In `[[ $x =~ ... ]]`, a backslash before a letter or digit only quotes it, as in bash.** `[[ $x =~ \d ]]` now looks for the letter `d`; it
+**In `[[ $x =~ ... ]]`, a backslash before a letter, digit or `_` only quotes it, as in bash.** `[[ $x =~ \d ]]` now looks for the letter `d`; it
 used to look for a digit. If you relied on `\d`, `\s` or `\w` there, write `[0-9]`, `[[:space:]]` or `[[:alnum:]_]`.
 
 ## v0.15.13
