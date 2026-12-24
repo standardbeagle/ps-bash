@@ -307,6 +307,9 @@ public sealed class SessionFolderGoneTests : IClassFixture<TwoSessionsFixture>, 
     [InlineData("GoneNow; /bin/echo ran | cat")]
     [InlineData("GoneNow; command /bin/echo ran 2>&1")]
     [InlineData("( GoneNow ); /bin/echo ran")]
+    [InlineData("GoneNow; awk 'BEGIN { system(\"echo ran\") }'")]
+    [InlineData("GoneNow; echo 'echo ran' | sed e")]
+    [InlineData("GoneNow; psgit version > /dev/null && echo ran")]
     public void WhereTheProcessStandsInItToo_AProgramStillRuns(string bash)
     {
         ChangesFiles.OnlyOnGitHubsMachines();
@@ -473,6 +476,58 @@ public sealed class SessionFolderGoneTests : IClassFixture<TwoSessionsFixture>, 
         Assert.Empty(seen);
         Assert.Equal(never, _one.Runspace.SessionStateProxy.GetVariable("PWD").ToString());
         Assert.Equal(PsBash.Core.BashPath.ToShell(never) + "\n", Run("pwd"));
+    }
+
+    /// <summary>
+    /// What starts a program itself, not through PowerShell, refuses it too where the folder is gone: with the reason, not
+    /// with "not installed", and with 126. The folder never was, so nothing disappears, and none of these programs starts.
+    /// </summary>
+    [Theory]
+    [InlineData("bash", "bash -l -c 'echo ran'")]   // -l: not run inside this shell (NestedShell)
+    [InlineData("awk", "awk 'BEGIN { system(\"echo ran\") }'")]
+    [InlineData("awk", "awk 'BEGIN { while ((\"echo ran\" | getline x) > 0) print x }'")]
+    [InlineData("awk", "awk 'BEGIN { print \"ran\" | \"cat\" }'")]
+    [InlineData("sed", "echo x | sed 'e echo ran'")]
+    [InlineData("sed", "echo 'echo ran' | sed e")]
+    [InlineData("sed", "sed 'e echo ran' 'B/zf'")]
+    [InlineData("psgit", "psgit status")]
+    [InlineData("psgit", "psgit log")]
+    [InlineData("psav", "psav raw -- -version")]
+    [InlineData("nohup", "nohup /bin/sh -c 'echo ran' > 'B/zo' 2>&1; echo \"rc=$?\"; cat 'B/zo'")]
+    public void WhereTheFolderIsGone_WhatStartsAProgramItself_SaysSo(string command, string bash)
+    {
+        using var env = PsBash.Testing.ProcessEnv.Set("PSBASH_NESTED_EXE", Environment.ProcessPath);   // `bash` has one to start
+        PowerShellRuns(_one, "[PsBash.Cmdlets.BashRuntime]::StayIn($ExecutionContext.SessionState, $args[0])", Path.Combine(_root, "never"));
+        if (!bash.Contains("rc=")) bash += "; echo \"rc=$?\"";
+        var said = Run(bash.Replace("'B/", $"'{PsBash.Core.BashPath.ToShell(_b)}/"));
+        Assert.Contains("rc=126\n", said);
+        Assert.Contains(command + ": ", said);
+        Assert.Contains("the current folder is gone", said);
+        Assert.DoesNotContain("ran\n", said);
+        Assert.DoesNotContain("PATH", said);
+    }
+
+    /// <summary>The full-screen views keep the folder they were opened in, and it can disappear under them.</summary>
+    [Fact]
+    public void AViewsFolderThatIsGone_IsTheReason_NotAMissingProgram()
+    {
+        string never = Path.Combine(_root, "never");
+        Assert.Contains("the current folder is gone", GitTuiModel.FetchStatus(never).Error);
+        var ex = Assert.ThrowsAny<IOException>(() => Media.AvRunner.RunPlan(Media.FfmpegPlan.Probe("zf"), never));
+        Assert.Contains("the current folder is gone", ex.Message);
+    }
+
+    /// <summary>A file that is edited in place keeps its text when the script's command could not be run.</summary>
+    [SkippableFact, Trait("Category", ChangesFiles.Category)]
+    public void SedInPlace_WhoseCommandIsRefused_LeavesTheFile()
+    {
+        ChangesFiles.OnlyOnGitHubsMachines();
+        PowerShellRuns(_one, "[PsBash.Cmdlets.BashRuntime]::StayIn($ExecutionContext.SessionState, $args[0])", Path.Combine(_root, "never"));
+        string before = Contents(_b);
+        var said = Run($"sed -i 'e echo ran' '{PsBash.Core.BashPath.ToShell(Path.Combine(_b, "zf"))}'; echo \"rc=$?\"");
+        Assert.Contains("rc=126\n", said);
+        Assert.Contains("the current folder is gone", said);
+        Assert.Equal(before, Contents(_b));
     }
 
     /// <summary>What visits the entries of the directory stack to rebuild or to empty it tells no handler of them.</summary>
