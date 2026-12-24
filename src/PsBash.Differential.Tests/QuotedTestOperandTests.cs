@@ -223,6 +223,12 @@ public class QuotedTestOperandTests
     public Task FileTests_APatternBesideQuotedText()
         => Eq("{\n[ -f \"$d\"/* ]; echo $?; [ -f ./\"$x0\"b* ]; echo $?; [ -f 'a'* ]; echo $?; [ ! -f 'a'* ]; echo $?; [ -f \"$d\"/*.none ]; echo $?; [ ! -f \"$d\"/'a'* ]; echo $?; [ -s ./'o'?d ]; echo $?; [ \"$d\"/a* = dir/abc ]; echo $?; [[ -f \"$d\"/* ]]; echo $?; [[ -f ./'o'?d ]]; echo $?\n} 2>/dev/null");
 
+    /// <summary><c>[[ ]]</c> and the word of a <c>case</c> expand no pattern: it is text of the word.</summary>
+    [SkippableFact]
+    public Task APatternThatIsText_StaysInTheWord()
+        => Eq("t() { echo $?; }; [[ \"$d\"/a* == 'dir/a*' ]]; t; [[ \"$d\"/a* == dir/abc ]]; t; [[ \"$d\"/a* != 'dir/a*' ]]; t; [[ -n \"$d\"/* ]]; t; [[ -z \"$d\"/* ]]; t; [[ \"$d\"/a* ]]; t; [[ a*'b' == 'a*b' ]]; t; [[ $d/a? == 'dir/a?' ]]; t; [[ \"$d\"/[a]* =~ ^dir/.a.. ]]; t; [[ \"$d\"/a* < dir/b ]]; t\n"
+            + "case \"$d\"/a* in dir/abc) echo file;; 'dir/a*') echo text;; *) echo other;; esac; case a*'b' in 'a*b') echo text;; *) echo other;; esac; case $d/a? in 'dir/a?') echo text;; *) echo other;; esac; case *'c' in '*c') echo text;; *) echo other;; esac");
+
     /// <summary>Beside the tests.</summary>
     [SkippableFact]
     public Task ForItemsAndHereStrings()
