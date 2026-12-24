@@ -1,0 +1,19 @@
+PSBASH-ORACLE-CASSETTE v1
+bash-version: 5.3.9(1)-release
+exit-code: 0
+script-length: 830
+stdout-length: 52
+stderr-length: 0
+==== SCRIPT ====
+cd "$(mktemp -d)" || exit 1; LC_ALL=C; mkdir folder dirs1 dirs2 sub two; for n in one.log a.txt b.txt sub/m.log two/a.txt two/b.txt; do echo x > $n; done; : > no.empty; d=sub; s() { printf '%s ' $1; }; {
+[ -n *.log ]; s $?; [ -z *.log ]; s $?; [ *.log ]; s $?; [ *.none ]; s $?; [ *.txt ]; s $?; [ *.log = one.log ]; s $?; [ one.log = *.log ]; s $?; [ one.log != *.log ]; s $?; [ '*.log' = *.log ]; s $?; [ '*.none' = *.none ]; s $?; echo
+[ -e *.log -a -f a.txt ]; s $?; [ -d *.log -o -d fold* ]; s $?; [ -e *.log ] && s and; [ -e *.none ] || s or; [ \( -e *.log \) ]; s $?; [ ! \( -e *.log \) ]; s $?; while [ -d fold* ]; do s loop; break; done; echo
+p='*.log'; [ -e $p ]; s $?; [ -e "$p" ]; s $?; [ -e '*.log' ]; s $?; [ -e \*.log ]; s $?; [ "$d"/*.log = sub/m.log ]; s $?; set -f; [ -e *.log ]; s $?; set +f; echo
+} 2>/dev/null
+==== STDOUT ====
+0 1 0 0 2 0 0 1 1 0
+0 0 and or 0 1 loop
+0 1 1 1 0 1
+
+==== STDERR ====
+

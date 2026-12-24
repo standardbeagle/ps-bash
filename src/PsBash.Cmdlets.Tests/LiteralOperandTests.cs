@@ -95,6 +95,52 @@ public class LiteralOperandTests : IClassFixture<SharedPwshFixture>
     public void NamesDrive_IsTheRuleOnBothKindsOfSystem(string path, bool windows, bool expected) =>
         Assert.Equal(expected, ProviderPaths.NamesDrive(path, windows));
 
+    [Theory]
+    [InlineData(@"C:\d\Temp:x", true, true)]
+    [InlineData("Temp:x", true, true)]
+    [InlineData("./a:b", true, true)]
+    [InlineData("C:/d/f.txt:s", true, true)]
+    [InlineData(@"\\?\C:\d\a:b", true, true)]
+    [InlineData(@"\\server\share\a:b", true, true)]
+    [InlineData(@"C:\d\x", true, false)]
+    [InlineData("C:x", true, false)]
+    [InlineData(@"\\?\C:\d\x", true, false)]
+    [InlineData(@"\\server\share\x", true, false)]
+    [InlineData("plain", true, false)]
+    [InlineData("", true, false)]
+    [InlineData("/d/Temp:x", false, false)]
+    public void NamesStream_IsAColonAfterTheDrive(string path, bool windows, bool expected) =>
+        Assert.Equal(expected, ProviderPaths.NamesStream(path, windows));
+
+    /// <summary><c>echo x &gt; 'Temp:x'</c> left an empty file <c>Temp</c> with the text in a hidden stream, and status 0.</summary>
+    [SkippableTheory]
+    [InlineData("'x' | Invoke-BashRedirect -Path 'Temp:x'")]
+    [InlineData("'x' | Invoke-BashTee 'Temp:x'")]
+    [InlineData("Invoke-BashTouch 'Temp:x'")]
+    [InlineData("Invoke-BashCp src 'Temp:x'")]
+    [InlineData("Invoke-BashCp src './Temp:x'")]
+    [InlineData("'x' | Invoke-BashSplit - 'Temp:x'")]
+    public void OnWindows_AColonInANewName_IsRefused(string command)
+    {
+        Skip.IfNot(OperatingSystem.IsWindows(), "a colon in a name opens a stream on Windows only");
+        string dir = Directory.CreateTempSubdirectory("psb-colon-").FullName;
+        try
+        {
+            File.WriteAllText(Path.Combine(dir, "src"), "x");
+            var pwsh = _fixture.AcquireFresh();
+            pwsh.AddScript($"Set-Location -LiteralPath '{dir}'; {InBash}{command} 2>&1 | Out-String; \"status $LASTEXITCODE\"");
+            string output = string.Join("\n", pwsh.Invoke());
+            pwsh.Commands.Clear();
+            pwsh.AddScript("Remove-Variable -Scope Global __BashOperandsExpanded -ErrorAction Ignore; Set-Location -LiteralPath ([System.IO.Path]::GetTempPath())").Invoke();
+            pwsh.Commands.Clear();
+
+            Assert.Contains("cannot hold ':' on Windows", output);
+            Assert.Contains("status 1", output);
+            Assert.Equal(["src"], Directory.GetFileSystemEntries(dir).Select(Path.GetFileName));
+        }
+        finally { Directory.Delete(dir, recursive: true); }
+    }
+
     /// <summary>Decided, not left over: <c>Import-Module PsBash; Invoke-BashCat ~/x</c> reads the home directory.</summary>
     [Fact]
     public void ADirectCall_KeepsPowerShellsReading() => WithSession(bash: false, (session, _) =>

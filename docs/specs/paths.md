@@ -162,6 +162,12 @@ with `~`. PowerShell's provider expands a leading `~` itself, and reads what sta
 | `'~/x'`, `"$t"` with t=`~/x` | the file `~/x` here | the same | the home directory's `x` |
 | `Temp:x`, `Env:PATH`, `FileSystem::f` | a file of that name | the same | PowerShell's drive or provider |
 | `C:/x`, `C:\x` on Windows | the drive | the drive | the drive |
+| a new file `Temp:x`, `f.txt:s` on Windows | not compared | refused, status 1 | refused, status 1 |
+
+Windows keeps the `:` in a name for hidden streams: written to, `Temp:x` is an empty file `Temp` whose text nothing shows. A command
+that would create or write such a name says `Invalid argument (a file name cannot hold ':' on Windows)`
+(`FileSystemHelpers.SlashedNameErrno`, the check before a name is created). A letter alone is a drive: `a:b` is `b` on drive `a:`.
+Reading a stream that exists (`cat f.txt:Zone.Identifier`) still works.
 
 `ProviderPaths.Unresolved` decides, and `$global:__BashOperandsExpanded` tells the two kinds of caller apart: it is the switch
 that also stops a command from expanding `*` itself ("Pathname expansion" in [emitter-strategy.md](emitter-strategy.md)). A host

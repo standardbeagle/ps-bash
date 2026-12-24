@@ -149,6 +149,18 @@ internal static class ProviderPaths
         throw new FileNotFoundException("No such file or directory", path);
     }
 
+    /// <summary>
+    /// On Windows a <c>:</c> after the drive opens a hidden stream of the file before it: <c>echo x &gt; 'Temp:x'</c> made an empty
+    /// file <c>Temp</c>, whose text no <c>ls</c> or <c>cat Temp</c> shows, and status 0. <c>\\?\C:\x</c> has its drive after the prefix.
+    /// </summary>
+    internal static bool NamesStream(string path, bool windows)
+    {
+        if (!windows) return false;
+        int start = path.StartsWith(@"\\?\", System.StringComparison.Ordinal) || path.StartsWith("//?/", System.StringComparison.Ordinal) ? 4 : 0;
+        if (path.Length > start + 1 && path[start + 1] == ':' && char.IsAsciiLetter(path[start])) start += 2;
+        return path.IndexOf(':', start) >= 0;
+    }
+
     private static bool HoldsBackslash(string path) =>
         !System.OperatingSystem.IsWindows() && path.IndexOf('\\') >= 0;
 

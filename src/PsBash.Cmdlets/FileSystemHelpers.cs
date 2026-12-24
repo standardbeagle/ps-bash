@@ -750,6 +750,9 @@ internal static class FileSystemHelpers
         Link,
     }
 
+    /// <summary>EINVAL's text, with the reason: no bash message would explain it.</summary>
+    internal const string ColonInName = "Invalid argument (a file name cannot hold ':' on Windows)";
+
     /// <summary>ENOENT's text, as <see cref="SlashedNameErrno"/> returns it.</summary>
     public const string NoSuchFileOrDirectory = "No such file or directory";
 
@@ -760,9 +763,12 @@ internal static class FileSystemHelpers
     /// "Not a directory" for an existing non-directory, else ENOENT; link/symlink are "File exists" for any existing
     /// entry, else ENOENT. Windows and .NET drop the slash, so without this <c>ln a eight/</c> made a file <c>eight</c>
     /// and <c>install a thirteen/</c> a directory. Guard: <c>TrailingSlashOperandGuardTests</c>.
+    /// <para>A name that would be a hidden stream on Windows is refused here too (<see cref="ProviderPaths.NamesStream"/>);
+    /// for a link the system refuses it itself.</para>
     /// </summary>
     public static string? SlashedNameErrno(string path, NameUse use)
     {
+        if (use != NameUse.Link && ProviderPaths.NamesStream(path, OperatingSystem.IsWindows())) return ColonInName;
         if (!Path.EndsInDirectorySeparator(path) || Directory.Exists(path)) return null;
         var name = WithoutTrailingSeparators(path);
         if (name.Length == path.Length) return null;   // a root

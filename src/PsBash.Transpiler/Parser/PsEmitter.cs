@@ -4176,23 +4176,23 @@ public static partial class PsEmitter
     /// `[ -n $a ]`, `[ $e = '' ]`: `[` is a command, so an unquoted expansion is split into words (an empty one is
     /// none) before `test` sees them, and the expression's shape is only known at run time. With `a` empty,
     /// `[ -n $a ]` is `[ -n ]` (true) and `[ $e = '' ]` is `[ = '' ]` (status 2); both were compared as one
-    /// operand. `$#`, `$?`, `$$` and `$!` never split. A glob word keeps the static path.
+    /// operand. `$#`, `$?`, `$$` and `$!` never split. A pattern word is as many words as it has matches: one is that file,
+    /// two are too many (`[ -e *.log ]`; the static file test takes its operand as a name).
     /// A quoted `&lt;` / `&gt;` (ASCII string order) also goes to the runtime: the static path dropped it
     /// (`[ a '&lt;' b ]` emitted `('a'  'b')`), and `[ -z '&gt;' -- ]` is a binary `&gt;`, not `-z`.
     /// </summary>
     private static bool HasRunTimeTestWords(ImmutableArray<CompoundWord> words)
     {
-        bool split = false, glob = false;
         foreach (var w in words)
         {
             if (TryGetPureLiteralText(w.Parts, out var lit) && lit is "<" or ">") return true;
-            if (w.Parts.Any(p => p is WordPart.GlobPart)) { glob = true; continue; }
+            if (w.Parts.Any(p => p is WordPart.GlobPart)) return true;
             if (w.Parts is [WordPart.SimpleVarSub { Name: "#" or "?" or "$" or "!" }]
                 or [WordPart.BracedVarSub { Name: "#" or "?" or "$" or "!", Suffix: null }])
                 continue;
-            if (IsUnquotedSplitWord(w)) split = true;
+            if (IsUnquotedSplitWord(w)) return true;
         }
-        return split && !glob;
+        return false;
     }
 
     /// <summary>The `[ ]` word list, IFS-split at run time, evaluated by the runtime `test` (status 2 flags a bad expression).</summary>
@@ -4297,8 +4297,7 @@ public static partial class PsEmitter
 
         // `[ a $op a ]`: the operator is only known at run time (and the expansion may split into several
         // words), so hand the IFS-split word list to the runtime `test` evaluator.
-        if (!extended && words.Length == 3 && GetLiteralValue(words[1]) is null && IsUnquotedSplitWord(words[1])
-            && !words.Any(w => w.Parts.Any(p => p is WordPart.GlobPart)))
+        if (!extended && words.Length == 3 && GetLiteralValue(words[1]) is null && IsUnquotedSplitWord(words[1]))
         {
             string a0 = IsUnquotedSplitWord(words[0]) ? EmitUnquotedSplitWordArray(words[0]) : EmitTestOperand(words[0]);
             string a2 = IsUnquotedSplitWord(words[2]) ? EmitUnquotedSplitWordArray(words[2]) : EmitTestOperand(words[2]);
@@ -4805,11 +4804,6 @@ public static partial class PsEmitter
             or WordPart.CommandSub
             or WordPart.ArithSub;
 
-    /// <summary>
-    /// A for-list word to expand against the filesystem: its EMITTED text carries a glob character AND the
-    /// word itself has an unquoted glob part. The text test alone matched the regex inside a quoted
-    /// <c>"$(cmd)"</c>'s emitted <c>-replace '(\r?\n)+$'</c>, so a quoted substitution was "globbed".
-    /// </summary>
     private static string StripQuotes(string value)
     {
         if (value.Length >= 2 && value[0] == '"' && value[^1] == '"')
