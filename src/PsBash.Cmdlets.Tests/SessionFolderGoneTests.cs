@@ -490,6 +490,7 @@ public sealed class SessionFolderGoneTests : IClassFixture<TwoSessionsFixture>, 
     [InlineData("sed", "echo x | sed 'e echo ran'")]
     [InlineData("sed", "echo 'echo ran' | sed e")]
     [InlineData("sed", "sed 'e echo ran' 'B/zf'")]
+    [InlineData("sed", "printf 'first\\nx\\n' | sed '2e echo ran'")]
     [InlineData("psgit", "psgit status")]
     [InlineData("psgit", "psgit log")]
     [InlineData("psav", "psav raw -- -version")]

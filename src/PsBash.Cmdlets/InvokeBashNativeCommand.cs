@@ -322,7 +322,7 @@ public sealed class InvokeBashNativeCommand : BashCmdlet
         {
             foreach (var a in args) psi.ArgumentList.Add(a);
         }
-        if (SessionDirectory.ForProgram(cmdlet.SessionState) is { } folder) psi.WorkingDirectory = folder;
+        SessionDirectory.StartIn(psi, cmdlet.SessionState);
         return psi;
     }
 

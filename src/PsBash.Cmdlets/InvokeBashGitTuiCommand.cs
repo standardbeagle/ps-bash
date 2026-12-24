@@ -54,9 +54,14 @@ public sealed class InvokeBashGitTuiCommand : BashCmdlet
             return;
         }
 
-        string? cwd = null;
-        try { cwd = SessionDirectory.StartOf(SessionState); }
-        catch { /* provider path unavailable — git inherits the process cwd */ }
+        string? cwd;
+        try { cwd = SessionDirectory.ForProgram(SessionState); }
+        catch (SessionDirectory.FolderGoneException ex)
+        {
+            FileSystemHelpers.WriteBashError(this, "gtui: " + ex.Message);
+            FileSystemHelpers.SetLastExitCode(this, SessionDirectory.FolderGoneException.Status);
+            return;
+        }
 
         StyledInteractiveSession.RunGitStatus(cwd, _stop.Token);
         FileSystemHelpers.SetLastExitCode(this, 0);

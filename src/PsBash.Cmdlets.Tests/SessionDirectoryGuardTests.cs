@@ -44,6 +44,19 @@ public class SessionDirectoryGuardTests
     public void NothingReadsPowerShellsLocationAsTheShellsFolder()
         => Check(LocationRead, LocationReaders, "PsBash.Cmdlets", "PsBash.Module", "PsBash.Host", "PsBash.Shell", "PsBash.Transpiler");
 
+    private static readonly Dictionary<string, (int Count, string Why)> Starters = new(StringComparer.Ordinal)
+    {
+        ["SessionDirectory.cs"] = (1, "the owner, StartIn: a folder that is gone is refused with the reason"),
+        ["ChildStdio.cs"] = (1, "passes on what the caller set"),
+        ["DetachedProcess.cs"] = (1, "nohup's child; nohup asks ForProgram"),
+    };
+
+    private static readonly Regex Start = new(@"\bWorkingDirectory\s*=(?!=)", RegexOptions.Compiled);
+
+    /// <summary>A cmdlet that starts a program asks <c>SessionDirectory.StartIn</c> for its folder.</summary>
+    [Fact]
+    public void NoCmdletPicksAProgramsFolderItself() => Check(Start, Starters, "PsBash.Cmdlets");
+
     private static void Check(Regex read, Dictionary<string, (int Count, string Why)> readers, params string[] projects)
     {
         var dir = new DirectoryInfo(AppContext.BaseDirectory);

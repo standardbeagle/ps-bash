@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Management.Automation;
 using System.Management.Automation.Runspaces;
 using System.Runtime.CompilerServices;
@@ -140,8 +141,27 @@ internal static class SessionDirectory
     {
         if ((Ahead(session) ?? LocationOf(session)) is not { Length: > 0 } folder) return null;
         if (Directory.Exists(folder)) return folder;
-        return ProcessStandsIn(folder) ? null
-            : throw new DirectoryNotFoundException($"the current folder is gone: {folder}: No such file or directory");
+        return ProcessStandsIn(folder) ? null : throw new FolderGoneException(folder);
+    }
+
+    /// <summary>Makes the program start where <see cref="ForProgram"/> says; throws as it does.</summary>
+    internal static void StartIn(ProcessStartInfo psi, SessionState session) => StartIn(psi, ForProgram(session));
+
+    /// <summary>The same for a view that keeps the folder it was opened in (<see cref="ForProgram"/>'s answer then): it can be
+    /// gone since. The OS would report it as a program that cannot be found.</summary>
+    internal static void StartIn(ProcessStartInfo psi, string? folder)
+    {
+        if (string.IsNullOrEmpty(folder)) return;
+        if (!Directory.Exists(folder)) throw new FolderGoneException(folder);
+        psi.WorkingDirectory = folder;
+    }
+
+    /// <summary>A program was not started, because the folder it belongs in is gone. A command says so and ends with
+    /// <see cref="Status"/>, bash's for what is there and cannot be run.</summary>
+    internal sealed class FolderGoneException(string folder)
+        : DirectoryNotFoundException($"the current folder is gone: {folder}: No such file or directory")
+    {
+        public const int Status = 126;
     }
 
     /// <summary>Whether the folder PowerShell's location names is gone.</summary>

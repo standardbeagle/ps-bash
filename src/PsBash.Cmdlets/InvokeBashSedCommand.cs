@@ -231,12 +231,7 @@ public sealed class InvokeBashSedCommand : BashCmdlet
         psi.RedirectStandardOutput = true;
         psi.RedirectStandardError = true;
         psi.CreateNoWindow = true;
-        try
-        {
-            var loc = SessionDirectory.StartOf(SessionState);
-            if (!string.IsNullOrEmpty(loc)) psi.WorkingDirectory = loc;
-        }
-        catch { /* inherit */ }
+        SessionDirectory.StartIn(psi, SessionState);   // refused: sed stops there (Refused)
 
         var res = BashRuntime.RunChildProcess(psi, BashRuntime.NoTimeLimit, null, _stop.Token);
         if (!string.IsNullOrEmpty(res.Stderr)) FileSystemHelpers.WriteStderr(this, res.Stderr.TrimEnd('\n', '\r'));
@@ -552,21 +547,33 @@ public sealed class InvokeBashSedCommand : BashCmdlet
 
     protected override void ProcessRecord()
     {
-        if (_regexTimedOut) return;
+        if (_stoppedEarly) return;
         try
         {
             if (_lines.Feed(InputObject) is { } record) { InputObject = record; ProcessInputRecord(); }
         }
         catch (Exception ex) when (RegexTimeout.Is(ex)) { RegexTimedOut(); }
+        catch (SessionDirectory.FolderGoneException ex) { Refused(ex); }
     }
 
-    // A match ran out of its time budget: GNU sed's runtime-error status (4) and one message; sed stops there.
-    private bool _regexTimedOut;
+    // sed stops there: its status and its one message are given.
+    private bool _stoppedEarly;
+    private int _stoppedStatus;
 
+    // A match ran out of its time budget: GNU sed's runtime-error status (4).
     private void RegexTimedOut()
     {
-        _regexTimedOut = true;
-        RegexTimeout.Report(this, "sed", 4);
+        _stoppedEarly = true;
+        RegexTimeout.Report(this, "sed", _stoppedStatus = 4);
+    }
+
+    // `e` has no folder to run its command in. Without the command's output what sed would write is not what was asked for.
+    private void Refused(SessionDirectory.FolderGoneException ex)
+    {
+        _stoppedEarly = true;
+        _debugSink?.Complete();   // the lines before this one were already sed's output
+        FileSystemHelpers.WriteBashError(this, "sed: " + ex.Message);
+        FileSystemHelpers.SetLastExitCode(this, _stoppedStatus = SessionDirectory.FolderGoneException.Status);
     }
 
     private void ProcessInputRecord()
@@ -634,14 +641,17 @@ public sealed class InvokeBashSedCommand : BashCmdlet
     {
         try
         {
-            if (!_regexTimedOut)
+            if (!_stoppedEarly)
             {
                 if (_lines.Flush() is { } last) { InputObject = last; ProcessInputRecord(); }
                 if (_pipelineMode) FinishPipeline();
                 else _fileRun?.Invoke();
             }
+            // Again: the stage before (`echo x | sed ...`) set its own status after the record sed stopped at.
+            else FileSystemHelpers.SetLastExitCode(this, _stoppedStatus);
         }
         catch (Exception ex) when (RegexTimeout.Is(ex)) { RegexTimedOut(); }
+        catch (SessionDirectory.FolderGoneException ex) { Refused(ex); }
         finally { CloseFiles(); }
     }
 
@@ -939,7 +949,7 @@ public sealed class InvokeBashSedCommand : BashCmdlet
         }
         catch (Exception ex)
         {
-            if (FileSystemHelpers.IsPipelineStop(ex) || RegexTimeout.Is(ex)) { TryDelete(tmp); throw; }
+            if (FileSystemHelpers.IsPipelineStop(ex) || RegexTimeout.Is(ex) || ex is SessionDirectory.FolderGoneException) { TryDelete(tmp); throw; }
             TryDelete(tmp);
             EmitError($"sed: {BashPath.ToShell(target)}: {ex.Message}");
             return false;

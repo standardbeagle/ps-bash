@@ -126,11 +126,20 @@ public sealed class InvokeBashNohupCommand : BashCmdlet
             return;
         }
 
+        string? folder;
+        try { folder = SessionDirectory.ForProgram(SessionState); }
+        catch (SessionDirectory.FolderGoneException ex)
+        {
+            Fail($"nohup: failed to run command '{rest[0]}': {ex.Message}", SessionDirectory.FolderGoneException.Status,
+                defaultLog ? null : outPath, append, errToOut, errPath, errAppend);
+            return;
+        }
+
         if (defaultLog)
             FileSystemHelpers.WriteStderr(this, "nohup: ignoring input and appending output to 'nohup.out'");
         try
         {
-            using var child = DetachedProcess.SpawnChild(exe, exeArgs, cwd, outPath, append || defaultLog, errPath, errAppend);
+            using var child = DetachedProcess.SpawnChild(exe, exeArgs, folder, outPath, append || defaultLog, errPath, errAppend);
             if (background)
             {
                 InvokeCommand.InvokeScript("param($p) $global:BashBgLastPid = $p", child.Pid);

@@ -191,15 +191,18 @@ public sealed class InvokeBashLessCommand : BashCmdlet
             {
                 FileName = nativeSource!,
                 UseShellExecute = false,
-                WorkingDirectory = SessionDirectory.StartOf(SessionState),
             };
             foreach (var a in pagerArgs) psi.ArgumentList.Add(a);
             // Raw Process.Start (interactive pager — exempt from RunChildProcess),
             // so the bash-variable materialization seam must be applied here too.
             BashVariableStore.ApplyTo(psi);
             // A less.cmd shim: through cmd.exe with each argument escaped for it (BatchFile, CVE-2024-24576).
-            try { PsBash.Core.Runtime.Processes.BatchFile.Prepare(psi); }
-            catch (ArgumentException ex)
+            try
+            {
+                SessionDirectory.StartIn(psi, SessionState);
+                PsBash.Core.Runtime.Processes.BatchFile.Prepare(psi);
+            }
+            catch (Exception ex) when (ex is ArgumentException or SessionDirectory.FolderGoneException)
             {
                 FileSystemHelpers.WriteBashError(this, "less: " + ex.Message);
                 FileSystemHelpers.SetLastExitCode(this, 126);

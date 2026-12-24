@@ -245,7 +245,7 @@ public sealed class InvokeBashBashCommand : BashCmdlet
 
         try
         {
-            if (SessionDirectory.ForProgram(SessionState) is { } folder) psi.WorkingDirectory = folder;
+            SessionDirectory.StartIn(psi, SessionState);
             // Streaming spawn: output is emitted while the child runs (progress shows, `2>&1` keeps its order), no
             // time budget, kill-tree on StopProcessing. Without piped input the child's stdin is closed at once, so a
             // no-args / REPL-mode child sees EOF and exits instead of hanging on a read. Under `2>&1` (or any merge) the
@@ -257,7 +257,7 @@ public sealed class InvokeBashBashCommand : BashCmdlet
         {
             if (FileSystemHelpers.IsPipelineStop(ex)) throw;
             FileSystemHelpers.WriteBashError(this, "bash: " + ex.Message);
-            FileSystemHelpers.SetLastExitCode(this, 1);
+            FileSystemHelpers.SetLastExitCode(this, ex is SessionDirectory.FolderGoneException ? SessionDirectory.FolderGoneException.Status : 1);
         }
     }
 

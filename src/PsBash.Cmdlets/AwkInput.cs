@@ -443,12 +443,11 @@ internal sealed class AwkShell
             psi.ArgumentList.Add(inputPath is null ? command : WithInput(command, inputPath));
         }
 
-        try
+        try { SessionDirectory.StartIn(psi, _cmdlet.SessionState); }
+        catch (SessionDirectory.FolderGoneException ex)
         {
-            var loc = SessionDirectory.StartOf(_cmdlet.SessionState);
-            if (!string.IsNullOrEmpty(loc)) psi.WorkingDirectory = loc;
+            throw new AwkInterpreter.AwkRuntimeException("fatal: " + ex.Message, SessionDirectory.FolderGoneException.Status);
         }
-        catch { /* not a filesystem location: inherit */ }
         return psi;
     }
 }
