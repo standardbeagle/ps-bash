@@ -205,7 +205,8 @@ public sealed class InvokeBashBashCommand : BashCmdlet
         // In the host when it can be (NestedShell): no launcher process, no slot host; the launcher runs the rest.
         if (!_programOnStdin && TryStartInHost(forwarded, keepStdinOpen)) return;
 
-        string? psBashExe = ResolvePsBashExecutable(this) ?? ResolveHostShell();
+        string? own = ResolvePsBashExecutable(this);
+        string? psBashExe = own ?? ResolveHostShell();
         if (string.IsNullOrEmpty(psBashExe))
         {
             FileSystemHelpers.WriteBashError(this, "bash: ps-bash executable not found");
@@ -245,7 +246,7 @@ public sealed class InvokeBashBashCommand : BashCmdlet
 
         try
         {
-            SessionDirectory.StartIn(psi, SessionState);
+            SessionDirectory.StartIn(psi, SessionState, psBash: own is not null);
             // Streaming spawn: output is emitted while the child runs (progress shows, `2>&1` keeps its order), no
             // time budget, kill-tree on StopProcessing. Without piped input the child's stdin is closed at once, so a
             // no-args / REPL-mode child sees EOF and exits instead of hanging on a read. Under `2>&1` (or any merge) the

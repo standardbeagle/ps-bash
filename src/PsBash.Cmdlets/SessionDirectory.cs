@@ -155,8 +155,19 @@ internal static class SessionDirectory
         return ProcessStandsIn(folder) ? null : throw new FolderGoneException(folder);
     }
 
-    /// <summary>Makes the program start where <see cref="ForProgram"/> says; throws as it does.</summary>
-    internal static void StartIn(ProcessStartInfo psi, SessionState session) => StartIn(psi, ForProgram(session));
+    /// <summary>
+    /// The same for a program that is ps-bash itself. It is told its folder by name, so it never runs in one that is gone, also
+    /// where the process stands in that folder: throws then. Left to the started ps-bash, the refusal is only an exit status and no
+    /// output, which <c>sed -i e</c> took for the command's output and wrote over the file.
+    /// </summary>
+    internal static string? ForPsBash(SessionState session)
+        => (Ahead(session) ?? LocationOf(session)) is { Length: > 0 } folder && !Directory.Exists(folder)
+            ? throw new FolderGoneException(folder) : ForProgram(session);
+
+    /// <summary>Makes the program start where <see cref="ForProgram"/> says, or <see cref="ForPsBash"/> when it is ps-bash; throws
+    /// as they do.</summary>
+    internal static void StartIn(ProcessStartInfo psi, SessionState session, bool psBash = false)
+        => StartIn(psi, psBash ? ForPsBash(session) : ForProgram(session));
 
     /// <summary>The same for a view that keeps the folder it was opened in (<see cref="ForProgram"/>'s answer then): it can be
     /// gone since. The OS would report it as a program that cannot be found.</summary>

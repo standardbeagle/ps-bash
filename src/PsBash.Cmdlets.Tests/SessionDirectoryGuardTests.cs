@@ -57,6 +57,22 @@ public class SessionDirectoryGuardTests
     [Fact]
     public void NoCmdletPicksAProgramsFolderItself() => Check(Start, Starters, "PsBash.Cmdlets");
 
+    /// <summary>A cmdlet that starts ps-bash refuses a folder that is gone itself: the started one's refusal looks like a command
+    /// without output (<c>sed -i e</c> emptied the file).</summary>
+    [Fact]
+    public void WhoeverStartsAPsBash_AsksForItsFolder()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null && !Directory.Exists(Path.Combine(dir.FullName, "src", "PsBash.Cmdlets"))) dir = dir.Parent;
+        Assert.NotNull(dir);
+        var starters = Directory.EnumerateFiles(Path.Combine(dir!.FullName, "src", "PsBash.Cmdlets"), "*.cs")
+            .Select(f => (Name: Path.GetFileName(f), Text: File.ReadAllText(f)))
+            .Where(f => f.Text.Contains("ResolvePsBashExecutable(")).ToList();
+        Assert.Equal(["AwkInput.cs", "InvokeBashBashCommand.cs", "InvokeBashNohupCommand.cs", "InvokeBashSedCommand.cs"],
+            starters.Select(f => f.Name).Order(StringComparer.Ordinal));
+        Assert.All(starters, f => Assert.True(f.Text.Contains("psBash: ") || f.Text.Contains("SessionDirectory.ForPsBash("), f.Name));
+    }
+
     private static void Check(Regex read, Dictionary<string, (int Count, string Why)> readers, params string[] projects)
     {
         var dir = new DirectoryInfo(AppContext.BaseDirectory);

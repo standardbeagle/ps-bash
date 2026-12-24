@@ -231,7 +231,7 @@ public sealed class InvokeBashSedCommand : BashCmdlet
         psi.RedirectStandardOutput = true;
         psi.RedirectStandardError = true;
         psi.CreateNoWindow = true;
-        SessionDirectory.StartIn(psi, SessionState);   // refused: sed stops there (Refused)
+        SessionDirectory.StartIn(psi, SessionState, psBash: !string.IsNullOrEmpty(exe));   // refused: sed stops there (Refused)
 
         var res = BashRuntime.RunChildProcess(psi, BashRuntime.NoTimeLimit, null, _stop.Token);
         if (!string.IsNullOrEmpty(res.Stderr)) FileSystemHelpers.WriteStderr(this, res.Stderr.TrimEnd('\n', '\r'));

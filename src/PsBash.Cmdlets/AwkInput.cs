@@ -443,7 +443,7 @@ internal sealed class AwkShell
             psi.ArgumentList.Add(inputPath is null ? command : WithInput(command, inputPath));
         }
 
-        try { SessionDirectory.StartIn(psi, _cmdlet.SessionState); }
+        try { SessionDirectory.StartIn(psi, _cmdlet.SessionState, psBash: !string.IsNullOrEmpty(_exe)); }
         catch (SessionDirectory.FolderGoneException ex)
         {
             throw new AwkInterpreter.AwkRuntimeException("fatal: " + ex.Message, SessionDirectory.FolderGoneException.Status);
