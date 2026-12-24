@@ -33,9 +33,13 @@ public static class BashEre
         return false;
     }
 
+    /// <summary>False for a regex both read alike, which is most of them.</summary>
+    public static bool NeedsConversion(string pattern)
+        => pattern.Contains('{') || pattern.Contains("[:", StringComparison.Ordinal) || HasQuotedWordChar(pattern);
+
     public static string ToDotNet(string pattern)
     {
-        if (pattern.IndexOf('{') < 0 && !pattern.Contains("[:", StringComparison.Ordinal) && !HasQuotedWordChar(pattern)) return pattern;
+        if (!NeedsConversion(pattern)) return pattern;
         var sb = new StringBuilder(pattern.Length + 8);
         bool atom = false;  // something a repetition can apply to precedes this position
         bool quantified = false;    // the last atom already carries a repetition
