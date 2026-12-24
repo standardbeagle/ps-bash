@@ -144,12 +144,13 @@ public class ExportedEnvironmentDifferentialTests
     {
         SkipWithout(program);
         var s = Setter(setter);
-        Skip.If(s.SetButUnexported && !Recording,
-            "known gap: a program started by PowerShell's native-command processor inherits unexported variables "
-            + "(environment-model.md, Remaining gap)");
         return AssertOracle.EqualAsync(
             Script(s.Script, PlainProgramObservers.Replace("PROG", Program(program), StringComparison.Ordinal)),
-            timeout: TimeSpan.FromSeconds(180));
+            timeout: TimeSpan.FromSeconds(180),
+            knownGap: s.SetButUnexported
+                ? "a program started by PowerShell's native-command processor inherits unexported variables "
+                  + "(environment-model.md, Remaining gap)"
+                : null);
     }
 
     private static bool Recording => Environment.GetEnvironmentVariable("PSBASH_ORACLE_RECORD") == "1";

@@ -27,6 +27,9 @@ jobs:
         with:
           dotnet-version: '10.0.x'
 
+      # The rg cases record the real rg, which the image lacks.
+      - run: sudo apt-get update -q && sudo apt-get install -yq ripgrep
+
       - name: Re-record cassettes with live bash
         id: record
         # Not blocking because the drift must still be captured and uploaded when a test fails here; the last step,
@@ -34,7 +37,9 @@ jobs:
         continue-on-error: true
         env:
           PSBASH_ORACLE_RECORD: '1'
-        run: ./scripts/test.sh src/PsBash.Differential.Tests
+        # The runner starts every step with SIGPIPE ignored, and children inherit that: `yes | head -1` then prints
+        # "Broken pipe", which no terminal shows. Record as a normal shell runs.
+        run: env --default-signal=PIPE ./scripts/test.sh src/PsBash.Differential.Tests
 
       - name: Capture cassette drift
         id: diff
@@ -43,7 +48,8 @@ jobs:
           # Intent-to-add makes brand-new cassettes visible to git diff while
           # leaving the worktree content intact for the uploaded artifact.
           git add --intent-to-add -- src/PsBash.Differential.Tests/Cassettes
-          git diff --no-color -- src/PsBash.Differential.Tests/Cassettes > /tmp/cassette-drift.diff
+          # The line that names the recording bash is provenance: a cassette that changed nowhere else has not drifted.
+          git diff --no-color -I '^bash-version: ' -- src/PsBash.Differential.Tests/Cassettes > /tmp/cassette-drift.diff
           if [ -s /tmp/cassette-drift.diff ]; then
             echo "drift=yes" >> "$GITHUB_OUTPUT"
             head -200 /tmp/cassette-drift.diff
