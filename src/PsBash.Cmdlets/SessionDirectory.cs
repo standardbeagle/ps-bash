@@ -170,9 +170,13 @@ internal static class SessionDirectory
     /// <summary>A program was not started, because the folder it belongs in is gone. A command says so and ends with
     /// <see cref="Status"/>, bash's for what is there and cannot be run.</summary>
     internal sealed class FolderGoneException(string folder)
-        : DirectoryNotFoundException($"the current folder is gone: {folder}: No such file or directory")
+        : DirectoryNotFoundException($"{Says}{folder}: No such file or directory")
     {
         public const int Status = 126;
+
+        /// <summary>What comes before the folder. <see cref="OperandDisplay"/> leaves that folder its full name: <c>.</c> would
+        /// not say which one is gone.</summary>
+        public const string Says = "the current folder is gone: ";
     }
 
     /// <summary>Whether the folder PowerShell's location names is gone.</summary>

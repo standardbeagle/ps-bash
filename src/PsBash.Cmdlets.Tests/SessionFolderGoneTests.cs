@@ -153,14 +153,30 @@ public sealed class SessionFolderGoneTests : IClassFixture<TwoSessionsFixture>, 
     [InlineData("env -C 'B' GoneNow; { echo x > zo; } & wait $!", How.Delete)]
     [InlineData("GoneNow; { echo x > zo; } & wait $!", How.Rename)]
     [InlineData("GoneNow; { echo x > zo; } & wait $!", How.Delete)]
-    [InlineData("( cd 'B'; GoneNow ) & wait; echo x > zo", How.Rename)]
-    [InlineData("( cd 'B'; GoneNow ) & wait; echo x > zo", How.Delete)]
     public void InAJob_ANewFileByARelativeName_FailsAndLandsNowhere(string bash, How how)
     {
         ChangesFiles.OnlyOnGitHubsMachines();
         var said = RunNothingLands(bash + "; echo \"rc=$?\"", how);
         Assert.DoesNotContain("rc=0", said);
         Assert.Contains(_new + ": No such file or directory", said);   // it says why
+        Assert.DoesNotContain("Cannot find path", said);
+    }
+
+    /// <summary>
+    /// The job is what makes the folder disappear. By full names, not with <c>GoneNow</c>: without the ps-bash host, as here,
+    /// a job runs in this process and has none of the session's functions.
+    /// </summary>
+    [SkippableTheory, Trait("Category", ChangesFiles.Category)]
+    [InlineData(How.Rename)]
+    [InlineData(How.Delete)]
+    public void AfterAJobMadeItGone_ANewFileByARelativeName_FailsAndLandsNowhere(How how)
+    {
+        ChangesFiles.OnlyOnGitHubsMachines();
+        string x = PsBash.Core.BashPath.ToShell(_x);
+        string gone = how == How.Rename ? $"mv '{x}' '{x}-gone'" : $"rmdir '{x}/y' '{x}'";
+        var said = RunNothingLands($"( cd 'B'; {gone} ) & wait; echo x > zo; echo \"rc=$?\"", how);
+        Assert.DoesNotContain("rc=0", said);
+        Assert.Contains(_new + ": No such file or directory", said);
         Assert.DoesNotContain("Cannot find path", said);
     }
 
@@ -401,8 +417,6 @@ public sealed class SessionFolderGoneTests : IClassFixture<TwoSessionsFixture>, 
     [InlineData("GoneNow; /bin/echo ran | cat")]
     [InlineData("GoneNow; command /bin/echo ran 2>&1")]
     [InlineData("( GoneNow ); /bin/echo ran")]
-    [InlineData("GoneNow; awk 'BEGIN { system(\"echo ran\") }'")]
-    [InlineData("GoneNow; echo 'echo ran' | sed e")]
     [InlineData("GoneNow; psgit version > /dev/null && echo ran")]
     public void WhereTheProcessStandsInItToo_AProgramStillRuns(string bash)
     {
@@ -410,6 +424,21 @@ public sealed class SessionFolderGoneTests : IClassFixture<TwoSessionsFixture>, 
         Skip.IfNot(OperatingSystem.IsLinux(), "only Linux says which removed folder the process stands in");
         Directory.SetCurrentDirectory(_x);
         Assert.Equal("ran\n", RunNothingLands(bash, How.Delete));
+    }
+
+    /// <summary>awk and sed run a command through a ps-bash of its own. That is told its folder by name, and there is none:
+    /// it says so and runs nothing (bash runs it).</summary>
+    [SkippableTheory, Trait("Category", ChangesFiles.Category)]
+    [InlineData("GoneNow; awk 'BEGIN { system(\"echo ran\") }'")]
+    [InlineData("GoneNow; echo 'echo ran' | sed e")]
+    public void WhereTheProcessStandsInItToo_AnotherPsBashIsRefused(string bash)
+    {
+        ChangesFiles.OnlyOnGitHubsMachines();
+        Skip.IfNot(OperatingSystem.IsLinux(), "only Linux says which removed folder the process stands in");
+        Directory.SetCurrentDirectory(_x);
+        var said = RunNothingLands(bash, How.Delete);
+        Assert.Contains("the current folder is gone: No such file or directory", said);
+        Assert.DoesNotContain("ran\n", said);
     }
 
     /// <summary>The same where nothing says which removed folder the process stands in: refused, with the reason.</summary>
@@ -423,7 +452,7 @@ public sealed class SessionFolderGoneTests : IClassFixture<TwoSessionsFixture>, 
         Directory.SetCurrentDirectory(_x);
         var said = RunNothingLands(bash + "; echo \"rc=$?\"", How.Delete);
         Assert.Contains("the current folder is gone", said);
-        Assert.EndsWith("rc=126\n", said);
+        Assert.Contains("rc=126\n", said);   // the reason follows it: Run adds stderr last
     }
 
     /// <summary>
@@ -449,7 +478,7 @@ public sealed class SessionFolderGoneTests : IClassFixture<TwoSessionsFixture>, 
         Assert.DoesNotContain("from-", said);
         Assert.DoesNotContain("ran\n", said);
         Assert.Contains("the current folder is gone", said);
-        Assert.EndsWith("rc=126\n", said);
+        Assert.Contains("rc=126\n", said);   // the reason follows it: Run adds stderr last
     }
 
     /// <summary>
@@ -466,7 +495,7 @@ public sealed class SessionFolderGoneTests : IClassFixture<TwoSessionsFixture>, 
         Directory.SetCurrentDirectory(_x);
         var said = RunNothingLands(bash + "; echo \"rc=$?\"", How.Delete);
         Assert.Contains("the current folder is gone", said);
-        Assert.EndsWith("rc=126\n", said);
+        Assert.Contains("rc=126\n", said);   // the reason follows it: Run adds stderr last
     }
 
     [SkippableTheory, Trait("Category", ChangesFiles.Category)]
@@ -597,7 +626,8 @@ public sealed class SessionFolderGoneTests : IClassFixture<TwoSessionsFixture>, 
         var said = Run(bash.Replace("'B/", $"'{PsBash.Core.BashPath.ToShell(_b)}/"));
         Assert.Contains("rc=126\n", said);
         Assert.Contains(command + ": ", said);
-        Assert.Contains("the current folder is gone", said);
+        // By its full name: `.` would not say which folder.
+        Assert.Contains("the current folder is gone: " + Path.Combine(_root, "never") + ": No such file or directory", said);
         Assert.DoesNotContain("ran\n", said);
         Assert.DoesNotContain("PATH", said);
     }

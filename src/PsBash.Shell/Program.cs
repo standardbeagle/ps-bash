@@ -819,7 +819,8 @@ static string BuildInvocationCwdPreamble()
     catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
     {
         // Removed: it has no name to give the shell, which must not run in another folder instead.
-        Console.Error.WriteLine("ps-bash: the current folder is gone: " + ex.Message);
+        Console.Error.WriteLine("ps-bash: the current folder is gone: "
+            + (ex is FileNotFoundException or DirectoryNotFoundException ? "No such file or directory" : ex.Message));
         Environment.Exit(1);
         throw;
     }
