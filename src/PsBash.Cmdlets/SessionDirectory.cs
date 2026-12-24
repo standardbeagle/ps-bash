@@ -139,7 +139,7 @@ internal static class SessionDirectory
     {
         if ((Ahead(session) ?? LocationOf(session)) is not { Length: > 0 } folder) return null;
         if (Directory.Exists(folder)) return folder;
-        return ProcessFolderIsRemoved() ? null
+        return ProcessStandsIn(folder) ? null
             : throw new DirectoryNotFoundException($"the current folder is gone: {folder}: No such file or directory");
     }
 
@@ -150,13 +150,17 @@ internal static class SessionDirectory
     /// Whether PowerShell would start this session's programs in another folder: its location is gone, and it then lets
     /// them inherit the process's.
     /// </summary>
-    internal static bool WouldStartElsewhere(SessionState session) => IsGone(session) && !ProcessFolderIsRemoved();
+    internal static bool WouldStartElsewhere(SessionState session) => IsGone(session) && !ProcessStandsIn(LocationOf(session)!);
 
-    private static bool ProcessFolderIsRemoved()
+    private static bool ProcessStandsIn(string folder)
     {
         try { _ = Environment.CurrentDirectory; return false; }
-        catch (IOException) { return true; } // its name is gone, the process still stands in it (never on Windows)
+        catch (IOException) { return IsRemoved(null, folder); } // its name is gone, the process still stands in it (never on Windows)
     }
+
+    /// <summary>Whether <paramref name="link"/>, the kernel's name for the folder the process stands in, says that it is
+    /// <paramref name="folder"/> and was removed.</summary>
+    internal static bool IsRemoved(string? link, string folder) => true;
 
     /// <summary>Where the session is, to go back to with <see cref="GoBack"/> after the location moved.</summary>
     internal readonly record struct Place(string Location, string Folder, object? Stand, string? Logical);

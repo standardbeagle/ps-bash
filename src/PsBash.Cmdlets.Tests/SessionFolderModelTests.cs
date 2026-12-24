@@ -138,11 +138,11 @@ public sealed class SessionFolderModelTests : IClassFixture<TwoSessionsFixture>,
                     break;
                 case "runInX" or "runInK" or "runInB": Work(program, Content(folder) + " rc=0"); break;
                 case "findInX" or "findInK" or "findInB": Work("cat zf", Content(folder) + " rc=0"); break;
-                case "refuse":
+                case "runNowhere" when OperatingSystem.IsLinux(): Work(program, "failed"); break;
+                case "refuse" or "runNowhere":   // elsewhere nothing shows which removed folder the process stands in
                     Work(program, "rc=126");
                     refused = true;
                     break;
-                case "runNowhere": Work(program, "failed"); break;
                 case "findNothing": Work("cat zf", "failed"); break;
                 case "next": break;
                 default: throw new InvalidOperationException($"the model has a step this test does not know: {step}");

@@ -15,7 +15,7 @@ machine "X" {
         move from="Present" to="Gone"
         roles "other"
         requires "w is None" bound=#true
-        effect instance="p" from="AtX" to="AtRemoved"
+        effect instance="p" from="AtX" to="AtRemovedX"
     }
     action "makeAgainX" environment=#true description="a new folder under the same path" {
         move from="Gone" to="Present"
@@ -33,7 +33,7 @@ machine "K" {
         move from="Present" to="Gone"
         roles "other"
         requires "w is None" bound=#true
-        effect instance="p" from="AtK" to="AtRemoved"
+        effect instance="p" from="AtK" to="AtRemovedK"
     }
     action "makeAgainK" environment=#true description="a new folder under the same path" {
         move from="Gone" to="Present"
@@ -46,13 +46,15 @@ machine "Process" {
     state "AtX" initial=#true
     state "AtK"
     state "AtB"
-    state "AtRemoved" description="in a folder that was removed; a program that inherits it finds no names there"
+    state "AtRemovedX" description="in x, which was removed; it holds no names, and its `..` is still where x was"
+    state "AtRemovedK" description="in k\\y, which was removed"
     instance "p"
 
     action "otherSession" environment=#true description="another session of the process goes to b" {
         move from="AtX" to="AtB"
         move from="AtK" to="AtB"
-        move from="AtRemoved" to="AtB"
+        move from="AtRemovedX" to="AtB"
+        move from="AtRemovedK" to="AtB"
         roles "other"
         requires "w is None" bound=#true
     }
@@ -87,7 +89,8 @@ machine "Session" {
         effect instance="loc" from="AtB" to="AtX"
         effect instance="p" from="AtK" to="AtX"
         effect instance="p" from="AtB" to="AtX"
-        effect instance="p" from="AtRemoved" to="AtX"
+        effect instance="p" from="AtRemovedX" to="AtX"
+        effect instance="p" from="AtRemovedK" to="AtX"
     }
     action "cdK" environment=#true {
         move from="InX" to="InK"
@@ -98,7 +101,8 @@ machine "Session" {
         effect instance="rec" from="None" to="AtK"
         effect instance="p" from="AtX" to="AtK"
         effect instance="p" from="AtB" to="AtK"
-        effect instance="p" from="AtRemoved" to="AtK"
+        effect instance="p" from="AtRemovedX" to="AtK"
+        effect instance="p" from="AtRemovedK" to="AtK"
     }
     action "cdB" environment=#true {
         move from="InX" to="InB"
@@ -110,7 +114,8 @@ machine "Session" {
         effect instance="loc" from="AtX" to="AtB"
         effect instance="p" from="AtX" to="AtB"
         effect instance="p" from="AtK" to="AtB"
-        effect instance="p" from="AtRemoved" to="AtB"
+        effect instance="p" from="AtRemovedX" to="AtB"
+        effect instance="p" from="AtRemovedK" to="AtB"
     }
     action "begin" environment=#true description="a subshell begins: the session's folder is saved" {
         move from="InX" to="InX" { effect instance="sub" from="None" to="FromX"; }
@@ -143,7 +148,8 @@ machine "Subshell" {
             effect instance="loc" from="AtB" to="AtX"
             effect instance="p" from="AtK" to="AtX"
             effect instance="p" from="AtB" to="AtX"
-            effect instance="p" from="AtRemoved" to="AtX"
+            effect instance="p" from="AtRemovedX" to="AtX"
+            effect instance="p" from="AtRemovedK" to="AtX"
         }
         move from="FromK" to="None" {
             effect instance="s" from="InX" to="InK"
@@ -151,7 +157,8 @@ machine "Subshell" {
             effect instance="rec" from="None" to="AtK"
             effect instance="p" from="AtX" to="AtK"
             effect instance="p" from="AtB" to="AtK"
-            effect instance="p" from="AtRemoved" to="AtK"
+            effect instance="p" from="AtRemovedX" to="AtK"
+            effect instance="p" from="AtRemovedK" to="AtK"
         }
         move from="FromB" to="None" {
             effect instance="s" from="InX" to="InB"
@@ -160,7 +167,8 @@ machine "Subshell" {
             effect instance="loc" from="AtX" to="AtB"
             effect instance="p" from="AtX" to="AtB"
             effect instance="p" from="AtK" to="AtB"
-            effect instance="p" from="AtRemoved" to="AtB"
+            effect instance="p" from="AtRemovedX" to="AtB"
+            effect instance="p" from="AtRemovedK" to="AtB"
         }
         roles "shell"
         requires "not ((sub is FromX and s is InX) or (sub is FromK and s is InK) or (sub is FromB and s is InB)) and not ((sub is FromX and x is Gone) or (sub is FromK and k is Gone)) and w is None" bound=#true
@@ -211,12 +219,12 @@ machine "Work" {
     action "runNowhere" environment=#true {
         move from="None" to="RanNowhere"
         roles "shell"
-        requires "((rec is None and loc is AtX and x is Gone) or (rec is AtK and k is Gone)) and p is AtRemoved" bound=#true
+        requires "((rec is None and loc is AtX and x is Gone and p is AtRemovedX) or (rec is AtK and k is Gone and p is AtRemovedK))" bound=#true
     }
     action "refuse" environment=#true {
         move from="None" to="Refused"
         roles "shell"
-        requires "((rec is None and loc is AtX and x is Gone) or (rec is AtK and k is Gone)) and p in (AtX, AtK, AtB)" bound=#true
+        requires "((rec is None and loc is AtX and x is Gone and p in (AtX, AtK, AtB, AtRemovedK)) or (rec is AtK and k is Gone and p in (AtX, AtK, AtB, AtRemovedX)))" bound=#true
     }
     action "findInX" environment=#true {
         move from="None" to="FoundInX"
@@ -256,3 +264,4 @@ invariant "the-session-is-where-its-own-cd-left-it" "(rec is AtK => s is InK) an
 invariant "work-starts-in-no-other-folder" "(w is RanInX => s is InX) and (w is RanInK => s is InK) and (w is RanInB => s is InB)"
 invariant "a-relative-name-means-no-other-folders" "(w is FoundInX => s is InX) and (w is FoundInK => s is InK) and (w is FoundInB => s is InB)"
 invariant "refused-only-when-gone" "w in (RanNowhere, Refused, NotFound) => ((s is InX and x is Gone) or (s is InK and k is Gone))"
+invariant "a-program-inherits-only-the-sessions-own-removed-folder" "w is RanNowhere => ((s is InX and p is AtRemovedX) or (s is InK and p is AtRemovedK))"

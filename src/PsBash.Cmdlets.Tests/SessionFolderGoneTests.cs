@@ -310,9 +310,49 @@ public sealed class SessionFolderGoneTests : IClassFixture<TwoSessionsFixture>, 
     public void WhereTheProcessStandsInItToo_AProgramStillRuns(string bash)
     {
         ChangesFiles.OnlyOnGitHubsMachines();
-        Skip.If(OperatingSystem.IsWindows(), "a folder in use cannot be removed there");
+        Skip.IfNot(OperatingSystem.IsLinux(), "only Linux says which removed folder the process stands in");
         Directory.SetCurrentDirectory(_x);
         Assert.Equal("ran\n", RunNothingLands(bash, How.Delete));
+    }
+
+    /// <summary>The same where nothing says which removed folder the process stands in: refused, with the reason.</summary>
+    [SkippableTheory, Trait("Category", ChangesFiles.Category)]
+    [InlineData("GoneNow; /bin/echo ran")]
+    [InlineData("GoneNow; command /bin/echo ran")]
+    public void WhereTheProcessStandsInItToo_WithoutProc_AProgramIsRefused(string bash)
+    {
+        ChangesFiles.OnlyOnGitHubsMachines();
+        Skip.IfNot(OperatingSystem.IsMacOS(), "Linux says which folder it is; on Windows a folder in use cannot be removed");
+        Directory.SetCurrentDirectory(_x);
+        var said = RunNothingLands(bash + "; echo \"rc=$?\"", How.Delete);
+        Assert.Contains("the current folder is gone", said);
+        Assert.EndsWith("rc=126\n", said);
+    }
+
+    /// <summary>
+    /// The process stands in a removed folder, but another session's: it holds no names either, yet its <c>..</c> does, and
+    /// they are not the session's.
+    /// </summary>
+    [SkippableTheory, Trait("Category", ChangesFiles.Category)]
+    [InlineData("GoneNow; /bin/echo ran")]
+    [InlineData("GoneNow; /bin/sh -c 'echo x > ../zo'")]
+    [InlineData("GoneNow; /bin/cat ../zf")]
+    [InlineData("GoneNow; command /bin/sh -c 'echo x > ../zo'")]
+    [InlineData("GoneNow; ( /bin/sh -c 'echo x > ../zo' )")]
+    public void WhereTheProcessStandsInAnotherRemovedFolder_AProgramIsRefused(string bash)
+    {
+        ChangesFiles.OnlyOnGitHubsMachines();
+        Skip.If(OperatingSystem.IsWindows(), "a folder in use cannot be removed there");
+        string others = Path.Combine(_b, "others"), its = Path.Combine(others, "gone");
+        Directory.CreateDirectory(its);
+        File.WriteAllText(Path.Combine(others, "zf"), "from-others\n");
+        Directory.SetCurrentDirectory(its);
+        Directory.Delete(its);
+        var said = RunNothingLands(bash + "; echo \"rc=$?\"", How.Delete);
+        Assert.DoesNotContain("from-", said);
+        Assert.DoesNotContain("ran\n", said);
+        Assert.Contains("the current folder is gone", said);
+        Assert.EndsWith("rc=126\n", said);
     }
 
     /// <summary>
