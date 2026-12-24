@@ -4643,15 +4643,17 @@ public static partial class PsEmitter
     /// <summary>
     /// A word of several parts, one of them quoted, escaped or an expansion (<c>a'b'c</c>, <c>./"$n"</c>), as ONE PowerShell
     /// string. <see cref="EmitWord"/> gives argument text for it, <c>a'b'c</c>, whose quote marks a test or a <c>case</c>
-    /// then took for part of the name: <c>[ -f ./"$n" ]</c> was false for a file that is there. False for a word that is
-    /// one part, plain text, a pattern, or that EmitWord makes one string of (<c>/tmp/…</c>, <c>~/…</c>).
+    /// then took for part of the name: <c>[ -f ./"$n" ]</c> was false for a file that is there. A pattern is text here: the
+    /// words that are expanded never reach this. False for a word that is
+    /// one part, plain text, or that EmitWord makes one string of (<c>/tmp/…</c>, <c>~/…</c>).
     /// </summary>
     private static bool TryGluedWordValue(CompoundWord word, out string value)
     {
         value = "";
-        var parts = word.Parts;
-        if (parts.IsDefaultOrEmpty || parts.Length < 2 || parts.All(p => p is WordPart.Literal)) return false;
-        if (parts.Any(p => p is WordPart.GlobPart or WordPart.TildeSub or WordPart.ProcessSub or WordPart.BracedTuple or WordPart.BracedRange)) return false;
+        if (word.Parts.IsDefaultOrEmpty) return false;
+        var parts = PatternsAsText(word.Parts);
+        if (parts.Length < 2 || parts.All(p => p is WordPart.Literal)) return false;
+        if (parts.Any(p => p is WordPart.TildeSub or WordPart.ProcessSub or WordPart.BracedTuple or WordPart.BracedRange)) return false;
         if (!_operandsAreText && TryStripTmpPrefix(parts, out _)) return false;
         value = TryGetPureLiteralText(parts, out var text) ? PsBuild.SingleQuote(text) : FlattenPartsToDoubleQuotedString(parts);
         return true;
@@ -4803,6 +4805,10 @@ public static partial class PsEmitter
             or WordPart.BracedVarSub
             or WordPart.CommandSub
             or WordPart.ArithSub;
+
+    /// <summary>The parts of a word that is not expanded (<c>[[ ]]</c>): <c>*</c> is a character.</summary>
+    private static ImmutableArray<WordPart> PatternsAsText(ImmutableArray<WordPart> parts)
+        => parts.Select(p => p is WordPart.GlobPart g ? new WordPart.Literal(g.Pattern) : p).ToImmutableArray();
 
     private static string StripQuotes(string value)
     {
