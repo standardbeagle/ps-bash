@@ -552,6 +552,28 @@ public sealed class SessionFolderGoneTests : IClassFixture<TwoSessionsFixture>, 
             said.Replace("no\n", ""));
     }
 
+    /// <summary>
+    /// bash forks every stage where the pipeline starts, so a <c>cd</c> in one does not move the program after it. PowerShell
+    /// starts it before the first stage's body runs, and so does what starts one for it (Invoke-BashNative).
+    /// </summary>
+    [SkippableTheory]
+    [InlineData("{ cd 'B'; echo x; } | /bin/sh -c 'cat > /dev/null; /bin/pwd'")]
+    [InlineData("{ cd 'B'; echo x; } | command /bin/sh -c 'cat > /dev/null; /bin/pwd'")]
+    [InlineData("( cd 'B'; echo x ) | /bin/sh -c 'cat > /dev/null; /bin/pwd'")]
+    [InlineData("{ cd 'B'; echo x; } | cat | /bin/sh -c 'cat > /dev/null; /bin/pwd'")]
+    [InlineData("while read l; do cd 'B'; echo x; done <<< 1 | /bin/sh -c 'cat > /dev/null; /bin/pwd'")]
+    [InlineData("{ StayElsewhere; echo x; } | /bin/sh -c 'cat > /dev/null; /bin/pwd'")]
+    [InlineData("{ StayElsewhere; echo x; } | command /bin/sh -c 'cat > /dev/null; /bin/pwd'")]
+    public void AProgramInAPipeline_StartsWhereThePipelineDid(string bash)
+    {
+        Skip.If(OperatingSystem.IsWindows(), "no /bin/sh");
+        PowerShellRuns(_one, "function global:StayElsewhere { [PsBash.Cmdlets.BashRuntime]::StayIn($ExecutionContext.SessionState, '"
+            + Path.Combine(_root, "never").Replace("'", "''") + "') }");
+        try { Assert.Equal(PsBash.Core.PhysicalPath.Of(_x) + "\n", Run(bash)); }
+        finally { PowerShellRuns(_one, "Remove-Item function:StayElsewhere"); }
+        Assert.Equal(_x, LocationOfOne());
+    }
+
     /// <summary>What visits the entries of the directory stack to rebuild or to empty it tells no handler of them.</summary>
     [Theory]
     [InlineData("dirs -c", "")]
