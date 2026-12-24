@@ -111,6 +111,17 @@ internal static class SessionDirectory
     }
 
     /// <summary>
+    /// <c>cd</c> has entered <paramref name="folder"/> and PowerShell's location did not follow: the folder disappeared in
+    /// between, or PowerShell may not read it. The session is there all the same, as in bash, and never in the folder before.
+    /// A name with a <c>\</c> is <see cref="Enter"/>'s, which has noted it.
+    /// </summary>
+    internal static void LocationRefused(SessionState session, string folder)
+    {
+        if (!OperatingSystem.IsWindows() && ProviderPaths.FoldsBackslash(folder)) return;
+        StayIn(session, folder);
+    }
+
+    /// <summary>
     /// A subshell's end: puts its parent back in <paramref name="folder"/>; null, or why the OS refused. A folder the
     /// location cannot enter stays the parent's also when <see cref="Enter"/> is refused: a relative name must not mean the
     /// folder the location is in.

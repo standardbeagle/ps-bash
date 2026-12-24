@@ -173,11 +173,14 @@ are `Cmdlets/SessionDirectory.cs`'s; the other choices all put the session's wor
 
 - The end of a scope (`( )`, `$( )`, `{ } | cmd`, `env -C`, `find -execdir`) gives the parent its folder back, there or
   not. `Set-Location` refuses a folder that is gone, and the session stayed where the scope had gone.
+- `cd` into a folder that disappears while it moves, or that PowerShell may not read, is in that folder with status 0, as in bash:
+  the process entered it. The location stayed in the folder before, and the next relative name was looked up there.
 - A job or a nested shell started there stands there too.
 - A program starts in the session's folder or not at all (status 126, `the current folder is gone: ...`): the process's own folder can
   be another session's. Only where the process is shown to stand in that same removed folder does the program inherit it: no name is
   found there, and `..` is the session's. Another removed folder will not do: `../f` from there is a file beside that one. Linux
-  shows it (`/proc/self/cwd`); elsewhere the program is refused.
+  shows it (`/proc/self/cwd`); elsewhere the program is refused. One rule for all that start a program (`SessionDirectory.StartIn`):
+  PowerShell, `bash`, awk, `sed e`, `less`, `nohup`, `psgit`, `psav` and the full-screen views. awk and sed end there.
 - A folder that comes back under the same path is the session's again.
 
 Model: `models/races/session-folder.kdl` (`statewalk check`), its states in `models/races/session-folder.md`, with variants in

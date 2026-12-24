@@ -726,6 +726,9 @@ public static class BashRuntime
     /// <summary>For the emitted <c>cd</c>, whose <c>Set-Location</c> comes next: <see cref="SessionDirectory.Enter"/>.</summary>
     public static string? EnterDirectory(string path, SessionState session) => SessionDirectory.Enter(path, session, followed: true);
 
+    /// <summary>For the emitted <c>cd</c>, whose <c>Set-Location</c> failed: <see cref="SessionDirectory.LocationRefused"/>.</summary>
+    public static void LocationRefused(SessionState session, string folder) => SessionDirectory.LocationRefused(session, folder);
+
     /// <summary>For script text: the folder this session's work starts in (<see cref="SessionDirectory.StartOf"/>).</summary>
     public static string StartFolder(SessionState session) => SessionDirectory.StartOf(session);
 
