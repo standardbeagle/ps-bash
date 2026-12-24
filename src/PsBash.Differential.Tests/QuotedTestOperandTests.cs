@@ -212,6 +212,17 @@ public class QuotedTestOperandTests
             + "case a\"$sp\"c in 'a c') true;; *) false;; esac 2>/dev/null; y; case 'a c' in a\"$sp\"c) true;; *) false;; esac 2>/dev/null; y; case 'a c' in x|a\"$sp\"c) true;; *) false;; esac 2>/dev/null; y; echo\n"
             + "case 'a '\"c\" in 'a c') true;; *) false;; esac 2>/dev/null; y; case 'a c' in 'a '\"c\") true;; *) false;; esac 2>/dev/null; y; case 'a c' in x|'a '\"c\") true;; *) false;; esac 2>/dev/null; y; echo");
 
+    /// <summary>A backslash before <c>_</c>, in the word (it quotes) and in a variable's value (regex syntax): .NET knows no <c>\_</c>.</summary>
+    [SkippableFact]
+    public Task RegexMatch_BackslashBeforeAnUnderscore()
+        => Eq("[[ a_b =~ a\\_b ]]; echo $?; [[ a_b =~ ^a\\_b$ ]]; echo $?; [[ 'a\\_b' =~ ^a\\_b$ ]]; echo $?; [[ a__ =~ ^a\\_+$ ]]; echo $?; [[ a_b =~ a(\\_)b ]]; echo $? ${BASH_REMATCH[1]}; [[ _ =~ ^[a\\_]$ ]]; echo $?; [[ '\\' =~ ^[a\\_]$ ]]; echo $?\n"
+            + "r='^a\\_b$'; [[ a_b =~ $r ]]; echo $?; [[ 'a\\_b' =~ $r ]]; echo $?; r='a\\_{2}'; [[ a__ =~ $r ]]; echo $?; r='^[a\\_]$'; [[ _ =~ $r ]]; echo $?; [[ '\\' =~ $r ]]; echo $?");
+
+    /// <summary>A pattern beside quoted text is still expanded in <c>[ ]</c>, and only there.</summary>
+    [SkippableFact]
+    public Task FileTests_APatternBesideQuotedText()
+        => Eq("{\n[ -f \"$d\"/* ]; echo $?; [ -f ./\"$x0\"b* ]; echo $?; [ -f 'a'* ]; echo $?; [ ! -f 'a'* ]; echo $?; [ -f \"$d\"/*.none ]; echo $?; [ ! -f \"$d\"/'a'* ]; echo $?; [ -s ./'o'?d ]; echo $?; [ \"$d\"/a* = dir/abc ]; echo $?; [[ -f \"$d\"/* ]]; echo $?; [[ -f ./'o'?d ]]; echo $?\n} 2>/dev/null");
+
     /// <summary>Beside the tests.</summary>
     [SkippableFact]
     public Task ForItemsAndHereStrings()
