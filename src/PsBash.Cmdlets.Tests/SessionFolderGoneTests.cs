@@ -158,8 +158,32 @@ public sealed class SessionFolderGoneTests : IClassFixture<TwoSessionsFixture>, 
     public void InAJob_ANewFileByARelativeName_FailsAndLandsNowhere(string bash, How how)
     {
         ChangesFiles.OnlyOnGitHubsMachines();
-        Assert.DoesNotContain("rc=0", RunNothingLands(bash + "; echo \"rc=$?\"", how));
+        var said = RunNothingLands(bash + "; echo \"rc=$?\"", how);
+        Assert.DoesNotContain("rc=0", said);
+        Assert.Contains(_new + ": No such file or directory", said);   // it says why
+        Assert.DoesNotContain("Cannot find path", said);
     }
+
+    /// <summary>A plain <c>wait</c> succeeds, so the job's own message is all there is.</summary>
+    [SkippableTheory, Trait("Category", ChangesFiles.Category)]
+    [InlineData("GoneNow", How.Rename)]
+    [InlineData("GoneNow", How.Delete)]
+    [InlineData("( cd 'B'; GoneNow )", How.Rename)]
+    [InlineData("( cd 'B'; GoneNow )", How.Delete)]
+    [InlineData("env -C 'B' GoneNow", How.Rename)]
+    [InlineData("env -C 'B' GoneNow", How.Delete)]
+    public void InAJob_AFailedWriteSaysWhy(string bash, How how)
+    {
+        ChangesFiles.OnlyOnGitHubsMachines();
+        var said = RunNothingLands(bash + "; { echo x > zo; } & wait", how);
+        Assert.Contains(_new + ": No such file or directory", said);
+        Assert.DoesNotContain("Cannot find path", said);
+    }
+
+    /// <summary>The same where nothing disappears, everywhere: a folder that never was.</summary>
+    [Fact]
+    public void InAJob_AFailedWriteSaysWhy_WhereNothingDisappears()
+        => Assert.Contains("nodir/" + _new + ": No such file or directory", Run("{ echo x > nodir/zo; } & wait"));
 
     public static TheoryData<string, How> Reads => BothWays(
         "( cd 'B'; GoneNow ); cat zf",
