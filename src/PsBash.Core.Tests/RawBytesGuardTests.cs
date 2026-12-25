@@ -147,10 +147,14 @@ public class RawBytesGuardTests
     private static readonly Dictionary<string, string> DirectEnvironmentWrites = new(StringComparer.Ordinal)
     {
         ["PsBash.Transpiler/ProcessScalars.cs"] = "the store itself",
+        ["PsBash.Core/Runtime/SettingsPaths.cs"] = "startup before anything reads settings: resolves relative settings paths to absolute paths",
         ["PsBash.Host/Program.cs"] = "host configuration at startup and at the interactive host's end ($PWD, PSBASH_INTERACTIVE, the "
             + "stateful switch): ASCII values outside any command, never one with an invalid byte",
+        ["PsBash.Host/Runtime/HostFolders.cs"] = "between commands under the execution lease: restores the host's own home and temporary folders",
         ["PsBash.Host/Runtime/SdkRunspace.cs"] = "host startup: the execution policy, before any shell variable is set",
         ["PsBash.Host/Runtime/SdkWorker.cs"] = "the reset's sweep: unsets only (an unset variable has no kept value to read)",
+        ["PsBash.Host/Runtime/UsableHome.cs"] = "host startup before the first runspace opens: sets a usable HOME",
+        ["PsBash.Host/TerminalCommand.cs"] = "terminal-command host startup: unsets the command variable before anything runs",
     };
 
     /// <summary>
