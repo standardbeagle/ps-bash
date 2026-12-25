@@ -696,19 +696,6 @@ public class InvokeBashFileSystemMutatorTests : IDisposable, IClassFixture<Share
         Assert.Empty(lines);
     }
 
-    [Fact]
-    public void Rm_DriveRoot_RefusesAsProtected()
-    {
-        // We're not going to actually delete C:\ ╬ô├ç├╢ but the cmdlet must
-        // refuse to attempt it. Use a path that resolves to the drive root.
-        var rootCandidate = Path.GetPathRoot(_tmpRoot) ?? "C:\\";
-        // Recursive: GNU's --preserve-root wording. Not recursive: ps-bash's protected-path guard.
-        RunResult($"Invoke-BashRm -rf {Q(rootCandidate)}").AssertFailed(1, "dangerous to operate recursively");
-        RunResult($"Invoke-BashRm -f {Q(rootCandidate)}").AssertFailed(1, "refusing");
-        // _tmpRoot is on the drive root, so the drive must still exist.
-        Assert.True(Directory.Exists(_tmpRoot));
-    }
-
     // ╬ô├╢├ç╬ô├╢├ç╬ô├╢├ç╬ô├╢├ç╬ô├╢├ç╬ô├╢├ç╬ô├╢├ç╬ô├╢├ç╬ô├╢├ç╬ô├╢├ç╬ô├╢├ç╬ô├╢├ç╬ô├╢├ç╬ô├╢├ç╬ô├╢├ç╬ô├╢├ç╬ô├╢├ç╬ô├╢├ç╬ô├╢├ç╬ô├╢├ç╬ô├╢├ç╬ô├╢├ç╬ô├╢├ç╬ô├╢├ç╬ô├╢├ç╬ô├╢├ç╬ô├╢├ç injection probes (Directive 12) ╬ô├╢├ç╬ô├╢├ç╬ô├╢├ç╬ô├╢├ç╬ô├╢├ç╬ô├╢├ç╬ô├╢├ç╬ô├╢├ç╬ô├╢├ç╬ô├╢├ç╬ô├╢├ç╬ô├╢├ç╬ô├╢├ç╬ô├╢├ç╬ô├╢├ç╬ô├╢├ç╬ô├╢├ç╬ô├╢├ç╬ô├╢├ç╬ô├╢├ç╬ô├╢├ç╬ô├╢├ç╬ô├╢├ç╬ô├╢├ç╬ô├╢├ç╬ô├╢├ç╬ô├╢├ç
 
     [Fact]
@@ -1267,17 +1254,6 @@ public class InvokeBashFileSystemMutatorTests : IDisposable, IClassFixture<Share
     {
         Assert.Equal("0", LastExit("Invoke-BashRm '-f'"));
         Assert.Equal("1", LastExit("Invoke-BashRm"));
-    }
-
-    [Fact]
-    public void Rm_ProtectedPathGuard_StillRefusesTheHomeDirectoryUnderTheNewParser()
-    {
-        // The migration must not have weakened the safety guards: removing the profile dir is refused.
-        // Deliberately NOT recursive: if the guard ever regressed, "Is a directory" (also exit 1)
-        // would still protect the developer's real home directory.
-        var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-        Assert.Equal("1", LastExit($"Invoke-BashRm '-f' {Q(home)}"));
-        Assert.True(Directory.Exists(home));
     }
 
     [Fact]

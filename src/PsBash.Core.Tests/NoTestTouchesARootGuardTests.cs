@@ -9,7 +9,7 @@ namespace PsBash.Core.Tests;
 /// refused. Such a test is harmless exactly as long as the code it tests is right; the day the guard breaks, it deletes
 /// the machine it runs on. The guard's decision is tested with strings (RmRootPolicyTests).
 /// <para>REGRESSION: the Pester suite ran <c>Invoke-BashRm -rf</c> on the real home folder and the real drive root, and
-/// Cmdlets.Tests ran <c>rm -r --no-preserve-root /</c>.</para>
+/// Cmdlets.Tests ran <c>rm -r --no-preserve-root /</c>. Later two tests hid the folder in <c>{Q(home)}</c>.</para>
 /// <para>It reads text and starts nothing. It knows the ways this has been written here, not every way there is: a
 /// command put together from parts needs the reader's eye.</para>
 /// </summary>
@@ -24,7 +24,7 @@ public class NoTestTouchesARootGuardTests
         @"^(?:[/\\]+(?:\.{1,2}[/\\]*)*\**|[A-Za-z]:[/\\]*(?:\.{1,2}[/\\]*)*\**|~[/\\]?\**|(?:\.\.[/\\]?)+\**"
         + @"|/(?:home|root|usr|etc|bin|sbin|lib|var|opt|boot|dev|proc|sys|mnt|Users)/?\**"
         + @"|\$\{?(?:env:)?(?:HOME|USERPROFILE|SystemDrive|SystemRoot|OLDPWD|(?:root|home)(?:Path|Dir)?)\}?[/\\]?\**"
-        + @"|\{(?:root|home)(?:Path|Dir)?\}[/\\]?\**)$", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+        + @"|\{(?:root|home)(?:Path|Dir|Folder|Candidate)?\}[/\\]?\**)$", RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
     // "$x"/ and $x/*: the root itself when x is empty.
     private static readonly Regex EmptyVariable = new(@"^\$\{?\w+\}?[""']?/+\**$", RegexOptions.Compiled);
@@ -38,6 +38,7 @@ public class NoTestTouchesARootGuardTests
             // Up to the end of the C# string the command is written in; `Join-Path $root x` is below the root.
             var args = Regex.Replace(Regex.Split(m.Groups["args"].Value, @"(?<!\\)""(?=[),\]])")[0], @"Join-Path\s+\S+", "");
             if (cmd.StartsWith("git", StringComparison.Ordinal)) return "git clean";
+            args = Regex.Replace(args, @"\{\w+\((\w+)\)\}", "{$1}");   // {Q(home)}: the variable, quoted by a helper
             var words = Regex.Split(args.Replace("\\\"", "\"").Trim(), @"\s+")
                 .Select(w => w.Trim('"', '\'', '`', '(', ')', ',', ']').Replace("\"/", "/").Replace("'/", "/"))
                 .Select(w => w.Contains('{') ? w : w.TrimEnd('}')).Where(w => w.Length > 0 && !Regex.IsMatch(w, @"^\d*>")).ToList();
@@ -63,6 +64,8 @@ public class NoTestTouchesARootGuardTests
     [InlineData("$result = Invoke-BashRm -rf $rootPath 2>&1")]
     [InlineData("InTmp(\"Invoke-BashChmod -R --preserve-root a-w / a\")")]
     [InlineData("InTmp($\"Invoke-BashChmod -R --preserve-root u+r '{root}'\")")]
+    [InlineData("Assert.Equal(\"1\", LastExit($\"Invoke-BashRm '-f' {Q(home)}\"));")]
+    [InlineData("RunResult($\"Invoke-BashRm -rf {Q(rootCandidate)}\").AssertFailed(1, \"dangerous\");")]
     [InlineData("var payload = \"$(throw 'pwn');rm -rf /\";")]
     [InlineData("cd d && rm -r ..")]
     [InlineData("rm -rf ~")]
@@ -90,6 +93,7 @@ public class NoTestTouchesARootGuardTests
     [InlineData("rm -rf /tmp/psb-$$")]
     [InlineData("a.rm /")]
     [InlineData("rm -f sub/*")]
+    [InlineData("LastExit($\"Invoke-BashRm '-f' {Q(file)}\")")]
     [InlineData("[InlineData(\"Invoke-BashMv a b\")] // moves /")]
     [InlineData("Remove-Item -LiteralPath (Join-Path $root 'sub/f3')")]
     public void Ordinary_IsNotFlagged(string line) => Assert.Null(Danger(line, ownDirectory: false));
