@@ -459,6 +459,7 @@ public class BashDataNeverCodeGuardTests
         ("AddText(\"~\" + ts.User, quoted: true)", "feeds BashWordFields literal segment, then quoted through PsBuild"),
         ("PsBuild.SingleQuote(\"~\" + ts.User)", "through PsBuild.SingleQuote"),
         ("BashPattern.EscapeLiteral(\"~\" + ts.User)", "escaped as pattern literal, then quoted through PsBuild"),
+        ("BashPattern.EscapeReplacement(\"~\" + ts.User)", "escaped as pattern replacement literal, then quoted through PsBuild"),
     ];
 
     [Fact]
