@@ -125,7 +125,7 @@ public class LineEndsAreKeptTests
     [InlineData("printf '\\377\\376x\\0\\n\\0' > u; cat u > g; od -An -tx1 g")]
     public Task AFilesMark_GoesWithItsBytes(string command)
     {
-        Skip.If(OperatingSystem.IsWindows() && command.Contains("/bin/cat", StringComparison.Ordinal), "no /bin/cat");
+        Skip.If(OperatingSystem.IsWindows() && command.Contains("/bin/cat", StringComparison.Ordinal), "Windows: no /bin/cat");
         return AssertOracle.EqualAsync(BomSetup + command, timeout: TimeSpan.FromSeconds(30));
     }
 
