@@ -75,7 +75,7 @@ public sealed class ConvertToBashWordsCommand : BashCmdlet
         string word = field.Text, pattern = field.Pattern;
         if (ConvertToBashGlobCommand.IsNoGlob(SessionState) || !BashGlob.HasPattern(pattern)) return new[] { word };
 
-        string cwd = SessionState.Path.CurrentFileSystemLocation.ProviderPath;
+        string cwd = SessionDirectory.StartOf(SessionState);
         var matches = BashGlob.Expand(pattern, cwd, InvokeBashShoptCommand.IsEnabled("dotglob"),
             InvokeBashShoptCommand.IsEnabled("globstar"), InvokeBashShoptCommand.IsEnabled("nocaseglob"),
             skipDots: InvokeBashShoptCommand.IsEnabled("globskipdots"));

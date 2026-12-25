@@ -1,0 +1,293 @@
+// The folder a session stands in, while folders disappear and subshells end.
+//
+// A session answers "where am I" from two things: PowerShell's location, and a record of the folder `cd` entered where the
+// location could not follow (off Windows: a folder whose own name holds a backslash). The process has a folder of its own, which
+// every session of the process moves. Without the rules below a session whose folder disappeared went on in another one:
+// a subshell's end left it in the subshell's folder, and a program it started inherited the process's.
+//
+// The rules (src/PsBash.Cmdlets/SessionDirectory.cs), one atomic step per action:
+//   - the end of a subshell puts the session back into the folder it was entered from, gone or not (`endMoved`,
+//     `endGone`);
+//   - a relative name is looked up in the session's folder; where that is gone, it fails (`findNothing`);
+//   - a program starts in the session's folder; where that is gone, it is refused (`refuse`), unless the process itself is shown
+//     to stand in that same removed folder (`runNowhere`). It holds no names, and `..` leads where the session's own does; from
+//     another removed folder `..` leads into a folder that is not the session's. Only Linux can show it: elsewhere `refuse`.
+// The variants in unprotected/ each lack one of these and must break.
+//
+// `$( )`, `{ } | cmd`, `env -C` and `find -execdir` are scopes too: they save and put back through the same code.
+// Not in the model: a renamed folder (as good as removed for the session); a scope inside a scope; `pushd` and `popd`; that a
+// subshell which came back to its first folder by way of another also moves the process there (`( cd b; cd k\y )`): the
+// process's folder decides only whether a program is refused or finds nothing.
+//
+//   statewalk check models/races/session-folder.kdl    exit 0
+//   models/races/expect-violations.sh                  each variant breaks (exit 0 when all do)
+//   models/races/session-folder.gen.sh                 writes session-folder.feature and session-folder.md from this file
+//   Cmdlets.Tests/SessionFolderModelTests              runs the scenarios in a real session; those that remove a folder on GitHub's machines only
+model "session-folder"
+fixture "in-x"
+
+actor "shell" role="shell"
+actor "other" role="other"
+
+machine "X" {
+    state "Present" initial=#true observe="the folder x is there"
+    state "Gone" observe="it was removed"
+    instance "x"
+
+    action "removeX" environment=#true description="another program removes it; a process that stands in it stays in the removed folder" {
+        move from="Present" to="Gone"
+        roles "other"
+        requires "w is None" bound=#true
+        effect instance="p" from="AtX" to="AtRemovedX"
+    }
+    action "makeAgainX" environment=#true description="a new folder under the same path" {
+        move from="Gone" to="Present"
+        roles "other"
+        requires "w is None" bound=#true
+    }
+}
+
+machine "K" {
+    state "Present" initial=#true observe="the folder k\\y is there, which PowerShell's location cannot enter"
+    state "Gone" observe="it was removed"
+    instance "k"
+
+    action "removeK" environment=#true description="another program removes it; a process that stands in it stays in the removed folder" {
+        move from="Present" to="Gone"
+        roles "other"
+        requires "w is None" bound=#true
+        effect instance="p" from="AtK" to="AtRemovedK"
+    }
+    action "makeAgainK" environment=#true description="a new folder under the same path" {
+        move from="Gone" to="Present"
+        roles "other"
+        requires "w is None" bound=#true
+    }
+}
+
+machine "Process" {
+    state "AtX" initial=#true
+    state "AtK"
+    state "AtB"
+    state "AtRemovedX" description="in x, which was removed; it holds no names, and its `..` is still where x was"
+    state "AtRemovedK" description="in k\\y, which was removed"
+    instance "p"
+
+    action "otherSession" environment=#true description="another session of the process goes to b" {
+        move from="AtX" to="AtB"
+        move from="AtK" to="AtB"
+        move from="AtRemovedX" to="AtB"
+        move from="AtRemovedK" to="AtB"
+        roles "other"
+        requires "w is None" bound=#true
+    }
+}
+
+machine "Location" {
+    state "AtX" initial=#true
+    state "AtB"
+    instance "loc"
+}
+
+machine "Record" {
+    state "None" initial=#true
+    state "AtK" description="cd entered k\\y; the location is still where it was"
+    instance "rec"
+}
+
+// Where the session has to be: what its own `cd`s say. ps-bash holds only Location and Record; the invariants compare them.
+machine "Session" {
+    state "InX" initial=#true observe="pwd prints x"
+    state "InK" observe="pwd prints k\\y"
+    state "InB" observe="pwd prints b"
+    instance "s"
+
+    action "cdX" environment=#true {
+        move from="InX" to="InX"
+        move from="InK" to="InX"
+        move from="InB" to="InX"
+        roles "shell"
+        requires "x is Present and w is None" bound=#true
+        effect instance="rec" from="AtK" to="None"
+        effect instance="loc" from="AtB" to="AtX"
+        effect instance="p" from="AtK" to="AtX"
+        effect instance="p" from="AtB" to="AtX"
+        effect instance="p" from="AtRemovedX" to="AtX"
+        effect instance="p" from="AtRemovedK" to="AtX"
+    }
+    action "cdK" environment=#true {
+        move from="InX" to="InK"
+        move from="InK" to="InK"
+        move from="InB" to="InK"
+        roles "shell"
+        requires "k is Present and w is None" bound=#true
+        effect instance="rec" from="None" to="AtK"
+        effect instance="p" from="AtX" to="AtK"
+        effect instance="p" from="AtB" to="AtK"
+        effect instance="p" from="AtRemovedX" to="AtK"
+        effect instance="p" from="AtRemovedK" to="AtK"
+    }
+    action "cdB" environment=#true {
+        move from="InX" to="InB"
+        move from="InK" to="InB"
+        move from="InB" to="InB"
+        roles "shell"
+        requires "w is None" bound=#true
+        effect instance="rec" from="AtK" to="None"
+        effect instance="loc" from="AtX" to="AtB"
+        effect instance="p" from="AtX" to="AtB"
+        effect instance="p" from="AtK" to="AtB"
+        effect instance="p" from="AtRemovedX" to="AtB"
+        effect instance="p" from="AtRemovedK" to="AtB"
+    }
+    action "begin" environment=#true description="a subshell begins: the session's folder is saved" {
+        move from="InX" to="InX" { effect instance="sub" from="None" to="FromX"; }
+        move from="InK" to="InK" { effect instance="sub" from="None" to="FromK"; }
+        move from="InB" to="InB" { effect instance="sub" from="None" to="FromB"; }
+        roles "shell"
+        requires "sub is None and w is None" bound=#true
+    }
+}
+
+machine "Subshell" {
+    state "None" initial=#true
+    state "FromX"
+    state "FromK"
+    state "FromB"
+    instance "sub"
+
+    action "endInPlace" environment=#true description="it ends where it began: nothing is moved" {
+        move from="FromX" to="None"
+        move from="FromK" to="None"
+        move from="FromB" to="None"
+        roles "shell"
+        requires "((sub is FromX and s is InX) or (sub is FromK and s is InK) or (sub is FromB and s is InB)) and w is None" bound=#true
+    }
+    action "endMoved" environment=#true description="it ends elsewhere: session and process go back" {
+        move from="FromX" to="None" {
+            effect instance="s" from="InK" to="InX"
+            effect instance="s" from="InB" to="InX"
+            effect instance="rec" from="AtK" to="None"
+            effect instance="loc" from="AtB" to="AtX"
+            effect instance="p" from="AtK" to="AtX"
+            effect instance="p" from="AtB" to="AtX"
+            effect instance="p" from="AtRemovedX" to="AtX"
+            effect instance="p" from="AtRemovedK" to="AtX"
+        }
+        move from="FromK" to="None" {
+            effect instance="s" from="InX" to="InK"
+            effect instance="s" from="InB" to="InK"
+            effect instance="rec" from="None" to="AtK"
+            effect instance="p" from="AtX" to="AtK"
+            effect instance="p" from="AtB" to="AtK"
+            effect instance="p" from="AtRemovedX" to="AtK"
+            effect instance="p" from="AtRemovedK" to="AtK"
+        }
+        move from="FromB" to="None" {
+            effect instance="s" from="InX" to="InB"
+            effect instance="s" from="InK" to="InB"
+            effect instance="rec" from="AtK" to="None"
+            effect instance="loc" from="AtX" to="AtB"
+            effect instance="p" from="AtX" to="AtB"
+            effect instance="p" from="AtK" to="AtB"
+            effect instance="p" from="AtRemovedX" to="AtB"
+            effect instance="p" from="AtRemovedK" to="AtB"
+        }
+        roles "shell"
+        requires "not ((sub is FromX and s is InX) or (sub is FromK and s is InK) or (sub is FromB and s is InB)) and not ((sub is FromX and x is Gone) or (sub is FromK and k is Gone)) and w is None" bound=#true
+    }
+    action "endGone" environment=#true description="it ends elsewhere, and its folder is gone: the session goes back, the process has no way to" {
+        move from="FromX" to="None" {
+            effect instance="s" from="InK" to="InX"
+            effect instance="s" from="InB" to="InX"
+            effect instance="rec" from="AtK" to="None"
+            effect instance="loc" from="AtB" to="AtX"
+        }
+        move from="FromK" to="None" {
+            effect instance="s" from="InX" to="InK"
+            effect instance="s" from="InB" to="InK"
+            effect instance="rec" from="None" to="AtK"
+        }
+        roles "shell"
+        requires "not ((sub is FromX and s is InX) or (sub is FromK and s is InK) or (sub is FromB and s is InB)) and ((sub is FromX and x is Gone) or (sub is FromK and k is Gone)) and w is None" bound=#true
+    }
+}
+
+// One command by a relative name, started where Record and Location say.
+machine "Work" {
+    state "None" initial=#true
+    state "RanInX" observe="a program that prints zf prints x's"
+    state "RanInK" observe="a program that prints zf prints k\\y's"
+    state "RanInB" observe="a program that prints zf prints b's"
+    state "RanNowhere" observe="the program ran and found no zf"
+    state "Refused" observe="the program did not start: status 126, the current folder is gone"
+    state "FoundInX" observe="cat zf prints x's"
+    state "FoundInK" observe="cat zf prints k\\y's"
+    state "FoundInB" observe="cat zf prints b's"
+    state "NotFound" observe="cat zf fails"
+    instance "w"
+
+    action "runInX" environment=#true {
+        move from="None" to="RanInX"
+        roles "shell"
+        requires "rec is None and loc is AtX and x is Present" bound=#true
+    }
+    action "runInK" environment=#true {
+        move from="None" to="RanInK"
+        roles "shell"
+        requires "rec is AtK and k is Present" bound=#true
+    }
+    action "runInB" environment=#true {
+        move from="None" to="RanInB"
+        roles "shell"
+        requires "rec is None and loc is AtB" bound=#true
+    }
+    action "runNowhere" environment=#true {
+        move from="None" to="RanNowhere"
+        roles "shell"
+        requires "((rec is None and loc is AtX and x is Gone and p is AtRemovedX) or (rec is AtK and k is Gone and p is AtRemovedK))" bound=#true
+    }
+    action "refuse" environment=#true {
+        move from="None" to="Refused"
+        roles "shell"
+        requires "((rec is None and loc is AtX and x is Gone and p in (AtX, AtK, AtB, AtRemovedK)) or (rec is AtK and k is Gone and p in (AtX, AtK, AtB, AtRemovedX)))" bound=#true
+    }
+    action "findInX" environment=#true {
+        move from="None" to="FoundInX"
+        roles "shell"
+        requires "rec is None and loc is AtX and x is Present" bound=#true
+    }
+    action "findInK" environment=#true {
+        move from="None" to="FoundInK"
+        roles "shell"
+        requires "rec is AtK and k is Present" bound=#true
+    }
+    action "findInB" environment=#true {
+        move from="None" to="FoundInB"
+        roles "shell"
+        requires "rec is None and loc is AtB" bound=#true
+    }
+    action "findNothing" environment=#true {
+        move from="None" to="NotFound"
+        roles "shell"
+        requires "((rec is None and loc is AtX and x is Gone) or (rec is AtK and k is Gone))" bound=#true
+    }
+    action "next" environment=#true {
+        move from="RanInX" to="None"
+        move from="RanInK" to="None"
+        move from="RanInB" to="None"
+        move from="RanNowhere" to="None"
+        move from="Refused" to="None"
+        move from="FoundInX" to="None"
+        move from="FoundInK" to="None"
+        move from="FoundInB" to="None"
+        move from="NotFound" to="None"
+        roles "shell"
+    }
+}
+
+invariant "the-session-is-where-its-own-cd-left-it" "(rec is AtK => s is InK) and ((rec is None and loc is AtX) => s is InX) and ((rec is None and loc is AtB) => s is InB)"
+invariant "work-starts-in-no-other-folder" "(w is RanInX => s is InX) and (w is RanInK => s is InK) and (w is RanInB => s is InB)"
+invariant "a-relative-name-means-no-other-folders" "(w is FoundInX => s is InX) and (w is FoundInK => s is InK) and (w is FoundInB => s is InB)"
+invariant "refused-only-when-gone" "w in (RanNowhere, Refused, NotFound) => ((s is InX and x is Gone) or (s is InK and k is Gone))"
+invariant "a-program-inherits-only-the-sessions-own-removed-folder" "w is RanNowhere => ((s is InX and p is AtRemovedX) or (s is InK and p is AtRemovedK))"

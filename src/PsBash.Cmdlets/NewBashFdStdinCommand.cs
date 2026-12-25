@@ -33,12 +33,12 @@ public sealed class NewBashFdStdinCommand : BashCmdlet
             WriteObject(new StdinCursor());
             return;
         }
-        if (fd <= 2 || BashFdTable.ReadsShellStdin(fd))
+        if (fd <= 2 || BashFdTable.Current.ReadsShellStdin(fd))
             return;
         string? first;
         try
         {
-            first = BashFdTable.ReadLine(fd);
+            first = BashFdTable.Current.ReadLine(fd);
         }
         catch (InvalidOperationException ex)
         {
@@ -46,16 +46,16 @@ public sealed class NewBashFdStdinCommand : BashCmdlet
             WriteObject(new StdinCursor());
             return;
         }
-        WriteObject(new StdinCursor(Lines(fd, first)));
+        WriteObject(new StdinCursor(Lines(BashFdTable.Current, fd, first)));
     }
 
     /// <summary>The descriptor's lines from <paramref name="first"/> on, each read when a reader asks for it.</summary>
-    private static IEnumerable<object> Lines(int fd, string? first)
+    private static IEnumerable<object> Lines(BashFdTable table, int fd, string? first)
     {
         for (var line = first; line is not null;)
         {
             yield return line;
-            try { line = BashFdTable.ReadLine(fd); }
+            try { line = table.ReadLine(fd); }
             catch (InvalidOperationException) { yield break; }
         }
     }

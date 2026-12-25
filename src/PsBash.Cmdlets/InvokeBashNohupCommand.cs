@@ -86,11 +86,12 @@ public sealed class InvokeBashNohupCommand : BashCmdlet
             return;
         }
 
-        var cwd = SessionState.Path.CurrentFileSystemLocation.ProviderPath;
+        var cwd = SessionDirectory.StartOf(SessionState);
         bool defaultLog = outFile is null;
         var outPath = defaultLog ? Path.Combine(cwd, "nohup.out") : ResolveTarget(outFile!, cwd);
         string? errPath = errFile is null || errToOut ? null : ResolveTarget(errFile, cwd);
         string exe; var exeArgs = new List<string>();
+        bool psBash = false;
         var resolved = Resolve(rest[0], cwd);
         if (resolved is not null && ProgramFile.Plan(resolved) is { } launch)
         {
@@ -106,6 +107,7 @@ public sealed class InvokeBashNohupCommand : BashCmdlet
                 return;
             }
             exe = program;
+            psBash = launch.Shell;
             exeArgs.AddRange(interpreterArgs);
             exeArgs.AddRange(rest.Skip(1));
         }
@@ -116,6 +118,7 @@ public sealed class InvokeBashNohupCommand : BashCmdlet
             // shell of THIS build. A PATH-installed ps-bash of another build judged this host stale and retired it in
             // the middle of the command (`nohup sh -c 'exit 3' > f` under the test harness: "host process exited").
             exe = shell;
+            psBash = true;
             exeArgs.Add("-c");
             exeArgs.Add(string.Join(' ', rest.Select(SingleQuote)));
         }
@@ -126,11 +129,20 @@ public sealed class InvokeBashNohupCommand : BashCmdlet
             return;
         }
 
+        string? folder;
+        try { folder = psBash ? SessionDirectory.ForPsBash(SessionState) : SessionDirectory.ForProgram(SessionState); }
+        catch (SessionDirectory.FolderGoneException ex)
+        {
+            Fail($"nohup: failed to run command '{rest[0]}': {ex.Message}", SessionDirectory.FolderGoneException.Status,
+                defaultLog ? null : outPath, append, errToOut, errPath, errAppend);
+            return;
+        }
+
         if (defaultLog)
             FileSystemHelpers.WriteStderr(this, "nohup: ignoring input and appending output to 'nohup.out'");
         try
         {
-            using var child = DetachedProcess.SpawnChild(exe, exeArgs, cwd, outPath, append || defaultLog, errPath, errAppend);
+            using var child = DetachedProcess.SpawnChild(exe, exeArgs, folder, outPath, append || defaultLog, errPath, errAppend);
             if (background)
             {
                 InvokeCommand.InvokeScript("param($p) $global:BashBgLastPid = $p", child.Pid);

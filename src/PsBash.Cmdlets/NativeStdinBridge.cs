@@ -309,6 +309,7 @@ public sealed class EnterBashNativeStdinCommand : BashCmdlet
     internal static bool ResolvesToApplication(PSCmdlet cmdlet, string name)
     {
         // A question, not a use: the host's hash table must not count it (the command itself runs right after).
+        if (ProgramPaths.Own(cmdlet.SessionState, name) is { } own) return File.Exists(own);
         using var probe = PsBash.Core.CommandHashTable.Probe();
         try { return cmdlet.InvokeCommand.GetCommand(name, CommandTypes.All) is ApplicationInfo; }
         catch { return false; }

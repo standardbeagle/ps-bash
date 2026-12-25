@@ -85,6 +85,11 @@ public static class PsBuild
     /// </summary>
     public static string RuntimeWindowsPath(string argWord)
         => "$(& { " + RuntimeMapPath("$args[0]") + " } " + argWord + ")";
+
+    /// <summary><see cref="RuntimeWindowsPath"/> for the file of a <c>&lt; $f</c> redirect, which <c>Invoke-BashCat</c> reads:
+    /// a name that begins with <c>-</c> is given as <c>./-</c>, so it is neither an option nor stdin.</summary>
+    public static string RuntimeInputFile(string argWord)
+        => "$(& { [PsBash.Cmdlets.BashRuntime]::InputFile([string]($args[0])) } " + argWord + ")";
     // ─────────────────────────────── Quoting / escaping ───────────────────────────────
 
     /// <summary>The chars that must be escaped inside a PowerShell double-quoted string.</summary>
@@ -2579,7 +2584,7 @@ public static class PsBuild
     // ───────────────────────────── Special-variable mapping ────────────────────────────
 
     /// <summary>A bare <c>$PWD</c>: the shell variable, else PowerShell's location.</summary>
-    public const string PwdRead = "$(if ($null -ne $env:PWD) { $env:PWD } else { [PsBash.Cmdlets.BashRuntime]::ToShellPath([string]($ExecutionContext.SessionState.Path.CurrentFileSystemLocation.ProviderPath)) })";
+    public const string PwdRead = "$(if ($null -ne $env:PWD) { $env:PWD } else { [PsBash.Cmdlets.BashRuntime]::ToShellPath([PsBash.Cmdlets.BashRuntime]::StartFolder($ExecutionContext.SessionState)) })";
 
     /// <summary><c>$BASHPID</c>. A <c>$( )</c> whose text reads it must take the subshell scope that sets it.</summary>
     /// <summary><c>$$</c>: the shell's pid, a nested shell's own (BashRuntime.ShellPid; PowerShell's <c>$PID</c> is a constant).</summary>

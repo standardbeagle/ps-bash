@@ -524,7 +524,7 @@ public class BashRuntimeTests
     [InlineData("InvokeBashSedCommand.cs", "BashRuntime.NoTimeLimit, null, _stop.Token", 1)]
     [InlineData("InvokeBashRgCommand.cs", "BashRuntime.NoTimeLimit, null, _stop.Token", 1)]
     [InlineData("InvokeBashGitCommand.cs", "RunGitCapture(cwd, args, _stop.Token)", 1)]
-    [InlineData("InvokeBashFfmpegCommand.cs", "AvRunner.RunPlan(plan, CurrentDirectory(), _stop.Token)", 1)]
+    [InlineData("InvokeBashFfmpegCommand.cs", "AvRunner.RunPlan(plan, SessionDirectory.ForProgram(SessionState), _stop.Token)", 1)]
     public void UserWorkSpawnSites_HaveNoTimeLimit(string file, string call, int count)
     {
         var dir = new DirectoryInfo(AppContext.BaseDirectory);

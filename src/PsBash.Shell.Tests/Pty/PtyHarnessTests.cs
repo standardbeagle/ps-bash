@@ -161,19 +161,20 @@ public class PtyHarnessTests
         Assert.Single(secondHolds, t => !IsControllingEnd(t));
         Assert.False(firstHolds.Concat(secondHolds).Any(IsControllingEnd), "a shell holds a controlling end. " + seen);
 
-        // Both talk at once, each with a word of its own.
+        // Both talk at once, each with a word of its own, and none that a prompt can hold by chance: it shows the short hash of a
+        // detached checkout, and commit 2bbb7cd failed this test when the word was "bbb".
         await Task.WhenAll(
-            first.WriteKeysAsync("for i in 1 2 3 4 5; do echo aaa$((i*111)); done; echo first_done\n"),
-            second.WriteKeysAsync("for i in 1 2 3 4 5; do echo bbb$((i*111)); done; echo second_done\n"));
+            first.WriteKeysAsync("for i in 1 2 3 4 5; do echo zfirst$((i*111)); done; echo first_done\n"),
+            second.WriteKeysAsync("for i in 1 2 3 4 5; do echo zsecond$((i*111)); done; echo second_done\n"));
         var a = await first.WaitForRegexAsync(@"\nfirst_done\n", PromptTimeout);
         var b = await second.WaitForRegexAsync(@"\nsecond_done\n", PromptTimeout);
         for (int i = 1; i <= 5; i++)
         {
-            Assert.Contains($"\naaa{i * 111}\n", a);
-            Assert.Contains($"\nbbb{i * 111}\n", b);
+            Assert.Contains($"\nzfirst{i * 111}\n", a);
+            Assert.Contains($"\nzsecond{i * 111}\n", b);
         }
-        Assert.DoesNotContain("bbb", first.ReadOutput());
-        Assert.DoesNotContain("aaa", second.ReadOutput());
+        Assert.DoesNotContain("zsecond", first.ReadOutput());
+        Assert.DoesNotContain("zfirst", second.ReadOutput());
     }
 
     private static List<string> Holds(PtyHarness shell)

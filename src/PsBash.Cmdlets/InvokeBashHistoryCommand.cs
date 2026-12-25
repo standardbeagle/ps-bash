@@ -48,6 +48,10 @@ public sealed class InvokeBashHistoryCommand : BashCmdlet
 
         /// <summary>The session's last history substitution (<c>history -p '!!:s/a/b/' '!!:&'</c>), as bash keeps one.</summary>
         public PsBash.Core.HistorySubstitution Substitution { get; } = new();
+
+        /// <summary>A subshell's own mark (<see cref="BashShellState.Save"/>).</summary>
+        internal HistoryMark Copy() => new()
+        { Saved = Saved, Substitution = { Lhs = Substitution.Lhs, Rhs = Substitution.Rhs } };
     }
 
     /// <summary>Pure: applies <paramref name="args"/> to <paramref name="list"/> (mutated in place). File options go

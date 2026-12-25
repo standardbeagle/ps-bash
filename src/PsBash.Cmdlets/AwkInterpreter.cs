@@ -50,6 +50,9 @@ internal static class AwkInterpreter
     /// </summary>
     public sealed class AwkRuntimeException : Exception
     {
-        public AwkRuntimeException(string message) : base(message) { }
+        /// <summary>gawk's status for a fatal error is 2; a command that could not be run at all is the shell's 126.</summary>
+        public int ExitCode { get; }
+
+        public AwkRuntimeException(string message, int exitCode = 2) : base(message) { ExitCode = exitCode; }
     }
 }

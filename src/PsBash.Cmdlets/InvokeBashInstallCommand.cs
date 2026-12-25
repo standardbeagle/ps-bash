@@ -460,7 +460,7 @@ public sealed class InvokeBashInstallCommand : BashCmdlet
     /// <summary>A glob match as the script would name it: relative to the working directory when below it.</summary>
     private string DisplayName(string resolved)
     {
-        string cwd = SessionState.Path.CurrentFileSystemLocation.ProviderPath;
+        string cwd = SessionDirectory.StartOf(SessionState);
         string rel = Path.GetRelativePath(cwd, resolved);
         return rel.StartsWith("..", StringComparison.Ordinal) || Path.IsPathRooted(rel) ? resolved : rel;
     }

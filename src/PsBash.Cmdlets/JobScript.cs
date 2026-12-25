@@ -38,12 +38,10 @@ param($__bgStatus, $__bgTurn, $__bgBody, $__bgLocation)
 # (ScalarOverlay, docs/specs/background-jobs.md section 3).
 $__bgOk = $false
 try {
-    # The parent's directory, when this pooled runspace is elsewhere (BashJobRunspaces.Inherit). A directory that is gone
-    # fails here, the job's error.
-    if ($null -ne $__bgLocation) { Set-Location -LiteralPath $__bgLocation }
-    # The body begins only after the job launched before it from the same runspace has begun (JobTurn); its clock
+    # First into the parent's directory, when this pooled runspace is elsewhere (BashJobRunspaces.Inherit). The body
+    # begins only after the jobs launched before it from the same runspace have had their turn (JobTurn); its clock
     # (JobClock: its sleeps count from its launch, not from this late start) begins here.
-    Enter-BashJobTurn $__bgTurn $global:__psbashJobClock
+    Enter-BashJobTurn $__bgTurn $global:__psbashJobClock $__bgLocation
     . $__bgBody
     $__bgOk = $true
 } catch {

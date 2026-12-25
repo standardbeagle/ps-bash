@@ -172,7 +172,7 @@ public sealed class InvokeBashTimeCommand : BashCmdlet
         {
             sw.Stop();
             FileSystemHelpers.WriteBashError(this, ex.Message);
-            exitCode = 1;
+            exitCode = ex is SessionDirectory.FolderGoneException ? SessionDirectory.FolderGoneException.Status : 1;
             faulted = true;
         }
 

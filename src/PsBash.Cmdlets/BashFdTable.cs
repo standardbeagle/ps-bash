@@ -1,16 +1,78 @@
+using System.Management.Automation.Runspaces;
+using System.Runtime.CompilerServices;
 using System.Text;
 
 namespace PsBash.Cmdlets;
 
 /// <summary>
 /// The shell's numbered file descriptors above 2, opened by <c>exec 7&lt;file</c> / <c>exec 8&gt;file</c> and used
-/// by <c>read -u 7</c>, <c>cmd &gt;&amp;8</c> and <c>cmd &lt;&amp;7</c>. Process-global like the rest of the shell's
-/// state (env, cwd): a command's descriptors are closed when the next invocation starts
-/// (<see cref="CloseAll"/>, from the per-invocation reset), so a daemon never accumulates open files.
+/// by <c>read -u 7</c>, <c>cmd &gt;&amp;8</c> and <c>cmd &lt;&amp;7</c>.
 /// Descriptors 0-2 are the host's real stdio and are not managed here.
+/// <para>
+/// One table per shell: a session's runspace has its own (<see cref="Current"/>), so <c>exec 3&gt;f</c> in one session never
+/// closes or takes over another's 3. A job, a nested shell and a producer run in a runspace of their own and use the table
+/// of the shell that started them (<see cref="ShareWith"/>), as a child inherits its parent's descriptors. The files are
+/// closed when the last runspace using the table lets go of it, or by <see cref="CloseAll"/> (the per-invocation reset),
+/// so a host never accumulates open files.
+/// </para>
 /// </summary>
-internal static class BashFdTable
+internal sealed class BashFdTable
 {
+    private static readonly object UsersGate = new();
+    private static readonly ConditionalWeakTable<Runspace, BashFdTable> ByRunspace = new();
+    private static readonly BashFdTable NoRunspace = new();
+    private int _users;
+
+    /// <summary>The table of the shell this thread runs. A stream written from another thread keeps the one it was opened with.</summary>
+    public static BashFdTable Current
+    {
+        get
+        {
+            if (Runspace.DefaultRunspace is not { } rs) return NoRunspace;
+            return ByRunspace.TryGetValue(rs, out var table) ? table : Attach(rs, null);
+        }
+    }
+
+    /// <summary><paramref name="child"/> (a job's, a nested shell's or a producer's runspace) uses the calling shell's table
+    /// until <see cref="Release"/>, or until it closes.</summary>
+    public static void ShareWith(Runspace child) => Attach(child, Current);
+
+    private static BashFdTable Attach(Runspace rs, BashFdTable? table)
+    {
+        lock (UsersGate)
+        {
+            if (ByRunspace.TryGetValue(rs, out var held))
+            {
+                if (table is null || ReferenceEquals(held, table)) return held;
+                Release(rs);
+            }
+            table ??= new BashFdTable();
+            table._users++;
+            ByRunspace.Add(rs, table);
+            rs.StateChanged += ReleaseWhenClosed;
+            return table;
+        }
+    }
+
+    /// <summary><paramref name="rs"/> no longer uses its table; the last one to let go closes what is open.</summary>
+    public static void Release(Runspace rs)
+    {
+        BashFdTable? unused = null;
+        lock (UsersGate)
+        {
+            if (!ByRunspace.TryGetValue(rs, out var table)) return;
+            ByRunspace.Remove(rs);
+            rs.StateChanged -= ReleaseWhenClosed;
+            if (--table._users == 0) unused = table;
+        }
+        unused?.CloseAll();
+    }
+
+    private static void ReleaseWhenClosed(object? sender, RunspaceStateEventArgs e)
+    {
+        if (e.RunspaceStateInfo.State is RunspaceState.Closed or RunspaceState.Broken && sender is Runspace rs) Release(rs);
+    }
+
     private sealed class Handle
     {
         /// <summary>Null for a duplicate of the shell's own stdout (<see cref="Std"/> 1) or stderr (2).</summary>
@@ -23,12 +85,12 @@ internal static class BashFdTable
         public int Refs { get; set; } = 1;
     }
 
-    private static readonly object Gate = new();
-    private static readonly Dictionary<int, Handle> Fds = new();
+    private readonly object _gate = new();
+    private readonly Dictionary<int, Handle> _fds = new();
 
     /// <summary>Open <paramref name="path"/> as <paramref name="fd"/> for <paramref name="op"/> (<c>&lt;</c>, <c>&gt;</c>,
     /// <c>&gt;|</c>, <c>&gt;&gt;</c>, <c>&lt;&gt;</c>). Any descriptor already there is closed first. Null on success, else the error text.</summary>
-    public static string? Open(int fd, string path, string op)
+    public string? Open(int fd, string path, string op)
     {
         if (fd < 3) return $"{fd}: redirecting the shell's own stdin/stdout/stderr with exec is not supported";
         FileMode mode;
@@ -85,39 +147,39 @@ internal static class BashFdTable
         if (fs is not null)
             handle.Reader = new StreamReader(fs, PsBash.Core.RawBytes.Encoding, false, 4096, leaveOpen: true);
 
-        lock (Gate)
+        lock (_gate)
         {
             CloseLocked(fd);
-            Fds[fd] = handle;
+            _fds[fd] = handle;
         }
         return null;
     }
 
     /// <summary><c>{name}&lt;&lt;&lt; word</c>: <paramref name="fd"/> reads <paramref name="text"/> (the here-string, its newline included).</summary>
-    public static string? OpenText(int fd, string text)
+    public string? OpenText(int fd, string text)
     {
         if (fd < 3) return $"{fd}: redirecting the shell's own stdin/stdout/stderr with exec is not supported";
         var stream = new MemoryStream(PsBash.Core.RawBytes.GetBytes(text), writable: false);
         var handle = new Handle { Stream = stream, Reader = new StreamReader(stream, PsBash.Core.RawBytes.Encoding, false, 4096, leaveOpen: true) };
-        lock (Gate)
+        lock (_gate)
         {
             CloseLocked(fd);
-            Fds[fd] = handle;
+            _fds[fd] = handle;
         }
         return null;
     }
 
     /// <summary><c>N&gt;&amp;M</c> / <c>N&lt;&amp;M</c>: make <paramref name="fd"/> another name for the open <paramref name="from"/>.</summary>
-    public static string? Dup(int fd, int from)
+    public string? Dup(int fd, int from)
     {
         if (fd < 3) return $"{fd}: redirecting the shell's own stdin/stdout/stderr with exec is not supported";
-        lock (Gate)
+        lock (_gate)
         {
             if (from is 1 or 2)
             {
                 // `exec 3>&1`: a name for the shell's own stdout/stderr, so `cmd >&3` still reaches the terminal.
                 CloseLocked(fd);
-                Fds[fd] = new Handle { Std = from };
+                _fds[fd] = new Handle { Std = from };
                 return null;
             }
             if (from == 0)
@@ -125,74 +187,74 @@ internal static class BashFdTable
                 // `exec 5<&0`: the shell's stdin is always open (bash's dup(0) cannot fail then), so this is a name for it.
                 // It held no table entry, and the dup failed "0: Bad file descriptor" wherever it ran.
                 CloseLocked(fd);
-                Fds[fd] = new Handle { ShellStdin = true };
+                _fds[fd] = new Handle { ShellStdin = true };
                 return null;
             }
-            if (!Fds.TryGetValue(from, out var handle)) return $"{from}: Bad file descriptor";
+            if (!_fds.TryGetValue(from, out var handle)) return $"{from}: Bad file descriptor";
             if (fd == from) return null;
             CloseLocked(fd);
             handle.Refs++;
-            Fds[fd] = handle;
+            _fds[fd] = handle;
         }
         return null;
     }
 
-    public static bool Close(int fd)
+    public bool Close(int fd)
     {
-        lock (Gate) return CloseLocked(fd);
+        lock (_gate) return CloseLocked(fd);
     }
 
-    public static void CloseAll()
+    public void CloseAll()
     {
-        lock (Gate)
+        lock (_gate)
         {
-            foreach (var fd in Fds.Keys.ToArray()) CloseLocked(fd);
+            foreach (var fd in _fds.Keys.ToArray()) CloseLocked(fd);
         }
     }
 
-    public static bool IsOpen(int fd)
+    public bool IsOpen(int fd)
     {
-        lock (Gate) return Fds.ContainsKey(fd);
+        lock (_gate) return _fds.ContainsKey(fd);
     }
 
     /// <summary>True when <paramref name="fd"/> is a name for the shell's own stdin (<see cref="Dup"/> of 0): its reader
     /// reads the shell's stdin (<c>read -u 5</c> as <c>read</c>, <c>cmd &lt;&amp;5</c> as <c>cmd</c>), not this table.</summary>
-    public static bool ReadsShellStdin(int fd)
+    public bool ReadsShellStdin(int fd)
     {
-        lock (Gate) return Fds.TryGetValue(fd, out var h) && h.ShellStdin;
+        lock (_gate) return _fds.TryGetValue(fd, out var h) && h.ShellStdin;
     }
 
     /// <summary>The lowest descriptor at or above <paramref name="min"/> that is not open (bash gives <c>{var}</c> redirections
     /// the lowest free one from 10 up).</summary>
-    public static int LowestFree(int min)
+    public int LowestFree(int min)
     {
-        lock (Gate)
+        lock (_gate)
         {
             int fd = min;
-            while (Fds.ContainsKey(fd)) fd++;
+            while (_fds.ContainsKey(fd)) fd++;
             return fd;
         }
     }
 
     /// <summary>The next line of a descriptor opened for reading: null at end of file, throws when it is not open for reading.</summary>
-    public static string? ReadLine(int fd)
+    public string? ReadLine(int fd)
     {
         StreamReader reader;
-        lock (Gate)
+        lock (_gate)
         {
-            if (!Fds.TryGetValue(fd, out var h)) throw new InvalidOperationException($"{fd}: invalid file descriptor: Bad file descriptor");
+            if (!_fds.TryGetValue(fd, out var h)) throw new InvalidOperationException($"{fd}: invalid file descriptor: Bad file descriptor");
             reader = h.Reader ?? throw new InvalidOperationException($"{fd}: Bad file descriptor");
         }
         return reader.ReadLine();
     }
 
     /// <summary>Everything left on a descriptor opened for reading (<c>cat /dev/fd/N</c>); throws when it is not open for reading.</summary>
-    public static string ReadToEnd(int fd)
+    public string ReadToEnd(int fd)
     {
         StreamReader reader;
-        lock (Gate)
+        lock (_gate)
         {
-            if (!Fds.TryGetValue(fd, out var h)) throw new IOException("No such file or directory");
+            if (!_fds.TryGetValue(fd, out var h)) throw new IOException("No such file or directory");
             reader = h.Reader ?? throw new IOException("Bad file descriptor");
         }
         return reader.ReadToEnd();
@@ -203,12 +265,12 @@ internal static class BashFdTable
     /// returned) or at most <paramref name="limit"/> characters (-1 = unbounded). Null at end of file with nothing read;
     /// <paramref name="terminated"/> is false when the data ran out before the delimiter or count was reached.
     /// </summary>
-    public static string? ReadRecord(int fd, char? delim, int limit, out bool terminated)
+    public string? ReadRecord(int fd, char? delim, int limit, out bool terminated)
     {
         StreamReader reader;
-        lock (Gate)
+        lock (_gate)
         {
-            if (!Fds.TryGetValue(fd, out var h)) throw new InvalidOperationException($"{fd}: invalid file descriptor: Bad file descriptor");
+            if (!_fds.TryGetValue(fd, out var h)) throw new InvalidOperationException($"{fd}: invalid file descriptor: Bad file descriptor");
             reader = h.Reader ?? throw new InvalidOperationException($"{fd}: Bad file descriptor");
         }
         var sb = new StringBuilder();
@@ -229,12 +291,12 @@ internal static class BashFdTable
     /// is a duplicate of the shell's stdout/stderr (the caller sends it down that stream). Throws when the descriptor
     /// is not open for writing.
     /// </summary>
-    public static int Write(int fd, string text)
+    public int Write(int fd, string text)
     {
         StreamWriter writer;
-        lock (Gate)
+        lock (_gate)
         {
-            if (!Fds.TryGetValue(fd, out var h)) throw new InvalidOperationException($"{fd}: Bad file descriptor");
+            if (!_fds.TryGetValue(fd, out var h)) throw new InvalidOperationException($"{fd}: Bad file descriptor");
             if (h.Std != 0) return h.Std;
             writer = h.Writer ?? throw new InvalidOperationException($"{fd}: Bad file descriptor");
         }
@@ -250,12 +312,12 @@ internal static class BashFdTable
     /// native) saw a short file. Nothing for a descriptor that is not open or duplicates stdout/stderr.
     /// Spec: paths.md section Device names (fd flush per command).
     /// </summary>
-    public static void Flush(int fd)
+    public void Flush(int fd)
     {
         StreamWriter? writer;
-        lock (Gate)
+        lock (_gate)
         {
-            if (!Fds.TryGetValue(fd, out var h) || h.Std != 0) return;
+            if (!_fds.TryGetValue(fd, out var h) || h.Std != 0) return;
             writer = h.Writer;
         }
         if (writer is null) return;
@@ -264,9 +326,9 @@ internal static class BashFdTable
         catch (ObjectDisposedException) { }
     }
 
-    private static bool CloseLocked(int fd)
+    private bool CloseLocked(int fd)
     {
-        if (!Fds.Remove(fd, out var h)) return false;
+        if (!_fds.Remove(fd, out var h)) return false;
         if (--h.Refs > 0) return true;
         try { h.Writer?.Flush(); } catch (IOException) { }
         h.Reader?.Dispose();

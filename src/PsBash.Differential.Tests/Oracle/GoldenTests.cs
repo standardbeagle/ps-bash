@@ -179,6 +179,11 @@ public class GoldenTests
             using (AssertOracle.BeginUpdateGoldens())
                 await AssertOracle.GoldenAsync("echo first", testName);
 
+            // The golden audit runs this suite with UPDATE_GOLDENS=1, where a flow
+            // with no scope records. Compare mode is what the other caller must
+            // keep, so it starts there whatever the process was started with.
+            using var compare = AssertOracle.BeginCompareGoldens();
+
             // Schedule the concurrent caller BEFORE opening the recording scope:
             // Task.Run captures the ambient ExecutionContext now, so the caller's
             // flow never sees the recording flag set below.

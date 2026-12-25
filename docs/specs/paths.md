@@ -146,10 +146,50 @@ every OS, in `GetUnresolvedProviderPathFromPSPath`, `GetResolvedProviderPathFrom
 - The emitted file tests call module helpers instead of `Test-Path` / `Get-Item`. `[ -e/-f/-d/-s/-h x ]` call
   `Test-BashPath`, and `-nt`/`-ot`/`-ef` call `Get-BashTestItem`. `stat` and the `find` roots use `Get-BashItem`.
   Each helper is the PowerShell cmdlet it replaced, on the literal name, except for a name PowerShell would read as
-  another one (`BashRuntime.MisreadsName`: `\` off Windows, and the names of the next section): that name is answered by
-  `Invoke-BashTest` / `BashRuntime.LiteralItem`.
+  another one (`BashRuntime.MisreadsName`: `\` off Windows, the names of the next section, and a relative name in the
+  folder of the next item): that name is answered by `Invoke-BashTest` / `BashRuntime.LiteralItem`.
+- `Set-Location` cannot enter a folder whose own name holds a `\`: the location stays in the folder before, or enters a
+  folder `a/b` for the name `a\b`. `cd` moves the process and `$global:__PsBashCwd`, and `Cmdlets/SessionDirectory.cs`
+  records per runspace that the location did not follow. `SessionDirectory.StartOf` is where the session's work starts;
+  nothing else reads the location for that (guard `SessionDirectoryGuardTests`, exceptions listed there). A relative name
+  is resolved from there (`ProviderPaths`), and what the session starts gets its own record: a nested shell, a job, a
+  process-substitution producer (`SessionDirectory.StandIn` / `Stand` / `StandForChild`). Every command that takes a
+  path has a case with a relative name in such a folder, and a new one needs one (`RelativeNameTableTests`).
+  A command that hands a relative name to .NET as it is fails its case too: the process stands in another folder there.
+- The record ends when the location moves again (`Set-Location`, `Push-Location dir`, `Pop-Location`; seen through
+  `LocationChangedAction`, a handler already there keeps running): the shell is then where PowerShell was sent, also when
+  that is the folder the location never left. The end of a subshell puts its parent's record back.
+- Off Windows a name with a colon and no such PowerShell drive (`a:b`) is a file in the session's folder, also when a
+  command is called directly. In transpiled bash every name with a colon is one (next section).
+- PowerShell starts a program in its own location, and looks `./prog` up there. After such a `cd`, ps-bash starts the
+  session's programs itself, and `ProgramPaths` finds a program named by its path.
+- `pushd` from such a folder is refused, status 1: the directory stack is PowerShell's and would hold the folder before.
+  `pushd` into one works.
 - On Windows `\` is a separator and every one of these returns the provider's own answer.
 - Oracle: `RuntimeCommandParityDifferentialTests.BackslashInAFileName_*`. Cmdlets: `BackslashFileNameTests`.
+
+### A session whose folder disappears
+
+It stays there, as in bash: its relative names fail, `pwd` prints the folder, `cd` with a full path or `..` leaves it. The rules
+are `Cmdlets/SessionDirectory.cs`'s; the other choices all put the session's work into another folder.
+
+- The end of a scope (`( )`, `$( )`, `{ } | cmd`, `env -C`, `find -execdir`) gives the parent its folder back, there or
+  not. `Set-Location` refuses a folder that is gone, and the session stayed where the scope had gone.
+- `cd` into a folder that disappears while it moves, or that PowerShell may not read, is in that folder with status 0, as in bash:
+  the process entered it. The location stayed in the folder before, and the next relative name was looked up there.
+- A job or a nested shell started there stands there too.
+- A program starts in the session's folder or not at all (status 126, `the current folder is gone: ...`): the process's own folder can
+  be another session's. Only where the process is shown to stand in that same removed folder does the program inherit it: no name is
+  found there, and `..` is the session's. Another removed folder will not do: `../f` from there is a file beside that one. Linux
+  shows it (`/proc/self/cwd`); elsewhere the program is refused. A ps-bash started as a process of its own is always refused, before it starts
+  (`SessionDirectory.ForPsBash`): it is told its folder by name, and what it did not run must not count as run. One rule for all that start a program (`SessionDirectory.StartIn`):
+  PowerShell, `bash`, awk, `sed e`, `less`, `nohup`, `psgit`, `psav` and the full-screen views. awk and sed end there.
+- A folder that comes back under the same path is the session's again.
+
+Model: `models/races/session-folder.kdl` (`statewalk check`), its states in `models/races/session-folder.md`, with variants in
+`models/races/unprotected/` that lack one rule each and break (`models/races/expect-violations.sh`). Tests: `SessionFolderGoneTests`, and
+`SessionFolderModelTests`, which runs the model's scenarios. What removes a folder there runs on GitHub's machines only. The differences from
+bash are in [intentional-differences.md](intentional-differences.md).
 
 ### A `~` or a drive name that reaches a command is text
 

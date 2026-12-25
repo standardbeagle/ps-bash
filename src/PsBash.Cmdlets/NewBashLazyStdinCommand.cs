@@ -34,11 +34,19 @@ public sealed class NewBashLazyStdinCommand : BashCmdlet
 #pragma warning restore IL3000
         var runspace = RunspaceFactory.CreateRunspace(iss);
         runspace.Open();
+        BashFdTable.ShareWith(runspace);
 
         var ps = PowerShell.Create();
         ps.Runspace = runspace;
-        var cwd = SessionState.Path.CurrentFileSystemLocation.Path;
-        ps.AddScript("param($d) Set-Location -LiteralPath $d; " + Script).AddArgument(cwd);
+        var cwd = SessionDirectory.StartOf(SessionState);
+        // No module script runs there to install it: without it a program of a session whose folder is gone starts elsewhere.
+        ProgramPaths.TakeOver(runspace.SessionStateProxy.GetVariable("ExecutionContext"));
+        if (SessionDirectory.NeedsStand(cwd))
+        {
+            SessionDirectory.Stand(runspace, cwd);
+            ps.AddScript(Script);
+        }
+        else ps.AddScript("param($d) " + SessionDirectory.MoveText("$d") + Script).AddArgument(cwd);
 
         var output = new PSDataCollection<PSObject>();
         var source = new ProducerSource(output);

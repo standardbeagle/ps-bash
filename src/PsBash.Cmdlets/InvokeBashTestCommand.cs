@@ -282,7 +282,7 @@ public sealed class InvokeBashTestCommand : BashCmdlet
         var device = PsBash.Core.DevicePath.Classify(operand, out int deviceFd);
         if (device != PsBash.Core.DeviceKind.None)
         {
-            bool open = device != PsBash.Core.DeviceKind.Fd || BashFdTable.IsOpen(deviceFd);
+            bool open = device != PsBash.Core.DeviceKind.Fd || BashFdTable.Current.IsOpen(deviceFd);
             return c switch
             {
                 'a' or 'e' or 'r' or 'w' => open,

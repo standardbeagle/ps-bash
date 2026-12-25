@@ -767,7 +767,7 @@ public sealed class InvokeBashTarCommand : BashCmdlet
     {
         string destDir = !string.IsNullOrEmpty(changeDir)
             ? changeDir!
-            : SessionState.Path.CurrentLocation.ProviderPath;
+            : SessionDirectory.StartOf(SessionState);
 
         var owned = new List<IDisposable>();
         TarReader? reader = null;

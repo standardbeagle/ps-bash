@@ -205,7 +205,8 @@ public sealed class InvokeBashBashCommand : BashCmdlet
         // In the host when it can be (NestedShell): no launcher process, no slot host; the launcher runs the rest.
         if (!_programOnStdin && TryStartInHost(forwarded, keepStdinOpen)) return;
 
-        string? psBashExe = ResolvePsBashExecutable(this) ?? ResolveHostShell();
+        string? own = ResolvePsBashExecutable(this);
+        string? psBashExe = own ?? ResolveHostShell();
         if (string.IsNullOrEmpty(psBashExe))
         {
             FileSystemHelpers.WriteBashError(this, "bash: ps-bash executable not found");
@@ -235,15 +236,6 @@ public sealed class InvokeBashBashCommand : BashCmdlet
         {
             psi.ArgumentList.Add(a);
         }
-        // The session's location, not the process cwd: an embedding runs several sessions in
-        // one process, so `bash -c ls` listed wherever the process happened to stand (awk's
-        // pipes already do this).
-        try
-        {
-            var loc = SessionState.Path.CurrentFileSystemLocation.ProviderPath;
-            if (!string.IsNullOrEmpty(loc) && System.IO.Directory.Exists(loc)) psi.WorkingDirectory = loc;
-        }
-        catch { /* not a filesystem location: inherit */ }
         // bash puts no time limit on a child shell. PSBASH_TIMEOUT is the launcher's idle bound for the OUTER call,
         // which already covers this child's silence (the child's output is the outer call's output); inherited, it
         // killed a quiet nested `bash script.sh` (a `sleep`, a long compile step) with 124 and no message.
@@ -254,6 +246,7 @@ public sealed class InvokeBashBashCommand : BashCmdlet
 
         try
         {
+            SessionDirectory.StartIn(psi, SessionState, psBash: own is not null);
             // Streaming spawn: output is emitted while the child runs (progress shows, `2>&1` keeps its order), no
             // time budget, kill-tree on StopProcessing. Without piped input the child's stdin is closed at once, so a
             // no-args / REPL-mode child sees EOF and exits instead of hanging on a read. Under `2>&1` (or any merge) the
@@ -265,7 +258,7 @@ public sealed class InvokeBashBashCommand : BashCmdlet
         {
             if (FileSystemHelpers.IsPipelineStop(ex)) throw;
             FileSystemHelpers.WriteBashError(this, "bash: " + ex.Message);
-            FileSystemHelpers.SetLastExitCode(this, 1);
+            FileSystemHelpers.SetLastExitCode(this, ex is SessionDirectory.FolderGoneException ? SessionDirectory.FolderGoneException.Status : 1);
         }
     }
 
@@ -276,9 +269,9 @@ public sealed class InvokeBashBashCommand : BashCmdlet
     private bool TryStartInHost(IReadOnlyList<string> argv, bool feedsStdin)
     {
         string location;
-        try { location = SessionState.Path.CurrentFileSystemLocation.ProviderPath; }
+        try { location = SessionDirectory.StartOf(SessionState); }
         catch (Exception) { return false; }
-        if (string.IsNullOrEmpty(location) || !System.IO.Directory.Exists(location)) return false;
+        if (string.IsNullOrEmpty(location)) return false;
         if (NestedShell.TryPlan(argv, location, feedsStdin) is not { } plan) return false;
         try
         {

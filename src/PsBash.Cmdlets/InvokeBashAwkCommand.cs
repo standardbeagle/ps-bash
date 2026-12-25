@@ -527,7 +527,7 @@ public sealed class InvokeBashAwkCommand : BashCmdlet
         catch (AwkInterpreter.AwkRuntimeException ex)
         {
             FileSystemHelpers.WriteBashError(this, $"awk: {ex.Message}");
-            FileSystemHelpers.SetLastExitCode(this, 2);
+            FileSystemHelpers.SetLastExitCode(this, ex.ExitCode);
         }
     }
 
@@ -588,7 +588,7 @@ public sealed class InvokeBashAwkCommand : BashCmdlet
         {
             _machine?.Flush();
             FileSystemHelpers.WriteBashError(this, $"awk: {ex.Message}");
-            FileSystemHelpers.SetLastExitCode(this, 2);
+            FileSystemHelpers.SetLastExitCode(this, ex.ExitCode);
             _halt = true;
             return false;
         }

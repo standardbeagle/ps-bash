@@ -25,7 +25,7 @@ public static class ShellArrays
     {
         var entries = new List<object>();
         var pwd = BashVariableStore.Get("PWD");
-        entries.Add(pwd ?? BashPath.ToShell(session.Path.CurrentFileSystemLocation.ProviderPath));
+        entries.Add(pwd ?? BashPath.ToShell(SessionDirectory.StartOf(session)));
         foreach (var entry in session.Path.LocationStack(null))
             entries.Add(BashPath.ToShell(entry.Path));
         return [.. entries];

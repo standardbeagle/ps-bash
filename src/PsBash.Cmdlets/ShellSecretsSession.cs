@@ -37,7 +37,7 @@ public static class ShellSecretsSession
     /// <summary>
     /// Once per runspace, after the module is imported: a program the session starts gets its environment from ps-bash
     /// (<see cref="BashVariableStore.ApplyTo"/>, so the granted secrets) instead of from PowerShell's native-command
-    /// processor, which copies the process environment. The same hook as <see cref="HostTerminalLookup.Install"/>;
+    /// processor, which copies the process environment. The same hook as <see cref="HostTerminalLookup"/>;
     /// installing either installs both. Any lookup action the host installed before runs first.
     /// </summary>
     public static void Install(CommandInvocationIntrinsics invoke)

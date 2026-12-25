@@ -13,8 +13,8 @@ public class RmCurrentDirectoryTests
     [SkippableFact]
     public void RunChildProcess_StillResolvesABareProgram_WhenTheScriptDeletedItsOwnCwd()
     {
-        // bash lets a script rm -rf the directory it stands in and keep working; .NET's PATH
-        // lookup for a bare name calls getcwd, which then throws FileNotFoundException.
+        // bash lets a script rm -rf the directory it stands in and keep working. A spawn that asks for the process's
+        // folder fails there (getcwd), so ChildStdio.Start must not.
         Skip.If(OperatingSystem.IsWindows(), "Windows refuses to delete a directory that is the process cwd");
         var original = Directory.GetCurrentDirectory();
         var doomed = Path.Combine(Path.GetTempPath(), "psbash-doomed-" + Guid.NewGuid().ToString("N"));

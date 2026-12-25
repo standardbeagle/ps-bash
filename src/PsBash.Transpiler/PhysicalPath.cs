@@ -18,7 +18,8 @@ public static class PhysicalPath
         var full = Path.GetFullPath(path);
         var root = Path.GetPathRoot(full) ?? "";
         var current = root;
-        foreach (var segment in full[root.Length..].Split(['/', '\\'], StringSplitOptions.RemoveEmptyEntries))
+        // Off Windows both are `/`: a `\` is part of a name there.
+        foreach (var segment in full[root.Length..].Split([Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar], StringSplitOptions.RemoveEmptyEntries))
         {
             current = Path.Combine(current, segment);
             try

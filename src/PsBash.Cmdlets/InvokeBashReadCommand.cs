@@ -200,7 +200,7 @@ public sealed class InvokeBashReadCommand : BashCmdlet
                     return;
                 }
                 // A name for the shell's stdin (`exec 5<&0; read -u 5`) reads stdin, as `read -u 0` does.
-                fromFd = ufd > 2 && BashFdTable.ReadsShellStdin(ufd) ? 0 : ufd;
+                fromFd = ufd > 2 && BashFdTable.Current.ReadsShellStdin(ufd) ? 0 : ufd;
                 i += 2; continue;
             }
             if (a == "-t" && i + 1 < args.Length)
@@ -263,9 +263,9 @@ public sealed class InvokeBashReadCommand : BashCmdlet
         {
             try
             {
-                if (exactChars is int fdN) { inputLine = BashFdTable.ReadRecord(ufd2, null, fdN, out recordTerminated); }
-                else if (recordDelim is char fdD) { inputLine = BashFdTable.ReadRecord(ufd2, fdD, -1, out recordTerminated); }
-                else { inputLine = BashFdTable.ReadLine(ufd2); }
+                if (exactChars is int fdN) { inputLine = BashFdTable.Current.ReadRecord(ufd2, null, fdN, out recordTerminated); }
+                else if (recordDelim is char fdD) { inputLine = BashFdTable.Current.ReadRecord(ufd2, fdD, -1, out recordTerminated); }
+                else { inputLine = BashFdTable.Current.ReadLine(ufd2); }
             }
             catch (InvalidOperationException ex)
             {

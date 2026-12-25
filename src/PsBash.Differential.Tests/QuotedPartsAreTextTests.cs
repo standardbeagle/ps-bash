@@ -106,6 +106,13 @@ public class QuotedPartsAreTextTests
         => Eq("cd \"$(mktemp -d)\" || exit 1; mkdir ./'~'; echo 'in here' > '~/x'; echo two >> \"~/x\"; t='~/x'; cat \"$t\"; cat < \"$t\"; cat $t; head -n 1 '~/x'; tail -n 1 \"$t\"; wc -l \"$t\"; grep two \"$t\"; sed -n 2p \"$t\"; awk 'NR==1' \"$t\"; sort \"$t\"; cut -c1 \"$t\"; md5sum \"$t\"; nl \"$t\"; tac \"$t\"; rev \"$t\"; uniq \"$t\"; paste \"$t\"; base64 \"$t\"; stat -c '%n %s' \"$t\"; ls \"$t\" '~'; find '~' -name x; echo \"$t\" | xargs cat; mapfile -t m < \"$t\"; echo \"${m[1]}\"; echo \"$(<\"$t\")\"\n"
             + "[ -f \"$t\" ] && [ -s \"$t\" ] && [ -d '~' ] && echo tests; echo 'echo sourced' > '~/s'; . '~/s'; source \"~/s\"; (cd '~' && cat x); (pushd '~' > /dev/null && cat x); touch '~n'; ls '~n' ./~n; echo t | tee '~t'; cat '~t'; cat ./~/x \"$PWD/~/x\"");
 
+    /// <summary>The file of a redirect is a name: <c>$(&lt; -)</c> read stdin, and <c>&lt; -n</c> was an option.</summary>
+    [SkippableFact]
+    public Task Redirects_FilesNamedLikeAnOption()
+        => Eq("cd \"$(mktemp -d)\" || exit 1; echo one > ./-n; echo two > ./-; f=-n; g=-; x=$(< -n); echo \"[$x]\"; x=$(< -); echo \"[$x]\"; x=$(< \"$f\"); echo \"[$x]\"; x=$(< $g); echo \"[$x]\"\n"
+            + "cat < -n; cat < '-'; cat < \"$f\"; cat < $g; wc -l < -n; head -n 1 < -; grep -c two < \"$g\"; printenv HOME < -n > /dev/null; echo $?\n"
+            + "read -r r < -; echo \"$r\"; while read -r l; do echo \"line $l\"; done < \"$f\"; mapfile -t a < -; echo \"${a[0]}\"; { cat; } < -n; (exec cat < \"$g\")");
+
     /// <summary>PowerShell's drives and providers: <c>Temp:x</c> read <c>/tmp/x</c>, <c>FileSystem::f</c> the file f.</summary>
     [SkippableFact]
     public Task DriveNames_AreNames()
