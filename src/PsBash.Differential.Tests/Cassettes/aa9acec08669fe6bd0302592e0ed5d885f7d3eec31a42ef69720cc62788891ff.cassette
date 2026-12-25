@@ -1,0 +1,22 @@
+PSBASH-ORACLE-CASSETTE v1
+bash-version: 5.2.21(1)-release
+exit-code: 0
+script-length: 250
+stdout-length: 40
+stderr-length: 0
+==== SCRIPT ====
+x() { printf '%s:' "$1"; od -An -tx1 | tr -s ' \n' ' '; echo; }
+s=$'\xff'
+export E=$s; sh -c 'printf %s "$E"' | x export
+E2=$'\xfc' bash -c 'printf %s "$E2"' | x prefix
+sh -c 'printf %s "$1"' _ "$s" | x argv
+bash -c 'printf %s "$0"' $'\xfb' | x name
+
+==== STDOUT ====
+export: ff
+prefix: fc
+argv: ff
+name: fb
+
+==== STDERR ====
+

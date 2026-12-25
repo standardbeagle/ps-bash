@@ -1,0 +1,27 @@
+PSBASH-ORACLE-CASSETTE v1
+bash-version: 5.2.21(1)-release
+exit-code: 0
+script-length: 346
+stdout-length: 48
+stderr-length: 0
+==== SCRIPT ====
+export s=$'\xff'; unset s
+printf ab | /usr/bin/od -An -c
+export s=$'\xff'; s=ok
+printf 'a\nb\n' | /usr/bin/wc -l; /usr/bin/printenv s
+f() { local -x l=$'\xfd'; /usr/bin/printenv l | od -An -tx1; }; f
+printf cd | /usr/bin/od -An -c
+( export z=$'\xfc' ); printf ef | /usr/bin/od -An -c
+export n=$'\xfb'; export -n n; printf gh | /usr/bin/od -An -c
+
+==== STDOUT ====
+   a   b
+2
+ok
+ fd 0a
+   c   d
+   e   f
+   g   h
+
+==== STDERR ====
+

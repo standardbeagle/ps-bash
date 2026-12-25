@@ -34,20 +34,10 @@ internal static class JobProgramLookup
                 return;
             }
             if (ScalarOverlay.Current is null) return;
-            e.CommandScriptBlock = ScriptBlock.Create(StandIn(app.Path));
+            e.CommandScriptBlock = ScriptBlock.Create(NativeRunner.StandIn(app.Path));
         };
     }
 
-    /// <summary>
-    /// The program at <paramref name="path"/> through <c>Invoke-BashNative</c>, with the arguments and the pipeline
-    /// input the command word was given. Input is passed record by record (a steppable pipeline), so the program reads
-    /// it while it is produced; without input the program keeps the inherited stdin, as PowerShell would give it.
-    /// </summary>
-    internal static string StandIn(string path)
-    {
-        var p = PsBash.Core.Parser.PsBuild.SingleQuote(path);
-        const string argv = PsBash.Core.Parser.PsBuild.ArgvSplat;
-        return PsBash.Core.Parser.PsBuild.SteppedProgram(path)
-               + "end { if ($__psbtS) { if (-not $__psbtR.StoppedReading) { $__psbtS.End() } } else { Invoke-BashNative -- " + p + " " + argv + " } }";
-    }
+    /// <summary><paramref name="lookup"/> with the stand-in off, in this hook and the shell's (<see cref="NativeRunner.Raw{T}"/>).</summary>
+    internal static T Raw<T>(Func<T> lookup) => NativeRunner.Raw(lookup);
 }
