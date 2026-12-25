@@ -83,24 +83,17 @@ public class ProgramLookupTests : IClassFixture<SharedPwshFixture>
     }
 
     // A program started by ps-bash outside the foreground reads its compound stdin through a pipe of its own, and what
-    // it did not read goes back, as through the process-stdin bridge (bash: `{ head -c1; cat; } < f` gives h, then i).
+    // it did not read goes back, as through the process-stdin bridge (bash: `{ dd bs=1 count=1; cat; } < f` gives a, then bc).
     [SkippableFact]
     public void ForChild_TheChildReadsItsPipe_AndTheRestGoesBack()
     {
-        Skip.If(OperatingSystem.IsWindows(), "/usr/bin/head -c1 reads one byte; the bridge itself is the same on Windows");
+        Skip.If(OperatingSystem.IsWindows(), "POSIX: /bin/dd bs=1 count=1 reads one byte; the bridge itself is the same on Windows");
         var cursor = new StdinCursor();
         cursor.Enqueue(BashRuntime.TextRecord("abc", unterminated: true));
         var bridge = NativeStdinBridge.ForChild(cursor);
         Assert.NotNull(bridge);
-        string output;
-        var psi = new ProcessStartInfo("/usr/bin/head") { ArgumentList = { "-c1" } };
-        using (var child = ChildStdio.Start(psi, new ChildStdioMode(Stdin: bridge!.ChildStdin)))
-        {
-            Assert.Null(child.StandardInput);
-            output = child.StandardOutput.ReadToEnd();
-            Assert.True(child.WaitForExit(30_000), "head never exited");
-        }
-        bridge.Exit();
+        string output = ReadOneByte(bridge!);
+        bridge!.Exit();
         Assert.Equal("a", output);
         Assert.True(cursor.TryDequeue(out var rest));
         Assert.Equal("bc", BashRuntime.GetBashText(rest));
@@ -113,7 +106,7 @@ public class ProgramLookupTests : IClassFixture<SharedPwshFixture>
     [SkippableFact]
     public void ForChild_AStdinSharedWithAJob_IsOnePipeForAllItsPrograms()
     {
-        Skip.If(OperatingSystem.IsWindows(), "/usr/bin/head -c1 reads one byte; the bridge itself is the same on Windows");
+        Skip.If(OperatingSystem.IsWindows(), "POSIX: /bin/dd bs=1 count=1 reads one byte; the bridge itself is the same on Windows");
         var cursor = new StdinCursor { SharedWithAJob = true };
         cursor.Enqueue(BashRuntime.TextRecord("abc", unterminated: true));
         var first = NativeStdinBridge.ForChild(cursor);
@@ -121,21 +114,25 @@ public class ProgramLookupTests : IClassFixture<SharedPwshFixture>
         Assert.NotNull(first);
         Assert.Same(first, second);
 
-        Assert.Equal("a", HeadOneByte(first!));
+        Assert.Equal("a", ReadOneByte(first!));
         first!.Exit();
         Assert.False(cursor.TryDequeue(out _));    // the second holder still reads the pipe
-        Assert.Equal("b", HeadOneByte(second!));
+        Assert.Equal("b", ReadOneByte(second!));
         second!.Exit();
         Assert.True(cursor.TryDequeue(out var rest));
         Assert.Equal("c", BashRuntime.GetBashText(rest));
     }
 
-    private static string HeadOneByte(NativeStdinBridge bridge)
+    // dd bs=1 count=1 issues a single 1-byte read(0, buf, 1) on both Linux and macOS (BSD head -c1 uses buffered
+    // stdio and drains the entire pipe before printing 1 byte).
+    private static string ReadOneByte(NativeStdinBridge bridge)
     {
-        var psi = new ProcessStartInfo("/usr/bin/head") { ArgumentList = { "-c1" } };
+        var dd = File.Exists("/bin/dd") ? "/bin/dd" : "/usr/bin/dd";
+        var psi = new ProcessStartInfo(dd) { ArgumentList = { "bs=1", "count=1" } };
         using var child = ChildStdio.Start(psi, new ChildStdioMode(Stdin: bridge.ChildStdin));
+        Assert.Null(child.StandardInput);
         string output = child.StandardOutput.ReadToEnd();
-        Assert.True(child.WaitForExit(30_000), "head never exited");
+        Assert.True(child.WaitForExit(30_000), "dd never exited");
         return output;
     }
 }
