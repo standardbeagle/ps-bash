@@ -59,7 +59,6 @@ public class ArithmeticOperandGuardTests
     [
         new("PsEmitter.cs", "int.TryParse(t, out int n) && n >= 3", "a redirection's fd number"),
         new("PsEmitter.cs", "int.TryParse(target, out var n) && n >= 3", "a duplicated fd number (>&N)"),
-        new("PsEmitter.cs", "int.TryParse(t.AsSpan(0, t.Length - 1)", "a moved fd number (>&M-), digits only"),
         new("PsEmitter.cs", "if (word is not null && IsAllDigits(word) && int.TryParse(word, out int n))", "a redirection's fd number"),
         new("PsEmitter.cs", "&& int.TryParse(t, out int n) && n == r.Fd;", "a self-dup redirection check (N>&N)"),
         new("PsEmitter.cs", "int.TryParse(countText,","break / continue N (a loop count, not arithmetic in bash)"),
@@ -86,7 +85,6 @@ public class ArithmeticOperandGuardTests
 
     private static readonly Site[] s_emittedCastInventory =
     [
-        new("PsEmitter.cs", "$global:PIPESTATUS = @([int]$global:LASTEXITCODE)", "PIPESTATUS from a status"),
         new("PsEmitter.cs", "Write-BashFd ([int]$__psbFd)", "a redirection's fd number"),
         new("PsEmitter.cs", "Read-BashFd ([int]$__psbFd)", "a redirection's fd number"),
         new("PsEmitter.cs", "([long]$__psb_r % 256)", "return's status, after its decimal test"),
