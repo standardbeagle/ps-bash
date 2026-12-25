@@ -49,8 +49,12 @@ internal static class FileLinks
         privilegeMissing = false;
         try
         {
-            if (targetIsDirectory) Directory.CreateSymbolicLink(link, targetText);
-            else File.CreateSymbolicLink(link, targetText);
+            // On Windows NTFS, a symlink's stored target must use backslashes to resolve through the OS.
+            var osTarget = OperatingSystem.IsWindows()
+                ? PsBash.Core.WindowsPath.Backslashes(PsBash.Core.WindowsPath.Normalize(targetText))
+                : targetText;
+            if (targetIsDirectory) Directory.CreateSymbolicLink(link, osTarget);
+            else File.CreateSymbolicLink(link, osTarget);
             WorkspaceCache.NotifyEntryChange(link);
             return null;
         }
