@@ -7499,7 +7499,7 @@ public static partial class PsEmitter
         // eval / source / . keep their own stdin paths (a stdin scope named per call, as their text may nest one).
         if (GetLiteralValue(cmd.Words[at]) is not { } name
             || !(BashBuiltins.RunAsSource.Contains(name) || BashBuiltins.CallStackBuiltins.Contains(name))
-            || name is "readarray" or "exec" || (at == 0 && name is "eval" or "source" or ".")
+            || name is "readarray" or "exec" or "eval" or "source" or "."
             || (at == 0 && _definedFunctions?.Contains(name) == true))
             return null;
         if (!cmd.HereDocs.IsDefaultOrEmpty && cmd.HereDocs.Any(h => h.Fd != 0)) return null;
