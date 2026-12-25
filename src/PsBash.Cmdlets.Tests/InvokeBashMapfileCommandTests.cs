@@ -265,4 +265,28 @@ public class InvokeBashMapfileCommandTests : IClassFixture<SharedPwshFixture>
             "MAPFILE");
         Assert.Empty(arr);
     }
+
+    [Theory]
+    [InlineData("-O", "x", "invalid array origin")]
+    [InlineData("-n", "x", "invalid line count")]
+    [InlineData("-s", "-1", "invalid line count")]
+    [InlineData("-c", "0", "invalid callback quantum")]
+    [InlineData("-u", "9", "invalid file descriptor")]
+    [InlineData("-u", "x", "invalid file descriptor")]
+    public void Mapfile_InvalidOptionValue_FailsWithBashMessage(string flag, string value, string expected)
+    {
+        using var pwsh = PwshTestFixture.Create();
+        var r = CmdResult.Run(pwsh, $"'a' | Invoke-BashMapfile {flag} {value} arr");
+        Assert.Equal(1, r.ExitCode);
+        Assert.Contains(expected, r.Stderr, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Mapfile_InvalidArrayIdentifier_FailsWithStatus1()
+    {
+        using var pwsh = PwshTestFixture.Create();
+        var r = CmdResult.Run(pwsh, "'a' | Invoke-BashMapfile 1bad");
+        Assert.Equal(1, r.ExitCode);
+        Assert.Contains("not a valid identifier", r.Stderr, StringComparison.Ordinal);
+    }
 }
