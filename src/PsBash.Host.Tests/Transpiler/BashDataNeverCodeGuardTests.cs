@@ -456,6 +456,9 @@ public class BashDataNeverCodeGuardTests
         ("PsBuild.EscapeBareword(\"~\" + ts.User", "through PsBuild.EscapeBareword"),
         ("EscapeGlobLiteral(\"~\" + ts.User)", "a glob literal, then quoted through PsBuild"),
         ("BashQuoteText]::Transform('\" + bvs.Suffix[1]", "Suffix matched ^@[AKk]$: one letter of three"),
+        ("AddText(\"~\" + ts.User, quoted: true)", "feeds BashWordFields literal segment, then quoted through PsBuild"),
+        ("PsBuild.SingleQuote(\"~\" + ts.User)", "through PsBuild.SingleQuote"),
+        ("BashPattern.EscapeLiteral(\"~\" + ts.User)", "escaped as pattern literal, then quoted through PsBuild"),
     ];
 
     [Fact]
@@ -484,6 +487,7 @@ public class BashDataNeverCodeGuardTests
         ("InvokeScript(\"param($v) $global:\" + StoreVar + \" = $v\", created)", "StoreVar is a const name; the value is an argument"),
         ("ScriptBlock.Create(\". \" + PsBash.Core.Parser.PsBuild.SingleQuote(resolvedPath))", "through PsBuild.SingleQuote"),
         ("ps.AddScript(\"param($d) Set-Location -LiteralPath $d; \" + Script)", "Script is emitted PowerShell; the cwd is an argument"),
+        ("ps.AddScript(\"param($d) \" + SessionDirectory.MoveText(\"$d\") + Script)", "MoveText('$d') is constant code, Script is emitted PowerShell, cwd is an argument"),
         ("InvokeScript(\"exit \" + status.ToString(System.Globalization.CultureInfo.InvariantCulture))", "an int"),
     ];
 
@@ -503,7 +507,7 @@ public class BashDataNeverCodeGuardTests
     // Text the bash parser rejected runs as PowerShell only through PowerShellFallback (the launcher and flock -c).
     // REGRESSION: flock's `catch { return bash; }` ran any unparseable -c string as PowerShell.
     private static readonly Regex RawFallback = new(
-        @"catch\s*(\([^)]*\))?\s*\{\s*return\s+[A-Za-z_]\w*\s*;\s*\}", RegexOptions.Compiled);
+        @"catch\s*(\([^)]*\))?\s*\{\s*return\s+(?!null\b|false\b|true\b)[A-Za-z_]\w*\s*;\s*\}", RegexOptions.Compiled);
 
     [Fact]
     public void ParseFailureFallsBackToPowerShellOnlyThroughOnePolicy()
