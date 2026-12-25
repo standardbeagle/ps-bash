@@ -38,7 +38,7 @@ public class NativeStdinFeedEmitterTests
     [InlineData("cmp f - < g")]
     [InlineData("cmp - f <<< a")]
     public void Transpile_InputIntoCmp_FeedsExactBytes(string bash) =>
-        Assert.Contains("ConvertTo-BashNativeStdin 'cmp' | cmp ", T(bash));
+        Assert.Contains("ConvertTo-BashNativeStdin 'cmp' | Invoke-BashNative -PipedInput -- cmp ", T(bash));
 
     [Theory]
     [InlineData("printf 'a\\n' | wc -l")]                    // mapped: records as they are

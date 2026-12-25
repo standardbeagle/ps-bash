@@ -251,10 +251,16 @@ public class InvokeBashKillCommandTests : IClassFixture<SharedPwshFixture>
     [InlineData("'-s' RTMIN+31", "RTMIN+31")]
     public void Kill_InvalidSignalSpec_EveryForm_RejectedExit1(string spec, string shown)
     {
-        var errs = RunErrors($"Invoke-BashKill {spec} 2147483646; $global:__kr = $global:LASTEXITCODE");
+        var pwsh = _fixture.AcquireFresh();
+        pwsh.AddScript("$ErrorActionPreference='Continue'").Invoke();
+        pwsh.Commands.Clear();
+        pwsh.AddScript($"Invoke-BashKill {spec} 2147483646").Invoke();
+        var errs = pwsh.Streams.Error.Select(e => e.Exception?.Message ?? e.ToString()).ToArray();
+        var rc = pwsh.Runspace.SessionStateProxy.GetVariable("LASTEXITCODE");
+        pwsh.Commands.Clear();
         Assert.Contains(errs, e => e.Contains($"kill: {shown}: invalid signal specification"));
         Assert.DoesNotContain(errs, e => e.Contains("No such process"));
-        Assert.Equal(new[] { "1" }, RunBashText("\"$global:__kr\""));
+        Assert.Equal(1, rc);
     }
 
     // Oracle: names are case-insensitive with or without SIG (`-term`, `-SIGterm`, `-s rtmax-1`); a valid spec reaches
