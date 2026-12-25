@@ -4,17 +4,16 @@ exit-code: 0
 script-length: 215
 stdout-length: 14
 stderr-length: 0
----SCRIPT---
+==== SCRIPT ====
 echo in | { nohup /usr/bin/cat > o.txt & wait; }; /usr/bin/cat o.txt
 echo in2 | nohup /usr/bin/cat > o2.txt; /usr/bin/cat o2.txt
 echo in3 | { nohup /usr/bin/cat > o3.txt; read r; echo "r=$r"; }; /usr/bin/cat o3.txt
 
----STDOUT---
+==== STDOUT ====
 in
 in2
 r=
 in3
 
----STDERR---
+==== STDERR ====
 
----END---
