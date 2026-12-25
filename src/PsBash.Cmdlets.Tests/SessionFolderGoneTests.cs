@@ -493,6 +493,9 @@ public sealed class SessionFolderGoneTests : IClassFixture<TwoSessionsFixture>, 
     [InlineData("GoneNow; /bin/sh -c 'echo x > ../zo'")]
     [InlineData("GoneNow; /bin/cat ../zf")]
     [InlineData("GoneNow; command /bin/sh -c 'echo x > ../zo'")]
+    [InlineData("GoneNow; env /bin/sh -c 'echo x > ../zo'")]
+    [InlineData("GoneNow; \\time /bin/sh -c 'echo x > ../zo'")]
+    [InlineData("GoneNow; echo a | xargs /bin/echo ran")]
     [InlineData("GoneNow; ( /bin/sh -c 'echo x > ../zo' )")]
     public void WhereTheProcessStandsInAnotherRemovedFolder_AProgramIsRefused(string bash)
     {

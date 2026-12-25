@@ -127,6 +127,7 @@ internal static class InnerCommand
             {
                 if (FileSystemHelpers.IsPipelineStop(ex)) throw;
                 FileSystemHelpers.WriteBashError(cmdlet, $"{wrapper.Name}: {name}: {ex.Message}");
+                if (ex is SessionDirectory.FolderGoneException) FileSystemHelpers.SetLastExitCode(cmdlet, SessionDirectory.FolderGoneException.Status);
             }
             return;
         }
