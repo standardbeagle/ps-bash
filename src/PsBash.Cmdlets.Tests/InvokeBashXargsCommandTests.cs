@@ -356,14 +356,31 @@ public class InvokeBashXargsCommandTests : IClassFixture<SharedPwshFixture>
         Assert.Contains("a b", JoinBashText(result));
     }
 
-    [Fact]
-    public void Xargs_DefaultInput_UnmatchedDoubleQuote_DropsToken()
+    // Oracle (findutils 4.10): the items before the bad quote run, the quoted one does not, status 1.
+    // REGRESSION: `it's` ran the command on `its` with status 0.
+    [Theory]
+    [InlineData("a \"b", "echo", "a", "double")]
+    [InlineData("a it's c", "echo", "a", "single")]
+    [InlineData("it's", "echo", "", "single")]
+    [InlineData("it's", "-I '{}' echo '{}'", "", "single")]
+    [InlineData("a b it's", "-n 1 echo", "a b", "single")]
+    public void Xargs_UnmatchedQuote_IsAnError(string input, string args, string ran, string kind)
     {
-        // GNU with an unmatched double quote warns and emits nothing for the
-        // malformed token. At minimum it must not treat the raw quote as data.
-        var (result, _) = Run("'a \"b' | Invoke-BashXargs echo 2>$null; $LASTEXITCODE");
-        var joined = JoinBashText(result);
-        Assert.DoesNotContain("\"", joined);
+        var (result, errors) = Run($"'{input.Replace("'", "''")}' | Invoke-BashXargs {args}; [string]$LASTEXITCODE");
+        Assert.Equal((ran + " 1").Trim(), string.Join(' ', JoinBashText(result).Split('\n', System.StringSplitOptions.RemoveEmptyEntries)));
+        Assert.Contains($"unmatched {kind} quote", Assert.Single(errors).ToString());
+    }
+
+    // REGRESSION: xargs took its reader's stop for a command that cannot run: an error record, and nothing after the
+    // pipeline ran.
+    [Theory]
+    [InlineData("Invoke-BashXargs -n 1 echo")]
+    [InlineData("Invoke-BashXargs -I '{}' echo '{}'")]
+    public void Xargs_StoppedByItsReader_IsNoError(string xargs)
+    {
+        var (r, errs) = Run($"'1','2','3' | {xargs} | Select-Object -First 1; 'after'");
+        Assert.Equal("1\nafter", JoinBashText(r).Replace("\n\n", "\n"));
+        Assert.Empty(errs);
     }
 
     [Fact]
@@ -497,6 +514,43 @@ public class InvokeBashXargsCommandTests : IClassFixture<SharedPwshFixture>
         Assert.Equal("127", one[^1]?.ToString());
         Assert.Equal("127", two[^1]?.ToString());
         Assert.Equal(oneErrors.Count, twoErrors.Count);
+    }
+
+    [Fact]
+    public void Xargs_DashL1_UnfinishedLineWithBadQuote_IsDropped()
+    {
+        var r = CmdResult.Run(_fixture.AcquireFresh(), "@(\"a\", \"b 'bad\") | Invoke-BashXargs -L 1 echo RUN");
+        Assert.Equal(1, r.ExitCode);
+        Assert.Equal(new[] { "RUN a" }, r.Lines.Select(l => l.TrimEnd('\n')).ToArray());
+        Assert.Contains("unmatched single quote", r.Stderr, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Xargs_ReplaceMode_BackslashNewline_JoinsLinesWithNewline()
+    {
+        var r = CmdResult.Run(_fixture.AcquireFresh(), "\"a\\`nb`na\\\\`nc\" | Invoke-BashXargs -I '{}' echo '[{}]'");
+        Assert.Equal(0, r.ExitCode);
+        var joined = string.Join("\n", r.Lines.Select(l => l.TrimEnd('\n')));
+        Assert.Contains("[a\nb]", joined);
+        Assert.Contains("[a\\]", joined);
+        Assert.Contains("[c]", joined);
+    }
+
+    [Fact]
+    public void Xargs_ReplaceMode_QuotedEmptyLine_RunsWithEmptyValue()
+    {
+        var r = CmdResult.Run(_fixture.AcquireFresh(), "@('   ', \"''\", '\"\"') | Invoke-BashXargs -I '{}' echo '[{}]'");
+        Assert.Equal(0, r.ExitCode);
+        Assert.Equal(new[] { "[]", "[]" }, r.Lines.Select(l => l.TrimEnd('\n')).ToArray());
+    }
+
+    [Fact]
+    public void Xargs_BadQuoteAfterChildAbort255_StillReportsQuoteErrorAndExits124()
+    {
+        var r = CmdResult.Run(_fixture.AcquireFresh(),
+            "function t255q { $global:LASTEXITCODE = 255 }; @('a', \"'bad\") | Invoke-BashXargs -n 1 t255q");
+        Assert.Equal(124, r.ExitCode);
+        Assert.Contains("unmatched single quote", r.Stderr, StringComparison.Ordinal);
     }
 
     private int RunAndReadExitCode(string script)
