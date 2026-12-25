@@ -25,12 +25,12 @@ public class SessionCasesTests
     [MemberData(nameof(Names))]
     public async Task Bash_PrintsTheRecordedAnswer(string name)
     {
-        Skip.If(OracleCassette.CurrentMode == OracleRunMode.Replay, "replay mode starts no bash");
+        Skip.If(OracleCassette.CurrentMode == OracleRunMode.Replay, "oracle: live-only case (replay mode starts no bash)");
         var host = BashLocator.Find();
-        Skip.IfNot(host.IsAvailable, "no bash");
+        Skip.IfNot(host.IsAvailable, "bash is not installed");
         var limit = BashOracleFixture.DefaultTimeout;
         var version = await BashOracleFixture.RunOnePsiAsync(BashLocator.BuildPsi(host, "echo ${BASH_VERSINFO[0]}")!, limit);
-        Skip.If(int.TryParse(version.Stdout.Trim(), out int major) && major < 5, "the table was recorded with bash 5");
+        Skip.If(int.TryParse(version.Stdout.Trim(), out int major) && major < 5, "macOS/POSIX: the table was recorded with bash 5");
         await Check(name, script => BashOracleFixture.RunOnePsiAsync(BashLocator.BuildPsi(host, script)!, limit));
     }
 

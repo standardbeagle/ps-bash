@@ -133,7 +133,7 @@ public sealed class HostSessionVariablesTests : IClassFixture<HostedSessionsFixt
     [SkippableFact]
     public void AProgram_GetsTheSessionsVariables()
     {
-        Skip.If(OperatingSystem.IsWindows(), "no /usr/bin/env");
+        Skip.If(OperatingSystem.IsWindows(), "Windows: no /usr/bin/env");
         using var process = ProcessEnv.Set(("ZGONE", "process"), ("ZCHANGED", "process"));
         using var opened = new Closing(HostedSessionsFixture.Open());
         var output = Bash(opened.Session, "unset ZGONE; read ZCHANGED <<< mine; ZNEW=new; env ZARG=1 /usr/bin/env | grep '^Z' | sort");
