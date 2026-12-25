@@ -2629,7 +2629,7 @@ public class PsEmitterTests
     [InlineData("cd $d/sub", "$__psbash_cd_target = $(& { -join ($args | ForEach-Object { [string]$_ }) } \"$env:d/sub\");")]
     [InlineData("cd $d/sub", "GetFullPath([PsBash.Cmdlets.BashRuntime]::MapPath([string]([string]$__psbash_cd_target))")]
     [InlineData("[ -e \"$d/f\" ]", "Test-BashPath $(& { [PsBash.Cmdlets.BashRuntime]::MapPath([string]($args[0])) } \"$env:d/f\")")]
-    [InlineData("while read l; do :; done < $d/f", "Invoke-BashCat $(& { [PsBash.Cmdlets.BashRuntime]::MapPath([string]($args[0])) } \"$env:d/f\") -RawStdinBytes")]
+    [InlineData("while read l; do :; done < $d/f", "Invoke-BashCat $(& { [PsBash.Cmdlets.BashRuntime]::InputFile([string]($args[0])) } \"$env:d/f\") -RawStdinBytes")]
     public void Transpile_RuntimeKnownPath_GoesThroughRuntimePathPolicy(string bash, string fragment)
         => Assert.Contains(fragment, PsEmitter.Transpile(bash));
 
