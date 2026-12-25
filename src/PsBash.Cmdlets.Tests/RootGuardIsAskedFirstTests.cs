@@ -1,4 +1,5 @@
 using PsBash.Cmdlets;
+using PsBash.Core.Platform;
 using Xunit;
 
 namespace PsBash.Cmdlets.Tests;
@@ -28,6 +29,7 @@ public class RootGuardIsAskedFirstTests : IDisposable, IClassFixture<SharedPwshF
     public void Dispose()
     {
         RmRootPolicyResolver.TestRoot = RmRootPolicyResolver.TestHome = null;
+        AccountNames.HomeFolderForTests = null;
         try { Directory.Delete(_own, recursive: true); } catch { /* best-effort */ }
     }
 
@@ -61,6 +63,7 @@ public class RootGuardIsAskedFirstTests : IDisposable, IClassFixture<SharedPwshF
     [InlineData("'-r' '--no-preserve-root'", "protected path")]
     [InlineData("'-rf' '--no-preserve-root'", "protected path")]
     [InlineData("'-d'", "protected path")]
+    [InlineData("'-f'", "protected path")]
     public void Rm_OnTheRoot_AsksBeforeItDeletesAnything(string options, string refusal)
     {
         RmRootPolicyResolver.TestRoot = _standIn;
@@ -74,6 +77,17 @@ public class RootGuardIsAskedFirstTests : IDisposable, IClassFixture<SharedPwshF
     public void Rm_OnTheHomeFolder_AsksBeforeItDeletesAnything(string options)
     {
         RmRootPolicyResolver.TestHome = _standIn;
+        Run($"Invoke-BashRm {options}").AssertFailed(1, "protected path");
+        AssertUntouched();
+    }
+
+    /// <summary>rm looks the account's home folder up itself; here it is given the stand-in as the answer.</summary>
+    [Theory]
+    [InlineData("'-f'")]
+    [InlineData("'-rf'")]
+    public void Rm_OnTheAccountsHomeFolder_AsksBeforeItDeletesAnything(string options)
+    {
+        AccountNames.HomeFolderForTests = () => _standIn;
         Run($"Invoke-BashRm {options}").AssertFailed(1, "protected path");
         AssertUntouched();
     }
