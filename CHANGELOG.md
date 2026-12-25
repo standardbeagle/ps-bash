@@ -6,7 +6,7 @@ the most recent releases to stay under the PSGallery ReleaseNotes size cap; this
 file is the complete history. See also the GitHub releases:
 https://github.com/standardbeagle/ps-bash/releases
 
-## Unreleased
+## v0.15.15
 
 **Quoted text beside a variable is text.** `"$x"$e` with `x='a[b]'` was taken for a pattern and gave the file `ab`; `'*'$e` and `{'*',c}`
 gave every file in the folder. Only unquoted text and the value of an unquoted variable are a pattern now, as in bash.
