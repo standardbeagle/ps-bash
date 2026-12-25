@@ -15,6 +15,11 @@ on:
       - 'docs/spikes/**'
       - 'docs/solutions/**'
       - '**/*.md'
+  workflow_call:
+    inputs:
+      mac_only: # mac.yml: the macOS part alone, for a pull request that carries the label `mac`
+        type: boolean
+        default: false
 
 # Cancel earlier runs on the same ref/PR when new commits arrive.
 concurrency:
@@ -29,7 +34,11 @@ jobs:
   test:
     strategy:
       matrix:
-        os: [windows-latest, ubuntu-latest, macos-latest]
+        # A pull request gets macOS from mac.yml, only with the label `mac`: hosted macOS machines are scarce.
+        os: >-
+          ${{ fromJSON(inputs.mac_only && '["macos-latest"]'
+          || github.event_name == 'pull_request' && '["windows-latest","ubuntu-latest"]'
+          || '["windows-latest","ubuntu-latest","macos-latest"]') }}
       fail-fast: false
     runs-on: ${{ matrix.os }}
 

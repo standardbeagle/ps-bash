@@ -204,6 +204,18 @@ jobs:
   suites:
     needs: release-tag
     uses: ./.github/workflows/suites.yml
+    with:
+      systems: '["windows-latest","ubuntu-latest"]'
+
+  # Two macOS machines at most for one release (they are few and shared by all our repositories): the build and the
+  # Pester job first, then the suites two at a time. They run even when one of those two failed.
+  suites-mac:
+    needs: [release-tag, build-binaries, test]
+    if: ${{ !cancelled() && needs.release-tag.result == 'success' }}
+    uses: ./.github/workflows/suites.yml
+    with:
+      systems: '["macos-latest"]'
+      max_parallel: 2
 
   # Pester: the module inside a stock pwsh.
   test:
@@ -260,7 +272,7 @@ jobs:
     # alone let releases ship to PSGallery/NuGet while the win-x64/linux/osx zips
     # were missing (v0.10.15/16). A release that can't produce its binaries must
     # not publish the module either.
-    needs: [release-tag, test, suites, build-binaries]
+    needs: [release-tag, test, suites, suites-mac, build-binaries]
     if: ${{ github.event_name == 'push' || inputs.dry_run != true }}
     runs-on: ubuntu-latest
     permissions:
@@ -387,7 +399,7 @@ jobs:
   # it, so `/releases/latest` never sees a partial or unqualified release. If any gate
   # fails this job never runs and the previous release stays "latest".
   release:
-    needs: [release-tag, test, suites, build-binaries]
+    needs: [release-tag, test, suites, suites-mac, build-binaries]
     if: ${{ github.event_name == 'push' || inputs.dry_run != true }}
     runs-on: ubuntu-latest
     permissions:
