@@ -105,7 +105,8 @@ internal sealed class TerminalBroker
             catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception) { }
         }
 
-        // Let the last output reach the clients before announcing the exit.
+        // Let the last output reach the clients before announcing the exit. It ends only without our own handle.
+        _ = Task.Run(pty.CloseSlave, CancellationToken.None);
         try { await pump.WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false); } catch { }
         await broker.BroadcastAsync(TerminalProtocol.Exit, TerminalProtocol.EncodeExit(code)).ConfigureAwait(false);
         stop.Cancel();

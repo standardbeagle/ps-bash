@@ -19,6 +19,10 @@ On Windows, which keeps the `:` for hidden streams, a command that would create 
 
 **A file named like an option can be read with `<`.** `cat < -n` and `x=$(< -n)` failed. A name that begins with `-` is only a name there.
 
+**With `PSBASH_PTY=1` on Linux and macOS, ps-bash ends after `exit`.** In this opt-in terminal mode the shell ended, but ps-bash itself
+never returned, because it kept its own terminal open and waited for that terminal's output to end. If a program the shell started still
+holds the terminal, ps-bash waits two seconds for the last output and then returns.
+
 ## v0.15.14
 
 **On Windows, `/tmp` can no longer be the root of the drive.** `/tmp` was put together from `TEMP` each time it was used. With `TEMP`

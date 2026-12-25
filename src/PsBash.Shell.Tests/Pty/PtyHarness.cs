@@ -139,13 +139,15 @@ internal sealed partial class PtyHarness : IAsyncDisposable
     /// <param name="startTimeout">How long to wait for the initial prompt.</param>
     /// <param name="arguments">The launcher's argv (default <c>-i --norc</c>).</param>
     /// <param name="readyPattern">What to wait for before returning (default <see cref="PromptPattern"/>).</param>
+    /// <param name="environment">Further variables for the launcher; they win over the canonical ones.</param>
     public static async Task<PtyHarness> StartAsync(
         string psBashPath,
         short cols = 120,
         short rows = 40,
         TimeSpan? startTimeout = null,
         string[]? arguments = null,
-        string? readyPattern = null)
+        string? readyPattern = null,
+        IReadOnlyDictionary<string, string>? environment = null)
     {
         ArgumentException.ThrowIfNullOrEmpty(psBashPath);
 
@@ -175,6 +177,7 @@ internal sealed partial class PtyHarness : IAsyncDisposable
             ["PSBASH_HOME"] = tempHome,
             ["PSBASH_HISTORY_PATH"] = tempHistoryFile,
         };
+        foreach (var (name, value) in environment ?? new Dictionary<string, string>()) env[name] = value;
 
         IPty? pty = null;
         PtySpawner? spawner = null;

@@ -110,6 +110,13 @@ terminal is the slave.** Both adapters guarantee that on `DisposeAsync`:
 
 Double-`DisposeAsync` is safe and is covered by a regression test.
 
+**`CloseSlave()` comes before the last read.** Reading the master ends only when nobody holds the slave, and the launcher holds it itself
+since `AllocateAsync`. After the host has ended, `RunHostUnderPtyAsync` therefore calls `CloseSlave()`, passes on what is left of the
+output, and returns. A program the shell left behind can still hold the slave, so that wait is limited to 2 s; output that comes later, or
+that the launcher's own stdout doesn't take within that time, is lost, and keys typed meanwhile go nowhere. The close runs beside the
+reader and inside the limit, because it may wait until the output was read. On Windows `CloseSlave()` does nothing: there the pumps are
+cancelled at once, as before. Model: `models/races/launcher-exit.kdl`.
+
 After dispose:
 - `Input` and `Output` are closed and any further I/O raises
   `ObjectDisposedException`.

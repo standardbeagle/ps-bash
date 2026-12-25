@@ -995,11 +995,21 @@ static async Task<int> RunHostUnderPtyAsync(string hostBinary, ShellArgs shellAr
     }
     finally
     {
+        // Our own handle keeps the terminal open, so its output would never end. A program the shell left behind can hold it
+        // too, so the wait for the last output has a limit (models/races/launcher-exit.kdl).
+        bool outputEnds = !OperatingSystem.IsWindows();
+        if (outputEnds)
+        {
+            var closed = Task.Run(pty.CloseSlave);
+            try { await Task.WhenAll(closed, stdoutTask).WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false); } catch { /* the limit */ }
+        }
+
         // Stop the pumps after the child exits. We don't await stdinTask
         // because the launcher's stdin may block on a read forever; cancel
         // signals it and CopyToAsync will return on its own.
         pumpCts.Cancel();
-        try { await stdoutTask.ConfigureAwait(false); } catch { /* swallow */ }
+        if (!outputEnds)
+            try { await stdoutTask.ConfigureAwait(false); } catch { /* swallow */ }
     }
 
     // PTY-7: crash recovery. If the host exited abnormally — a non-zero exit

@@ -1,0 +1,77 @@
+// launcher-exit.kdl without the closing of the launcher's own handle before it waits: must break.
+model "launcher-exit"
+fixture "host-under-pty"
+
+actor "launcher" role="launcher"
+actor "user" role="user"
+
+machine "Host" {
+    state "Running" initial=#true observe="the host runs and holds the terminal"
+    state "Ended" terminal=#true observe="the host has ended; its last output may still be unread"
+    instance "h"
+
+    action "exits" environment=#true description="exit, or the host's death" {
+        move from="Running" to="Ended"
+        roles "user"
+    }
+}
+
+machine "LeftBehind" {
+    state "None" initial=#true terminal=#true observe="no other program holds the terminal"
+    state "Holds" terminal=#true observe="a program the host started holds the terminal, maybe for ever"
+    instance "p"
+
+    action "starts" environment=#true description="the host starts a program on the terminal" {
+        move from="None" to="Holds"
+        roles "user"
+        requires "h is Running" bound=#true
+    }
+    action "letsGo" environment=#true description="that program ends" {
+        move from="Holds" to="None"
+        roles "user"
+    }
+}
+
+machine "OwnHandle" {
+    state "Held" initial=#true observe="the launcher holds the slave of its own terminal"
+    state "Closed" terminal=#true observe="the launcher has closed it"
+    instance "o"
+
+    action "release" environment=#true description="CloseSlave, once the host has ended" {
+        move from="Held" to="Closed"
+        roles "launcher"
+        requires "h is Ended" bound=#true
+    }
+}
+
+machine "Launcher" {
+    state "Pumping" initial=#true observe="it passes the terminal's output on"
+    state "Draining" observe="the host has ended; it waits for the rest of the output"
+    state "Returned" terminal=#true observe="ps-bash has ended"
+    state "Stuck" observe="it waits for an end that need never come"
+    instance "l"
+
+    action "drain" environment=#true description="WaitForExitAsync has returned" {
+        move from="Pumping" to="Draining"
+        roles "launcher"
+        requires "h is Ended" bound=#true
+    }
+    action "outputEnds" environment=#true description="nobody holds the terminal: the read says so" {
+        move from="Draining" to="Returned"
+        roles "launcher"
+        requires "o is Closed" bound=#true
+        requires "p is None" bound=#true
+    }
+    action "limit" environment=#true description="somebody still holds the terminal after 2 s" {
+        move from="Draining" to="Returned"
+        roles "launcher"
+        requires "p is Holds" bound=#true
+    }
+    action "waitsForItself" environment=#true description="its own handle keeps the output from ending" {
+        move from="Draining" to="Stuck"
+        roles "launcher"
+        requires "o is Held" bound=#true
+    }
+}
+
+invariant "ps-bash-returns-after-exit" "count(Launcher, Stuck) == 0"
