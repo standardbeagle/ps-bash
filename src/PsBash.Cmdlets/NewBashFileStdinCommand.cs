@@ -67,7 +67,7 @@ public sealed class NewBashFileStdinCommand : BashCmdlet
             {
                 long size = 0;
                 try { size = new FileInfo(regularFile).Length; } catch (IOException) { }
-                RegularStdin.Offer(record, size);
+                RegularStdin.Offer(record, size, regularFile);
                 regularFile = null;
             }
             yield return record;
