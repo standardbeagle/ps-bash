@@ -1,0 +1,16 @@
+name: signal recorder
+description: >-
+  Records which process sends which signal on a macOS runner, beside the job. Now and then a macOS job goes silent: every
+  process in the runner's own process group, its agent included, is gone at once, and GitHub keeps no log of the job.
+  The record is held in memory (the last 4000 lines) and uploaded only when the job fails or the agent disappears,
+  not when the job is cancelled or reaches its time limit.
+  The record goes to this run's own artifacts on GitHub and nowhere else, with the job's own short-lived upload token
+  (ACTIONS_RUNTIME_TOKEN, the one upload-artifact uses); no stored secret, no further permission. The recorder gets the
+  token through stdin: it is in no argument, no environment a process starts with, no log and not in the record.
+  Not for pull requests from forks (the step's condition).
+  It cannot fail the job. A machine that dies as a whole uploads nothing. To remove it: this folder and its one step in suites.yml.
+runs:
+  using: node24
+  main: start.js
+  post: end.js
+  post-if: failure()
