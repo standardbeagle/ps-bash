@@ -21,10 +21,10 @@ public static class ShellTmp
     public const string TmpKey = "PsBash.ShellTmp";
     public const string ScratchKey = "PsBash.ShellScratch";
 
-    /// <summary>A command starts: its <c>/tmp</c> is the one <paramref name="get"/> (default: this process's environment) names.</summary>
+    /// <summary>A command starts: its <c>/tmp</c> is the one <paramref name="get"/> (default: this session's store or process environment) names.</summary>
     public static void Fix(Func<string, string?>? get = null)
     {
-        var folder = TempFolder.Find(get ?? Environment.GetEnvironmentVariable);
+        var folder = TempFolder.Find(get ?? ScalarOverlay.SessionValue);
         Adopt(OperatingSystem.IsWindows() ? folder : "/tmp", folder);
     }
 

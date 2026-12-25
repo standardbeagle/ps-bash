@@ -29,4 +29,8 @@
     <IsPackable>false</IsPackable>
   </PropertyGroup>
 
+  <ItemGroup>
+    <EmbeddedResource Include="SessionCases.json" LogicalName="SessionCases.json" />
+  </ItemGroup>
+
 </Project>

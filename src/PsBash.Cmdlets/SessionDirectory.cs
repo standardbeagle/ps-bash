@@ -390,7 +390,7 @@ internal static class SessionDirectory
     // has its hooks from its opening. The same call watches the location.
     private static void TakeOverPrograms(SessionState session)
     {
-        if (PsBash.Core.ScalarOverlay.Current is null) ProgramPaths.TakeOver(session.PSVariable.GetValue("ExecutionContext"));
+        if (PsBash.Core.ScalarOverlay.CurrentJob is null) ProgramPaths.TakeOver(session.PSVariable.GetValue("ExecutionContext"));
     }
 
     private static bool IsUnfollowed(string? logical, string location)

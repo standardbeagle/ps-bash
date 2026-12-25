@@ -104,20 +104,27 @@ public static class ShellExports
 
     private static void SeedLocked()
     {
+        Seed(s_process, new Scope(null).Values());
+        s_seeded = true;
+    }
+
+    private static void Seed(Table table, IEnumerable<KeyValuePair<string, string>> variables)
+    {
         var set = new HashSet<string>(NameComparer);
-        foreach (DictionaryEntry e in Environment.GetEnvironmentVariables())
-            if (e.Key is string name) set.Add(name);
+        foreach (var kv in variables) set.Add(kv.Key);
         foreach (var name in ShellExported) set.Add(name);
         foreach (var name in ShellOwned) set.Remove(name);
-        s_process.Exported = set;
-        s_process.Baseline = null;
-        s_seeded = true;
+        table.Exported = set;
+        table.Baseline = null;
     }
 
     /// <summary>Under the scope's gate: seeded, and the assignments made under <c>set -a</c> so far are exported.</summary>
     private static void SyncLocked(Scope scope)
     {
         if (scope.Overlay is null && (!s_seeded || !s_tracking)) SeedLocked();
+        // A host's session, like the module in a plain PowerShell, has no shell start that says what was inherited: every
+        // variable that is set counts as exported.
+        if (scope.Overlay is { IsHost: true }) Seed(scope.Table, scope.Values());
         var t = scope.Table;
         if (t.Baseline is null) return;
         foreach (var (name, value) in scope.Values())
@@ -293,7 +300,7 @@ public static class ShellExports
         if (scope.Overlay is not null)
         {
             ReplaceWithJobExports(childEnvironment, scope);
-            scope.Overlay.Secrets?.ApplyTo(childEnvironment);
+            ShellSecrets.Current?.ApplyTo(childEnvironment);
             return;
         }
         List<string>? drop = null;
