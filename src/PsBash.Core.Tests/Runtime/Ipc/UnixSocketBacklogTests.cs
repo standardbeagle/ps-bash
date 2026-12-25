@@ -12,10 +12,15 @@ namespace PsBash.Core.Tests.Runtime.Ipc;
 /// </summary>
 public class UnixSocketBacklogTests
 {
+    [Fact]
+    public void ListenBacklog_ExceedsConcurrentHostLimit()
+        => Assert.True(UnixSocketTransport.ListenBacklog >= 512);
+
     [SkippableFact]
     public async Task Connect_ToAFullAcceptQueue_WaitsForTheHostToDrainIt()
     {
-        Skip.If(OperatingSystem.IsWindows(), "Windows: EAGAIN on a full accept queue is POSIX Unix-socket behaviour");
+        Skip.If(!OperatingSystem.IsLinux(),
+            "Linux-only: EAGAIN on a full AF_UNIX accept queue is Linux kernel behaviour (macOS/BSD returns ECONNREFUSED, indistinguishable from a closed listener)");
         var path = Path.Combine(Path.GetTempPath(), $"psb-backlog-{Guid.NewGuid():N}.sock");
         using var listener = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
         listener.Bind(new UnixDomainSocketEndPoint(path));
