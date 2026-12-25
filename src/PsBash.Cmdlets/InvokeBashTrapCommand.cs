@@ -103,7 +103,7 @@ public sealed class InvokeBashTrapCommand : BashCmdlet
             // `trap -p SIG...`: the traps of those signals, in the order named. A word that is no signal is bash's
             // "invalid signal specification", status 1, and the others are still printed. REGRESSION: the operands were
             // ignored, so every trap was listed and a bad signal returned 0.
-            var dict = GetTrapDict();
+            var traps = GetTrapDict();
             foreach (var word in args)
             {
                 if (NormalizeSignal(word.Trim()) is not { } sig)
@@ -111,7 +111,7 @@ public sealed class InvokeBashTrapCommand : BashCmdlet
                     FileSystemHelpers.WriteBuiltinError(this, $"trap: {word}: invalid signal specification");
                     continue;
                 }
-                if (dict is not null && dict.Contains(sig)) EmitHandler(sig, dict[sig]?.ToString() ?? "");
+                if (traps is not null && traps.Contains(sig)) EmitHandler(sig, traps[sig]?.ToString() ?? "");
             }
             return;
         }
