@@ -20,6 +20,11 @@ on:
       - 'docs/solutions/**'
       - '**/*.md'
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      mac_only: # mac.yml: the macOS part alone, for a pull request that carries the label `mac`
+        type: boolean
+        default: false
 
 # Cancel earlier runs on the same ref/PR when new commits arrive.
 concurrency:
@@ -38,10 +43,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: ubuntu-latest
-          - os: windows-latest
-          - os: macos-latest
+        # A pull request gets macOS from mac.yml, only with the label `mac`: hosted macOS machines are scarce.
+        os: >-
+          ${{ fromJSON(inputs.mac_only && '["macos-latest"]'
+          || github.event_name == 'pull_request' && '["windows-latest","ubuntu-latest"]'
+          || '["windows-latest","ubuntu-latest","macos-latest"]') }}
     runs-on: ${{ matrix.os }}
     name: canary (${{ matrix.os }})
     steps:

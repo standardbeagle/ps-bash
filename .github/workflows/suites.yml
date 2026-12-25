@@ -1,7 +1,8 @@
 name: Suites
 
 # Every xUnit suite, to its end, once, on every system, in a blocking step of its own. Build (pull requests, main) and
-# Publish (releases) both call this file, so a release is gated on exactly what a pull request is.
+# Publish (releases) both call this file. main and a release run it on every system; a pull request runs it on Windows and
+# Linux, and on macOS when it carries the label `mac` (mac.yml).
 #
 # A suite never gets a time limit that a healthy run can reach: a suite that is cut off reports nothing about the tests
 # it did not get to. The limits below are at least twice the slowest run seen (2026-12-22: Differential 20 min and Shell
@@ -11,6 +12,15 @@ name: Suites
 on:
   # No input for the commit: it is always the one that started the calling workflow (Publish makes sure that this is the tag's).
   workflow_call:
+    inputs:
+      systems:
+        description: 'JSON array of runner names'
+        required: true
+        type: string
+      max_parallel:
+        description: 'Jobs at the same time'
+        type: number
+        default: 12
 
 permissions:
   contents: read
@@ -27,8 +37,9 @@ jobs:
     name: ${{ matrix.suite }} (${{ matrix.os }})
     strategy:
       fail-fast: false
+      max-parallel: ${{ inputs.max_parallel }}
       matrix:
-        os: [windows-latest, ubuntu-latest, macos-latest]
+        os: ${{ fromJSON(inputs.systems) }}
         suite: [Units, Shell, Differential, Spec]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
