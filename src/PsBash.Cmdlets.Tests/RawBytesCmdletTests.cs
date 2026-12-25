@@ -237,7 +237,7 @@ public class RawBytesCmdletTests : IClassFixture<SharedPwshFixture>, IDisposable
     {
         File.WriteAllBytes(P("crlf-text"), new byte[] { 0xEF, 0xBB, 0xBF, 0x61, 0x0D, 0x0A, 0x62, 0x0D, 0x0A });
         Run("Invoke-BashCat 'crlf-text' | Invoke-BashRedirect -Path 'crlf-text-copy'").AssertSuccess();
-        Assert.Equal(new byte[] { 0x61, 0x0A, 0x62, 0x0A }, Bytes("crlf-text-copy"));
+        Assert.Equal(Bytes("crlf-text"), Bytes("crlf-text-copy"));
     }
 
     // -- wc counts what GNU counts in a UTF-8 locale -------------------------------------------------

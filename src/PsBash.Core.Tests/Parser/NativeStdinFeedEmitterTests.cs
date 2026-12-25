@@ -38,7 +38,7 @@ public class NativeStdinFeedEmitterTests
     [InlineData("cmp f - < g")]
     [InlineData("cmp - f <<< a")]
     public void Transpile_InputIntoCmp_FeedsExactBytes(string bash) =>
-        Assert.Contains("ConvertTo-BashNativeStdin 'cmp' | cmp ", T(bash));
+        Assert.Contains("ConvertTo-BashNativeStdin 'cmp' | Invoke-BashNative -PipedInput -- cmp ", T(bash));
 
     [Theory]
     [InlineData("printf 'a\\n' | wc -l")]                    // mapped: records as they are
@@ -51,13 +51,14 @@ public class NativeStdinFeedEmitterTests
         Assert.DoesNotContain("ConvertTo-BashNativeStdin", T(bash));
 
     [Fact]
-    public void Transpile_ComputedCommandWord_KeepsTextConversion()
+    public void Transpile_ComputedCommandWord_IsGivenTheRecords()
     {
-        // `$cmd` cannot be classified at emit time: keep the text conversion it always had.
+        // `$cmd` cannot be classified at emit time: the runner feeds a program bytes, anything else text.
         var ps = T("printf 'a\\n' | $cmd");
 
         Assert.DoesNotContain("ConvertTo-BashNativeStdin", ps);
-        Assert.Contains("ForEach-Object { Get-BashText $_ } | ", ps);
+        Assert.Contains("| Invoke-BashNative -PipedInput -Records -- (Resolve-BashCommand", ps);
+        Assert.DoesNotContain("Get-BashText", ps);
     }
 
     [Fact]

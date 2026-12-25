@@ -152,9 +152,12 @@ public static class BashFileSystem
     /// Lazily stream text lines while preserving whether the source line ended
     /// in <c>\n</c>. This is for commands like <c>cat</c> where the final
     /// no-newline marker affects downstream serialization. CRLF is normalized
-    /// the same way <see cref="ReadLines"/> normalizes it.
+    /// the same way <see cref="ReadLines"/> normalizes it, unless <paramref name="keepCr"/>: a command that passes lines
+    /// through (<c>cat f</c>, <c>head f</c>) writes them with the line ends they have, and the line reader behind it drops
+    /// the CR for itself (<see cref="PsBash.Core.CrLf"/>). <paramref name="keepMark"/> keeps a UTF-8 byte-order mark as the first
+    /// line's first character (U+FEFF), for a command that writes the file's lines back.
     /// </summary>
-    public static IEnumerable<TextLine> ReadTextLines(string path, bool skipBinary = false, bool exact = false, bool exactIfBinary = false)
+    public static IEnumerable<TextLine> ReadTextLines(string path, bool skipBinary = false, bool exact = false, bool exactIfBinary = false, bool keepCr = false, bool keepMark = false)
     {
         // /dev/zero never ends and has no newline, so it is served as unterminated NUL records (the consumer stops it,
         // `cat /dev/zero | head -c 5`); Windows has no such device, and a line reader would buffer it forever.
@@ -165,12 +168,12 @@ public static class BashFileSystem
             case DeviceKind.Random: return skipBinary ? [] : RandomDeviceLines();
         }
         var fs = OpenRead(path);
-        return ReadTextLinesIterator(fs, skipBinary, exact, exactIfBinary);
+        return ReadTextLinesIterator(fs, skipBinary, exact, exactIfBinary, keepCr, keepMark);
     }
 
     /// <summary><see cref="ReadTextLines(string, bool, bool, bool)"/> over an open stream, which it disposes.</summary>
-    internal static IEnumerable<TextLine> ReadTextLines(Stream fs, bool exact)
-        => ReadTextLinesIterator(fs, skipBinary: false, exact, exactIfBinary: false);
+    internal static IEnumerable<TextLine> ReadTextLines(Stream fs, bool exact, bool keepCr = false)
+        => ReadTextLinesIterator(fs, skipBinary: false, exact, exactIfBinary: false, keepCr);
 
     /// <summary>The largest file a tree search reads ahead of its turn; a bigger one waits, so memory stays bounded.</summary>
     internal const int ReadAheadMaxBytes = 256 * 1024;
@@ -229,7 +232,7 @@ public static class BashFileSystem
     }
 
     /// <summary>A small in-memory file decoded into a pooled array (the caller returns it); false for anything else.</summary>
-    private static bool TryDecodeWhole(Stream fs, bool exact, out char[] chars, out int length)
+    private static bool TryDecodeWhole(Stream fs, bool exact, bool keepMark, out char[] chars, out int length)
     {
         chars = [];
         length = 0;
@@ -238,7 +241,7 @@ public static class BashFileSystem
         if (!exact)
         {
             if (HasUtf16Bom(bytes)) return false;
-            if (bytes.StartsWith("\uFEFF"u8)) bytes = bytes[3..];
+            if (!keepMark && bytes.StartsWith("\uFEFF"u8)) bytes = bytes[3..];
         }
         chars = ArrayPool<char>.Shared.Rent(bytes.Length + 1);
         length = RawBytes.Encoding.GetChars(bytes, chars);
@@ -247,7 +250,7 @@ public static class BashFileSystem
 
     internal static bool HasUtf16Bom(ReadOnlySpan<byte> b) => b is [0xFF, 0xFE, ..] or [0xFE, 0xFF, ..];
 
-    private static IEnumerable<TextLine> ReadTextLinesIterator(Stream fs, bool skipBinary, bool exact, bool exactIfBinary)
+    private static IEnumerable<TextLine> ReadTextLinesIterator(Stream fs, bool skipBinary, bool exact, bool exactIfBinary, bool keepCr = false, bool keepMark = false)
     {
         using (fs)
         {
@@ -259,7 +262,7 @@ public static class BashFileSystem
                 if (binary && exactIfBinary) exact = true;
             }
 
-            if (TryDecodeWhole(fs, exact, out var chars, out int length))
+            if (TryDecodeWhole(fs, exact, keepMark, out var chars, out int length))
             {
                 // Already in memory: one pooled buffer, and no reader, StringBuilder or 16K buffers per file.
                 try
@@ -268,7 +271,7 @@ public static class BashFileSystem
                     {
                         int nl = Array.IndexOf(chars, '\n', at, length - at);
                         int end = nl < 0 ? length : nl;
-                        if (!exact && nl > at && chars[end - 1] == '\r') end--;
+                        if (!exact && !keepCr && nl > at && chars[end - 1] == '\r') end--;
                         yield return new TextLine(new string(chars, at, end - at), HasTrailingNewline: nl >= 0);
                         at = nl < 0 ? length : nl + 1;
                     }
@@ -277,8 +280,8 @@ public static class BashFileSystem
                 yield break;
             }
 
-            using var reader = exact ? OpenRawReader(fs, leaveOpen: true) : OpenDocumentReader(fs);
-            bool normalizeCrLf = !exact;
+            using var reader = exact ? OpenRawReader(fs, leaveOpen: true) : OpenDocumentReader(fs, keepMark);
+            bool normalizeCrLf = !exact && !keepCr;
 
             // Scan each buffer chunk for '\n' and BULK-append the segment between
             // newlines (one Append per line, not per char — the per-char version
@@ -398,7 +401,7 @@ public static class BashFileSystem
     /// see U+FEFF) — but everything else decodes through <see cref="RawBytes"/>, so invalid bytes survive as
     /// escaped-byte markers instead of U+FFFD. Line tools use <see cref="OpenRawReader"/> (no sniffing).
     /// </summary>
-    public static StreamReader OpenDocumentReader(Stream stream)
+    public static StreamReader OpenDocumentReader(Stream stream, bool keepMark = false)
     {
         if (!stream.CanSeek)
             return new StreamReader(stream, RawBytes.Encoding, detectEncodingFromByteOrderMarks: true, leaveOpen: true);
@@ -407,7 +410,7 @@ public static class BashFileSystem
         Span<byte> head = stackalloc byte[3];
         int n = 0, r;
         while (n < head.Length && (r = stream.Read(head.Slice(n))) > 0) n += r;
-        if (n >= 3 && head[0] == 0xEF && head[1] == 0xBB && head[2] == 0xBF)
+        if (!keepMark && n >= 3 && head[0] == 0xEF && head[1] == 0xBB && head[2] == 0xBF)
             return OpenRawReader(stream, leaveOpen: true); // BOM consumed
         stream.Position = start;
         if (n >= 2 && ((head[0] == 0xFF && head[1] == 0xFE) || (head[0] == 0xFE && head[1] == 0xFF)))

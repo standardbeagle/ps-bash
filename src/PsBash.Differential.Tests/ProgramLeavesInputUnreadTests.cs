@@ -9,8 +9,8 @@ namespace PsBash.Differential.Tests;
 /// program was gone before its input was written: the stand-in that starts it held its output in a steppable pipeline,
 /// and the request to stop the stages before it dropped that. The inputs here are larger than a pipe holds (108 KB), so
 /// the program always leaves some of it; the argument <c>*</c>, which would match <c>f1</c>, makes ps-bash start
-/// the program itself (ProgramArguments). A program PowerShell starts still has a fault of its own there:
-/// docs/bugs/native-stdin-endless-producer-broken-pipe.md.
+/// the program itself (ProgramArguments). Every other program was started by PowerShell and lost
+/// its output the same way (<c>yes | prog</c>); ps-bash feeds those itself too (stdio-messaging.md section 6).
 /// </summary>
 public class ProgramLeavesInputUnreadTests
 {
@@ -57,6 +57,21 @@ public class ProgramLeavesInputUnreadTests
     [InlineData("seq 1 20000 | /bin/sh -c 'echo out; echo err >&2; exit 3' x \"$@\" 2>&1; echo $?")]
     public Task ItsStatusIsItsOwn(string script) => Eq(script);
 
+    // No argument that makes ps-bash start the program for another reason.
+    [SkippableTheory]
+    [InlineData("seq 1 20000 | ./early; echo $?")]
+    [InlineData("seq 1 20000 | ./early > f; echo $?; cat f")]
+    [InlineData("seq 1 20000 > big; ./early < big; echo $?")]
+    [InlineData("seq 1 20000 > big; ./early < big > f; echo $?; cat f")]
+    [InlineData("yes | ./early; echo $?")]
+    [InlineData("yes | ./early | cat; echo ${PIPESTATUS[1]}")]
+    [InlineData("e=./early; yes | $e; echo $?")]
+    [InlineData("x=$(yes | ./early); echo \"$x $?\"")]
+    [InlineData("for i in $(seq 1 25); do seq 1 20000 | ./early; done")]
+    [InlineData("yes | /bin/sh -c 'read a; echo \"$a\"; exec 0<&-; sleep 0.3; echo last'; echo $?")]
+    [InlineData("seq 1 20000 | ./early 2> e; cat e; { yes | ./early; echo $?; } 2>&1")]
+    public Task AnyProgram_KeepsWhatItPrinted(string script) => Eq("printf '#!/bin/sh\\necho out-of-prog\\nexit 3\\n' > early; chmod +x early; set --; " + script);
+
     // It reads one line and leaves the rest: what it printed before and after that line arrives.
     [SkippableFact]
     public Task APartOfTheInputRead_AllItsOutputArrives()
@@ -75,4 +90,21 @@ public class ProgramLeavesInputUnreadTests
         var r = await AssertOracle.RunPsBashOnlyAsync("cd \"$(mktemp -d)\" || exit 1; printf '@ping -n 2 127.0.0.1 > nul\\n@echo out\\n@exit /b 3\\n' > t.cmd; " + script, TimeSpan.FromSeconds(60));
         Assert.Equal("out\nend 3\n", r.Stdout.ReplaceLineEndings("\n"));
     }
+
+    /// <summary>A program named at run time reads what bash writes to it, not lines of text with new ends.</summary>
+    [SkippableTheory]
+    [InlineData("cat f | $PY r.py")]
+    [InlineData("$PY r.py < f")]
+    [InlineData("$PY r.py < <(cat f)")]
+    [InlineData("{ $PY r.py; } < <(cat f)")]
+    [InlineData("cat f | { $PY r.py; }")]
+    [InlineData("c=\"$PY r.py\"; cat f | $c")]
+    [InlineData("c=\"$PY r.py\"; { $c; } < f")]
+    [InlineData("printf a | $PY r.py")]
+    [InlineData("printf 'a\\n' | \"$PY\" r.py")]
+    [InlineData("set -- $PY r.py; printf a | \"$@\"")]
+    [InlineData("set -- cat; printf 'b\\na\\n' | \"$@\"; set -- sort -r; printf 'a\\nb\\n' | \"$@\" | cat; set -- echo hi; echo x | \"$@\"")]
+    [InlineData("g() { cat; }; set -- g; echo x | \"$@\"; set -- read v; echo x | \"$@\"; echo \"[$v]\"")]
+    public Task AProgramNamedAtRunTime_ReadsExactBytes(string script)
+        => AssertOracle.EqualAsync("cd \"$(mktemp -d)\" || exit 1; PY=$(command -v python3 || command -v python); printf 'import sys; print(sys.stdin.buffer.read())' > r.py; printf '\\357\\273\\277b x\\r\\na\\377' > f; " + script, timeout: TimeSpan.FromSeconds(60));
 }

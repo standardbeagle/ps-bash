@@ -12,7 +12,7 @@ the 727 XFAILs", which the release work showed does not converge.
    are real gaps, but both touch the emitter's hottest path for about 5 cases each.
 3. **Per-OS differences hide in tests, not just code.** The four macOS-only Differential failures were: a test whose
    answer pairing depended on readdir order, BSD `od` layout, a real perf bug (`find` forked `/usr/bin/stat` per entry,
-   17 s for 701 files), and a real design gap (native stdin writer, `docs/bugs/native-stdin-endless-producer-broken-pipe.md`).
+   17 s for 701 files), and a real design gap (native stdin writer, fixed since: `docs/specs/stdio-messaging.md` section 6).
 4. **Memory pressure is already real.** The harness killed a full corpus run for low memory; a bash clone should run
    small (your requirement). `scripts/run-memcapped.ps1` (Job Object, per-process commit limit) exists but only wraps
    ad-hoc runs.

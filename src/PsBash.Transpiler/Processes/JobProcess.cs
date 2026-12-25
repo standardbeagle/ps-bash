@@ -12,7 +12,9 @@ namespace PsBash.Core.Runtime.Processes;
 /// <param name="Stdout">The child's fd 1; null is the null device.</param>
 /// <param name="Stderr">The child's fd 2; null is the null device.</param>
 /// <param name="InheritStdin">With a null <paramref name="Stdin"/>: the child reads THIS process's stdin.</param>
-public readonly record struct JobStdio(IntPtr? Stdin, IntPtr? Stdout, IntPtr? Stderr, bool InheritStdin = false);
+/// <param name="InheritStderr">With a null <paramref name="Stderr"/>: the child writes to THIS process's stderr.</param>
+public readonly record struct JobStdio(IntPtr? Stdin, IntPtr? Stdout, IntPtr? Stderr, bool InheritStdin = false,
+    bool InheritStderr = false);
 
 /// <summary>What to start. Without <see cref="Stdio"/> the three standard streams are the null device.</summary>
 /// <param name="FileName">Program; resolved through PATH when not rooted.</param>
