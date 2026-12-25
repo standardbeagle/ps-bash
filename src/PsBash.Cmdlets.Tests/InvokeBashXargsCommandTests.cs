@@ -516,6 +516,43 @@ public class InvokeBashXargsCommandTests : IClassFixture<SharedPwshFixture>
         Assert.Equal(oneErrors.Count, twoErrors.Count);
     }
 
+    [Fact]
+    public void Xargs_DashL1_UnfinishedLineWithBadQuote_IsDropped()
+    {
+        var r = CmdResult.Run(_fixture.AcquireFresh(), "@(\"a\", \"b 'bad\") | Invoke-BashXargs -L 1 echo RUN");
+        Assert.Equal(1, r.ExitCode);
+        Assert.Equal(new[] { "RUN a" }, r.Lines.Select(l => l.TrimEnd('\n')).ToArray());
+        Assert.Contains("unmatched single quote", r.Stderr, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Xargs_ReplaceMode_BackslashNewline_JoinsLinesWithNewline()
+    {
+        var r = CmdResult.Run(_fixture.AcquireFresh(), "\"a\\`nb`na\\\\`nc\" | Invoke-BashXargs -I '{}' echo '[{}]'");
+        Assert.Equal(0, r.ExitCode);
+        var joined = string.Join("\n", r.Lines.Select(l => l.TrimEnd('\n')));
+        Assert.Contains("[a\nb]", joined);
+        Assert.Contains("[a\\]", joined);
+        Assert.Contains("[c]", joined);
+    }
+
+    [Fact]
+    public void Xargs_ReplaceMode_QuotedEmptyLine_RunsWithEmptyValue()
+    {
+        var r = CmdResult.Run(_fixture.AcquireFresh(), "@('   ', \"''\", '\"\"') | Invoke-BashXargs -I '{}' echo '[{}]'");
+        Assert.Equal(0, r.ExitCode);
+        Assert.Equal(new[] { "[]", "[]" }, r.Lines.Select(l => l.TrimEnd('\n')).ToArray());
+    }
+
+    [Fact]
+    public void Xargs_BadQuoteAfterChildAbort255_StillReportsQuoteErrorAndExits124()
+    {
+        var r = CmdResult.Run(_fixture.AcquireFresh(),
+            "function t255q { $global:LASTEXITCODE = 255 }; @('a', \"'bad\") | Invoke-BashXargs -n 1 t255q");
+        Assert.Equal(124, r.ExitCode);
+        Assert.Contains("unmatched single quote", r.Stderr, StringComparison.Ordinal);
+    }
+
     private int RunAndReadExitCode(string script)
     {
         var (result, _) = Run(script);

@@ -2986,4 +2986,20 @@ public class BashParserTests
         Assert.Equal(6, Assert.IsType<Command.Case>(list.Commands[5]).Line);
         Assert.Equal(7, Assert.IsType<Command.BoolExpr>(Assert.IsType<Command.BraceGroup>(list.Commands[6]).Body).Line);
     }
+
+    [Fact]
+    public void Parse_HereDoc_DelimiterSplitAcrossBackslashNewline_TerminatesBody()
+    {
+        var list = Assert.IsType<Command.CommandList>(Parse("cat <<EOF\nhello\nE\\\nOF\necho after\n"));
+        var cat = Assert.IsType<Command.Simple>(list.Commands[0]);
+        Assert.Equal("hello\n", Assert.Single(cat.HereDocs).Body);
+        Assert.Equal(["echo", "after"], GetWordValues(Assert.IsType<Command.Simple>(list.Commands[1])));
+    }
+
+    [Fact]
+    public void Parse_HereDoc_BodyJoiningToEmptyAtEof_StaysEmpty()
+    {
+        var cat = Assert.IsType<Command.Simple>(Parse("cat <<EOF\n\\\n"));
+        Assert.Equal(string.Empty, Assert.Single(cat.HereDocs).Body);
+    }
 }

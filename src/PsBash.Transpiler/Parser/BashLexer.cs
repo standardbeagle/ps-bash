@@ -357,40 +357,81 @@ public static class BashLexer
 
     /// <summary>
     /// Skip one heredoc body starting at <paramref name="pos"/> (the first body line): whole
-    /// physical lines, no quote or comment interpretation, until a line equal to
+    /// lines, no quote or comment interpretation, until a line equal to
     /// <paramref name="delim"/> (leading tabs stripped for <c>&lt;&lt;-</c>) or end of input. With an unquoted
-    /// delimiter (<paramref name="expand"/>) a line ending in an unescaped backslash continues on the next one, which
-    /// is then body text even when it spells the delimiter.
+    /// delimiter (<paramref name="joinContinuations"/>) a line is what bash reads as one: a backslash-newline
+    /// joins the next physical line onto it (<see cref="JoinHereDocContinuations"/>), so <c>a\</c>
+    /// then <c>EOF</c> is the body line <c>aEOF</c> and <c>E\</c> then <c>OF</c> ends the body.
     /// Returns the offset just past the delimiter line; <paramref name="bodyEnd"/> is where
     /// the delimiter line starts (the end of the body text).
     /// </summary>
-    private static int SkipHeredocBody(string input, int pos, string delim, bool stripTabs, bool expand, out int bodyEnd)
+    private static int SkipHeredocBody(string input, int pos, string delim, bool stripTabs, bool joinContinuations, out int bodyEnd)
     {
         int len = input.Length;
         bodyEnd = pos;
-        bool continued = false;
         while (pos < len)
         {
-            int nlPos = input.IndexOf('\n', pos);
-            int lineEnd = nlPos < 0 ? len : nlPos;
+            int lineEnd = joinContinuations ? LogicalHereDocLineEnd(input, pos) : input.IndexOf('\n', pos);
+            if (lineEnd < 0) lineEnd = len;
             int textEnd = lineEnd > pos && input[lineEnd - 1] == '\r' ? lineEnd - 1 : lineEnd;
-            var line = input.AsSpan(pos, textEnd - pos);
-            bool continues = expand && EndsInContinuation(line);
+            ReadOnlySpan<char> line = joinContinuations && lineEnd > pos
+                ? JoinHereDocContinuations(input[pos..textEnd]).AsSpan()
+                : input.AsSpan(pos, textEnd - pos);
             if (stripTabs) line = line.TrimStart('\t');
-            if (!continued && line.SequenceEqual(delim))
+            if (line.SequenceEqual(delim))
             {
                 bodyEnd = pos;
-                return nlPos < 0 ? len : nlPos + 1;
+                return lineEnd >= len ? len : lineEnd + 1;
             }
-            continued = continues;
-            bodyEnd = nlPos < 0 ? len : nlPos + 1;
+            bodyEnd = lineEnd >= len ? len : lineEnd + 1;
             pos = bodyEnd;
         }
         return pos;
     }
 
-    /// <summary>True when the line ends in a backslash that is not itself escaped (an odd run of them).</summary>
-    private static bool EndsInContinuation(ReadOnlySpan<char> line) => (line.Length - line.TrimEnd('\\').Length) % 2 == 1;
+    /// <summary>
+    /// The offset of the newline that ends the here-document line starting at <paramref name="pos"/> when
+    /// backslash-newline continues a line (the end of input when none does).
+    /// </summary>
+    private static int LogicalHereDocLineEnd(string input, int pos)
+    {
+        for (int i = pos; i < input.Length; i++)
+        {
+            char c = input[i];
+            if (c == '\n') return i;
+            if (c == '\\' && i + 1 < input.Length)
+                i += input[i + 1] == '\r' && i + 2 < input.Length && input[i + 2] == '\n' ? 2 : 1;
+        }
+        return input.Length;
+    }
+
+    /// <summary>
+    /// The text of an unquoted-delimiter here-document as bash reads it: every backslash-newline (a line continuation)
+    /// removed, a backslash taking the character after it with it, so <c>\\</c> before a newline is a literal backslash
+    /// and the newline stays.
+    /// </summary>
+    public static string JoinHereDocContinuations(string text)
+    {
+        int at = text.IndexOf('\\');
+        if (at < 0) return text;
+        var sb = new System.Text.StringBuilder(text.Length);
+        sb.Append(text, 0, at);
+        for (int i = at; i < text.Length; i++)
+        {
+            char c = text[i];
+            if (c == '\\' && i + 1 < text.Length)
+            {
+                char n = text[i + 1];
+                if (n == '\n') { i++; continue; }
+                if (n == '\r' && i + 2 < text.Length && text[i + 2] == '\n') { i += 2; continue; }
+                sb.Append(c).Append(n);
+                i++;
+                continue;
+            }
+            sb.Append(c);
+        }
+        return sb.ToString();
+    }
 
     /// <summary>
     /// Is the next token an argument or a case pattern (not a command start)? True right after a
