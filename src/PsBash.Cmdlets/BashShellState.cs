@@ -422,6 +422,9 @@ public static class BashShellState
         /// body only, so the parent's commands after it on its line still run (<c>x=1; ( echo zz* ); echo $?</c>, also a
         /// command substitution).</summary>
         internal object? LineMark { get; init; }
+
+        /// <summary>The descriptor table: a subshell gets a copy (`( exec >f ); echo x` prints x).</summary>
+        internal BashFdTable.Snapshot? Fds { get; init; }
     }
 
     /// <summary>The working directory a subshell must put back (see <see cref="SaveWorkingDirectory"/>).</summary>
@@ -546,7 +549,7 @@ public static class BashShellState
             VarFrameStack.Current.Save(), PsBash.Core.ShellExports.Save(), SaveWorkingDirectory(session))
         { Umask = InvokeBashUmaskCommand.ShellMask, ArrayWrites = BashVariableLookup.OpenJournal(session),
           Secrets = PsBash.Core.ShellSecrets.Current?.Save(), Home = session.PSVariable.GetValue("HOME") as string,
-          LineMark = session.PSVariable.GetValue("global:" + LineMarkVariable) };
+          LineMark = session.PSVariable.GetValue("global:" + LineMarkVariable), Fds = BashFdTable.Save() };
 
         // The body's own state goes in last: a Save that throws (an alias table it can't read) has no Restore after it, so
         // until here nothing of the parent's may have changed.
@@ -569,6 +572,8 @@ public static class BashShellState
         // shared): putting the snapshot back would undo what the parent wrote while the job ran. The job's scalars
         // and their export attribute are its own (ScalarOverlay, taken at the `&`), so those are put back.
         bool inJob = IsTrue(session.PSVariable.GetValue("global:" + BackgroundRunspaceMark));
+        // The descriptor table is this shell's (a job's runspace has its own copy, BashFdTable.AttachCopy).
+        if (saved.Fds is { } fds) BashFdTable.Restore(fds);
         if (inJob && PsBash.Core.ScalarOverlay.Current is null)
             return RestoreRunspaceGlobals(session, saved);
 

@@ -352,6 +352,15 @@ public static class PsBuild
     public static string Subshell(string body) => "& { " + body + " }";
 
     /// <summary>
+    /// <paramref name="body"/> as a stage after a <c>|</c>: a command as it is; an expression (a command that writes and
+    /// reads nothing, <c>: &lt;&amp;7</c> is <c>$(...)</c>) in a dot-sourced block - after a <c>|</c> it was "Expressions are
+    /// only allowed as the first element of a pipeline" and the whole script failed to parse.
+    /// </summary>
+    public static string PipeStage(string body) =>
+        body.StartsWith("$(", StringComparison.Ordinal) || body.StartsWith("[void]", StringComparison.Ordinal)
+            ? ". { " + body + " }" : body;
+
+    /// <summary>
     /// A bash SUBSHELL scope: <c>&amp; { save; try { BODY } finally { restore } }</c>. The child scope
     /// isolates PS-scoped state (arrays, functions, <c>set -e</c>'s <c>$ErrorActionPreference</c>,
     /// <c>set -u</c>'s StrictMode); <c>PsBash.Cmdlets.BashShellState</c> saves and restores what a scope
@@ -363,6 +372,16 @@ public static class PsBuild
     /// </summary>
     public static string ShellStateScope(string body) =>
         "& { " + ShellStateGuard(body) + " }";
+
+    /// <summary>
+    /// The stage after a subshell scope (<see cref="ShellStateScope"/>) whose body moves its own fd 1 with <c>exec</c>
+    /// (<c>( exec &gt;f; echo a )</c>): the subshell's fd 1 in the descriptor table while it runs, so each record it writes
+    /// goes where its fd 1 named at that moment (BashFdTable.Moved), and the rest pass on. Without it the record went
+    /// wherever the host's divert said when it got there: a PowerShell <c>$( )</c> around the subshell (an
+    /// <c>&amp;&amp;</c> operand) handed it over after the subshell had put fd 1 back, so <c>true &amp;&amp; ( exec &gt;f; echo a )</c>
+    /// printed a instead of writing it to f.
+    /// </summary>
+    public const string SubshellStdoutStage = " | Invoke-BashRedirect -SubshellStdout";
 
     /// <summary>
     /// Statements that report a parameter error (<c>x: unbound variable</c>, <c>${x:?msg}</c>) on the
@@ -1521,6 +1540,49 @@ public static class PsBuild
     /// </summary>
     public const string MergeStderrIntoStdout = " 2>&1 | Invoke-BashRedirect -MergeErrors";
 
+    /// <summary>
+    /// The <c> | Invoke-BashFdRoute</c> stage: a command's final fd 1 / fd 2 when one names a table descriptor, a closed
+    /// descriptor, or the two are swapped (PsEmitter.TryAppendModelledRedirectTail resolves the list left to right).
+    /// Each destination is <c>out</c>, <c>err</c>, <c>null</c>, <c>close</c>, <c>pass</c> (a file stage follows) or a
+    /// descriptor number; <paramref name="name"/> is the command's, for a closed stdout's write error.
+    /// </summary>
+    public static string FdRouteStage(string outDest, string errDest, string? name)
+    {
+        var sb = new System.Text.StringBuilder(" | Invoke-BashFdRoute");
+        if (outDest != "out") sb.Append(" -Out ").Append(SingleQuote(outDest));
+        if (errDest != "err") sb.Append(" -Err ").Append(SingleQuote(errDest));
+        if (outDest == "close" && !string.IsNullOrEmpty(name)) sb.Append(" -Name ").Append(SingleQuote(name));
+        return sb.ToString();
+    }
+
+    /// <summary>
+    /// <c>cmd 3&gt;f</c>, <c>{ ...; } 3&gt;&amp;1</c>: numbered descriptors opened (<paramref name="opens"/>, in the list's
+    /// order) for one command only. What those descriptors named before is saved first and put back after
+    /// (<c>exec 3&gt;a; cmd 3&gt;b; echo &gt;&amp;3</c> writes to a), the command's status kept.
+    /// <para>An open that fails (<c>3&gt;&amp;5</c> with 5 not open, <c>3&gt;/nodir/f</c>, <c>3&gt;$v</c> ambiguous) fails the
+    /// command: status 1, the later opens are not made and the command never runs; its report goes through the open's
+    /// FailTail (<see cref="RedirectFailure"/>: <c>echo y 2&gt;/dev/null 3&gt;&amp;5</c> is silent, <c>2&gt;e 3&gt;&amp;5</c>
+    /// writes it into e). The command ran anyway, status 0.</para>
+    /// </summary>
+    public static string ScopedDescriptors(IEnumerable<int> fds, IReadOnlyList<(string Open, string? FailTail)> opens, string command)
+    {
+        var sb = new System.Text.StringBuilder("& { $__psbash_fdSave = Save-BashFd ").Append(string.Join(",", fds)).Append("; ");
+        if (opens.Count == 0) sb.Append("$__psbash_fdOk = $true; ");
+        for (int i = 0; i < opens.Count; i++)
+        {
+            var (open, failTail) = opens[i];
+            string step = failTail is { Length: > 0 }
+                // The open's own report is held and written through the tail of the redirects before it.
+                ? "$__psbash_fdErr = @(" + open + " 2>&1); $__psbash_fdOk = $global:LASTEXITCODE -eq 0; if (-not $__psbash_fdOk) { "
+                  + "& { foreach ($__psbash_fdE in $__psbash_fdErr) { Write-BashHostStderr ([string]$__psbash_fdE) } }" + failTail + " }"
+                : open + "; $__psbash_fdOk = $global:LASTEXITCODE -eq 0";
+            sb.Append(i == 0 ? step : "if ($__psbash_fdOk) { " + step + " }").Append("; ");
+        }
+        return sb.Append("try { if ($__psbash_fdOk) { ").Append(command).Append(" } else { $global:LASTEXITCODE = 1; ")
+            .Append(RedirectFailedVariable).Append(" = $true } } finally { $__psbash_fdRc = $global:LASTEXITCODE; ")
+            .Append("Restore-BashFd $__psbash_fdSave; $global:LASTEXITCODE = $__psbash_fdRc } }").ToString();
+    }
+
     // ───────────────────────── Redirect target without output ──────────────────────────
 
     /// <summary>
@@ -1531,6 +1593,31 @@ public static class PsBuild
     /// </summary>
     public static string TouchRedirectTarget(string target, bool append, bool force = false) =>
         "@() | Invoke-BashRedirect -Path " + target + (append ? " -Append" : "") + (force ? " -Force" : "");
+
+    // ───────────────────────── Descriptor table steps ──────────────────────────
+
+    /// <summary>
+    /// <c>Invoke-BashExecFd N 'OP' TARGET</c>: open, duplicate or close numbered descriptor <paramref name="fd"/> in the
+    /// shell's descriptor table (operator <c>&lt;&lt;&lt;</c>: TARGET is the text to read). <paramref name="targetArg"/> is an
+    /// emitted argument (a quoted word, or a parenthesized expression).
+    /// </summary>
+    public static string ExecFd(int fd, string op, string targetArg) =>
+        "Invoke-BashExecFd " + fd.ToString(System.Globalization.CultureInfo.InvariantCulture) + " " + SingleQuote(op) + " " + targetArg;
+
+    /// <summary><c>{name}OP TARGET</c>: the runtime allocates a descriptor (10 up), opens it and stores its number in name.</summary>
+    public static string ExecFdNamed(string variable, string op, string targetArg) =>
+        "Invoke-BashExecFd -Variable " + SingleQuote(variable) + " -Operator " + SingleQuote(op) + " -Target " + targetArg;
+
+    /// <summary><c>N&gt;&amp;-</c>: close descriptor <paramref name="fd"/>.</summary>
+    public static string ExecFdClose(int fd) => ExecFd(fd, ">&", "'-'");
+
+    /// <summary>
+    /// <c>cmd 0&lt;&gt; f</c> / <c>{ ...; } 0&lt;&gt; f</c>: f is opened for reading and writing BEFORE <paramref name="ok"/> reads
+    /// it - created when missing, never truncated. When it cannot be opened (<c>/nodir/f</c>) that open's report is the
+    /// only one (status 1) and <paramref name="ok"/> never runs: it read the file again and reported a second time.
+    /// </summary>
+    public static string ReadWriteInputOpen(string target, string ok) =>
+        "$global:LASTEXITCODE = 0; " + TouchRedirectTarget(target, append: true) + "; if ($global:LASTEXITCODE -eq 0) { " + ok + " }";
 
     // ───────────────────────── Descriptor table steps ──────────────────────────
 
@@ -1561,7 +1648,7 @@ public static class PsBuild
     public static string RedirectStage(
         string? stdoutPath, bool append, string? errorPath, bool errorAppend, bool passErrors,
         IReadOnlyList<string> truncate, IReadOnlyList<string> touch,
-        bool force = false, bool errorForce = false, string? openPlan = null, bool readWrite = false)
+        bool force = false, bool errorForce = false, string? openPlan = null, bool readWrite = false, bool errorReadWrite = false)
     {
         var sb = new System.Text.StringBuilder(" | Invoke-BashRedirect");
         if (stdoutPath is not null)
@@ -1576,6 +1663,7 @@ public static class PsBuild
             sb.Append(" -ErrorPath ").Append(errorPath);
             if (errorAppend) sb.Append(" -ErrorAppend");
             if (errorForce) sb.Append(" -ErrorForce");
+            if (errorReadWrite) sb.Append(" -ErrorReadWrite");
         }
         if (passErrors) sb.Append(" -PassErrors");
         if (truncate.Count > 0) sb.Append(" -Truncate ").Append(ArgWordArray(truncate));
@@ -2297,6 +2385,14 @@ public static class PsBuild
     public static string DrainStageInput(string body) => "& { $null = @(" + StageInput + "); " + body + " }";
 
     /// <summary>
+    /// A here-text on a command that reads no stdin (<c>echo hi &lt;&lt;&lt; x</c>, <c>true &lt;&lt;EOF</c>): the body
+    /// <paramref name="hereText"/> is evaluated (bash expands it) and discarded, then <paramref name="command"/> runs on its
+    /// own. Piped into the command, PowerShell refused the records (no pipeline-input parameter) or rejected the script
+    /// (an expression is no pipe element).
+    /// </summary>
+    public static string DiscardHereText(string hereText, string command) => "$null = " + hereText + "; " + command;
+
+    /// <summary>
     /// A pipeline source that yields what is LEFT of the compound command's shared stdin
     /// (<c>$global:__BashStdIn</c>, a <c>Queue[object]</c> of the original records), one record at a
     /// time. Prepended (<c>feed | cmd</c>) to a stdin-reading command inside a stdin scope. Lazy:
@@ -2382,12 +2478,54 @@ public static class PsBuild
     /// still creates <c>out</c>); null when there are none. <paramref name="onFail"/> runs last (the errexit exit).
     /// See docs/specs/error-handling.md "Redirect open errors".
     /// </summary>
-    public static string InputRedirectFailure(string? failTail, string? onFail = null)
+    public static string InputRedirectFailure(string? failTail, string? onFail = null) =>
+        RedirectFailure("$__psbash_ir + ': No such file or directory'", failTail, onFail);
+
+    /// <summary>
+    /// A redirection that failed before the command runs: <paramref name="message"/> (a PowerShell string expression) as
+    /// a shell diagnostic, written through <paramref name="failTail"/> - the stdout/stderr redirects written BEFORE the
+    /// failing one, which bash has applied when it reaches it, so the report goes where fd 2 points at that point of the
+    /// list - then status 1 and <paramref name="onFail"/>. The one report path of every pre-command redirect check
+    /// (<see cref="InputRedirectFailure"/>, <see cref="DescriptorInputGuard"/>, <see cref="ScopedDescriptors"/>).
+    /// </summary>
+    public static string RedirectFailure(string message, string? failTail, string? onFail = null)
     {
-        string report = ShellDiagnosticLine("$__psbash_ir + ': No such file or directory'");
+        string report = ShellDiagnosticLine(message);
         if (failTail is { Length: > 0 }) report = "& { " + report + " }" + failTail;
         return report + "; $global:LASTEXITCODE = 1" + (onFail is null ? "" : "; " + onFail);
     }
+
+    /// <summary>
+    /// <c>cmd &lt;&amp;N</c>, <c>while ...; done &lt;&amp;N</c> (N &gt;= 3): the command's stdin is descriptor N, which must be
+    /// open when bash applies the redirection; when it is not, bash reports <c>N: Bad file descriptor</c> where fd 2 points
+    /// at that point of the list (<paramref name="failTail"/>, <see cref="RedirectFailure"/>: <c>cat 2&gt;/dev/null &lt;&amp;5</c>
+    /// is silent), status 1, and the command never runs. It ran with an empty stdin and status 0, after a
+    /// <c>5: invalid file descriptor</c> message. <paramref name="dotSourced"/> as <see cref="SimpleInputRedirectGuard"/> (a
+    /// simple command) or <see cref="InputRedirectGuard"/> (a compound one, which also <paramref name="clearsNested"/>).
+    /// </summary>
+    public static string DescriptorInputGuard(int fd, string ok, string? failTail, bool dotSourced, bool clearsNested)
+    {
+        string n = fd.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        return (dotSourced ? ". { " : "& { ") + "Test-BashFd " + n + "; if ($global:LASTEXITCODE -eq 0) { " + ok
+            + (clearsNested ? "; " + RedirectFailedVariable + " = $false" : "")
+            + " } else { " + RedirectFailure(SingleQuote(n + ": Bad file descriptor"), failTail, RedirectFailedVariable + " = $true") + " } }";
+    }
+
+    /// <summary>
+    /// <c>: &gt;&amp;7</c>, <c>true 2&gt;/dev/null &gt;&amp;7</c>: a command that writes nothing still makes its redirections, so a
+    /// copy of descriptor <paramref name="fd"/> that is not open fails it - <c>N: Bad file descriptor</c> through
+    /// <paramref name="failTail"/> (<see cref="RedirectFailure"/>), status 1. The copy was skipped (status 0), so
+    /// <c>if { true &gt;&amp;7; } 2&gt;/dev/null</c> said 7 was open.
+    /// </summary>
+    public static string DescriptorCheck(int fd, string? failTail)
+    {
+        string n = fd.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        return "Test-BashFd " + n + "; if ($global:LASTEXITCODE -ne 0) { "
+            + RedirectFailure(SingleQuote(n + ": Bad file descriptor"), failTail, RedirectFailedVariable + " = $true") + " }";
+    }
+
+    /// <summary><paramref name="step"/> only while the status is 0: a redirection after one that failed is never made.</summary>
+    public static string WhileRedirectsSucceed(string step) => "if ($global:LASTEXITCODE -eq 0) { " + step + " }";
 
     /// <summary>
     /// After a <c>for</c> loop: a loop whose body never ran has status 0 (<c>false; for x in $(true); do :; done</c> leaves 0),

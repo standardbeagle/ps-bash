@@ -385,8 +385,9 @@ public static partial class PsEmitter
     /// changes nothing, and <c>&lt;&amp;-</c> / <c>&lt;&amp;1</c> have no equivalent (<see cref="EmitDupRedirect"/>).
     /// </summary>
     private static bool IsDescriptorInput(Redirect r) =>
-        r.Fd == 0 && r.Op == "<&" && r.FdVar is null
-        && (GetLiteralValue(r.Target) is { } t ? IsAllDigits(t) && int.TryParse(t, out int n) && n >= 3 : IsPlainVarRefWord(r.Target));
+        IsDescriptorInput(r, out _)
+        || (r.Fd == 0 && r.Op == "<&" && r.FdVar is null && r.Here is null
+            && GetLiteralValue(r.Target) is null && IsPlainVarRefWord(r.Target));
 
     /// <summary>
     /// A compound command that is given its own stdin (<c>&lt; file</c>, <c>&lt;&lt;&lt;</c>, <c>&lt;&amp;N</c>) emits its
@@ -1057,7 +1058,8 @@ public static partial class PsEmitter
         }
         if (before is null) return null;
         var sb = new StringBuilder();
-        AppendRedirectTail(sb, before);
+        // Those redirects alone: a prelude in force (WithFdPrelude) would apply the ones after the failing one too.
+        WithFdPrelude([], _redirectCommandName, () => AppendRedirectTail(sb, before));
         return sb.ToString();
     }
 
@@ -1303,9 +1305,28 @@ public static partial class PsEmitter
         return PsBuild.RedirectFailureChecked(text, PsBuild.ErrexitCheck(ErrexitExitStatement()));
     }
 
+    /// <summary>
+    /// A simple command whose failure set -e acts on: any but the status-neutral builtins - and those too, and a command
+    /// that is only redirections, when a redirection opens a file (<c>: &gt; /nodir/f</c>, <c>&gt; /nodir/f</c>): a file that
+    /// cannot be opened fails the command (status 1). The redirect stage only sets that status (InvokeBashRedirectCommand
+    /// .FailOpen); this check is what ends the shell. REGRESSION: <c>( set -e; : &gt; /nodir/f; echo x )</c> printed x.
+    /// </summary>
     private static bool IsErrexitCheckedSimple(Command.Simple simple) =>
-        !simple.Words.IsDefaultOrEmpty
-        && !(GetLiteralValue(simple.Words[0]) is { } name && ErrexitNeutralBuiltins.Contains(name));
+        simple.Words.IsDefaultOrEmpty
+            ? OpensFile(simple.Redirects)
+            : !(GetLiteralValue(simple.Words[0]) is { } name && ErrexitNeutralBuiltins.Contains(name)) || OpensFile(simple.Redirects);
+
+    /// <summary>A redirection that opens a file by name (not <c>/dev/null</c>, a descriptor, a here-document or <c>{name}</c>).</summary>
+    private static bool OpensFile(ImmutableArray<Redirect> redirects)
+    {
+        if (redirects.IsDefaultOrEmpty) return false;
+        foreach (var r in redirects)
+        {
+            if (r.Here is not null || r.FdVar is not null || r.Op is not (">" or ">>" or ">|" or "&>" or "&>>" or "<")) continue;
+            if (GetLiteralValue(r.Target) != DevicePath.Null) return true;
+        }
+        return false;
+    }
 
     private static bool ContainsCommandSub(Command.ShAssignment assign)
     {
@@ -1843,6 +1864,7 @@ public static partial class PsEmitter
         _liveJobs = null; _callSites = null; _definedFunctions = null; _readerMode = default;
         _inRunTimeExecBranch = false; _namesLoopControl = false; _ereOperandWord = null;
         _stdinOpaque = false; _stdinProbeDepth = 0; _stdinSealed = null;
+        _subshellBody = null; _fdPrelude = null; _redirectCommandName = null;
         PsBuild.InTrapAction = false; PsBuild.TrapLine = 0; PsBuild.ErrTrapNeedsErrtrace = false;
     }
 
@@ -2595,7 +2617,7 @@ public static partial class PsEmitter
             // read loop in the body) takes from the SAME input as the loop, line by line: the input becomes a stdin scope
             // and the loop reads its lines through the shared cursor. A body that reads nothing keeps iterating the records.
             if (!whileCmd.Redirects.IsDefaultOrEmpty
-                && whileCmd.Redirects is [{ Fd: 0, Op: "<" or "<<" or "<<<" } only])
+                && whileCmd.Redirects is [{ Fd: 0, Op: "<" or "<<" or "<<<", ReadWrite: false } only])
             {
                 string source = ReadLoopSource(only);
                 bool bodyReads = false;
@@ -3279,7 +3301,7 @@ public static partial class PsEmitter
         // fires the subshell's own trap, which a static errtrace test here kept from running.
         string body; PsBuild.ErrTrapNeedsErrtrace = false;
         // `( … ) < file` gives the body its own stdin (a scope); otherwise it inherits the enclosing one.
-        try { body = EmitCompoundBody(subshell.Redirects, () => EmitBody(subshell.Body)); }
+        try { body = EmitCompoundBody(subshell.Redirects, () => EmitSubshellBody(subshell.Body)); }
         finally { scope.Restore(); LeaveSubshellTables(subRoOuter); }
 
         // One subshell scope (PsBuild.ShellStateScope): a child PS scope plus save/restore of the
@@ -3291,6 +3313,11 @@ public static partial class PsEmitter
         // `( trap 'echo bye' EXIT; echo body )` prints body, then bye. Only a body that calls `trap` pays for it.
         body = WithSubshellExitTrap(body);
         var sb = new StringBuilder(PsBuild.ShellStateScope(body));
+        // `( exec >f; echo a )`: the subshell's output goes through a stage that is its fd 1 in the descriptor table, so
+        // each record goes where fd 1 named when it was written, also when a PowerShell `$( )` around the subshell (an
+        // `&&` operand) hands it on only after the subshell put fd 1 back (PsBuild.SubshellStdoutStage). A redirect of
+        // the subshell itself is such a stage already.
+        if (subshell.Redirects.IsDefaultOrEmpty && ExecMovesStdout(subshell.Body)) sb.Append(PsBuild.SubshellStdoutStage);
 
         // Partition out the input redirect: `(cmd) < file` feeds the file to the
         // subshell's stdin and wraps the WHOLE result (`Get-Content file | & { … }`),
@@ -3313,17 +3340,22 @@ public static partial class PsEmitter
         // The scope is `& { … }`, an expression that can head a pipeline, so `( … ) > file` pipes
         // straight into the redirect tail (a bare `try`/`finally` statement could not — "An empty
         // pipe element is not allowed", Go's mkerrors.sh).
-        AppendRedirectTail(sb, tailRedirects);
+        WithFdPrelude(subshell.Redirects, null, () => AppendRedirectTail(sb, tailRedirects));
 
         string result = sb.ToString();
         if (inputRedirect is { Here: { } subshellHere })
         {
             result = $"{EmitHereDocLiteral(subshellHere)} | Emit-BashLine | & {{ {PsBuild.StdinScope(result)} }}";
         }
+        else if (inputRedirect is not null && IsDescriptorInput(inputRedirect, out int inFd))
+        {
+            // `( ... ) <&5`: the subshell's stdin is descriptor 5, which must be open (PsBuild.DescriptorInputGuard).
+            string scoped = "& { " + PsBuild.DescriptorStdinScope(EmitArgWord(inputRedirect.Target), result, "__psbash_stdin_prev") + " }";
+            result = PsBuild.DescriptorInputGuard(inFd, scoped,
+                InputFailTail(subshell.Redirects, inputRedirect), dotSourced: false, clearsNested: true);
+        }
         else if (inputRedirect is not null && IsDescriptorInput(inputRedirect))
         {
-            // `( ... ) <&3`: the descriptor is the body's stdin. Left in the tail it was a raw `0<&3`, which PowerShell ended
-            // at its background operator.
             result = "& { " + PsBuild.DescriptorStdinScope(EmitArgWord(inputRedirect.Target), result, "__psbash_stdin_prev") + " }";
         }
         else if (inputRedirect is not null)
@@ -3337,24 +3369,63 @@ public static partial class PsEmitter
                 : $"@() | & {{ {PsBuild.StdinScope(result)} }}";
         }
 
-        return WithScopedHighFds(result, highFds);
+        return WithScopedHighFds(result, highFds, subshell.Redirects);
     }
 
     /// <summary>
     /// <c>( ... ) 7&gt;&amp;1</c>, <c>{ ...; } 3&gt;log</c>: a numbered descriptor opened for one compound command only. Left in
     /// the redirect tail it came out raw (<c>} 7&gt;&amp;1</c>), and PowerShell read the <c>&amp;</c> as its background
     /// operator: the command ran as a job, whose <c>$using:</c> rewrite broke every <c>$global:</c> assignment.
-    /// Opened before the command and closed after it, as <c>exec N...</c> would (an earlier <c>exec</c> of the same
-    /// descriptor is not restored).
+    /// Opened before the command, as <c>exec N...</c> would, and put back after it (an earlier <c>exec</c> of the same
+    /// descriptor names its file again: PsBuild.ScopedDescriptors).
     /// </summary>
-    private static string WithScopedHighFds(string command, List<Redirect> highFds)
+    private static string WithScopedHighFds(string command, List<Redirect> highFds, IReadOnlyList<Redirect> all)
     {
         if (highFds.Count == 0) return command;
-        var open = string.Join("; ", highFds.Select(r => $"Invoke-BashExecFd {r.Fd} {PsBuild.SingleQuote(r.OpenOperator)} {EmitArgWord(r.Target)}"));
-        var close = string.Join("; ", highFds.Select(r => r.Fd).Distinct().Select(fd => $"Invoke-BashExecFd {fd} '>&' '-'"));
-        return "& { " + open + "; try { " + command + " } finally { $__psbash_fdRc = $global:LASTEXITCODE; " + close
-             + "; $global:LASTEXITCODE = $__psbash_fdRc } }";
+        // An open that fails (`3>&5` with 5 not open, `3>/nodir/f`) keeps the command from running and is reported where
+        // fd 2 points at its place in the list: through the fd 1 / fd 2 redirects before it (InputFailTail).
+        var opens = highFds.Select(r => (FdOpenStep(r, exec: false), InputFailTail(all, r))).ToList();
+        return PsBuild.ScopedDescriptors(highFds.Select(r => r.Fd).Distinct(), opens, command);
     }
+
+    /// <summary>
+    /// THE <c>Invoke-BashExecFd</c> call that opens one redirection's descriptor (its number, or a <c>{name}</c> one the
+    /// runtime allocates), for <c>exec</c> (<see cref="TryEmitExec"/>), a simple command (<see cref="WithScopedHighFds"/>,
+    /// the <c>{name}</c> path) and a compound command alike: a file (<c>&lt;</c>, <c>&gt;</c>, <c>&gt;&gt;</c>,
+    /// <c>&lt;&gt;</c>), a dup or close (<c>&gt;&amp;M</c>, <c>&gt;&amp;-</c>), a move (<c>N&gt;&amp;M-</c>: the dup, then, for
+    /// <paramref name="exec"/>, M closed; for one command M stays open, as it is again after it), or a here-document's /
+    /// here-string's text (<see cref="Redirect.Here"/>, opened as text: operator <c>&lt;&lt;&lt;</c>).
+    /// REGRESSION: <c>exec {hd}&lt;&lt;EOF</c> opened a file named by the delimiter, and <c>exec 4&gt;&amp;3-</c> a file named <c>3-</c>.
+    /// </summary>
+    private static string FdOpenStep(Redirect r, bool exec)
+    {
+        string op = r.Here is null ? r.OpenOperator : "<<<";
+        string target = r.Here is { } here ? "(" + EmitHereDocLiteral(here) + ")"
+            // `3>$v` with v='a b': a file target that is not one word is "$v: ambiguous redirect" (Invoke-BashExecFd
+            // fails the open), as for stdout (EmitFileRedirectTarget). It opened a file named `a b`.
+            : r.Op is "<" or ">" or ">>" or ">|" && IsUnquotedSplitWord(r.Target) && !HasBraceExpansion(r.Target.Parts)
+                ? OneWordOrAmbiguous(EmitUnquotedSplitWordArray(r.Target), r.Target)
+                : EmitArgWord(r.Target);
+        if (r.FdVar is { } fdVar)
+            return PsBuild.ExecFdNamed(fdVar, op, target);
+        if (r.Here is null && MovedFd(r) is { } from)
+        {
+            string dup = PsBuild.ExecFd(r.Fd, r.Op, PsBuild.SingleQuote(from.ToString(System.Globalization.CultureInfo.InvariantCulture)));
+            return exec ? dup + "; " + PsBuild.ExecFdClose(from) : dup;
+        }
+        return PsBuild.ExecFd(r.Fd, op, target);
+    }
+
+    /// <summary>The descriptor M of a move, <c>N&gt;&amp;M-</c> / <c>N&lt;&amp;M-</c> (bash: dup M onto N, then close M); null otherwise.</summary>
+    private static int? MovedFd(Redirect r) =>
+        r.Op is ">&" or "<&" && GetLiteralValue(r.Target) is { Length: > 1 } t && t[^1] == '-' && TryParseDescriptor(t[..^1], out int m)
+            ? m : null;
+
+    /// <summary>A move on stdout / stderr (<c>&gt;&amp;3-</c>) as the dup it is for this command's output (the close of 3 is not modelled).</summary>
+    private static Redirect AsDupWhenMove(Redirect r) =>
+        r.Here is null && r.Fd is 1 or 2 && MovedFd(r) is { } m
+            ? r with { Target = LiteralWord(m.ToString(System.Globalization.CultureInfo.InvariantCulture)) }
+            : r;
 
     private static string EmitBraceGroup(Command.BraceGroup braceGroup)
     {
@@ -3397,29 +3468,21 @@ public static partial class PsEmitter
             || text.StartsWith("& {", StringComparison.Ordinal))
             return text;
 
-        // `command cat` / `command -p sort`: the command it runs is the reader, and Invoke-BashCommand hands it the pipeline.
-        // A program it runs (`command git`, `command -p nosuch`) gets the stdin as its real process stdin, as a bare
-        // program does below: `feed | command prog` blocked until the shared stdin ENDED, so under an open, silent
-        // launcher stdin (ssh, an agent's shell tool) `command nosuchprog` hung where `nosuchprog` did not.
-        if (name == "command")
-        {
-            if (StdinReaders.CommandTarget(args) is not { } target || !StdinReaders.ShouldFeed(target.Name, target.Args))
-                return text;
-            return StdinReaders.Classify(target.Name) == StdinReaders.Kind.Native
-                ? PsBuild.NativeStdinScope(target.Name, text)
-                : PsBuild.StdinFeed + " | " + text;
-        }
-        if (!StdinReaders.ShouldFeed(name, args))
+        // The one decision (StdinReaders.Plan; a run-time name gets it in the psm1 BashDynamicCommandBody). `command cat` /
+        // `command -p sort` are planned as the command they run, which Invoke-BashCommand hands the pipeline.
+        var plan = StdinReaders.Plan(name, args);
+        if (plan == StdinPlan.None)
             return text;
-
-        if (StdinReaders.Classify(name) != StdinReaders.Kind.Native)
+        if (plan == StdinPlan.Pipe)
             return PsBuild.StdinFeed + " | " + text;
 
         // Not `feed | prog`: probing the shared stdin before the program starts BLOCKED until a record
         // arrived or the stdin ended, so under a launcher whose stdin is an open, silent pipe (an agent's
         // shell tool) every native command hung — `git --version` included. The program gets the stdin as
         // its real process stdin instead, and the command ends when the program does.
-        return PsBuild.NativeStdinScope(name, text);
+        // REGRESSION: `command prog` and `command nosuch` were piped the feed, and hung as any program did.
+        string program = name == "command" && StdinReaders.CommandTarget(args) is { } target ? target.Name : name;
+        return PsBuild.NativeStdinScope(program, text);
     }
 
     private static bool IsNohup(Command.Simple s) =>
@@ -6019,17 +6082,19 @@ public static partial class PsEmitter
             var opens = new List<string>();
             foreach (var r in cmd.Redirects)
             {
-                if (r.FdVar is not { } fdVar) continue;
-                string target = r.Here is { } fdHere ? "(" + EmitHereDocLiteral(fdHere) + ")" : EmitArgWord(r.Target);
-                opens.Add($"Invoke-BashExecFd -Variable {PsBuild.SingleQuote(fdVar)} -Operator {PsBuild.SingleQuote(r.OpenOperator)} -Target {target}");
+                if (r.FdVar is not null) opens.Add(FdOpenStep(r, exec: false));
             }
             var rest = cmd with { Redirects = [.. cmd.Redirects.Where(r => r.FdVar is null)] };
             return RedirectGroup(EmitSimple(rest), body => ". { " + string.Join("; ", opens) + "; " + body + " }");
         }
         // `w9 9>&1`, `echo hi 9>f.txt`, `read -u 7 l 7<f`: a numbered descriptor opened for this command only.
         if (ScopedHighFdRedirects(cmd) is { Count: > 0 } highFds)
-            return RedirectGroup(EmitSimple(cmd with { Redirects = [.. cmd.Redirects.Where(r => !highFds.Contains(r))] }),
-                body => WithScopedHighFds(body, highFds));
+        {
+            // The tail sees the descriptors in order with the rest (3>&1 1>&2 2>&3): WithFdPrelude.
+            string scoped = WithFdPrelude(cmd.Redirects, _redirectCommandName,
+                () => EmitSimple(cmd with { Redirects = [.. cmd.Redirects.Where(r => !highFds.Contains(r))] }));
+            return RedirectGroup(scoped, body => WithScopedHighFds(body, highFds, cmd.Redirects));
+        }
         if (TryEmitOutputProcessSubs(cmd, out var outputProcSubResult))
             return outputProcSubResult;
         if (TryEmitEnvPairsWrap(cmd, out var envWrapResult))
@@ -6150,34 +6215,8 @@ public static partial class PsEmitter
             return false;
         }
 
-        // `cmd 3<<EOF` / `exec 3<<EOF`: the body is descriptor 3's input (`read -u 3`), not stdin.
-        if (cmd.HereDocs.Any(h => h.Fd >= 3))
-        {
-            var fdDocs = cmd.HereDocs.Where(h => h.Fd >= 3).ToList();
-            var opens = string.Join("; ", fdDocs.Select(h =>
-                $"Invoke-BashExecFd {h.Fd} '<' (Invoke-ProcessSub {{ {EmitHereDocLiteral(h)} | Emit-BashLine }})"));
-            bool isExec = cmd.Words.Length == 1 && GetLiteralValue(cmd.Words[0]) == "exec";
-            if (isExec && cmd.HereDocs.Length == fdDocs.Count)
-            {
-                result = opens;
-                return true;
-            }
-            var others = cmd.HereDocs.RemoveRange(fdDocs);
-            string inner = EmitSimple(new Command.Simple(cmd.Words, cmd.EnvPairs, cmd.Redirects, others));
-            var closes = string.Join("; ", fdDocs.Select(h => $"Invoke-BashExecFd {h.Fd} '<&' '-'"));
-            // Closing resets the status, so keep the command's own.
-            result = RedirectGroup(inner, body => $". {{ {opens}; {body}; $__psbashFdRc = $global:LASTEXITCODE; {closes}; $global:LASTEXITCODE = $__psbashFdRc }}");
-            return true;
-        }
-
-        // `exec 4<<<"text"`: the parser leaves the fd as a lone numeric word beside the here-document.
-        if (cmd.Words.Length == 2 && cmd.HereDocs.Length == 1 && cmd.Redirects.IsDefaultOrEmpty && cmd.EnvPairs.IsEmpty
-            && GetLiteralValue(cmd.Words[0]) == "exec"
-            && GetLiteralValue(cmd.Words[1]) is { Length: > 0 } fdText && fdText.All(char.IsAsciiDigit))
-        {
-            result = $"Invoke-BashExecFd {fdText} '<' (Invoke-ProcessSub {{ {EmitHereDocLiteral(cmd.HereDocs[0])} | Emit-BashLine }})";
-            return true;
-        }
+        // Only stdin's here-documents are here: `cmd 3<<EOF`, `exec 4<<< x`, `{v}<<EOF` are redirections of their own
+        // descriptor (Redirect.Here), opened by FdOpenStep like any other.
 
         // When multiple heredocs exist, use the last one for stdin (bash behavior).
         var innerCmd = new Command.Simple(cmd.Words, cmd.EnvPairs, cmd.Redirects);
@@ -6195,6 +6234,15 @@ public static partial class PsEmitter
         {
             string hereText = EmitHereDocLiteral(cmd.HereDocs[^1]);
             result = RedirectGroup(WithStdinScope(true, () => EmitSimple(innerCmd)), body => $"{hereText} | Emit-BashLine | {DotStdinBlock(body)}");
+            return true;
+        }
+        // A command proven not to read stdin (`echo {a} <<<x`, `true <<EOF`, `printf hi <<<x`): the body is evaluated and
+        // discarded, then the command runs on its own. REGRESSION: piped the body, a cmdlet with no pipeline input refused
+        // the records ("The input object cannot be bound") and `true <<<x` (an expression) failed the whole script's parse.
+        // A bare `exec <<EOF` rebinds the shell's own stdin: not this case.
+        if (IsProvenStdinFreeWhateverOperands(innerCmd) && !HasInputRedirect(innerCmd.Redirects) && GetLiteralValue(cmd.Words[0]) != "exec")
+        {
+            result = PsBuild.DiscardHereText(EmitHereDocLiteral(cmd.HereDocs[^1]), EmitSimple(innerCmd));
             return true;
         }
         // The command is the pipe stage after the body (`body | Emit-BashLine | cmd`): any script block its emission wraps it in
@@ -6253,8 +6301,9 @@ public static partial class PsEmitter
         if (!cmd.Redirects.Any(IsStdoutToStderrDup))
             return false;
 
+        // `2<> f` too: a read-write open of fd 1 / 2 is an output target of the model (`echo XY 2<> f >&2` writes into f).
         static bool IsOutputRedirect(Redirect r) =>
-            r.Fd is 1 or 2 && r.Op is ">" or ">|" or ">>" or "&>" or "&>>" or ">&";
+            r.Fd is 1 or 2 && (r.Op is ">" or ">|" or ">>" or "&>" or "&>>" or ">&" || (r.Op == "<" && r.ReadWrite));
         var output = cmd.Redirects.Where(IsOutputRedirect).ToList();
         var innerCmd = new Command.Simple(cmd.Words, cmd.EnvPairs,
             cmd.Redirects.Where(r => !IsOutputRedirect(r)).ToImmutableArray());
@@ -6306,6 +6355,21 @@ public static partial class PsEmitter
             return false;
         }
 
+        // `cat 0<> f` / `echo XY 0<> f >&0`: `<>` opens f for reading and writing, creating it and never truncating it;
+        // a later `>&0` / `2>&0` writes into that file (from its start). Read as `< f` once f exists.
+        if (inputRedirect.ReadWrite)
+        {
+            int at = cmd.Redirects.IndexOf(inputRedirect);
+            var plain = cmd.Redirects.Select((r, i) =>
+                i == at ? r with { ReadWrite = false }
+                : i > at && r.Op == ">&" && r.Fd is 1 or 2 && r.FdVar is null && GetLiteralValue(r.Target) == "0"
+                    ? new Redirect("<", r.Fd, inputRedirect.Target, ReadWrite: true)
+                    : r);
+            TryEmitInputRedirect(cmd with { Redirects = [.. plain] }, out var fed);
+            string rwTarget = EmitFileRedirectTarget(inputRedirect.Target);
+            result = RedirectGroup(fed, body => ". { " + PsBuild.ReadWriteInputOpen(rwTarget, body) + " }");
+            return true;
+        }
         var remaining = cmd.Redirects.Remove(inputRedirect);
         var innerCmd = new Command.Simple(cmd.Words, cmd.EnvPairs, remaining);
         var target = EmitInputRedirectTarget(inputRedirect.Target);
@@ -6961,8 +7025,18 @@ public static partial class PsEmitter
         // Redirections apply left to right, so `2>/dev/null` silences the failure of the targets AFTER it
         // (`: 2>/dev/null > nodir/f` is quiet; `: > nodir/f 2>/dev/null` reports before the silencing).
         bool stderrSilenced = false;
+        bool checkedBefore = false;
         foreach (var redirect in cmd.Redirects)
         {
+            // `: >&7` / `true 2>/dev/null >&7` / `: <&7` with 7 not open: "7: Bad file descriptor" where fd 2 points at
+            // that point of the list, status 1, and the later redirections are not made. The copy was skipped (status 0).
+            if (IsUncheckedDescriptorCopy(cmd.Redirects, redirect, out int copied))
+            {
+                string check = PsBuild.DescriptorCheck(copied, InputFailTail(cmd.Redirects, redirect));
+                sb.Append(checkedBefore ? PsBuild.WhileRedirectsSucceed(check) : check).Append("; ");
+                checkedBefore = true;
+                continue;
+            }
             bool append = redirect.Op is ">>" or "&>>";
             bool opensFile = redirect.Op is ">" or ">>" or "&>" or "&>>"
                 || (redirect.Op == ">&" && redirect.Fd == 1);
@@ -6975,9 +7049,8 @@ public static partial class PsEmitter
                 stderrSilenced |= redirect.Fd == 2 && target == "$null";
                 continue;
             }
-            sb.Append(PsBuild.TouchRedirectTarget(target, append, redirect.Force));
-            if (stderrSilenced) sb.Append(" 2>$null");
-            sb.Append("; ");
+            string touch = PsBuild.TouchRedirectTarget(target, append, redirect.Force) + (stderrSilenced ? " 2>$null" : "");
+            sb.Append(checkedBefore ? PsBuild.WhileRedirectsSucceed(touch) : touch).Append("; ");
         }
         return sb.ToString();
     }
@@ -7027,33 +7100,32 @@ public static partial class PsEmitter
             }
         }
 
-        int? outFd = null, inFd = null;
+        Redirect? input = null;
         var rest = ImmutableArray.CreateBuilder<Redirect>();
         foreach (var r in cmd.Redirects)
         {
-            var target = GetLiteralValue(r.Target);
-            if (target is not null && IsAllDigits(target) && int.TryParse(target, out var n) && n >= 3)
-            {
-                if (r.Op == ">&" && r.Fd == 1) { outFd = n; continue; }
-                if (r.Op == "<&" && r.Fd == 0) { inFd = n; continue; }
-            }
+            if (IsDescriptorInput(r, out _)) { input = r; continue; }
             rest.Add(r);
         }
-        if (outFd is null && inFd is null)
+        // `cmd >&N` is not taken out here: it is applied in order with the command's other redirections
+        // (TryAppendModelledRedirectTail), so `>&3 2>&1` and `2>&1 >&3` differ as in bash.
+        if (input is null)
             return false;
+        IsDescriptorInput(input, out int inFd);
 
         var restCmd = new Command.Simple(cmd.Words, cmd.EnvPairs, rest.ToImmutable());
-        string body = inFd is null ? EmitSimple(restCmd) : PipedAfterDescriptor(restCmd);
+        string body = PipedAfterDescriptor(restCmd);
         // A command whose emission is no pipe element (`: <&3`, exec's `cmd; return`, eval text) reads the descriptor through
         // a stdin scope: after `Read-BashFd 3 |` it was an expression after a pipe, or statements that saw nothing.
-        bool scoped = inFd is not null && IsUnpipeableStage(body);
+        bool scoped = IsUnpipeableStage(body);
         if (scoped)
-            body = DescriptorFed(restCmd, inFd!.Value.ToString(System.Globalization.CultureInfo.InvariantCulture));
-        if (outFd is { } o)
-            body = (PsBuild.IsStatementList(body) ? "& { " + body + " }" : body) + $" | Write-BashFd {o}";
-        if (inFd is { } i && !scoped)
-            body = $"Read-BashFd {i} | " + body;
-        result = body;
+            body = DescriptorFed(restCmd, inFd.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        else
+            body = $"Read-BashFd {inFd} | " + PsBuild.PipeStage(body);
+        // N must be open when bash applies `<&N`; a closed one is reported where fd 2 points then (InputFailTail:
+        // `cat 2>/dev/null <&5` is silent) and the command does not run (PsBuild.DescriptorInputGuard).
+        result = RedirectGroup(body, b =>
+            PsBuild.DescriptorInputGuard(inFd, b, InputFailTail(cmd.Redirects, input), dotSourced: true, clearsNested: false));
         return true;
     }
 
@@ -7165,11 +7237,9 @@ public static partial class PsEmitter
         var steps = new List<string>();
         foreach (var r in cmd.Redirects)
         {
-            // `exec N<&-` / `exec N>&-` close; `exec N>&M` duplicates; the rest open a file.
-            // `exec {fd}>f`: the runtime picks the descriptor (10 up) and stores it in fd; `exec {fd}>&-` closes $fd.
-            steps.Add(r.FdVar is { } fdVar
-                ? $"Invoke-BashExecFd -Variable {PsBuild.SingleQuote(fdVar)} -Operator {PsBuild.SingleQuote(r.OpenOperator)} -Target {EmitArgWord(r.Target)}"
-                : $"Invoke-BashExecFd {r.Fd} {PsBuild.SingleQuote(r.OpenOperator)} {EmitArgWord(r.Target)}");
+            // `exec N<&-` / `exec N>&-` close; `exec N>&M` duplicates; `exec N>&M-` moves; `exec 3<<< w` / `exec {v}<<EOF`
+            // open text; the rest open a file. `exec {fd}>f`: the runtime picks the descriptor (10 up) and stores it in fd.
+            steps.Add(FdOpenStep(r, exec: true));
         }
         result = string.Join("; ", steps);
         return true;
@@ -8501,6 +8571,10 @@ public static partial class PsEmitter
             // Not a PowerShell stream: `9>f.txt` / `9>$null` were literal ARGUMENTS ("hi 9>f.txt"), and `9>&1` ended in
             // PowerShell's background `&`. (A simple command opens it around itself: ScopedHighFdRedirects.)
             _ when r.Fd > 6 => $"<# ps-bash: fd {r.Fd} {r.Op} redirect ignored #>",
+            // `cmd 1<<EOF`, `cmd 2<<< w`, `cmd 2< f`: input on an output descriptor has no PowerShell stream (`1<>` / `2<>`
+            // are the modelled tail's).
+            _ when r.Here is not null || (r.Op == "<" && r.Fd is 1 or 2) => $"<# ps-bash: fd {r.Fd} input redirect ignored #>",
+            ">&" or "<&" when r.Fd > 2 && target == "0" => $"<# ps-bash: fd {r.Fd} {r.Op} redirect ignored #>",
             ">" => r.Fd == 1 ? $">{target}" : $"{r.Fd}>{target}",
             ">>" => r.Fd == 1 ? $">>{target}" : $"{r.Fd}>>{target}",
             // Every descriptor duplication / close is built by EmitDupRedirect: none is left raw, where PowerShell took the
@@ -12615,7 +12689,8 @@ public static partial class PsEmitter
                 sb.Append("; ");
             _readonlyViolation = false;
             // `exec >&2; rest`: the rest of the list runs under the shell-wide redirection.
-            if (i + 1 < list.Commands.Length && StdExecRedirects(list.Commands[i]) is { } execRedirects)
+            if (i + 1 < list.Commands.Length && StdExecRedirects(list.Commands[i]) is { } execRedirects
+                && ExecRewriteApplies(root, execRedirects, rootPieces is not null))
             {
                 var rest = list.Commands.RemoveRange(0, i + 1);
                 if (rootPieces is null || rest.Length == 1)
@@ -13635,7 +13710,7 @@ public static partial class PsEmitter
     private static void AppendRedirectTail(StringBuilder sb, IEnumerable<Redirect> redirects)
     {
         // A dup onto itself (`<&0`, `2>&2`) changes nothing: dropped first, the rest of the list can still be modelled.
-        var list = redirects.Where(r => !IsSelfDup(r)).ToList();
+        var list = redirects.Where(r => !IsSelfDup(r)).Select(AsDupWhenMove).ToList();
         if (TryAppendModelledRedirectTail(sb, list))
             return;
         AppendLegacyRedirectTail(sb, list);
@@ -13645,7 +13720,9 @@ public static partial class PsEmitter
     // device, an opened file (index into the open list), or a copy of the OTHER fd's default
     // taken by a dup before that fd was redirected — fd 2: `2>&1 >f` (StdoutDefault); fd 1:
     // `>&2 2>/dev/null` (StderrDefault — stdout still reaches the terminal's stderr).
-    private enum FdDestKind { Default, Null, File, StdoutDefault, StderrDefault }
+    // Table: what the shell's descriptor table names as fd N (FdDest.File = N) when the command runs (`2>&3`); Closed: a
+    // closed descriptor (`>&-`). Either one sends the streams through the route stage (AppendRoutedRedirectTail).
+    private enum FdDestKind { Default, Null, File, StdoutDefault, StderrDefault, Table, Closed }
 
     private readonly record struct FdDest(FdDestKind Kind, int File = -1);
 
@@ -13658,22 +13735,35 @@ public static partial class PsEmitter
         if (redirects.Count == 0)
             return true;
 
-        var opened = new List<(string Target, bool Append, bool Force)>();
+        var opened = new List<(string Target, bool Append, bool Force, bool ReadWrite)>();
         // Where fd 2 pointed as each target was opened: that open's error is reported there (bash opens left to right,
         // so `2>/dev/null >nodir/f` is silent and `2>e >nodir/f` writes the report into e).
         var openDiag = new List<FdDest>();
+        // The table descriptors the list dups (`>&5`, `2>&5`), each checked at its place in the list, with fd 2 as it is
+        // there: one that is not open fails the command, reported there (`2>/dev/null >&5` is silent, `>&5 2>/dev/null`
+        // is not) - the Invoke-BashRedirect stage's plan (RedirectOpenPlan).
+        var checks = new List<(int Fd, int OpensBefore, FdDest Diag)>();
         var fd1 = new FdDest(FdDestKind.Default);
         var fd2 = new FdDest(FdDestKind.Default);
-        FdDest Open(string target, bool append, bool force = false)
+        FdDest Open(string target, bool append, bool force = false, bool readWrite = false)
         {
             if (target == "$null") return new FdDest(FdDestKind.Null);
-            opened.Add((target, append, force));
+            opened.Add((target, append, force, readWrite));
             openDiag.Add(fd2);
             return new FdDest(FdDestKind.File, opened.Count - 1);
         }
 
-        foreach (var r in redirects)
+        // The command's whole list when a caller applies its numbered descriptors itself (WithScopedHighFds):
+        // `3>&1 1>&2 2>&3` resolves here in bash's left-to-right order, fd 3 included.
+        var applied = FdPreludeFor(redirects);
+        Dictionary<int, FdDest>? high = null;
+        foreach (var r in applied)
         {
+            if (!ReferenceEquals(applied, redirects) && !ContainsRef(redirects, r))
+            {
+                TrackHighFd(r, fd1, fd2, ref high);
+                continue;
+            }
             if (r.Fd is not (1 or 2))
                 return false;
             var target = EmitFileRedirectTarget(r.Target);
@@ -13688,8 +13778,18 @@ public static partial class PsEmitter
                 case "&>" or "&>>":
                     fd1 = fd2 = Open(target, r.Op == "&>>");
                     break;
+                case "<" when r.ReadWrite:
+                {
+                    // `echo XY 1<> f` / `cmd 2<> f`: f opened for reading and writing - created if missing, never
+                    // truncated, written from its start (bash: `abcdef` becomes `XY\ndef`). REGRESSION: `2<> f` was dropped.
+                    var dest = Open(target, append: false, readWrite: true);
+                    if (r.Fd == 1) fd1 = dest; else fd2 = dest;
+                    break;
+                }
                 case ">&" when target == "-":
-                    if (r.Fd == 1) fd1 = new FdDest(FdDestKind.Null); else fd2 = new FdDest(FdDestKind.Null);
+                    // A closed stdout fails the command's writes (`echo hi >&-`: write error, status 1); a closed stderr
+                    // only loses the messages.
+                    if (r.Fd == 1) fd1 = new FdDest(FdDestKind.Closed); else fd2 = new FdDest(FdDestKind.Null);
                     break;
                 case ">&" when target == r.Fd.ToString(System.Globalization.CultureInfo.InvariantCulture):
                     break; // `1>&1` / `2>&2`: a dup onto itself changes nothing
@@ -13712,6 +13812,13 @@ public static partial class PsEmitter
                         _ => fd2,
                     };
                     break;
+                case ">&" when TryParseDescriptor(target, out int fromFd) && fromFd >= 3:
+                    // `2>&3`, `>&3`: a copy of what descriptor N names at this point (the table's, or what this list set).
+                    if (high is null || !high.TryGetValue(fromFd, out var set) || set.Kind == FdDestKind.Closed)
+                        checks.Add((fromFd, opened.Count, fd2));
+                    if (r.Fd == 1) fd1 = RelativeTo(1, AbsoluteDest(fromFd, fd1, fd2, high));
+                    else fd2 = RelativeTo(2, AbsoluteDest(fromFd, fd1, fd2, high));
+                    break;
                 case ">&" when r.Fd == 1 && !IsAllDigits(target):
                     // `>&file` is bash's synonym for `&>file`.
                     fd1 = fd2 = Open(target, append: false);
@@ -13729,12 +13836,19 @@ public static partial class PsEmitter
         {
             if ((fd1.Kind == FdDestKind.File && fd1.File == i) || (fd2.Kind == FdDestKind.File && fd2.File == i))
                 continue;
-            (opened[i].Append ? touch : truncate).Add(opened[i].Target);
+            (opened[i].Append || opened[i].ReadWrite ? touch : truncate).Add(opened[i].Target);
+        }
+
+        if (NeedsFdRoute(fd1, fd2))
+        {
+            AppendRoutedRedirectTail(sb, opened, fd1, fd2, truncate, touch, RedirectOpenPlan(opened, openDiag, checks, fd1, fd2));
+            return true;
         }
 
         bool needsStage = fd1.Kind == FdDestKind.File || fd2.Kind == FdDestKind.File
             || truncate.Count > 0 || touch.Count > 0
-            || (fd2.Kind == FdDestKind.StdoutDefault && fd1.Kind != FdDestKind.Default);
+            || (fd2.Kind == FdDestKind.StdoutDefault && fd1.Kind != FdDestKind.Default)
+            || checks.Count > 0;
 
         if (!needsStage)
         {
@@ -13772,52 +13886,12 @@ public static partial class PsEmitter
             truncate, touch,
             force: fd1.Kind == FdDestKind.File && opened[fd1.File].Force,
             errorForce: errorPath is not null && opened[fd2.File].Force,
-            openPlan: RedirectOpenPlan(opened, openDiag, fd1, fd2)));
+            readWrite: fd1.Kind == FdDestKind.File && opened[fd1.File].ReadWrite,
+            errorReadWrite: errorPath is not null && opened[fd2.File].ReadWrite,
+            openPlan: RedirectOpenPlan(opened, openDiag, checks, fd1, fd2)));
         // `>f >&2`, `2>f >&2`-style lists: the stage (no -Path) passes stdout on to stderr.
         if (fd1.Kind == FdDestKind.StderrDefault) sb.Append(PsBuild.StdoutToStderrStage);
         return true;
-    }
-
-    /// <summary>
-    /// The <c>-OpenPlan</c> of an <c>Invoke-BashRedirect</c> stage (PsBash.Cmdlets.RedirectOpenPlan reads it): the stage's
-    /// targets in the order bash opens them, each with where its open error is reported -- or null when that is what the
-    /// stage does without a plan (superseded <c>-Truncate</c> then <c>-Touch</c> targets, <c>-Path</c>, <c>-ErrorPath</c>,
-    /// every error on stderr), which keeps the common tails unchanged. A role is <c>p</c> (-Path), <c>e</c> (-ErrorPath),
-    /// <c>tN</c> / <c>aN</c> (-Truncate / -Touch element N); a report target after <c>:</c> is <c>null</c>, <c>out</c>
-    /// (the original stdout, after <c>2&gt;&amp;1</c>) or the role of a target opened earlier.
-    /// </summary>
-    private static string? RedirectOpenPlan(List<(string Target, bool Append, bool Force)> opened, List<FdDest> openDiag,
-        FdDest fd1, FdDest fd2)
-    {
-        if (opened.Count == 0) return null;
-        // The roles, numbered as the stage's -Truncate / -Touch lists are built (in open order).
-        var roles = new string[opened.Count];
-        var ranks = new int[opened.Count];
-        int truncates = 0, touches = 0;
-        for (int i = 0; i < opened.Count; i++)
-        {
-            if (fd1.Kind == FdDestKind.File && fd1.File == i) { roles[i] = "p"; ranks[i] = 2 * opened.Count; }
-            else if (fd2.Kind == FdDestKind.File && fd2.File == i) { roles[i] = "e"; ranks[i] = 2 * opened.Count + 1; }
-            else if (opened[i].Append) { roles[i] = "a" + touches; ranks[i] = opened.Count + touches++; }
-            else { roles[i] = "t" + truncates; ranks[i] = truncates++; }
-        }
-        bool needed = false;
-        var steps = new string[opened.Count];
-        for (int i = 0; i < opened.Count; i++)
-        {
-            // The stage's own order is ascending rank; any inversion means bash opens them in a different order.
-            if (i > 0 && ranks[i] < ranks[i - 1]) needed = true;
-            string? report = openDiag[i].Kind switch
-            {
-                FdDestKind.Null => "null",
-                FdDestKind.StdoutDefault => "out",
-                FdDestKind.File => roles[openDiag[i].File],
-                _ => null,
-            };
-            if (report is not null) needed = true;
-            steps[i] = report is null ? roles[i] : roles[i] + ":" + report;
-        }
-        return needed ? string.Join(' ', steps) : null;
     }
 
     /// <summary>
@@ -13909,10 +13983,9 @@ public static partial class PsEmitter
         {
             // `{ ...; } {abc}<<< w` / `{abc}>f`: bash opens a descriptor of its own (10 up), stores its number in abc and
             // leaves it open after the command; the body's stdin/stdout are not touched.
-            if (redirect.FdVar is { } fdVar)
+            if (redirect.FdVar is not null)
             {
-                string target = redirect.Here is { } fdHere ? "(" + EmitHereDocLiteral(fdHere) + ")" : EmitArgWord(redirect.Target);
-                namedFds.Add($"Invoke-BashExecFd -Variable {PsBuild.SingleQuote(fdVar)} -Operator {PsBuild.SingleQuote(redirect.OpenOperator)} -Target {target}");
+                namedFds.Add(FdOpenStep(redirect, exec: false));
                 continue;
             }
             // `<` file and `<<<` here-string both supply the group's stdin; the last
@@ -13938,7 +14011,7 @@ public static partial class PsEmitter
                 : PsBuild.StdinScope(body));
         sb.Append(" }");
         int tailStart = sb.Length;
-        AppendRedirectTail(sb, tailRedirects);
+        WithFdPrelude(redirects, null, () => AppendRedirectTail(sb, tailRedirects));
         string result = sb.ToString();
         // Invoke-BashRedirect in the tail sets or clears the open-failure flag itself when the body ends.
         bool tailReports = result.AsSpan(tailStart).Contains("Invoke-BashRedirect", StringComparison.Ordinal);
@@ -13946,6 +14019,13 @@ public static partial class PsEmitter
         if (inputRedirect is { Here: { } here })
         {
             result = $"{EmitHereDocLiteral(here)} | Emit-BashLine | {result}";
+        }
+        else if (inputRedirect is not null && IsDescriptorInput(inputRedirect, out int inFd))
+        {
+            // `while read l; do ...; done <&5`: the body's stdin is descriptor 5, which must be open
+            // (PsBuild.DescriptorInputGuard). The body already reads the descriptor lazily via DescriptorStdinScope.
+            result = PsBuild.DescriptorInputGuard(inFd, result, InputFailTail(redirects, inputRedirect),
+                dotSourced: false, clearsNested: !tailReports);
         }
         else if (inputRedirect is not null && !IsDescriptorInput(inputRedirect))
         {
@@ -13959,7 +14039,10 @@ public static partial class PsEmitter
                 result = $"@() | {result}";
         }
 
-        result = WithScopedHighFds(result, highFds);
+        if (inputRedirect is { ReadWrite: true, Here: null })
+            result = ". { " + PsBuild.ReadWriteInputOpen(EmitFileRedirectTarget(inputRedirect.Target), result) + " }";
+
+        result = WithScopedHighFds(result, highFds, redirects);
         // One dot-sourced block, so the whole thing is still a single pipeline element.
         return namedFds.Count == 0 ? result : ". { " + string.Join("; ", namedFds) + "; " + result + " }";
     }

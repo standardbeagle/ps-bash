@@ -51,6 +51,15 @@ public sealed class InvokeBashRedirectCommand : BashCmdlet, IStatusTransparentSt
     [Parameter]
     public SwitchParameter Force { get; set; }
 
+    /// <summary><c>1&lt;&gt; f</c>: -Path is opened for reading and writing - created if missing, never truncated, written
+    /// from its start (bash turns <c>abcdef</c> into <c>XY\ndef</c> with <c>echo XY 1&lt;&gt; f</c>).</summary>
+    [Parameter]
+    public SwitchParameter ReadWrite { get; set; }
+
+    /// <summary><c>2&lt;&gt; f</c>: -ErrorPath opened as <see cref="ReadWrite"/> opens -Path (created, never truncated).</summary>
+    [Parameter]
+    public SwitchParameter ErrorReadWrite { get; set; }
+
     /// <summary><c>2&gt;|</c>: the stderr target's noclobber override.</summary>
     [Parameter]
     public SwitchParameter ErrorForce { get; set; }
@@ -81,6 +90,14 @@ public sealed class InvokeBashRedirectCommand : BashCmdlet, IStatusTransparentSt
     /// </summary>
     [Parameter]
     public string? OpenPlan { get; set; }
+
+    /// <summary>
+    /// The stage after a subshell that moves its own fd 1 with <c>exec</c> (PsBuild.SubshellStdoutStage): it redirects
+    /// nothing, it is that subshell's fd 1 in the descriptor table, so a record goes where the subshell's fd 1 named when
+    /// it was written (<c>true &amp;&amp; ( exec &gt;f; echo a )</c> writes a to f) and the rest pass on.
+    /// </summary>
+    [Parameter]
+    public SwitchParameter SubshellStdout { get; set; }
 
     [Parameter(ValueFromPipeline = true)]
     public PSObject? InputObject { get; set; }
@@ -127,6 +144,86 @@ public sealed class InvokeBashRedirectCommand : BashCmdlet, IStatusTransparentSt
     // even when the command prints nothing.
     protected override void BeginProcessing()
     {
+        OpenTargets();
+        if (!_openFailed) RegisterTargets();
+    }
+
+    // The shell's descriptor table (BashFdTable): while the command runs, its fd 1 / fd 2 IS this stage's target, so an
+    // `exec 3>&1` inside copies it (`{ exec 3>&1; } >f; echo x >&3` writes x to f) and an `exec >g` inside moves what
+    // this stage would receive (ProcessRecord). Only a file or the null device: a stream device is not a new target.
+    private BashFdTable.Registration? _outReg, _errReg;
+
+    private void RegisterTargets()
+    {
+        if (SubshellStdout)
+        {
+            _outReg = BashFdTable.RegisterPass(text =>
+            {
+                lock (_writtenGate) (_written ??= new System.Text.StringBuilder()).Append(text);
+            }, this);
+            return;
+        }
+        // A bare `2>&1` (-MergeErrors): fd 2 is a copy of fd 1, the stream this stage passes on, made before the command
+        // runs. An `exec >log` inside then moves fd 1 only (`{ exec >log; echo e >&2; } 2>&1` prints e; bash's dup2).
+        if (MergeErrors && !MyInvocation.BoundParameters.ContainsKey(nameof(Path))
+            && !MyInvocation.BoundParameters.ContainsKey(nameof(ErrorPath)))
+        {
+            (_outReg, _errReg) = BashFdTable.RegisterMerge(text =>
+            {
+                lock (_writtenGate) (_written ??= new System.Text.StringBuilder()).Append(text);
+            }, this);
+            return;
+        }
+        if (_stdoutToFile && _outDevice is DeviceKind.None or DeviceKind.Null)
+        {
+            _outReg = BashFdTable.Register(1, BashFdTable.ForStage(_stream), this);
+        }
+        if (_stderrToFile && _errDevice is DeviceKind.None or DeviceKind.Null)
+        {
+            _errReg = BashFdTable.Register(2, BashFdTable.ForStage(_errorStream), this);
+        }
+    }
+
+    // What the command wrote to a merge's stream through the table (`exec 3>&1; echo x >&3` inside the `2>&1`): it
+    // arrives on another command's call, so it is queued and passed on in order with the records.
+    private readonly object _writtenGate = new();
+    private System.Text.StringBuilder? _written;
+
+    private void DrainWritten()
+    {
+        string? text = null;
+        lock (_writtenGate)
+        {
+            if (_written is { Length: > 0 }) { text = _written.ToString(); _written.Clear(); }
+        }
+        if (text is not null) foreach (var line in BashRuntime.EmitBashLines(text)) WriteObject(line);
+    }
+
+    /// <summary>
+    /// A record for fd <paramref name="fd"/> after the command moved that descriptor (<c>{ exec &gt;g; echo x; } &gt;f</c>
+    /// writes x to g): written where the table says (BashFdTable.Moved). True when it was; false when the descriptor is
+    /// still this stage's.
+    /// </summary>
+    private bool TryDivert(int fd, object record)
+    {
+        if ((fd == 1 ? _outReg : _errReg) is not { } reg || !BashFdTable.Moved(reg, out var current)) return false;
+        string payload = record is ErrorRecord er ? ErrorPayload(er) : BashRuntime.RecordFilePayload((PSObject)record);
+        int std;
+        try
+        {
+            // No entry: the shell's original descriptor (`exec >&5` with 5 a copy of it), past this stage.
+            std = current is null
+                ? (PsBash.Core.Stdio.ShellStdio.WriteTerminal(fd, payload) ? 0 : fd)
+                : BashFdTable.WriteHandle(current, payload);
+        }
+        catch (InvalidOperationException) { return true; }   // a closed descriptor: the write fails
+        if (std == 1) foreach (var line in BashRuntime.EmitBashLines(payload)) WriteObject(line);
+        else if (std == 2) FileSystemHelpers.WriteStderrBytes(this, payload);
+        return true;
+    }
+
+    private void OpenTargets()
+    {
         _outDevice = DevicePath.Classify(Path);
         _errDevice = DevicePath.Classify(ErrorPath);
         // A stream device is not a file: `> /dev/stdout` leaves the records where they were going, `> /dev/stderr`
@@ -157,12 +254,12 @@ public sealed class InvokeBashRedirectCommand : BashCmdlet, IStatusTransparentSt
             if (!TryOpen(t, append: true, force: false, out var s)) return; else s?.Dispose();
         if (Path is not null)
         {
-            if (!TryOpen(Path, Append, Force, out var s)) return;
+            if (!TryOpen(Path, Append, Force, out var s, readWrite: ReadWrite)) return;
             _stream = s;
         }
         if (ErrorPath is not null)
         {
-            if (!TryOpen(ErrorPath, ErrorAppend, ErrorForce, out var s)) return;
+            if (!TryOpen(ErrorPath, ErrorAppend, ErrorForce, out var s, readWrite: ErrorReadWrite)) return;
             _errorStream = s;
         }
     }
@@ -180,9 +277,10 @@ public sealed class InvokeBashRedirectCommand : BashCmdlet, IStatusTransparentSt
         => FileSystemHelpers.IsNullDevice(raw) ? null : SessionDirectory.FullPath(SessionState, FileSystemHelpers.NormalizeOperandPath(raw));
 
     /// <summary>
-    /// Open the targets in <paramref name="plan"/>'s order (bash's), each open error reported where fd 2 pointed when
-    /// that redirect was reached. A failure leaves the later targets unopened (bash never reaches them). The targets
-    /// opened so far stay open until then, so a report can go into one (<c>2&gt;e &gt;nodir/f</c>).
+    /// Open the targets and check the dup'd descriptors in <paramref name="plan"/>'s order (bash's), each error reported
+    /// where fd 2 pointed when that redirect was reached. A failure leaves the later targets unopened (bash never reaches
+    /// them). The targets opened so far stay open until then, so a report can go into one (<c>2&gt;e &gt;nodir/f</c>,
+    /// <c>2&gt;e &gt;&amp;5</c>).
     /// </summary>
     private void OpenInPlanOrder(IReadOnlyList<RedirectOpenPlan.Step> plan)
     {
@@ -191,8 +289,19 @@ public sealed class InvokeBashRedirectCommand : BashCmdlet, IStatusTransparentSt
         {
             foreach (var step in plan)
             {
+                if (RedirectOpenPlan.IsCheck(step.Role, out int fd))
+                {
+                    // `>&5` with 5 not open: bash's dup2 fails, "5: Bad file descriptor", and the command does not run.
+                    if (!BashFdTable.IsOpen(fd))
+                    {
+                        FailOpen(fd.ToString(System.Globalization.CultureInfo.InvariantCulture), "Bad file descriptor",
+                            message => ReportTo(step.Report, message, held));
+                        return;
+                    }
+                    continue;
+                }
                 var (raw, append, force) = RoleTarget(step.Role);
-                if (!TryOpen(raw, append, force, out var s, message => ReportTo(step.Report, message, held))) return;
+                if (!TryOpen(raw, append, force, out var s, message => ReportTo(step.Report, message, held), readWrite: step.Role switch { "p" => ReadWrite, "e" => ErrorReadWrite, _ => false })) return;
                 held[step.Role] = (raw, s);
             }
             if (held.Remove("p", out var p)) _stream = p.Stream;
@@ -216,13 +325,25 @@ public sealed class InvokeBashRedirectCommand : BashCmdlet, IStatusTransparentSt
 
     /// <summary>
     /// An open error, reported where fd 2 pointed: stderr (<paramref name="report"/> null), nowhere (<c>2&gt;/dev/null</c>
-    /// first), the original stdout (<c>2&gt;&amp;1</c> first), or a target opened earlier (<c>2&gt;e</c> first). Through a
-    /// target that names a device, the device's stream.
+    /// first), the original stdout (<c>2&gt;&amp;1</c> first), a table descriptor (<c>2&gt;&amp;3</c> first), or a target
+    /// opened earlier (<c>2&gt;e</c> first). Through a target that names a device, the device's stream.
     /// </summary>
     private void ReportTo(string? report, string message, Dictionary<string, (string Raw, RedirectFileWriter? Stream)> held)
     {
         if (report is null) { FileSystemHelpers.WriteBashError(this, message); return; }
         if (report == RedirectOpenPlan.Discard) return;
+        if (RedirectOpenPlan.IsDescriptorReport(report, out int fd))
+        {
+            try
+            {
+                int std = BashFdTable.Write(fd, message + "\n");
+                if (std == 1) foreach (var line in BashRuntime.EmitBashLines(message + "\n")) WriteObject(line);
+                else if (std == 2) FileSystemHelpers.WriteStderr(this, message);
+                BashFdTable.Flush(fd);
+            }
+            catch (InvalidOperationException) { /* a closed descriptor: the report is lost, as bash's write fails */ }
+            return;
+        }
         DeviceKind device = DeviceKind.Stdout;
         RedirectFileWriter? stream = null;
         if (report != RedirectOpenPlan.Stdout && held.TryGetValue(report, out var target))
@@ -242,13 +363,13 @@ public sealed class InvokeBashRedirectCommand : BashCmdlet, IStatusTransparentSt
     /// diagnostic (<c>s.sh: line 3: nodir/f: No such file or directory</c>, <see cref="ShellDiagnostic"/>), written on
     /// stderr unless <paramref name="report"/> sends it elsewhere.
     /// </summary>
-    private bool TryOpen(string raw, bool append, bool force, out RedirectFileWriter? stream, Action<string>? report = null)
+    private bool TryOpen(string raw, bool append, bool force, out RedirectFileWriter? stream, Action<string>? report = null, bool readWrite = false)
     {
         stream = null;
         // `> $x` that expanded to several words or none: bash's "$x: ambiguous redirect", a failed open like any other.
-        if (RedirectTarget.IsAmbiguous(raw, out string shown)) return FailOpen(shown, "ambiguous redirect", raw, report);
+        if (RedirectTarget.IsAmbiguous(raw, out string shown)) return FailOpen(shown, "ambiguous redirect", report);
         // `> ''`: no file is named (bash: ": No such file or directory"; .NET's own text named its parameter).
-        if (raw.Length == 0) return FailOpen(raw, "No such file or directory", raw, report);
+        if (raw.Length == 0) return FailOpen(raw, "No such file or directory", report);
         // Opening a stream device, /dev/null or /dev/full always succeeds and creates nothing (null stream: written
         // elsewhere, or discarded).
         var device = DevicePath.Classify(raw);
@@ -264,12 +385,12 @@ public sealed class InvokeBashRedirectCommand : BashCmdlet, IStatusTransparentSt
                 return true;
             }
             // `set -C`: a truncating `>` never overwrites an existing regular file (`>|` and `>>` do).
-            if (!append && !force && File.Exists(target)
+            if (!append && !force && !readWrite && File.Exists(target)
                 && SessionState.PSVariable.GetValue("__BashNoclobber") is true)
                 throw new IOException("cannot overwrite existing file");
             FileSystemHelpers.ThrowIfNotWritableName(target);   // `> twenty/`: "Is a directory"
             bool existed = File.Exists(target);
-            stream = new RedirectFileWriter(new FileStream(target, append ? FileMode.Append : FileMode.Create,
+            stream = new RedirectFileWriter(new FileStream(target, append ? FileMode.Append : readWrite ? FileMode.OpenOrCreate : FileMode.Create,
                 FileAccess.Write, FileShare.ReadWrite, bufferSize: 64 * 1024));
             WorkspaceCache.NotifyWrite(target, createdOrDeleted: !existed);
             return true;
@@ -283,11 +404,11 @@ public sealed class InvokeBashRedirectCommand : BashCmdlet, IStatusTransparentSt
             // a terminating error: inside an emitted `try { }` (stdin scope, env prefix, …) one
             // aborts every later statement in the block. UpstreamStop ends the upstream stages the
             // way `Select-Object -First` does — not an error, so the statement just ends with
-            // status 1. Under `set -e` stopping the script IS the bash behavior, so terminate then.
+            // status 1. `set -e` is the emitted statement check's (FailOpen).
             string reason = Directory.Exists(target) ? "Is a directory"
                 : ex is UnauthorizedAccessException ? "Permission denied"
                 : FileSystemHelpers.ReadErrorMessage(ex);
-            return FailOpen(raw, reason, raw, report);
+            return FailOpen(raw, reason, report);
         }
     }
 
@@ -296,10 +417,10 @@ public sealed class InvokeBashRedirectCommand : BashCmdlet, IStatusTransparentSt
     /// run. Always false (the open failed). Only a STATUS: whether <c>set -e</c> ends the shell is the one emitted
     /// errexit check's to decide, which knows what this cmdlet cannot - that the command is an <c>||</c> / <c>if</c>
     /// operand (<c>__BashErrexitSuppress</c>), or runs in a subshell whose own status is what the parent checks.
-    /// REGRESSION: a terminating error here ended the whole script from <c>( set -e; : &gt; /nodir/f ) 2&gt;/dev/null</c>
-    /// instead of the subshell alone.
+    /// REGRESSION: a terminating error here ended the whole script from <c>echo hi &gt; /nodir/x || echo caught</c> and
+    /// from <c>( set -e; { echo x; } &gt; /nodir/f )</c>, and its text escaped the subshell's <c>2&gt;/dev/null</c>.
     /// </summary>
-    private bool FailOpen(string shown, string reason, string raw, Action<string>? report)
+    private bool FailOpen(string shown, string reason, Action<string>? report)
     {
         string message = ShellDiagnostic.Prefix(SessionState) + $"{shown}: {reason}";
         if (report is null) FileSystemHelpers.WriteBashError(this, message);
@@ -327,8 +448,10 @@ public sealed class InvokeBashRedirectCommand : BashCmdlet, IStatusTransparentSt
     protected override void ProcessRecord()
     {
         if (InputObject is null || _openFailed) return;
+        DrainWritten();
         if (InputObject.BaseObject is ErrorRecord er)
         {
+            if (_errReg is not null && TryDivert(2, er)) return;
             if (_stderrToFile) { WriteTarget(_errorStream, _errDevice, ErrorPayload(er)); return; }
             // `2> /dev/stderr`: stays stderr (as stderr, not an ErrorRecord object a downstream stage would read as a
             // line). `2> /dev/stdout`: stdout, i.e. like `2>&1` at that point.
@@ -359,6 +482,7 @@ public sealed class InvokeBashRedirectCommand : BashCmdlet, IStatusTransparentSt
         }
         // `echo msg > /dev/stderr`: the exact bytes on the command's stderr.
         if (_outDevice == DeviceKind.Stderr) { FileSystemHelpers.WriteStderrBytes(this, BashRuntime.RecordFilePayload(InputObject)); return; }
+        if (_outReg is not null && TryDivert(1, InputObject)) return;
         if (!_stdoutToFile) { WriteObject(InputObject); return; }
         // Same per-record rule as tee: record boundary "\n" unless the record is marked
         // NoTrailingNewline (printf x / echo -n x), so `printf x > f` writes exactly "x".
@@ -399,6 +523,7 @@ public sealed class InvokeBashRedirectCommand : BashCmdlet, IStatusTransparentSt
 
     protected override void EndProcessing()
     {
+        DrainWritten();
         Close();
         // A failed open stopped upstream, but a stage that already finished may have reset the
         // status; the failed redirect is the pipeline's status, so `$?` and `set -e` see 1.
@@ -418,6 +543,19 @@ public sealed class InvokeBashRedirectCommand : BashCmdlet, IStatusTransparentSt
 
     private void Close()
     {
+        // The table gets back the fd 1 / 2 the command had before; the target closes once no descriptor names it.
+        if (_outReg is { } outReg)
+        {
+            _outReg = null;
+            BashFdTable.Unregister(outReg);
+            _stream = null;
+        }
+        if (_errReg is { } errReg)
+        {
+            _errReg = null;
+            BashFdTable.Unregister(errReg);
+            _errorStream = null;
+        }
         foreach (var s in new[] { _stream, _errorStream })
             try { s?.Dispose(); } catch { /* best-effort */ }
         _stream = null;
