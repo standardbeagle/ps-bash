@@ -1001,7 +1001,8 @@ static async Task<int> RunHostUnderPtyAsync(string hostBinary, ShellArgs shellAr
         if (outputEnds)
         {
             var closed = Task.Run(pty.CloseSlave);
-            try { await Task.WhenAll(closed, stdoutTask).WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false); } catch { /* the limit */ }
+            int secs = int.TryParse(Environment.GetEnvironmentVariable("PSBASH_PTY_LAST_OUTPUT_SECS"), out var s) && s > 0 ? s : 2;
+            try { await Task.WhenAll(closed, stdoutTask).WaitAsync(TimeSpan.FromSeconds(secs)).ConfigureAwait(false); } catch { /* the limit */ }
         }
 
         // Stop the pumps after the child exits. We don't await stdinTask

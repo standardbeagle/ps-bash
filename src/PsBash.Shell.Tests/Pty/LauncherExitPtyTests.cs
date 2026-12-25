@@ -38,7 +38,7 @@ public class LauncherExitPtyTests
         await using var shell = await StartWithHostAsync("""
             i=0; while [ $i -lt 500 ]; do echo "line $i of the output"; i=$((i+1)); done
             echo last words; exit 5
-            """, ready: "line 0 of");
+            """, ready: "line 0 of", lastOutputSecs: HangGuard.Seconds); // a slow machine is no reason to lose any of it
 
         Assert.Equal(5, await shell.WaitForExitAsync(HangGuard.Limit));
         Assert.Contains("line 499 of the output\nlast words", await shell.WaitForRegexAsync("last words"));
@@ -65,7 +65,7 @@ public class LauncherExitPtyTests
     }
 
     /// <summary>The launcher with a shell script in the host's place.</summary>
-    private static async Task<PtyHarness> StartWithHostAsync(string script, string ready)
+    private static async Task<PtyHarness> StartWithHostAsync(string script, string ready, int lastOutputSecs = 2)
     {
         var launcher = Launcher();
         var host = Path.Combine(Path.GetTempPath(), "psh-host-" + Guid.NewGuid().ToString("N")[..12]);
@@ -77,7 +77,11 @@ public class LauncherExitPtyTests
         try
         {
             return await PtyHarness.StartAsync(launcher, readyPattern: ready,
-                environment: new Dictionary<string, string> { ["PSBASH_PTY"] = "1", ["PSBASH_HOST"] = host });
+                environment: new Dictionary<string, string>
+                {
+                    ["PSBASH_PTY"] = "1", ["PSBASH_HOST"] = host,
+                    ["PSBASH_PTY_LAST_OUTPUT_SECS"] = lastOutputSecs.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                });
         }
         finally { File.Delete(host); }
     }

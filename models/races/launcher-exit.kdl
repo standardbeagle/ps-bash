@@ -9,7 +9,8 @@
 //   - its wait has a limit, for a program left behind that never lets go (`limit`).
 // The variants in unprotected/ each lack one of these and must break.
 //
-// Not in the model: a launcher whose own stdout takes nothing for longer than the limit; what is left is lost then.
+// Not in the model: a launcher whose own stdout takes nothing for longer than the limit; what is left is lost then. Nor a
+// close that itself waits for the reader (macOS): the code starts it beside the wait and inside the limit.
 // The same ends with a real launcher: Shell.Tests/Pty/LauncherExitPtyTests.
 //
 //   statewalk check models/races/launcher-exit.kdl    exit 0
