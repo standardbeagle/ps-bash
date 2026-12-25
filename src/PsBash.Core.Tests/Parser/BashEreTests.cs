@@ -45,6 +45,13 @@ public class BashEreTests
     [InlineData("{", "[{]", 0)]
     [InlineData("]", "[]]", 0)]
     [InlineData("-", "^[[:punct:]]{1}$", 0)]
+    [InlineData("a_b", "^a\\_b$", 0)]
+    [InlineData("a\\_b", "^a\\_b$", 1)]
+    [InlineData("a\u00e9", "^a\\\u00e9$", 0)]
+    [InlineData("a__", "a\\_{2}", 0)]
+    [InlineData("_", "^[a\\_]$", 0)]
+    [InlineData("\\", "^[a\\_]$", 0)]
+    [InlineData("\\_", "^\\\\_$", 0)]
     public void ToDotNet_MatchesLikeBash(string text, string ere, int expected)
         => Assert.Equal(expected, Status(text, ere));
 

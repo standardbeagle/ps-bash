@@ -1,0 +1,61 @@
+PSBASH-ORACLE-CASSETTE v1
+bash-version: 5.3.9(1)-release
+exit-code: 0
+script-length: 6248
+stdout-length: 192
+stderr-length: 0
+==== SCRIPT ====
+cd "$(mktemp -d)" || exit 1; mkdir dir; echo old > old; touch -t 200001010000 old; for i in abc "a c" dir/abc; do echo "$i" > "$i"; done; x=b; x0=a; xc=c; n=abc; d=dir; sp=" "
+y() { if [ $? = 0 ]; then printf y; else printf n; fi; }
+[[ -e a'b'c ]] 2>/dev/null; y; [[ -f a'b'c ]] 2>/dev/null; y; [[ -s a'b'c ]] 2>/dev/null; y; [[ -d a'b'c ]] 2>/dev/null; y; [[ ! -f a'b'c ]] 2>/dev/null; y; [[ -f a'b'c && -n a'b'c ]] 2>/dev/null; y; [[ -f x-a'b'c ]] 2>/dev/null; y; echo
+[[ -e a"b"c ]] 2>/dev/null; y; [[ -f a"b"c ]] 2>/dev/null; y; [[ -s a"b"c ]] 2>/dev/null; y; [[ -d a"b"c ]] 2>/dev/null; y; [[ ! -f a"b"c ]] 2>/dev/null; y; [[ -f a"b"c && -n a"b"c ]] 2>/dev/null; y; [[ -f x-a"b"c ]] 2>/dev/null; y; echo
+[[ -e 'a'bc ]] 2>/dev/null; y; [[ -f 'a'bc ]] 2>/dev/null; y; [[ -s 'a'bc ]] 2>/dev/null; y; [[ -d 'a'bc ]] 2>/dev/null; y; [[ ! -f 'a'bc ]] 2>/dev/null; y; [[ -f 'a'bc && -n 'a'bc ]] 2>/dev/null; y; [[ -f x-'a'bc ]] 2>/dev/null; y; echo
+[[ -e ab'c' ]] 2>/dev/null; y; [[ -f ab'c' ]] 2>/dev/null; y; [[ -s ab'c' ]] 2>/dev/null; y; [[ -d ab'c' ]] 2>/dev/null; y; [[ ! -f ab'c' ]] 2>/dev/null; y; [[ -f ab'c' && -n ab'c' ]] 2>/dev/null; y; [[ -f x-ab'c' ]] 2>/dev/null; y; echo
+[[ -e a\bc ]] 2>/dev/null; y; [[ -f a\bc ]] 2>/dev/null; y; [[ -s a\bc ]] 2>/dev/null; y; [[ -d a\bc ]] 2>/dev/null; y; [[ ! -f a\bc ]] 2>/dev/null; y; [[ -f a\bc && -n a\bc ]] 2>/dev/null; y; [[ -f x-a\bc ]] 2>/dev/null; y; echo
+[[ -e a"$x"c ]] 2>/dev/null; y; [[ -f a"$x"c ]] 2>/dev/null; y; [[ -s a"$x"c ]] 2>/dev/null; y; [[ -d a"$x"c ]] 2>/dev/null; y; [[ ! -f a"$x"c ]] 2>/dev/null; y; [[ -f a"$x"c && -n a"$x"c ]] 2>/dev/null; y; [[ -f x-a"$x"c ]] 2>/dev/null; y; echo
+[[ -e "$x0"bc ]] 2>/dev/null; y; [[ -f "$x0"bc ]] 2>/dev/null; y; [[ -s "$x0"bc ]] 2>/dev/null; y; [[ -d "$x0"bc ]] 2>/dev/null; y; [[ ! -f "$x0"bc ]] 2>/dev/null; y; [[ -f "$x0"bc && -n "$x0"bc ]] 2>/dev/null; y; [[ -f x-"$x0"bc ]] 2>/dev/null; y; echo
+[[ -e ab"$xc" ]] 2>/dev/null; y; [[ -f ab"$xc" ]] 2>/dev/null; y; [[ -s ab"$xc" ]] 2>/dev/null; y; [[ -d ab"$xc" ]] 2>/dev/null; y; [[ ! -f ab"$xc" ]] 2>/dev/null; y; [[ -f ab"$xc" && -n ab"$xc" ]] 2>/dev/null; y; [[ -f x-ab"$xc" ]] 2>/dev/null; y; echo
+[[ -e ./"$n" ]] 2>/dev/null; y; [[ -f ./"$n" ]] 2>/dev/null; y; [[ -s ./"$n" ]] 2>/dev/null; y; [[ -d ./"$n" ]] 2>/dev/null; y; [[ ! -f ./"$n" ]] 2>/dev/null; y; [[ -f ./"$n" && -n ./"$n" ]] 2>/dev/null; y; [[ -f x-./"$n" ]] 2>/dev/null; y; echo
+[[ -e ./'abc' ]] 2>/dev/null; y; [[ -f ./'abc' ]] 2>/dev/null; y; [[ -s ./'abc' ]] 2>/dev/null; y; [[ -d ./'abc' ]] 2>/dev/null; y; [[ ! -f ./'abc' ]] 2>/dev/null; y; [[ -f ./'abc' && -n ./'abc' ]] 2>/dev/null; y; [[ -f x-./'abc' ]] 2>/dev/null; y; echo
+[[ -e $x0"b"c ]] 2>/dev/null; y; [[ -f $x0"b"c ]] 2>/dev/null; y; [[ -s $x0"b"c ]] 2>/dev/null; y; [[ -d $x0"b"c ]] 2>/dev/null; y; [[ ! -f $x0"b"c ]] 2>/dev/null; y; [[ -f $x0"b"c && -n $x0"b"c ]] 2>/dev/null; y; [[ -f x-$x0"b"c ]] 2>/dev/null; y; echo
+[[ -e ab$xc ]] 2>/dev/null; y; [[ -f ab$xc ]] 2>/dev/null; y; [[ -s ab$xc ]] 2>/dev/null; y; [[ -d ab$xc ]] 2>/dev/null; y; [[ ! -f ab$xc ]] 2>/dev/null; y; [[ -f ab$xc && -n ab$xc ]] 2>/dev/null; y; [[ -f x-ab$xc ]] 2>/dev/null; y; echo
+[[ -e "$d"/'abc' ]] 2>/dev/null; y; [[ -f "$d"/'abc' ]] 2>/dev/null; y; [[ -s "$d"/'abc' ]] 2>/dev/null; y; [[ -d "$d"/'abc' ]] 2>/dev/null; y; [[ ! -f "$d"/'abc' ]] 2>/dev/null; y; [[ -f "$d"/'abc' && -n "$d"/'abc' ]] 2>/dev/null; y; [[ -f x-"$d"/'abc' ]] 2>/dev/null; y; echo
+[[ -e $d/"$n" ]] 2>/dev/null; y; [[ -f $d/"$n" ]] 2>/dev/null; y; [[ -s $d/"$n" ]] 2>/dev/null; y; [[ -d $d/"$n" ]] 2>/dev/null; y; [[ ! -f $d/"$n" ]] 2>/dev/null; y; [[ -f $d/"$n" && -n $d/"$n" ]] 2>/dev/null; y; [[ -f x-$d/"$n" ]] 2>/dev/null; y; echo
+[[ -e a"$(echo b)"c ]] 2>/dev/null; y; [[ -f a"$(echo b)"c ]] 2>/dev/null; y; [[ -s a"$(echo b)"c ]] 2>/dev/null; y; [[ -d a"$(echo b)"c ]] 2>/dev/null; y; [[ ! -f a"$(echo b)"c ]] 2>/dev/null; y; [[ -f a"$(echo b)"c && -n a"$(echo b)"c ]] 2>/dev/null; y; [[ -f x-a"$(echo b)"c ]] 2>/dev/null; y; echo
+[[ -e a$(echo b)'c' ]] 2>/dev/null; y; [[ -f a$(echo b)'c' ]] 2>/dev/null; y; [[ -s a$(echo b)'c' ]] 2>/dev/null; y; [[ -d a$(echo b)'c' ]] 2>/dev/null; y; [[ ! -f a$(echo b)'c' ]] 2>/dev/null; y; [[ -f a$(echo b)'c' && -n a$(echo b)'c' ]] 2>/dev/null; y; [[ -f x-a$(echo b)'c' ]] 2>/dev/null; y; echo
+[[ -e a$'b'c ]] 2>/dev/null; y; [[ -f a$'b'c ]] 2>/dev/null; y; [[ -s a$'b'c ]] 2>/dev/null; y; [[ -d a$'b'c ]] 2>/dev/null; y; [[ ! -f a$'b'c ]] 2>/dev/null; y; [[ -f a$'b'c && -n a$'b'c ]] 2>/dev/null; y; [[ -f x-a$'b'c ]] 2>/dev/null; y; echo
+[[ -e abc'' ]] 2>/dev/null; y; [[ -f abc'' ]] 2>/dev/null; y; [[ -s abc'' ]] 2>/dev/null; y; [[ -d abc'' ]] 2>/dev/null; y; [[ ! -f abc'' ]] 2>/dev/null; y; [[ -f abc'' && -n abc'' ]] 2>/dev/null; y; [[ -f x-abc'' ]] 2>/dev/null; y; echo
+[[ -e a' 'c ]] 2>/dev/null; y; [[ -f a' 'c ]] 2>/dev/null; y; [[ -s a' 'c ]] 2>/dev/null; y; [[ -d a' 'c ]] 2>/dev/null; y; [[ ! -f a' 'c ]] 2>/dev/null; y; [[ -f a' 'c && -n a' 'c ]] 2>/dev/null; y; [[ -f x-a' 'c ]] 2>/dev/null; y; echo
+[[ -e a\ c ]] 2>/dev/null; y; [[ -f a\ c ]] 2>/dev/null; y; [[ -s a\ c ]] 2>/dev/null; y; [[ -d a\ c ]] 2>/dev/null; y; [[ ! -f a\ c ]] 2>/dev/null; y; [[ -f a\ c && -n a\ c ]] 2>/dev/null; y; [[ -f x-a\ c ]] 2>/dev/null; y; echo
+[[ -e 'a c' ]] 2>/dev/null; y; [[ -f 'a c' ]] 2>/dev/null; y; [[ -s 'a c' ]] 2>/dev/null; y; [[ -d 'a c' ]] 2>/dev/null; y; [[ ! -f 'a c' ]] 2>/dev/null; y; [[ -f 'a c' && -n 'a c' ]] 2>/dev/null; y; [[ -f x-'a c' ]] 2>/dev/null; y; echo
+[[ -e ./'a c' ]] 2>/dev/null; y; [[ -f ./'a c' ]] 2>/dev/null; y; [[ -s ./'a c' ]] 2>/dev/null; y; [[ -d ./'a c' ]] 2>/dev/null; y; [[ ! -f ./'a c' ]] 2>/dev/null; y; [[ -f ./'a c' && -n ./'a c' ]] 2>/dev/null; y; [[ -f x-./'a c' ]] 2>/dev/null; y; echo
+[[ -e a"$sp"c ]] 2>/dev/null; y; [[ -f a"$sp"c ]] 2>/dev/null; y; [[ -s a"$sp"c ]] 2>/dev/null; y; [[ -d a"$sp"c ]] 2>/dev/null; y; [[ ! -f a"$sp"c ]] 2>/dev/null; y; [[ -f a"$sp"c && -n a"$sp"c ]] 2>/dev/null; y; [[ -f x-a"$sp"c ]] 2>/dev/null; y; echo
+[[ -e 'a '"c" ]] 2>/dev/null; y; [[ -f 'a '"c" ]] 2>/dev/null; y; [[ -s 'a '"c" ]] 2>/dev/null; y; [[ -d 'a '"c" ]] 2>/dev/null; y; [[ ! -f 'a '"c" ]] 2>/dev/null; y; [[ -f 'a '"c" && -n 'a '"c" ]] 2>/dev/null; y; [[ -f x-'a '"c" ]] 2>/dev/null; y; echo
+==== STDOUT ====
+yyynnyn
+yyynnyn
+yyynnyn
+yyynnyn
+yyynnyn
+yyynnyn
+yyynnyn
+yyynnyn
+yyynnyn
+yyynnyn
+yyynnyn
+yyynnyn
+yyynnyn
+yyynnyn
+yyynnyn
+yyynnyn
+yyynnyn
+yyynnyn
+yyynnyn
+yyynnyn
+yyynnyn
+yyynnyn
+yyynnyn
+yyynnyn
+
+==== STDERR ====
+

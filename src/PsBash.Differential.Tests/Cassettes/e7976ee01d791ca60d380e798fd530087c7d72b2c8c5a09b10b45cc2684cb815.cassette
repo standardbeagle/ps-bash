@@ -1,0 +1,29 @@
+PSBASH-ORACLE-CASSETTE v1
+bash-version: 5.3.9(1)-release
+exit-code: 0
+script-length: 754
+stdout-length: 40
+stderr-length: 0
+==== SCRIPT ====
+cd "$(mktemp -d)" || exit 1; mkdir dir; echo old > old; touch -t 200001010000 old; for i in abc "a c" dir/abc; do echo "$i" > "$i"; done; x=b; x0=a; xc=c; n=abc; d=dir; sp=" "
+y() { if [ $? = 0 ]; then printf y; else printf n; fi; }
+t() { echo $?; }; [[ "$d"/a* == 'dir/a*' ]]; t; [[ "$d"/a* == dir/abc ]]; t; [[ "$d"/a* != 'dir/a*' ]]; t; [[ -n "$d"/* ]]; t; [[ -z "$d"/* ]]; t; [[ "$d"/a* ]]; t; [[ a*'b' == 'a*b' ]]; t; [[ $d/a? == 'dir/a?' ]]; t; [[ "$d"/[a]* =~ ^dir/.a.. ]]; t; [[ "$d"/a* < dir/b ]]; t
+case "$d"/a* in dir/abc) echo file;; 'dir/a*') echo text;; *) echo other;; esac; case a*'b' in 'a*b') echo text;; *) echo other;; esac; case $d/a? in 'dir/a?') echo text;; *) echo other;; esac; case *'c' in '*c') echo text;; *) echo other;; esac
+==== STDOUT ====
+0
+1
+1
+0
+1
+0
+0
+0
+0
+0
+text
+text
+text
+text
+
+==== STDERR ====
+

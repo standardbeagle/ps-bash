@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 
 namespace PsBash.Core.Parser;
@@ -13,14 +14,32 @@ namespace PsBash.Core.Parser;
 /// <item>A <c>{</c> that does not start a valid interval (<c>{m}</c>, <c>{m,}</c>, <c>{m,n}</c>, <c>{,n}</c>) right
 /// after an atom (<c>{</c>, <c>a{</c>, <c>x{1</c>, <c>(){</c>, <c>x|{</c>) is a regcomp error in bash (status 2) where
 /// .NET reads a literal brace: <see cref="ArgumentException"/>, the same exception a pattern .NET rejects raises.</item>
+/// <item><c>\_</c> (or <c>\é</c>) is that character; .NET rejects the pair. In a bracket the backslash is a member of its own.</item>
 /// </list>
 /// Everything else passes through (a <c>\x</c> pair stays a pair, as .NET reads it).
 /// </summary>
 public static class BashEre
 {
+    /// <summary>A character .NET counts as part of a word: after a <c>\</c> it is an escape's name there, or an error.</summary>
+    internal static bool IsWordChar(char c) =>
+        char.IsLetterOrDigit(c) || char.GetUnicodeCategory(c) is UnicodeCategory.ConnectorPunctuation or UnicodeCategory.NonSpacingMark;
+
+    private static bool IsUnknownEscape(char c) => !char.IsAsciiLetterOrDigit(c) && IsWordChar(c);
+
+    private static bool HasQuotedWordChar(string p)
+    {
+        for (int i = 0; i + 1 < p.Length; i++)
+            if (p[i] == '\\' && IsUnknownEscape(p[++i])) return true;
+        return false;
+    }
+
+    /// <summary>False for a regex both read alike, which is most of them.</summary>
+    public static bool NeedsConversion(string pattern)
+        => pattern.Contains('{') || pattern.Contains("[:", StringComparison.Ordinal) || HasQuotedWordChar(pattern);
+
     public static string ToDotNet(string pattern)
     {
-        if (pattern.IndexOf('{') < 0 && !pattern.Contains("[:", StringComparison.Ordinal)) return pattern;
+        if (!NeedsConversion(pattern)) return pattern;
         var sb = new StringBuilder(pattern.Length + 8);
         bool atom = false;  // something a repetition can apply to precedes this position
         bool quantified = false;    // the last atom already carries a repetition
@@ -36,7 +55,8 @@ public static class BashEre
             if (c == '\\' && i + 1 < p.Length)
             {
                 atomStart = sb.Length;
-                sb.Append(c).Append(p[i + 1]);
+                if (!IsUnknownEscape(p[i + 1])) sb.Append(c);
+                sb.Append(p[i + 1]);
                 i += 2;
                 atom = true;
                 quantified = false;
@@ -105,7 +125,14 @@ public static class BashEre
         while (j < p.Length)
         {
             char c = p[j];
-            if (c == '\\' && j + 1 < p.Length) { cls.Append(c).Append(p[j + 1]); j += 2; continue; }
+            if (c == '\\' && j + 1 < p.Length)
+            {
+                cls.Append(c);
+                if (IsUnknownEscape(p[j + 1])) cls.Append(c);
+                cls.Append(p[j + 1]);
+                j += 2;
+                continue;
+            }
             if (c == '[' && j + 1 < p.Length && p[j + 1] == ':')
             {
                 int close = p.IndexOf(":]", j + 2, StringComparison.Ordinal);

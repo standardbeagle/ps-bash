@@ -8,6 +8,14 @@ https://github.com/standardbeagle/ps-bash/releases
 
 ## Unreleased
 
+**With `PSBASH_PTY=1` on Linux and macOS, a signal sent to ps-bash is passed on to its own shell only.** This concerns the opt-in
+terminal mode and a `SIGINT` or `SIGTSTP` sent to the ps-bash process, for example with `kill`; a typed Ctrl-C or Ctrl-Z takes another
+way there. In the instant in which ps-bash was starting, a `SIGTSTP` went to ps-bash's own process group instead, which could include
+the program that had started it. After the shell had ended, the signal went to its old process number, which may already belong to
+another program. Both were found by reading the code; earlier versions have them too.
+
+## v0.15.15
+
 **Quoted text beside a variable is text.** `"$x"$e` with `x='a[b]'` was taken for a pattern and gave the file `ab`; `'*'$e` and `{'*',c}`
 gave every file in the folder. Only unquoted text and the value of an unquoted variable are a pattern now, as in bash.
 
@@ -23,11 +31,11 @@ On Windows, which keeps the `:` for hidden streams, a command that would create 
 `ps-bash host list` and `kill` find it. When that failed, the host kept working and nothing told you why it was missing. It still keeps
 working, and the host log now has a line `host metadata not written` with the path and the error.
 
-**With `PSBASH_PTY=1` on Linux and macOS, a signal sent to ps-bash is passed on to its own shell only.** This concerns the opt-in
-terminal mode and a `SIGINT` or `SIGTSTP` sent to the ps-bash process, for example with `kill`; a typed Ctrl-C or Ctrl-Z takes another
-way there. In the instant in which ps-bash was starting, a `SIGTSTP` went to ps-bash's own process group instead, which could include
-the program that had started it. After the shell had ended, the signal went to its old process number, which may already belong to
-another program. Both were found by reading the code; earlier versions have them too.
+**A partly quoted name works in tests and `case`.** `[ -f ./"$name" ]` said no although the file was there, and `[ a'b'c = abc ]` and
+`case a'b'c in abc)` did not match. The quote marks were taken for part of the name.
+
+**In `[[ $x =~ ... ]]`, a backslash before a letter, digit or `_` only quotes it, as in bash.** `[[ $x =~ \d ]]` now looks for the letter `d`; it
+used to look for a digit. If you relied on `\d`, `\s` or `\w` there, write `[0-9]`, `[[:space:]]` or `[[:alnum:]_]`.
 
 ## v0.15.14
 
