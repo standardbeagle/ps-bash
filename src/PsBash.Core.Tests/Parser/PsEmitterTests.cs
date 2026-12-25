@@ -41,7 +41,7 @@ public class PsEmitterTests
     public void Transpile_PrefixStripWithBracketPattern_IsAStripNotAnElementLength(string src)
     {
         var ps = PsEmitter.Transpile(src)!;
-        Assert.Contains("-creplace '^[", ps);
+        Assert.Contains("[PsBash.Cmdlets.BashPatternMatch]::Remove($env:foo, '[", ps);
         Assert.DoesNotContain(".Length", ps);
     }
 
@@ -187,10 +187,11 @@ public class PsEmitterTests
     [Fact]
     public void Transpile_StripPatternWithLiteralParen_KeepsTheSubexpressionBalanced()
     {
-        // A raw `\(` inside "$( … )" unbalances PowerShell's naive paren scan ("missing the closing ')'").
+        // A raw `\(` inside "$( … )" unbalances PowerShell's naive paren scan ("missing the closing ')'"): an operand
+        // with a paren is emitted outside the string (PsBuild.HostileInStringSubexpression), where a paren is plain text.
         var result = PsEmitter.Transpile("echo \"${line##*([}\"");
-        Assert.DoesNotContain("\\(", result);
-        Assert.Contains("\\x28", result);
+        Assert.DoesNotContain("\"$(", result);
+        Assert.Contains("Remove($env:line, '*([', $false, $true)", result);
     }
 
     [Theory]
@@ -342,16 +343,20 @@ public class PsEmitterTests
     }
 
     [Fact]
-    public void Transpile_RegexMatch_IsCaseSensitiveUnlessNocasematch()
+    public void Transpile_RegexMatch_RunsTheEreEngineNotDotNetRegex()
     {
+        // nocasematch and every ERE rule live in BashPatternMatch.EreTest: PowerShell's -match/-cmatch is .NET regex
+        // (leftmost-first, Perl syntax), not glibc's leftmost-longest POSIX ERE.
         var ps = PsEmitter.Transpile("[[ ABC =~ abc ]]")!;
-        Assert.Contains("-cmatch", ps);
-        Assert.Contains("BashPatternMatch]::NoCase", ps);
+        Assert.Contains("BashPatternMatch]::EreTest(", ps);
+        Assert.DoesNotContain("-cmatch", ps);
+        Assert.DoesNotContain("-match", ps);
     }
 
     [Theory]
-    [InlineData("[[ 'a.c' =~ a\".\"c ]]", "[regex]::Escape")]
-    [InlineData("[[ 'a b' =~ 'a 'b ]]", "a\\ ")]
+    [InlineData("[[ 'a.c' =~ a\".\"c ]]", "('a' + [PsBash.Cmdlets.BashPatternMatch]::EreQuote([string](")]
+    [InlineData("[[ 'a b' =~ 'a 'b ]]", "([PsBash.Cmdlets.BashPatternMatch]::EreQuote('a ') + 'b')")]
+    [InlineData("[[ d =~ ^\\d$ ]]", "('^' + [PsBash.Cmdlets.BashPatternMatch]::EreQuote('d') + '$')")]
     public void Transpile_RegexMatch_QuotedPartsMatchThemselves(string src, string expected)
     {
         Assert.Contains(expected, PsEmitter.Transpile(src)!);
@@ -2394,24 +2399,25 @@ public class PsEmitterTests
     {
         var result = PsEmitter.Transpile("echo ${VAR%%pattern}");
 
-        Assert.Contains("$env:VAR -creplace 'pattern$',''", result); // the result is then word-split (unquoted)
+        // The one pattern compiler at run time (suffix, longest); the result is then word-split (unquoted).
+        Assert.Contains("[PsBash.Cmdlets.BashPatternMatch]::Remove($env:VAR, 'pattern', $true, $true)", result);
     }
 
     [Theory]
     // In a bash PATTERN, `\X` means the LITERAL character X — it strips X's glob
-    // meaning, it does not mean "a backslash then X". GlobToRegex escaped the
-    // backslash itself, so `${value%\'}` compiled to `^(.*)\\'$`, which requires an
-    // actual backslash before the quote and therefore NEVER matched: the standard
-    // quote-stripping idiom silently did nothing.
+    // meaning, it does not mean "a backslash then X". The old translator escaped the
+    // backslash itself, so `${value%\'}` never matched: the standard quote-stripping
+    // idiom silently did nothing. The canonical pattern text keeps a quote as itself
+    // and a pattern character backslash-escaped.
     // Oracle: `value="'hi'"; value="${value%\'}"; value="${value#\'}"` -> `hi`.
-    [InlineData(@"echo ${VAR%\'}", @"-creplace '^(.*)''$','$1'")]
-    [InlineData(@"echo ${VAR#\'}", @"-creplace '^''',''")]
-    [InlineData(@"echo ${VAR%\""}", @"-creplace '^(.*)""$','$1'")]
+    [InlineData(@"echo ${VAR%\'}", @"Remove($env:VAR, '''', $true, $false)")]
+    [InlineData(@"echo ${VAR#\'}", @"Remove($env:VAR, '''', $false, $false)")]
+    [InlineData(@"echo ${VAR%\""}", @"Remove($env:VAR, '""', $true, $false)")]
     // An escaped glob metachar becomes a literal one, not a wildcard.
-    [InlineData(@"echo ${VAR%\*}", @"-creplace '^(.*)\*$','$1'")]
-    [InlineData(@"echo ${VAR%\?}", @"-creplace '^(.*)\?$','$1'")]
+    [InlineData(@"echo ${VAR%\*}", @"Remove($env:VAR, '\*', $true, $false)")]
+    [InlineData(@"echo ${VAR%\?}", @"Remove($env:VAR, '\?', $true, $false)")]
     // An escaped backslash is one literal backslash.
-    [InlineData(@"echo ${VAR%\\}", @"-creplace '^(.*)\\$','$1'")]
+    [InlineData(@"echo ${VAR%\\}", @"Remove($env:VAR, '\\', $true, $false)")]
     public void Transpile_BracedVarPatternWithEscape_TreatsNextCharAsLiteral(
         string bash, string expected)
     {
@@ -2423,7 +2429,7 @@ public class PsEmitterTests
     {
         // Guard the narrow claim: only a BACKSLASH-escaped metachar becomes literal;
         // an unescaped one keeps its glob meaning.
-        Assert.Contains("-creplace '^(.*).*$','$1'", PsEmitter.Transpile("echo ${VAR%*}"));
+        Assert.Contains("Remove($env:VAR, '*', $true, $false)", PsEmitter.Transpile("echo ${VAR%*}"));
     }
 
     [Fact]
@@ -2431,7 +2437,7 @@ public class PsEmitterTests
     {
         var result = PsEmitter.Transpile("echo ${VAR##pattern}");
 
-        Assert.Contains("$env:VAR -creplace '^pattern',''", result);
+        Assert.Contains("[PsBash.Cmdlets.BashPatternMatch]::Remove($env:VAR, 'pattern', $false, $true)", result);
     }
 
     [Fact]
@@ -2946,7 +2952,7 @@ public class PsEmitterTests
 
         // `==` matches through the runtime BashPatternMatch (case-sensitive, honours nocasematch);
         // PowerShell's -eq is case-INSENSITIVE, so `[[ foo == FOO ]]` used to be true.
-        Assert.Equal("$(if (([PsBash.Cmdlets.BashPatternMatch]::IsMatch($env:var, '(?s)^(?:foo)\\z'))) { $global:LASTEXITCODE = 0 } else { $global:LASTEXITCODE = 1 })", result);
+        Assert.Equal("$(if (([PsBash.Cmdlets.BashPatternMatch]::StringEquals($env:var, 'foo'))) { $global:LASTEXITCODE = 0 } else { $global:LASTEXITCODE = 1 })", result);
     }
 
     [Fact]
@@ -3076,11 +3082,10 @@ public class PsEmitterTests
     {
         var result = PsEmitter.Transpile("[[ $a =~ ^[0-9]+$ ]]");
 
-        // The match is wrapped in a subexpression that also copies $Matches into
-        // BASH_REMATCH (bash fills it on =~), so the emitted form is no longer a
-        // bare `-match` boolean.
-        Assert.Contains("$env:a -match '^[0-9]+$'", result);
-        Assert.Contains("$global:BASH_REMATCH = [PsBash.Cmdlets.BashPatternMatch]::Rematch($Matches, '^[0-9]+$')", result);
+        // One subexpression: the ERE engine's result sets BASH_REMATCH (or marks a regcomp error) and yields the test.
+        Assert.Contains("[PsBash.Cmdlets.BashPatternMatch]::EreTest(($env:a), ('^[0-9]+$'))", result);
+        Assert.Contains("$global:BASH_REMATCH = $__psbash_ere.Groups", result);
+        Assert.Contains("$global:__BashTestBad = $true", result);
     }
 
     // ── =~ right-hand side is a REGEX, not a shell token stream ──────────────
@@ -3095,15 +3100,10 @@ public class PsEmitterTests
     // 100-file corpus sweep).
     [InlineData("[[ $a =~ ^(x|y)$ ]]", "^(x|y)$")]
     [InlineData("[[ $a =~ ^(ls|pwd)(1|2) ]]", "^(ls|pwd)(1|2)")]
-    // Backslash escapes reach the regex engine verbatim. Oracle-verified:
-    // `[[ axb =~ ^a\.b$ ]]` does NOT match, so the backslash must survive —
-    // the ordinary word decomposer dropped it, widening `\.` to "any char".
-    [InlineData(@"[[ $a =~ ^a\.b$ ]]", @"^a\.b$")]
-    // POSIX bracket classes are valid ERE but not valid .NET regex.
-    [InlineData("[[ $a =~ ^[[:digit:]]+$ ]]", "^[0-9]+$")]
-    [InlineData("[[ $a =~ [^[:alpha:]] ]]", "[^a-zA-Z]")]
-    [InlineData("[[ $a =~ [[:space:]] ]]", @"[\s]")]
-    // An unknown class name is left alone rather than guessed at.
+    // POSIX bracket classes reach the ERE engine as written (it implements them; nothing translates them).
+    [InlineData("[[ $a =~ ^[[:digit:]]+$ ]]", "^[[:digit:]]+$")]
+    [InlineData("[[ $a =~ [^[:alpha:]] ]]", "[^[:alpha:]]")]
+    [InlineData("[[ $a =~ [[:space:]] ]]", "[[:space:]]")]
     [InlineData("[[ $a =~ [[:zzz:]] ]]", "[[:zzz:]]")]
     // A leading @ is regex text, not PowerShell's splat sigil: the argument form's backtick escape ("`@f(x)")
     // reached the regex, so [[ @fx =~ @f(x) ]] did not match.
@@ -3113,8 +3113,15 @@ public class PsEmitterTests
     {
         var result = PsEmitter.Transpile(bash);
 
-        Assert.Contains($"-match '{expectedPattern}'", result);
+        Assert.Contains($"::EreTest(($env:a), ('{expectedPattern}'))", result);
     }
+
+    // A backslash in the =~ word QUOTES the next character (bash): `\.` is a literal dot (oracle: axb does not match
+    // ^a\.b$), and `\d` is just d.
+    [Fact]
+    public void Transpile_ExtendedRegexRhs_BackslashQuotesTheNextCharacter()
+        => Assert.Contains("('^a' + [PsBash.Cmdlets.BashPatternMatch]::EreQuote('.') + 'b$')",
+            PsEmitter.Transpile(@"[[ $a =~ ^a\.b$ ]]"));
 
     [Fact]
     public void Transpile_ExtendedRegexInIfCondition_ParsesGroupedPattern()
@@ -3122,7 +3129,7 @@ public class PsEmitterTests
         // Same pattern inside an `if` — the context that threw before.
         var result = PsEmitter.Transpile("if [[ $a =~ ^(x|y)$ ]]; then echo hit; fi");
 
-        Assert.Contains("-match '^(x|y)$'", result);
+        Assert.Contains("::EreTest(($env:a), ('^(x|y)$'))", result);
         Assert.Contains("hit", result);
     }
 
@@ -3133,14 +3140,14 @@ public class PsEmitterTests
     public void Transpile_RegexRhsLeadingTilde_IsExpandedAndEscaped(string bash)
     {
         var result = PsEmitter.Transpile(bash);
-        Assert.Contains("[regex]::Escape([string]", result);
-        Assert.DoesNotContain("-match '~", result);
+        Assert.Contains("::EreQuote([string](", result);
+        Assert.DoesNotContain("'~", result);
     }
 
     // `[[ '|' =~ $'|' ]]`: ANSI-C quoted text in a regex matches itself, like '|' does.
     [Fact]
     public void Transpile_RegexRhsAnsiCQuoted_IsEscaped()
-        => Assert.Contains("('\\|')", PsEmitter.Transpile("[[ $a =~ $'|' ]]"));
+        => Assert.Contains("::EreQuote('|')", PsEmitter.Transpile("[[ $a =~ $'|' ]]"));
 
     // `shopt -s failglob; for x in *.ZZ`: the failed list leaves status 1, so the zero-iteration reset to 0 checks the flag.
     [Fact]
@@ -3158,13 +3165,39 @@ public class PsEmitterTests
     public void Transpile_ExtendedRegexRhs_SoleVariable_PassedBareNotQuoted(
         string bash, string expected)
     {
-        // `re='^a.b$'; [[ $x =~ $re ]]` is the idiomatic bash regex form.
-        // Single-quoting the emitted variable would match the literal text
-        // "$env:re" instead of the pattern the variable holds; the value is converted from ERE at run time.
+        // `re='^a.b$'; [[ $x =~ $re ]]` is the idiomatic bash regex form: the variable's VALUE is regex text.
         var result = PsEmitter.Transpile(bash);
 
-        Assert.Contains($"-match [PsBash.Cmdlets.BashPatternMatch]::Ere({expected})", result);
-        Assert.DoesNotContain($"-match '{expected}'", result);
+        Assert.Contains($"::EreTest(($env:a), ([PsBash.Cmdlets.BashPatternMatch]::EreRaw([string]({expected}))))", result);
+        Assert.DoesNotContain($"'{expected}'", result);
+    }
+
+    // `u=; [[ 'a{1,2}}' =~ ^${u:-a\{1,2\}}\}$ ]]` is true in bash: the operand word the expansion takes keeps its own
+    // quoting (an escaped character matches literally), while the variable's value is regex text. Which arm is taken is
+    // known only at run time, so the operand arm is built as =~ word text and BashPatternMatch.EreExpansion tells them apart.
+    [Theory]
+    [InlineData("[[ $a =~ ^${u:-a\\{1,2\\}}\\}$ ]]", "EreQuote('{')")]
+    [InlineData("[[ $a =~ ^${u-a\\.b}$ ]]", "EreQuote('.')")]
+    [InlineData("[[ $a =~ ^${u:+x'.'}$ ]]", "EreQuote('.')")]
+    [InlineData("[[ $a =~ ^${u+\"a.b\"}$ ]]", "EreQuote([string](")]
+    [InlineData("[[ $a =~ ^${u:-${w:-a\\.}}$ ]]", "EreQuote('.')")]
+    public void Transpile_RegexRhsDefaultOperand_KeepsItsQuoting(string bash, string quotedPart)
+    {
+        var result = PsEmitter.Transpile(bash);
+        Assert.Contains("[PsBash.Cmdlets.BashPatternMatch]::EreExpansion(", result);
+        Assert.Contains("[PsBash.Cmdlets.EreOperandText]::new(", result);
+        Assert.Contains(quotedPart, result);
+    }
+
+    // `${u:=a\.b}` yields the variable's new value (a.b, quote-removed), which is regex text like any value; `$v` inside an
+    // operand is regex text too.
+    [Fact]
+    public void Transpile_RegexRhsAssignDefault_IsTheValue()
+    {
+        var result = PsEmitter.Transpile("[[ $a =~ ^${u:=a\\.b}$ ]]");
+        Assert.DoesNotContain("EreOperandText", result);
+        Assert.Contains("::EreRaw([string](", result);
+        Assert.Contains("[PsBash.Cmdlets.BashPatternMatch]::EreRaw([string]($env:v))", PsEmitter.Transpile("[[ $a =~ ^${u:-$v}$ ]]"));
     }
 
     [Fact]
@@ -3173,8 +3206,8 @@ public class PsEmitterTests
         // Only a SOLE expansion goes bare; a mixed word is built part by part (literal text + the variable's value).
         var result = PsEmitter.Transpile("[[ $a =~ ^${p}[0-9]+$ ]]");
 
-        Assert.Contains("'^' + [string](", result);
-        Assert.Contains("'[0-9]+$'", result);
+        Assert.Contains("('^' + [PsBash.Cmdlets.BashPatternMatch]::EreRaw([string](", result);
+        Assert.Contains(") + '[0-9]+$')", result);
     }
 
     // ── here-string on a COMPOUND command, `for` single item, multi-var `read` ──
@@ -3489,7 +3522,7 @@ public class PsEmitterTests
         var result = PsEmitter.Transpile("[[ $a == foo* ]]");
 
         // -like is case-INSENSITIVE; bash's [[ == ]] glob is not (`[[ FOOx == foo* ]]` is false).
-        Assert.Equal("$(if (([PsBash.Cmdlets.BashPatternMatch]::IsMatch($env:a, '(?s)^(?:foo.*)\\z'))) { $global:LASTEXITCODE = 0 } else { $global:LASTEXITCODE = 1 })", result);
+        Assert.Equal("$(if (([PsBash.Cmdlets.BashPatternMatch]::MatchesPattern($env:a, 'foo*'))) { $global:LASTEXITCODE = 0 } else { $global:LASTEXITCODE = 1 })", result);
     }
 
     [Fact]
@@ -3505,7 +3538,7 @@ public class PsEmitterTests
     {
         var result = PsEmitter.Transpile("[[ $a == \"x\" || $b == \"y\" ]]");
 
-        Assert.Equal("$(if ((([PsBash.Cmdlets.BashPatternMatch]::IsMatch($env:a, '(?s)^(?:x)\\z')) -or ([PsBash.Cmdlets.BashPatternMatch]::IsMatch($env:b, '(?s)^(?:y)\\z')))) { $global:LASTEXITCODE = 0 } else { $global:LASTEXITCODE = 1 })", result);
+        Assert.Equal("$(if ((([PsBash.Cmdlets.BashPatternMatch]::StringEquals($env:a, 'x')) -or ([PsBash.Cmdlets.BashPatternMatch]::StringEquals($env:b, 'y')))) { $global:LASTEXITCODE = 0 } else { $global:LASTEXITCODE = 1 })", result);
     }
 
     [Fact]
@@ -3513,7 +3546,7 @@ public class PsEmitterTests
     {
         var result = PsEmitter.Transpile("[[ $a != \"bar\" ]]");
 
-        Assert.Equal("$(if (((-not [PsBash.Cmdlets.BashPatternMatch]::IsMatch($env:a, '(?s)^(?:bar)\\z')))) { $global:LASTEXITCODE = 0 } else { $global:LASTEXITCODE = 1 })", result);
+        Assert.Equal("$(if (((-not [PsBash.Cmdlets.BashPatternMatch]::StringEquals($env:a, 'bar')))) { $global:LASTEXITCODE = 0 } else { $global:LASTEXITCODE = 1 })", result);
     }
 
     [Fact]
@@ -3846,7 +3879,7 @@ public class PsEmitterTests
     {
         var result = PsEmitter.Transpile("case $x in a) echo a;; b) echo b;; esac");
 
-        Assert.Equal("switch ($env:x) { { [PsBash.Cmdlets.BashPatternMatch]::IsMatch($_, '(?s)^(?:a)\\z') } { Invoke-BashEcho a; break } { [PsBash.Cmdlets.BashPatternMatch]::IsMatch($_, '(?s)^(?:b)\\z') } { Invoke-BashEcho b; break } default { $global:LASTEXITCODE = 0 } }", result);
+        Assert.Equal("switch ($env:x) { { [PsBash.Cmdlets.BashPatternMatch]::MatchesPattern($_, 'a') } { Invoke-BashEcho a; break } { [PsBash.Cmdlets.BashPatternMatch]::MatchesPattern($_, 'b') } { Invoke-BashEcho b; break } default { $global:LASTEXITCODE = 0 } }", result);
     }
 
     [Fact]
@@ -3854,23 +3887,23 @@ public class PsEmitterTests
     {
         var result = PsEmitter.Transpile("case $x in a|b) echo ab;; esac");
 
-        Assert.Equal("switch ($env:x) { { [PsBash.Cmdlets.BashPatternMatch]::IsMatch($_, '(?s)^(?:a)\\z') } { Invoke-BashEcho ab; break } { [PsBash.Cmdlets.BashPatternMatch]::IsMatch($_, '(?s)^(?:b)\\z') } { Invoke-BashEcho ab; break } default { $global:LASTEXITCODE = 0 } }", result);
+        Assert.Equal("switch ($env:x) { { [PsBash.Cmdlets.BashPatternMatch]::MatchesPattern($_, 'a') } { Invoke-BashEcho ab; break } { [PsBash.Cmdlets.BashPatternMatch]::MatchesPattern($_, 'b') } { Invoke-BashEcho ab; break } default { $global:LASTEXITCODE = 0 } }", result);
     }
 
     [Fact]
     public void Transpile_CaseExtGlobArm_MatchesEveryArmAsAnchoredRegex()
     {
-        // PowerShell wildcards have no extglob; every arm (extglob or not — `x*` too) is an anchored
-        // regex matched case-sensitively by BashPatternMatch, tested in bash's order (`*)` = { $true }).
+        // PowerShell wildcards have no extglob; every arm (extglob or not — `x*` too) is its canonical pattern text,
+        // matched case-sensitively by the one compiler (BashPatternMatch), tested in bash's order (`*)` = { $true }).
         var result = PsEmitter.Transpile("case $x in @(a|b)) echo ab;; x*) echo x;; *) echo other;; esac");
 
-        Assert.Equal("switch ($env:x) { { [PsBash.Cmdlets.BashPatternMatch]::IsMatch($_, '(?s)^(?:(?:a|b))\\z') } { Invoke-BashEcho ab; break } { [PsBash.Cmdlets.BashPatternMatch]::IsMatch($_, '(?s)^(?:x.*)\\z') } { Invoke-BashEcho x; break } { $true } { Invoke-BashEcho other; break } default { $global:LASTEXITCODE = 0 } }", result);
+        Assert.Equal("switch ($env:x) { { [PsBash.Cmdlets.BashPatternMatch]::MatchesPattern($_, '@(a|b)') } { Invoke-BashEcho ab; break } { [PsBash.Cmdlets.BashPatternMatch]::MatchesPattern($_, 'x*') } { Invoke-BashEcho x; break } { $true } { Invoke-BashEcho other; break } default { $global:LASTEXITCODE = 0 } }", result);
     }
 
     [Theory]
-    [InlineData("[[ $x == @(a|b) ]]", "[PsBash.Cmdlets.BashPatternMatch]::IsMatch($env:x, '(?s)^(?:(?:a|b))\\z')")]
-    [InlineData("[[ $x != !(*.log) ]]", "-not [PsBash.Cmdlets.BashPatternMatch]::IsMatch($env:x, '(?s)^(?:(?<psbx0>.*)")]
-    [InlineData("[[ $x == 'v'@(1|2) ]]", "IsMatch($env:x, '(?s)^(?:v(?:1|2))\\z')")]
+    [InlineData("[[ $x == @(a|b) ]]", "[PsBash.Cmdlets.BashPatternMatch]::MatchesPattern($env:x, '@(a|b)')")]
+    [InlineData("[[ $x != !(*.log) ]]", "-not [PsBash.Cmdlets.BashPatternMatch]::MatchesPattern($env:x, '!(*.log)')")]
+    [InlineData("[[ $x == 'v'@(1|2) ]]", "MatchesPattern($env:x, 'v@(1|2)')")]
     public void Transpile_DoubleBracketExtGlobRhs_EmitsAnchoredRegexMatch(string bash, string fragment)
         => Assert.Contains(fragment, PsEmitter.Transpile(bash));
 
@@ -3911,7 +3944,7 @@ public class PsEmitterTests
     [InlineData("[[ x{1,2} == y ]]")]
     [InlineData("[[ x\\{1,2} == y ]]")]
     public void Transpile_TestOperandWithBraces_IsSingleQuotedText(string bash)
-        => Assert.Contains("IsMatch('x{1,2}',", PsEmitter.Transpile(bash));
+        => Assert.Contains("MatchesPattern('x{1,2}',", PsEmitter.Transpile(bash));
 
     [Theory]
     [InlineData("@($a|b)", new[] { "@(", "$a", "|", "b", ")" })]
@@ -3923,9 +3956,9 @@ public class PsEmitterTests
     [Fact]
     public void Transpile_DoubleBracketPlainGlobRhs_IsCaseSensitivePatternMatchNotLike()
     {
-        // -like is case-INSENSITIVE (`[[ ABC == a* ]]` matched); the RHS glob is a case-sensitive regex.
+        // -like is case-INSENSITIVE (`[[ ABC == a* ]]` matched); the RHS glob goes to the case-sensitive compiler.
         var result = PsEmitter.Transpile("[[ $x == a* ]]");
-        Assert.Contains("[PsBash.Cmdlets.BashPatternMatch]::IsMatch($env:x, '(?s)^(?:a.*)\\z')", result);
+        Assert.Contains("[PsBash.Cmdlets.BashPatternMatch]::MatchesPattern($env:x, 'a*')", result);
         Assert.DoesNotContain("-like", result);
     }
 
@@ -3934,7 +3967,7 @@ public class PsEmitterTests
     {
         var result = PsEmitter.Transpile("case $x in a) echo a;; *) echo other;; esac");
 
-        Assert.Equal("switch ($env:x) { { [PsBash.Cmdlets.BashPatternMatch]::IsMatch($_, '(?s)^(?:a)\\z') } { Invoke-BashEcho a; break } { $true } { Invoke-BashEcho other; break } default { $global:LASTEXITCODE = 0 } }", result);
+        Assert.Equal("switch ($env:x) { { [PsBash.Cmdlets.BashPatternMatch]::MatchesPattern($_, 'a') } { Invoke-BashEcho a; break } { $true } { Invoke-BashEcho other; break } default { $global:LASTEXITCODE = 0 } }", result);
     }
 
     [Fact]
@@ -3946,7 +3979,7 @@ public class PsEmitterTests
         var result = PsEmitter.Transpile("case $x in a) echo a ;& b) echo b;; esac");
 
         Assert.Equal(
-            "switch ($env:x) { { [PsBash.Cmdlets.BashPatternMatch]::IsMatch($_, '(?s)^(?:a)\\z') } { Invoke-BashEcho a; Invoke-BashEcho b; break } { [PsBash.Cmdlets.BashPatternMatch]::IsMatch($_, '(?s)^(?:b)\\z') } { Invoke-BashEcho b; break } default { $global:LASTEXITCODE = 0 } }",
+            "switch ($env:x) { { [PsBash.Cmdlets.BashPatternMatch]::MatchesPattern($_, 'a') } { Invoke-BashEcho a; Invoke-BashEcho b; break } { [PsBash.Cmdlets.BashPatternMatch]::MatchesPattern($_, 'b') } { Invoke-BashEcho b; break } default { $global:LASTEXITCODE = 0 } }",
             result);
     }
 
@@ -3979,7 +4012,7 @@ public class PsEmitterTests
 
         // The ;;& arm 'a' emits no break (continue testing); the trailing ;; arm 'b' does.
         Assert.Equal(
-            "switch ($env:x) { { [PsBash.Cmdlets.BashPatternMatch]::IsMatch($_, '(?s)^(?:a)\\z') } { Invoke-BashEcho a } { [PsBash.Cmdlets.BashPatternMatch]::IsMatch($_, '(?s)^(?:b)\\z') } { Invoke-BashEcho b; break } default { $global:LASTEXITCODE = 0 } }",
+            "switch ($env:x) { { [PsBash.Cmdlets.BashPatternMatch]::MatchesPattern($_, 'a') } { Invoke-BashEcho a } { [PsBash.Cmdlets.BashPatternMatch]::MatchesPattern($_, 'b') } { Invoke-BashEcho b; break } default { $global:LASTEXITCODE = 0 } }",
             result);
     }
 
@@ -3990,7 +4023,7 @@ public class PsEmitterTests
         var result = PsEmitter.Transpile("case $x in a) echo a ;& b) echo b ;& c) echo c;; esac");
 
         Assert.Equal(
-            "switch ($env:x) { { [PsBash.Cmdlets.BashPatternMatch]::IsMatch($_, '(?s)^(?:a)\\z') } { Invoke-BashEcho a; Invoke-BashEcho b; Invoke-BashEcho c; break } { [PsBash.Cmdlets.BashPatternMatch]::IsMatch($_, '(?s)^(?:b)\\z') } { Invoke-BashEcho b; Invoke-BashEcho c; break } { [PsBash.Cmdlets.BashPatternMatch]::IsMatch($_, '(?s)^(?:c)\\z') } { Invoke-BashEcho c; break } default { $global:LASTEXITCODE = 0 } }",
+            "switch ($env:x) { { [PsBash.Cmdlets.BashPatternMatch]::MatchesPattern($_, 'a') } { Invoke-BashEcho a; Invoke-BashEcho b; Invoke-BashEcho c; break } { [PsBash.Cmdlets.BashPatternMatch]::MatchesPattern($_, 'b') } { Invoke-BashEcho b; Invoke-BashEcho c; break } { [PsBash.Cmdlets.BashPatternMatch]::MatchesPattern($_, 'c') } { Invoke-BashEcho c; break } default { $global:LASTEXITCODE = 0 } }",
             result);
     }
 
@@ -4001,7 +4034,7 @@ public class PsEmitterTests
             "case $x in a) case $y in b) echo b;; esac;; esac");
 
         Assert.Equal(
-            "switch ($env:x) { { [PsBash.Cmdlets.BashPatternMatch]::IsMatch($_, '(?s)^(?:a)\\z') } { switch ($env:y) { { [PsBash.Cmdlets.BashPatternMatch]::IsMatch($_, '(?s)^(?:b)\\z') } { Invoke-BashEcho b; break } default { $global:LASTEXITCODE = 0 } }; break } default { $global:LASTEXITCODE = 0 } }",
+            "switch ($env:x) { { [PsBash.Cmdlets.BashPatternMatch]::MatchesPattern($_, 'a') } { switch ($env:y) { { [PsBash.Cmdlets.BashPatternMatch]::MatchesPattern($_, 'b') } { Invoke-BashEcho b; break } default { $global:LASTEXITCODE = 0 } }; break } default { $global:LASTEXITCODE = 0 } }",
             result);
     }
 
@@ -4011,7 +4044,7 @@ public class PsEmitterTests
         var result = PsEmitter.Transpile("case $f in *.txt) echo text;; *) echo other;; esac");
 
         Assert.Equal(
-            "switch ($env:f) { { [PsBash.Cmdlets.BashPatternMatch]::IsMatch($_, '(?s)^(?:.*\\.txt)\\z') } { Invoke-BashEcho text; break } { $true } { Invoke-BashEcho other; break } default { $global:LASTEXITCODE = 0 } }",
+            "switch ($env:f) { { [PsBash.Cmdlets.BashPatternMatch]::MatchesPattern($_, '*.txt') } { Invoke-BashEcho text; break } { $true } { Invoke-BashEcho other; break } default { $global:LASTEXITCODE = 0 } }",
             result);
     }
 
@@ -6363,10 +6396,9 @@ public class PsEmitterTests
     public void Transpile_ParamReplaceFirst_EmitsRegexReplace()
     {
         var result = PsEmitter.Transpile("echo ${str/foo/bar}");
-        // Uses instance overload ([regex]pattern).Replace(str, rep, count=1) for first-only replacement
-        Assert.Contains("[regex]", result);
-        Assert.Contains("foo", result);
-        Assert.Contains("bar", result);
+        // The first match (mode 0 = SubstituteForm.First), the replacement a bash template (`&`), never .NET's `$1`.
+        Assert.Contains("[PsBash.Cmdlets.BashPatternMatch]::Substitute($env:str, 'foo', 'bar', 0)", result);
+        Assert.DoesNotContain("[regex]", result);
     }
 
     // ${str//foo/bar} -> replace all (literal find, escaped)
@@ -6374,7 +6406,7 @@ public class PsEmitterTests
     public void Transpile_ParamReplaceAll_EmitsEscapedLiteralReplace()
     {
         var result = PsEmitter.Transpile("echo ${str//foo/bar}");
-        Assert.Contains("([PsBash.Cmdlets.BashLocale]::Replace([regex]::Escape('foo'), $env:str, 'bar', -1))", result);
+        Assert.Contains("[PsBash.Cmdlets.BashPatternMatch]::Substitute($env:str, 'foo', 'bar', 1)", result);
     }
 
     // ${p//./_} -> the dot must be a LITERAL, not a regex "any char". Regression for
@@ -6383,7 +6415,9 @@ public class PsEmitterTests
     public void Transpile_ParamReplaceAllRegexMetachar_EscapesFind()
     {
         var result = PsEmitter.Transpile("echo ${p//./_}");
-        Assert.Contains("([PsBash.Cmdlets.BashLocale]::Replace([regex]::Escape('.'), $env:p, '_', -1))", result);
+        // `.` is no pattern character: the canonical text is `.` and the compiler matches it literally.
+        Assert.Contains("[PsBash.Cmdlets.BashPatternMatch]::Substitute($env:p, '.', '_', 1)", result);
+        Assert.DoesNotContain("-replace", result);
     }
 
     // ${name:0:2} -> substring
@@ -6406,11 +6440,9 @@ public class PsEmitterTests
     [Fact]
     public void Transpile_ParamRemoveShortestSuffix_KeepsGreedyPrefix()
     {
-        // ${p%.*} removes the SHORTEST suffix matching `.*` -> keep `foo.bar`,
-        // not `foo`. Emitted as `^(.*)\..*$` -> `$1` (greedy prefix capture).
+        // ${p%.*} removes the SHORTEST suffix matching `.*` -> keep `foo.bar`, not `foo` (suffix, shortest).
         var result = PsEmitter.Transpile("echo ${p%.*}");
-        Assert.Contains("-creplace '^(.*)", result);
-        Assert.Contains("$1", result);
+        Assert.Contains("[PsBash.Cmdlets.BashPatternMatch]::Remove($env:p, '.*', $true, $false)", result);
     }
 
     // ${str^^} -> ToUpper
@@ -6418,7 +6450,7 @@ public class PsEmitterTests
     public void Transpile_ParamUpperCase_EmitsToUpper()
     {
         var result = PsEmitter.Transpile("echo ${str^^}");
-        Assert.Contains(".ToUpper()", result);
+        Assert.Contains("[PsBash.Cmdlets.BashPatternMatch]::ModifyCase($env:str, $null, $true, $true)", result);
     }
 
     // ${str,,} -> ToLower
@@ -6426,7 +6458,7 @@ public class PsEmitterTests
     public void Transpile_ParamLowerCase_EmitsToLower()
     {
         var result = PsEmitter.Transpile("echo ${str,,}");
-        Assert.Contains(".ToLower()", result);
+        Assert.Contains("[PsBash.Cmdlets.BashPatternMatch]::ModifyCase($env:str, $null, $false, $true)", result);
     }
 
     // ${!arr[@]} -> .Keys
@@ -6539,9 +6571,9 @@ public class PsEmitterTests
     [Fact]
     public void Transpile_BracedVarSuffixRemovalInsideDoubleQuotes_EmitsSubexpression()
     {
-        // GlobToRegex translates glob * to regex .* so l* becomes l.* (greedy longest suffix).
+        // The pattern text goes to the one compiler at run time (suffix, longest).
         var result = PsEmitter.Transpile("echo \"${FOO%%l*}\"");
-        Assert.Equal("Invoke-BashEcho \"$($env:FOO -creplace 'l.*$','')\"", result);
+        Assert.Equal("Invoke-BashEcho \"$([PsBash.Cmdlets.BashPatternMatch]::Remove($env:FOO, 'l*', $true, $true))\"", result);
     }
 
     [Fact]
@@ -6554,9 +6586,9 @@ public class PsEmitterTests
     [Fact]
     public void Transpile_BracedVarPrefixRemovalInsideDoubleQuotes_EmitsSubexpression()
     {
-        // GlobToRegex translates glob * to regex .* so */ becomes .* + / = .*/ (greedy longest prefix).
+        // The pattern text goes to the one compiler at run time (prefix, longest).
         var result = PsEmitter.Transpile("echo \"${PATH##*/}\"");
-        Assert.Equal("Invoke-BashEcho \"$($env:PATH -creplace '^.*/','')\"", result);
+        Assert.Equal("Invoke-BashEcho \"$([PsBash.Cmdlets.BashPatternMatch]::Remove($env:PATH, '*/', $false, $true))\"", result);
     }
 
     [Fact]
@@ -7884,11 +7916,13 @@ public class PsEmitterTests
     [Theory]
     // Oracle-verified: inside [[ ]] both == and != GLOB-match, and quoting is
     // per-SEGMENT — bash drops the quotes and the quoted chars stay literal.
-    [InlineData("[[ \"$x\" != \"http\"* ]]", "-not [PsBash.Cmdlets.BashPatternMatch]::IsMatch($env:x, '(?s)^(?:http.*)\\z')")]
-    [InlineData("[[ \"$x\" == \"http\"* ]]", "IsMatch($env:x, '(?s)^(?:http.*)\\z')")]
-    [InlineData("[[ \"$x\" == http* ]]", "IsMatch($env:x, '(?s)^(?:http.*)\\z')")]
-    // A fully-quoted pattern is LITERAL: `*` must be escaped, not left active.
-    [InlineData("[[ \"$x\" == \"a*b\" ]]", "IsMatch($env:x, '(?s)^(?:a\\*b)\\z')")]
+    [InlineData("[[ \"$x\" != \"http\"* ]]", "-not [PsBash.Cmdlets.BashPatternMatch]::MatchesPattern($env:x, 'http*')")]
+    [InlineData("[[ \"$x\" == \"http\"* ]]", "MatchesPattern($env:x, 'http*')")]
+    [InlineData("[[ \"$x\" == http* ]]", "MatchesPattern($env:x, 'http*')")]
+    // A fully-quoted pattern is LITERAL: a string compare, the `*` never active.
+    [InlineData("[[ \"$x\" == \"a*b\" ]]", "StringEquals($env:x, 'a*b')")]
+    // A quoted `*` beside an active one: escaped in the canonical pattern text.
+    [InlineData("[[ \"$x\" == \"a*\"* ]]", "MatchesPattern($env:x, 'a\\**')")]
     public void Transpile_ExtendedTestGlob_NormalizesPatternPerSegment(
         string bash, string expected)
         => Assert.Contains(expected, PsEmitter.Transpile(bash));
@@ -8428,8 +8462,8 @@ public class PsEmitterTests
         // `$global:BASH_REMATCH`, so `${BASH_REMATCH[1]}` indexed a null array.
         var result = PsEmitter.Transpile("[[ $s =~ (a)(b) ]]")!;
 
-        Assert.Contains("-match", result);
-        Assert.Contains("BASH_REMATCH", result);
+        Assert.Contains("::EreTest(", result);
+        Assert.Contains("$global:BASH_REMATCH = $__psbash_ere.Groups", result);
     }
 
     [Fact]

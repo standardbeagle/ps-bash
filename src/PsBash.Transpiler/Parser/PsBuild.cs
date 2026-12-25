@@ -203,36 +203,43 @@ public static class PsBuild
     }
 
     /// <summary>
-    /// The .NET regex of <c>[[ s =~ re ]]</c> from <paramref name="patExpr"/> (a PowerShell expression for the ERE text).
-    /// A single-quoted literal is converted now (<see cref="BashEre"/>); one bash's regcomp rejects, or a pattern built at
-    /// run time, goes through <c>BashPatternMatch.Ere</c>, which converts it then (and throws for an invalid one).
+    /// <c>[[ lhs =~ word ]]</c>: <paramref name="lhs"/> and <paramref name="word"/> are PowerShell expressions, the word
+    /// one built by <see cref="EreWord"/>. The match runs in <c>BashPatternMatch.EreTest</c> (THE POSIX ERE primitive,
+    /// <see cref="BashEre"/>); status 2 (a regex regcomp rejects) marks the test bad and leaves BASH_REMATCH alone, as
+    /// bash does, and otherwise BASH_REMATCH becomes the groups (an empty array after a failed match).
     /// </summary>
-    public static string EreRegex(string patExpr)
-    {
-        if (TryUnquoteSingle(patExpr, out var literal))
-        {
-            try { return SingleQuote(BashEre.ToDotNet(literal)); }
-            catch (ArgumentException) { /* report it when the test runs, as bash does */ }
-        }
-        return "[PsBash.Cmdlets.BashPatternMatch]::Ere(" + patExpr + ")";
-    }
+    public static string EreTest(string lhs, string word) =>
+        "$( $__psbash_ere = [PsBash.Cmdlets.BashPatternMatch]::EreTest((" + lhs + "), (" + word + ")); "
+        + "if ($__psbash_ere.Status -eq 2) { $global:__BashTestBad = $true } "
+        + "else { $global:BASH_REMATCH = $__psbash_ere.Groups }; $__psbash_ere.Status -eq 0 )";
 
-    // 'text' (with '' for a quote) -> text; false for any other expression.
-    private static bool TryUnquoteSingle(string expr, out string text)
-    {
-        text = "";
-        if (expr.Length < 2 || expr[0] != '\'' || expr[^1] != '\'') return false;
-        string inner = expr[1..^1];
-        var sb = new System.Text.StringBuilder(inner.Length);
-        for (int i = 0; i < inner.Length; i++)
-        {
-            if (!IsSingleQuoteMark(inner[i])) { sb.Append(inner[i]); continue; }
-            if (i + 1 < inner.Length && IsSingleQuoteMark(inner[i + 1])) { sb.Append(inner[i + 1]); i++; continue; }
-            return false;
-        }
-        text = sb.ToString();
-        return true;
-    }
+    /// <summary>The <c>=~</c> word from its pieces (<see cref="EreLiteral"/>, <see cref="EreQuoted"/>,
+    /// <see cref="EreUnquoted"/>), in order.</summary>
+    public static string EreWord(IReadOnlyList<string> pieces) =>
+        pieces.Count == 0 ? "''" : pieces.Count == 1 ? pieces[0] : "(" + string.Join(" + ", pieces) + ")";
+
+    /// <summary>Literal text of the <c>=~</c> word: QUOTED (matches literally) or unquoted (regex text).</summary>
+    public static string EreLiteral(string text, bool quoted) =>
+        quoted ? EreQuoted(SingleQuote(text))
+        : text.Contains(BashEre.Ctlesc) ? EreUnquoted(SingleQuote(text))
+        : SingleQuote(text);
+
+    /// <summary>A quoted part of the <c>=~</c> word whose value is the PowerShell expression <paramref name="expr"/>.</summary>
+    public static string EreQuoted(string expr) => "[PsBash.Cmdlets.BashPatternMatch]::EreQuote(" + expr + ")";
+
+    /// <summary>An unquoted part (an expansion) of the <c>=~</c> word: its value is regex text.</summary>
+    public static string EreUnquoted(string expr) => "[PsBash.Cmdlets.BashPatternMatch]::EreRaw(" + expr + ")";
+
+    /// <summary>
+    /// An unquoted <c>${u:-w}</c> <c>${u-w}</c> <c>${u:+w}</c> <c>${u+w}</c> in the <c>=~</c> word: <paramref name="expr"/>
+    /// is the expansion, whose operand arm is an <see cref="EreOperand"/>. At run time the arm the expansion took decides:
+    /// the variable's value is regex text, the operand keeps its own quoting (<c>u=; [[ 'a{1}' =~ ^${u:-a\{1\}}$ ]]</c>).
+    /// </summary>
+    public static string EreExpansion(string expr) => "[PsBash.Cmdlets.BashPatternMatch]::EreExpansion(" + expr + ")";
+
+    /// <summary>The operand arm of an <see cref="EreExpansion"/>: <paramref name="ereWord"/> is its word built by
+    /// <see cref="EreWord"/> (quoted parts literal, unquoted text and expansions regex text).</summary>
+    public static string EreOperand(string ereWord) => "[PsBash.Cmdlets.EreOperandText]::new(" + ereWord + ")";
 
     /// <summary>
     /// Escape <paramref name="value"/> for placement INSIDE a PowerShell double-quoted
@@ -1548,13 +1555,52 @@ public static class PsBuild
 
     // ───────────────────────────── Bash pattern tests ─────────────────────────────
 
+    // Every bash pattern context goes to the runtime with the pattern as CANONICAL text (BashPattern: quoted parts
+    // backslash-escaped, an unquoted expansion's value active), built by PsEmitter.EmitGlobPatternExpr; the one
+    // compiler matches it there. No context builds a regex here (guard PatternCompilerGuardTests).
+
     /// <summary>
-    /// <c>[PsBash.Cmdlets.BashPatternMatch]::IsMatch(value, 'regex')</c>: a bash pattern test (case arm,
+    /// <c>[PsBash.Cmdlets.BashPatternMatch]::MatchesPattern(value, pattern)</c>: a bash pattern test (case arm,
     /// <c>[[ == ]]</c>) — case-sensitive unless <c>shopt -s nocasematch</c> is on at run time.
-    /// <paramref name="anchoredRegex"/> comes from <c>BashPattern.ToAnchoredRegex</c>.
     /// </summary>
-    public static string PatternTest(string valueExpr, string anchoredRegex) =>
-        "[PsBash.Cmdlets.BashPatternMatch]::IsMatch(" + valueExpr + ", " + SingleQuote(anchoredRegex) + ")";
+    public static string PatternTest(string valueExpr, string patternExpr) =>
+        "[PsBash.Cmdlets.BashPatternMatch]::MatchesPattern(" + valueExpr + ", " + patternExpr + ")";
+
+    /// <summary>
+    /// An unquoted expansion spliced into the pattern of a <c>case</c> arm or a glob word: its value, with its extglob
+    /// syntax made literal while <c>shopt extglob</c> is off (<c>BashPatternMatch.ValuePattern</c>).
+    /// </summary>
+    public static string PatternValue(string valueExpr) =>
+        "[PsBash.Cmdlets.BashPatternMatch]::ValuePattern(" + valueExpr + ")";
+
+    /// <summary><c>${v#p}</c> <c>${v##p}</c> (<paramref name="suffix"/> false) and <c>${v%p}</c> <c>${v%%p}</c>.</summary>
+    public static string PatternRemove(string valueExpr, string patternExpr, bool suffix, bool longest) =>
+        "[PsBash.Cmdlets.BashPatternMatch]::Remove(" + valueExpr + ", " + patternExpr + ", "
+        + (suffix ? "$true" : "$false") + ", " + (longest ? "$true" : "$false") + ")";
+
+    /// <summary>Which <c>${v/p/r}</c> form <see cref="PatternSubstitute"/> emits.</summary>
+    public enum SubstituteForm { First = 0, All = 1, Start = 2, End = 3 }
+
+    /// <summary><c>${v/p/r}</c> and its <c>// /# /%</c> forms; <paramref name="templateExpr"/> is the replacement template
+    /// (literal parts escaped with <c>BashPattern.EscapeReplacement</c>, a bare <c>&amp;</c> the match).</summary>
+    public static string PatternSubstitute(string valueExpr, string patternExpr, string templateExpr, SubstituteForm form) =>
+        "[PsBash.Cmdlets.BashPatternMatch]::Substitute(" + valueExpr + ", " + patternExpr + ", " + templateExpr + ", "
+        + ((int)form).ToString(System.Globalization.CultureInfo.InvariantCulture) + ")";
+
+    /// <summary><c>${v^p}</c> <c>${v^^p}</c> <c>${v,p}</c> <c>${v,,p}</c>; <paramref name="patternExpr"/> null when no
+    /// pattern was written.</summary>
+    public static string PatternCaseModify(string valueExpr, string? patternExpr, bool upper, bool all) =>
+        "[PsBash.Cmdlets.BashPatternMatch]::ModifyCase(" + valueExpr + ", " + (patternExpr ?? "$null") + ", "
+        + (upper ? "$true" : "$false") + ", " + (all ? "$true" : "$false") + ")";
+
+    /// <summary>An unquoted expansion's value in a replacement template (inserted as it is while
+    /// <c>patsub_replacement</c> is on).</summary>
+    public static string ReplacementText(string valueExpr) =>
+        "[PsBash.Cmdlets.BashPatternMatch]::ReplacementText(" + valueExpr + ")";
+
+    /// <summary>A quoted run-time part of a replacement template: its literal text.</summary>
+    public static string LiteralReplacement(string valueExpr) =>
+        "[PsBash.Cmdlets.BashPatternMatch]::LiteralReplacement(" + valueExpr + ")";
 
     /// <summary>
     /// <c>[[ a == b ]]</c> with a run-time RHS: ordinal string equality, ignore-case under
@@ -1562,13 +1608,6 @@ public static class PsBuild
     /// </summary>
     public static string StringEqualsTest(string leftExpr, string rightExpr) =>
         "[PsBash.Cmdlets.BashPatternMatch]::StringEquals(" + leftExpr + ", " + rightExpr + ")";
-
-    /// <summary>
-    /// <c>[[ a == $pat ]]</c> with a pattern known only at run time: <c>MatchesPattern(value, text)</c>
-    /// converts the bash pattern text (quoted parts backslash-escaped by the caller) at run time.
-    /// </summary>
-    public static string DynamicPatternTest(string valueExpr, string patternExpr) =>
-        "[PsBash.Cmdlets.BashPatternMatch]::MatchesPattern(" + valueExpr + ", " + patternExpr + ")";
 
     /// <summary>
     /// A <c>[ ]</c> expression whose words are only known at run time, evaluated by the runtime <c>test</c> as a

@@ -143,13 +143,13 @@ public sealed class InvokeBashCompgenCommand : BashCmdlet
             if (filter[i] == '\\' && i + 1 < filter.Length && filter[i + 1] == '&') { pat.Append('&'); i++; continue; }
             if (filter[i] == '&')
             {
-                foreach (var ch in word) { if (ch is '*' or '?' or '[' or ']' or '\\' or '(' or ')' or '|' or '@' or '!' or '+') pat.Append('\\'); pat.Append(ch); }
+                pat.Append(PsBash.Core.Parser.BashPattern.EscapeLiteral(word));
                 continue;
             }
             pat.Append(filter[i]);
         }
         var p = pat.ToString();
-        return candidates.Where(c => BashPatternMatch.MatchesPattern(c, p) == negate).ToList();
+        return candidates.Where(c => BashPatternMatch.MatchesFilter(c, p) == negate).ToList();
     }
 
     /// <summary><c>-A user</c> / <c>-u</c>: the account names of <paramref name="passwd"/> in file order (bash reads
