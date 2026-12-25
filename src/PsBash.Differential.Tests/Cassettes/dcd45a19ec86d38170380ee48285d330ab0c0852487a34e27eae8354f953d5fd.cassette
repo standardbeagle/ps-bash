@@ -1,0 +1,19 @@
+PSBASH-ORACLE-CASSETTE v1
+bash-version: 5.3.9(1)-release
+exit-code: 0
+script-length: 519
+stdout-length: 59
+stderr-length: 0
+==== SCRIPT ====
+cd "$(mktemp -d)" || exit 1; LC_ALL=C; mkdir sub "d[1]" d1; for n in "a[b]" ab "photo[1].jpg" photo1.jpg z.txt sub/m.txt "d[1]/f" d1/f; do echo "in $n" > "$n"; done; p() { printf '<%s>' "$@"; echo; }; x='a[b]'; e=; s='*'; f='photo[1]'; ext=.jpg; pat='*.txt'; d=sub; shopt -s extglob
+q='+(a)*'; p "+(a)b"$e "$q"$e "+(a)"b* "@(ab|z)"*; k='a|b'; case 'a|b' in @("$k"|c)) echo same;; esac; case a in @("$k"|c)) echo match;; *) echo no;; esac; case a in @("a|b"|c)) echo match;; *) echo no;; esac
+t=b; p a+($t) "a"@(b|"[b]")
+==== STDOUT ====
+<+(a)b><+(a)*><+(a)b*><@(ab|z)*>
+same
+no
+no
+<ab><a[b]><ab>
+
+==== STDERR ====
+

@@ -23,17 +23,30 @@ public static class HostTerminalLookup
     private static readonly ConcurrentDictionary<string, ScriptBlock> s_standIns = new(StringComparer.Ordinal);
 
     /// <summary>Installs the hook on <paramref name="invoke"/> (<c>$ExecutionContext.InvokeCommand</c>). Idempotent per hook chain.</summary>
-    public static void Install(CommandInvocationIntrinsics invoke)
+    public static void Install(CommandInvocationIntrinsics invoke) => Install(invoke, null);
+
+    /// <summary>
+    /// As <see cref="Install(CommandInvocationIntrinsics)"/>, for a session whose folder can disappear: PowerShell would
+    /// then start its programs in the process's folder (<see cref="SessionDirectory.WouldStartElsewhere"/>). The session is
+    /// kept, as a lookup names none; a hook installed without one gets it.
+    /// </summary>
+    public static void Install(CommandInvocationIntrinsics invoke, SessionState? session)
     {
         ArgumentNullException.ThrowIfNull(invoke);
         var previous = invoke.PostCommandLookupAction;
-        if (previous?.Target is Marker) return;
-        var marker = new Marker(previous);
+        if (previous?.Target is Marker installed)
+        {
+            installed.Session ??= session;
+            return;
+        }
+        var marker = new Marker(previous) { Session = session };
         invoke.PostCommandLookupAction = marker.Run;
     }
 
     private sealed class Marker(EventHandler<CommandLookupEventArgs>? previous)
     {
+        public SessionState? Session { get; set; }
+
         public void Run(object? sender, CommandLookupEventArgs e)
         {
             previous?.Invoke(sender, e);
@@ -41,18 +54,22 @@ public static class HostTerminalLookup
             // first code to touch the transpiler assembly (PsBash.Core), so importing the module and running a cmdlet
             // or alias does not load it (tests/PsBash.Tests.ps1 "before anything has loaded the transpiler").
             if (e.CommandScriptBlock is not null || e.Command is not ApplicationInfo app) return;
-            ForProgram(e, app);
+            ForProgram(e, app, Session);
         }
 
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
-        private static void ForProgram(CommandLookupEventArgs e, ApplicationInfo app)
+        private static void ForProgram(CommandLookupEventArgs e, ApplicationInfo app, SessionState? session)
         {
             if (CommandLookupRaw.Active || ProgramFile.Plan(app.Path) is not null) return;
             // A session that holds secrets starts its programs here too: PowerShell's native-command processor copies the
             // process environment, which never has them, so `python app.py` would not get its granted key (ShellSecrets).
             // A batch file in any runspace: that processor passes its arguments to cmd.exe unescaped (BatchFile).
+            // A session in a folder PowerShell's location could not enter, or one that is gone: it would start the program
+            // in another folder.
             if (HostTerminal.For(Runspace.DefaultRunspace) is null && PsBash.Core.ShellSecrets.Current is null
-                && !InvokeBashNativeCommand.IsBatchFile(app.Path)) return;
+                && !SessionDirectory.MayBeAhead
+                && !InvokeBashNativeCommand.IsBatchFile(app.Path)
+                && (session is null || !SessionDirectory.WouldStartElsewhere(session))) return;
             e.CommandScriptBlock = s_standIns.GetOrAdd(app.Path, static path => ScriptBlock.Create(StandIn(path)));
         }
     }
@@ -72,7 +89,11 @@ public static class HostTerminalLookup
         if (HostTerminal.For(Runspace.DefaultRunspace) is not { } terminal) return false;
         if (!WritesToHost(cmdlet)) return false;
 
-        var psi = InvokeBashNativeCommand.ProgramStartInfo(cmdlet, path, args);
+        System.Diagnostics.ProcessStartInfo psi;
+        try { psi = InvokeBashNativeCommand.ProgramStartInfo(cmdlet, path, args); }
+        catch (DirectoryNotFoundException ex) { return CannotRun(cmdlet, shownName, ex); }
+        // The host is given a folder by name, and a removed one has none: only a child of this process can stand in it.
+        if (string.IsNullOrEmpty(psi.WorkingDirectory) && SessionDirectory.IsGone(cmdlet.SessionState)) return false;
         BashVariableStore.ApplyTo(psi);
         var environment = new Dictionary<string, string?>(psi.Environment.Count,
             OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
@@ -88,13 +109,18 @@ public static class HostTerminalLookup
         try { status = terminal.Run(launch, stop.Token); }
         catch (Exception ex) when (!FileSystemHelpers.IsPipelineStop(ex) && ex is not OperationCanceledException)
         {
-            // The host could not start it: bash's "cannot execute", 126, as a failed spawn reports.
-            FileSystemHelpers.WriteBashError(cmdlet, ShellDiagnostic.Prefix(cmdlet.SessionState) + $"{shownName}: {ex.Message}");
-            FileSystemHelpers.SetLastExitCode(cmdlet, 126);
-            return true;
+            return CannotRun(cmdlet, shownName, ex); // the host could not start it
         }
         if (status is not int code) return false;
         if (!cmdlet.Stopping) FileSystemHelpers.SetLastExitCode(cmdlet, code);
+        return true;
+    }
+
+    /// <summary>Bash's "cannot execute", 126, as a failed spawn reports. True: the command is answered.</summary>
+    private static bool CannotRun(PSCmdlet cmdlet, string shownName, Exception ex)
+    {
+        FileSystemHelpers.WriteBashError(cmdlet, ShellDiagnostic.Prefix(cmdlet.SessionState) + $"{shownName}: {ex.Message}");
+        FileSystemHelpers.SetLastExitCode(cmdlet, 126);
         return true;
     }
 

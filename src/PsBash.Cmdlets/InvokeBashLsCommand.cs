@@ -525,7 +525,7 @@ public sealed class InvokeBashLsCommand : BashCmdlet
             string? resolvedPath = null;
             try
             {
-                resolvedPath = Path.GetFullPath(target);
+                resolvedPath = Path.GetFullPath(SessionDirectory.FullPath(SessionState, target)); // a glob that matched nothing is still as typed
             }
             catch
             {
@@ -571,10 +571,11 @@ public sealed class InvokeBashLsCommand : BashCmdlet
             // being buried in the sub-pipeline (invisible to the cmdlet's
             // own callers and 2>&1 redirects).
             var shimResults = InvokeCommand.InvokeScript(
-                "param($t,$hidden,$rec,$d) " +
-                "Get-BashLsProviderEntries -Target $t -ShowHidden:$hidden " +
+                "param($t,$typed,$hidden,$rec,$d) " +
+                "Get-BashLsProviderEntries -Target $t -Typed $typed -ShowHidden:$hidden " +
                 "-Recursive:$rec -DirOnly:$d 2>&1",
                 target,
+                typedOperand ?? target,
                 showHidden,
                 recursive,
                 dirOnly);
@@ -968,11 +969,11 @@ public sealed class InvokeBashLsCommand : BashCmdlet
     }
 
     /// <summary>A directory operand that came out of a glob: show it relative to the working directory.</summary>
-    private static string RelativeDisplay(string fullPath)
+    private string RelativeDisplay(string fullPath)
     {
         try
         {
-            var rel = Path.GetRelativePath(Environment.CurrentDirectory, fullPath);
+            var rel = Path.GetRelativePath(SessionDirectory.Of(SessionState), fullPath);
             if (!rel.StartsWith("..", StringComparison.Ordinal) && !Path.IsPathRooted(rel))
                 return BashPath.ToShell(rel);
         }
@@ -1415,7 +1416,7 @@ public sealed class InvokeBashLsCommand : BashCmdlet
                 var matched = new List<string>();
                 try
                 {
-                    matched.AddRange(ProviderPaths.Resolved(SessionState.Path, p));
+                    matched.AddRange(ProviderPaths.Resolved(SessionState, p));
                 }
                 catch
                 {

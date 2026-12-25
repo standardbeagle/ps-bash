@@ -355,6 +355,8 @@ public static class BashShellState
         // The session history list (InvokeBashHistoryCommand.StateVariable): `( history -s x )`, `fc -s | cat` change only the
         // subshell's copy (bash 5.2).
         "__BashHistoryList",
+        // How much of it `history -a` has written: `( history -w f )` saves nothing for the parent.
+        InvokeBashHistoryCommand.MarkVariable,
         // $SECONDS' clock: `( SECONDS=5 )` leaves the shell's count alone (BashRuntime.SecondsClock).
         BashRuntime.SecondsClockVariable,
     ];
@@ -418,10 +420,10 @@ public static class BashShellState
     }
 
     /// <summary>The working directory a subshell must put back (see <see cref="SaveWorkingDirectory"/>).</summary>
-    internal sealed record WorkingDirectory(string Location, string ProviderPath, string ProcessCwd, string[] Stack);
+    internal sealed record WorkingDirectory(string Location, string ProviderPath, string Folder, string? Logical, (string Location, string ProviderPath)[] Stack);
 
     /// <summary>
-    /// Reads only: the location, the process cwd, and the <c>pushd</c> stack paths (top first; empty when
+    /// Reads only: the location, the session's folder (<see cref="SessionDirectory"/>), and the <c>pushd</c> stack paths (top first; empty when
     /// nothing is pushed). PowerShell's location cmdlets are expensive on Linux. Each <c>Set-Location</c> /
     /// <c>Push-Location</c> / <c>Pop-Location</c> takes time proportional to the entries in the location's
     /// parent directory: ~47 ms per call under a <c>/tmp</c> with 39k entries. So a subshell must not call
@@ -432,16 +434,17 @@ public static class BashShellState
     {
         var here = session.Path.CurrentLocation;
         var stack = session.Path.LocationStack(null);
-        var paths = stack.Count == 0 ? [] : new string[stack.Count];
+        var paths = stack.Count == 0 ? [] : new (string, string)[stack.Count];
         int i = 0;
-        foreach (var entry in stack) paths[i++] = entry.Path;
-        return new WorkingDirectory(here.Path, here.ProviderPath, Environment.CurrentDirectory, paths);
+        foreach (var entry in stack) paths[i++] = (entry.Path, entry.ProviderPath);
+        return new WorkingDirectory(here.Path, here.ProviderPath, SessionDirectory.Of(session), SessionDirectory.LogicalOf(session), paths);
     }
 
     /// <summary>
     /// Puts back what <see cref="SaveWorkingDirectory"/> read, touching PowerShell's location only for
-    /// what the body changed. It runs in a <c>finally</c>, so it never throws: when a saved directory is
-    /// gone (the body removed it), the restore stops there, and the parent stays where the body left it.
+    /// what the body changed. It runs in a <c>finally</c>, so it never throws. A saved directory that is gone (the body
+    /// removed it) is the parent's again all the same (<see cref="SessionDirectory.ReturnLocation"/>): the parent never
+    /// stays where the body went.
     /// </summary>
     private static void RestoreWorkingDirectory(SessionState session, WorkingDirectory saved)
     {
@@ -453,37 +456,55 @@ public static class BashShellState
             if (!SameStack(stackNow, saved.Stack))
             {
                 // `( pushd sub )` / `( popd )`: rebuild the stack the parent had. Rare, so the slow cmdlets are fine.
-                for (int n = stackNow.Count; n > 0; n--) path.PopLocation(null);
-                for (int k = saved.Stack.Length - 1; k >= 0; k--)
-                {
-                    path.SetLocation(WildcardPattern.Escape(saved.Stack[k]));
-                    path.PushCurrentLocation(null);
-                }
                 moved = true;
+                SessionDirectory.Unannounced(session, () =>
+                {
+                    // A pop onto a folder that is gone throws, with the entry off the stack all the same.
+                    for (int n = stackNow.Count; n > 0; n--)
+                        try { path.PopLocation(null); } catch (Exception) { /* the next one */ }
+                    for (int k = saved.Stack.Length - 1; k >= 0; k--)
+                    {
+                        try { SessionDirectory.ReturnLocation(session, saved.Stack[k].Location, saved.Stack[k].ProviderPath); }
+                        catch (Exception) { continue; /* on a drive that is gone: no entry any more, and the parent's own folder is still to come */ }
+                        path.PushCurrentLocation(null);
+                    }
+                });
             }
             if (moved || !string.Equals(path.CurrentLocation.Path, saved.Location, StringComparison.Ordinal))
             {
-                path.SetLocation(WildcardPattern.Escape(saved.Location));
                 moved = true;
+                SessionDirectory.ReturnLocation(session, saved.Location, saved.ProviderPath);
             }
         }
-        catch (Exception) { /* a removed directory: see the summary */ }
+        catch (Exception) { /* a location on another provider (a registry key) that is gone */ }
 
-        if (!moved && string.Equals(Environment.CurrentDirectory, saved.ProcessCwd, StringComparison.Ordinal)) return;
+        if (!moved)
+        {
+            // The body did not move this session. That the PROCESS is elsewhere says nothing: another shell of it may have
+            // moved it. A `cd` PowerShell's location could not follow (SessionDirectory) shows in the logical folder only.
+            if (string.Equals(SessionDirectory.LogicalOf(session), saved.Logical, StringComparison.Ordinal)) return;
+            SessionDirectory.Return(saved.Folder, session);
+            session.PSVariable.Set("global:__PsBashCwd", saved.Logical);
+            return;
+        }
+        // The folder PowerShell's location stands for, or the one it could not follow `cd` into.
+        bool unfollowed = SessionDirectory.NeedsStand(saved.Folder);
+        var folder = unfollowed ? saved.Folder : saved.ProviderPath;
         // A non-filesystem location (a registry drive) has no process working directory to give back.
-        if (!Directory.Exists(saved.ProviderPath)) return;
-        try { Environment.CurrentDirectory = saved.ProviderPath; } catch (Exception) { return; }
-        session.PSVariable.Set("global:__PsBashCwd", saved.ProviderPath);
+        if (!unfollowed && !Path.IsPathFullyQualified(folder)) return;
+        // Refused when the folder is gone. It is the parent's all the same, and so are pwd and $PWD.
+        SessionDirectory.Return(folder, session);
+        session.PSVariable.Set("global:__PsBashCwd", folder);
         // $PWD is the script-visible shell form (C:/x, docs/specs/paths.md), as every cd writes it.
-        BashVariableStore.Set("PWD", BashRuntime.ToShellPath(saved.ProviderPath));
+        BashVariableStore.Set("PWD", BashRuntime.ToShellPath(folder));
     }
 
-    private static bool SameStack(PathInfoStack now, string[] saved)
+    private static bool SameStack(PathInfoStack now, (string Location, string ProviderPath)[] saved)
     {
         if (now.Count != saved.Length) return false;
         int i = 0;
         foreach (var entry in now)
-            if (!string.Equals(entry.Path, saved[i++], StringComparison.Ordinal)) return false;
+            if (!string.Equals(entry.Path, saved[i++].Location, StringComparison.Ordinal)) return false;
         return true;
     }
 
@@ -507,15 +528,27 @@ public static class BashShellState
             var v = session.PSVariable.Get("global:" + GlobalNames[i]);
             globals[i] = v is null ? (false, null) : (true, CloneMutable(v.Value));
         }
-        // The body starts without the ERR trap unless errtrace is on (bash does not hand it to a subshell); Restore puts
-        // it back with the rest of the globals.
-        ErrTrapInheritance.Hide(session);
+        // The history list may be the host's own object (BashHistoryList), which the host appends to: the body gets the
+        // copy and Restore puts back the list itself. REGRESSION: after one `( ... )` the parent held the copy, so
+        // `history` never listed a later command in a shell embedded in a terminal.
+        int history = Array.IndexOf(GlobalNames, PsBash.Core.BashHistoryList.VariableName);
+        var copy = globals[history].Item2;
+        if (copy is not null)
+            globals[history] = (true, session.PSVariable.GetValue("global:" + GlobalNames[history]));
 
-        return new Snapshot(env, globals, InvokeBashShoptCommand.SnapshotOptions(),
+        var saved = new Snapshot(env, globals, InvokeBashShoptCommand.SnapshotOptions(),
             IsTrue(session.PSVariable.GetValue("global:__BashXtrace")), SaveTables(), SaveAliasFunctions(session),
             VarFrameStack.Current.Save(), PsBash.Core.ShellExports.Save(), SaveWorkingDirectory(session))
         { Umask = InvokeBashUmaskCommand.ShellMask, ArrayWrites = BashVariableLookup.OpenJournal(session),
           Secrets = PsBash.Core.ShellSecrets.Current?.Save(), Home = session.PSVariable.GetValue("HOME") as string };
+
+        // The body's own state goes in last: a Save that throws (an alias table it can't read) has no Restore after it, so
+        // until here nothing of the parent's may have changed.
+        if (copy is not null) session.PSVariable.Set("global:" + GlobalNames[history], copy);
+        // The body starts without the ERR trap unless errtrace is on (bash does not hand it to a subshell); Restore puts
+        // it back with the rest of the globals.
+        ErrTrapInheritance.Hide(session);
+        return saved;
     }
 
     /// <summary>
@@ -645,6 +678,7 @@ public static class BashShellState
             BashSparseArray sp => sp.Copy(),   // keeps its holes (a Hashtable copy is no indexed array)
             IDictionary d => new Hashtable(d),
             List<string> ls => new List<string>(ls),   // the history list keeps its type (InvokeBashHistoryCommand.Entries)
+            InvokeBashHistoryCommand.HistoryMark m => m.Copy(),
             ArrayList l => new ArrayList(l),
             IList l => new ArrayList(l),
             _ => value,

@@ -23,14 +23,37 @@ public class WordShapeTests
     private static readonly string AnswersFile = Path.Combine(Dir, "bash-answers.txt");
     private static readonly string KnownFile = Path.Combine(Dir, "known-differences.txt");
 
+    /// <summary>One comparison: its words, the folder and variables they are printed with, bash's answers and the known
+    /// differences.</summary>
+    private sealed record Shapes(IReadOnlyList<string> Words, Lazy<string> Folder, string Setup, string AnswersFile, string KnownFile);
+
+    private static readonly Shapes Joined = new(WordShapes.All, new(() => NewDir()), WordShapes.Setup, AnswersFile, KnownFile);
+
+    private static readonly Shapes InFolder = new(WordShapes.InFolder, new(() => NewDir(WordShapes.FolderFiles)), WordShapes.FolderSetup,
+        Path.Combine(Dir, "bash-answers-in-folder.txt"), Path.Combine(Dir, "known-differences-in-folder.txt"));
+
     [SkippableFact]
-    public Task JoinedWords_ToACommand_AreBashsArguments() => Compare("command", "printf");
+    public Task JoinedWords_ToACommand_AreBashsArguments() => Compare(Joined, "command", "printf");
+
+    /// <summary>
+    /// Quoted text beside unquoted text, in a folder whose files a quoted pattern would match if it were one. The words are
+    /// only printed: what a command that deletes would get is what <c>printf</c> gets.
+    /// </summary>
+    [SkippableFact]
+    public Task QuotedTextIsNoPattern_ToACommand() => Compare(InFolder, "command", "printf");
+
+    [SkippableFact]
+    public Task QuotedTextIsNoPattern_ToAProgram()
+    {
+        Skip.If(OperatingSystem.IsWindows(), "no /usr/bin/printf");
+        return Compare(InFolder, "program", "/usr/bin/printf");
+    }
 
     [SkippableFact]
     public Task JoinedWords_ToAProgram_AreBashsArguments()
     {
         Skip.If(OperatingSystem.IsWindows(), "no /usr/bin/printf");
-        return Compare("program", "/usr/bin/printf");
+        return Compare(Joined, "program", "/usr/bin/printf");
     }
 
     /// <summary>
@@ -45,9 +68,9 @@ public class WordShapeTests
         Skip.If(AssertOracle.PsBashPath is null, "ps-bash binary not built");
         Skip.If(OracleCassette.CurrentMode == OracleRunMode.Record, "the answers are recorded by the full comparison");
         string printer = "'" + AssertOracle.PsBashPath!.Replace('\\', '/') + "' -c 'f=$1; shift; printf \"$f\" \"$@\"' print-arguments";
-        var bash = ReadAnswers();
+        var bash = ReadAnswers(Joined);
         var numbered = words.Select((w, i) => (Id: i, Word: w)).ToList();
-        var result = await AssertOracle.RunPsBashOnlyAsync(WordShapes.Script(EmptyDir.Value, printer, numbered), TimeSpan.FromMinutes(2));
+        var result = await AssertOracle.RunPsBashOnlyAsync(WordShapes.Script(Joined.Folder.Value, printer, numbered), TimeSpan.FromMinutes(2));
         var actual = WordShapes.Answers(result.Stdout);
         Assert.True(actual.Count == words.Length, $"{actual.Count} of {words.Length} words printed.\n{result.Stdout}\n{result.Stderr}");
         Assert.Equal(words.Select(w => w + "  " + bash[w]), numbered.Select(w => w.Word + "  " + actual[w.Id]));
@@ -58,31 +81,49 @@ public class WordShapeTests
     public void RecordedAnswers_CoverEveryShape()
     {
         if (OracleCassette.CurrentMode == OracleRunMode.Record) return;
-        var recorded = ReadAnswers();
-        Assert.Empty(WordShapes.All.Where(w => !recorded.ContainsKey(w)));
-        Assert.Empty(recorded.Keys.Except(WordShapes.All));
+        foreach (var shapes in new[] { Joined, InFolder })
+        {
+            var recorded = ReadAnswers(shapes);
+            Assert.Empty(shapes.Words.Where(w => !recorded.ContainsKey(w)));
+            Assert.Empty(recorded.Keys.Except(shapes.Words));
+        }
     }
 
-    /// <summary>Where the scripts run: empty, so that no pattern matches, and removed when the tests end.</summary>
-    private static readonly Lazy<string> EmptyDir = new(() =>
+    /// <summary>Where the scripts run: a new folder with only <paramref name="files"/>, which the test itself removes again,
+    /// file by file, when the tests end. None: no pattern matches.</summary>
+    private static string NewDir(params string[] files)
     {
         string dir = Directory.CreateTempSubdirectory("psb-words-").FullName;
-        AppDomain.CurrentDomain.ProcessExit += (_, _) => { try { Directory.Delete(dir); } catch { /* best effort */ } };
+        foreach (var file in files)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(Path.Combine(dir, file))!);
+            File.WriteAllText(Path.Combine(dir, file), file + "\n");
+        }
+        AppDomain.CurrentDomain.ProcessExit += (_, _) =>
+        {
+            try
+            {
+                foreach (var file in files) File.Delete(Path.Combine(dir, file));
+                foreach (var sub in files.Select(f => Path.GetDirectoryName(f)!).Where(s => s.Length > 0).Distinct()) Directory.Delete(Path.Combine(dir, sub));
+                Directory.Delete(dir);
+            }
+            catch { /* best effort */ }
+        };
         return dir;
-    });
+    }
 
     private static readonly SemaphoreSlim RecordGate = new(1, 1);
 
-    private static async Task Compare(string context, string printf)
+    private static async Task Compare(Shapes shapes, string context, string printf)
     {
-        if (OracleCassette.CurrentMode == OracleRunMode.Record) await RecordAnswers();
-        var bash = ReadAnswers();
-        var known = ReadKnown(context);
+        if (OracleCassette.CurrentMode == OracleRunMode.Record) await RecordAnswers(shapes);
+        var bash = ReadAnswers(shapes);
+        var known = ReadKnown(shapes, context);
 
         var actual = new ConcurrentDictionary<int, string>();
-        var words = WordShapes.All.Select((w, i) => (Id: i, Word: w)).ToList();
+        var words = shapes.Words.Select((w, i) => (Id: i, Word: w)).ToList();
         await Parallel.ForEachAsync(words.Chunk(WordsPerScript), new ParallelOptions { MaxDegreeOfParallelism = 4 },
-            async (chunk, _) => await RunPsBash(printf, chunk, actual));
+            async (chunk, _) => await RunPsBash(shapes, printf, chunk, actual));
 
         var wrong = new List<string>();
         foreach (var (id, word) in words)
@@ -99,56 +140,56 @@ public class WordShapeTests
                 + (listed is null ? "" : $", listed as {listed}: " + (kind is null ? "delete its line" : "the kind changed")));
         }
         if (wrong.Count == 0) return;
-        string report = Path.Combine(AppContext.BaseDirectory, $"word-shapes-{context}.txt");
+        string report = Path.Combine(AppContext.BaseDirectory, $"word-shapes-{context}{(shapes == Joined ? "" : "-in-folder")}.txt");
         File.WriteAllLines(report, wrong);
         int cut = wrong.Count(l => l.StartsWith(context + " expanded", StringComparison.Ordinal));
-        Assert.Fail($"{wrong.Count} words differ from bash or from known-differences.txt, {cut} of them cut or expanded into more arguments"
+        Assert.Fail($"{wrong.Count} words differ from bash or from {Path.GetFileName(shapes.KnownFile)}, {cut} of them cut or expanded into more arguments"
             + $" (all of them: {report}):\n" + string.Join('\n', wrong.OrderBy(l => l.Contains(" expanded ") ? 0 : 1).Take(40)));
     }
 
     /// <summary>Runs one script; a word that makes the whole script fail is found by halving, so it costs only itself.</summary>
-    private static async Task RunPsBash(string printf, IReadOnlyList<(int Id, string Word)> words, ConcurrentDictionary<int, string> actual)
+    private static async Task RunPsBash(Shapes shapes, string printf, IReadOnlyList<(int Id, string Word)> words, ConcurrentDictionary<int, string> actual)
     {
-        var result = await AssertOracle.RunPsBashOnlyAsync(WordShapes.Script(EmptyDir.Value, printf, words), TimeSpan.FromMinutes(2));
+        var result = await AssertOracle.RunPsBashOnlyAsync(WordShapes.Script(shapes.Folder.Value, printf, words, shapes.Setup), TimeSpan.FromMinutes(2));
         var answers = WordShapes.Answers(result.Stdout);
         if (answers.Count < words.Count && words.Count > 1)
         {
             int half = words.Count / 2;
-            await RunPsBash(printf, words.Take(half).ToList(), actual);
-            await RunPsBash(printf, words.Skip(half).ToList(), actual);
+            await RunPsBash(shapes, printf, words.Take(half).ToList(), actual);
+            await RunPsBash(shapes, printf, words.Skip(half).ToList(), actual);
             return;
         }
         foreach (var (id, answer) in answers) actual[id] = answer;
     }
 
-    private static async Task RecordAnswers()
+    private static async Task RecordAnswers(Shapes shapes)
     {
         await RecordGate.WaitAsync();
         try
         {
             var host = BashLocator.Find();
             Skip.If(!host.IsAvailable, "oracle: no bash available");
-            var sb = new StringBuilder($"# bash {host.Version}: the word, then what printf '«%s»' S WORD prints. Setup: {WordShapes.Setup}\n");
-            foreach (var chunk in WordShapes.All.Select((w, i) => (Id: i, Word: w)).Chunk(WordsPerScript))
+            var sb = new StringBuilder($"# bash {host.Version}: the word, then what printf '«%s»' S WORD prints. Setup: {shapes.Setup}\n");
+            foreach (var chunk in shapes.Words.Select((w, i) => (Id: i, Word: w)).Chunk(WordsPerScript))
             {
-                var psi = BashLocator.BuildPsi(host, WordShapes.Script(EmptyDir.Value, "printf", chunk))!;
+                var psi = BashLocator.BuildPsi(host, WordShapes.Script(shapes.Folder.Value, "printf", chunk, shapes.Setup))!;
                 var result = await BashOracleFixture.RunOnePsiAsync(psi, TimeSpan.FromMinutes(2));
                 var answers = WordShapes.Answers(result.Stdout);
                 Assert.True(answers.Count == chunk.Length, "bash itself stopped after " + chunk[Math.Min(answers.Count, chunk.Length - 1)].Word + ": " + result.Stderr);
                 foreach (var (id, word) in chunk)
                     sb.Append(WordShapes.Quote(word)).Append('\t').Append(WordShapes.Quote(answers[id])).Append('\n');
             }
-            File.WriteAllText(AnswersFile, sb.ToString());
+            File.WriteAllText(shapes.AnswersFile, sb.ToString());
         }
         finally { RecordGate.Release(); }
     }
 
-    private static Dictionary<string, string> ReadAnswers() =>
-        Lines(AnswersFile).Select(l => l.Split('\t')).ToDictionary(f => WordShapes.Unquote(f[0]), f => WordShapes.Unquote(f[1]));
+    private static Dictionary<string, string> ReadAnswers(Shapes shapes) =>
+        Lines(shapes.AnswersFile).Select(l => l.Split('\t')).ToDictionary(f => WordShapes.Unquote(f[0]), f => WordShapes.Unquote(f[1]));
 
     /// <summary>word → kind, for the lines <c>command|program|both KIND "word"</c>.</summary>
-    private static Dictionary<string, string> ReadKnown(string context) =>
-        Lines(KnownFile).Select(l => l.Split('\t')[0].Split(' ', 3)).Where(f => f[0] == context || f[0] == "both")
+    private static Dictionary<string, string> ReadKnown(Shapes shapes, string context) =>
+        Lines(shapes.KnownFile).Select(l => l.Split('\t')[0].Split(' ', 3)).Where(f => f[0] == context || f[0] == "both")
             .ToDictionary(f => WordShapes.Unquote(f[2]), f => f[1]);
 
     private static IEnumerable<string> Lines(string file) =>

@@ -26,6 +26,8 @@ public class SessionTablesGuardTests
         ("BashShellState.cs", "", "readonly names, attributes, namerefs: attached for a nested shell and removed at its end (NestedShell)"),
         ("NestedShell.cs", "", "how a nested shell reports its end: attached for it and removed at its end"),
         ("ScalarOverlay.cs", "", "variables and exports: a new store is attached at every start (NestedShell, NewJob)"),
+        ("BashFdTable.cs", "", "numbered descriptors: the starter's own, shared with the child for its run and let go at its end (ShareWith, Release)"),
+        ("SessionDirectory.cs", "", "the folder a cd entered that the location cannot: forgotten when the runspace is given back (BashJobRunspaces.Release)"),
         ("ChildSpawnCount.cs", "", "attached for one measurement and removed after it"),
         ("ShellSecrets.cs", "", "registered by an embedding app for its own sessions, never for a pooled one"),
         ("HostTerminal.cs", "", "registered by an embedding app for its own sessions, never for a pooled one"),

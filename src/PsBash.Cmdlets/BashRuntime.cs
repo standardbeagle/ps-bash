@@ -635,6 +635,10 @@ public static class BashRuntime
     /// </summary>
     public static string MapPath(string path) => PsBash.Core.RuntimePath.Map(path);
 
+    /// <summary><see cref="MapPath"/> for the file of a <c>&lt; $f</c> redirect: <c>-</c> and <c>-n</c> are names there, never
+    /// stdin or an option of the <c>cat</c> that reads it.</summary>
+    public static string InputFile(string path) => path.StartsWith('-') ? "./" + path : MapPath(path);
+
     /// <summary><see cref="PsBash.Core.ShellTmp.TryDir"/> for emitted code and the psm1: the folder <c>/tmp</c> names.</summary>
     public static string? TmpDir() => PsBash.Core.ShellTmp.TryDir();
 
@@ -654,19 +658,28 @@ public static class BashRuntime
     /// (<see cref="ProviderPaths.Unresolved"/>): off Windows a file name's <c>\</c> reaches the filesystem unchanged.
     /// </summary>
     public static string UnresolvedProviderPath(SessionState session, string path) =>
-        ProviderPaths.Unresolved(session.Path, path);
+        ProviderPaths.Unresolved(session, path);
+
+    /// <summary><c>Resolve-Path</c> for the module, for a pattern <see cref="MisreadsName"/> holds: the files it
+    /// matches, none when there are none (<see cref="ProviderPaths.Resolved"/>).</summary>
+    public static string[] ResolvedProviderPaths(SessionState session, string pattern)
+    {
+        try { return ProviderPaths.Resolved(session, pattern).ToArray(); }
+        catch (ItemNotFoundException) { return Array.Empty<string>(); }
+    }
 
     /// <summary>
-    /// Off Windows, true for a name holding <c>\</c>: <c>Get-Item</c> / <c>Test-Path</c> would fold it to <c>/</c>, so
-    /// the module's <c>Get-BashItem</c> and <c>Test-BashPath</c> answer it through <see cref="LiteralItem"/> /
-    /// <c>Invoke-BashTest</c> instead (<see cref="ProviderPaths"/>).
+    /// True for a name PowerShell would read as another one: off Windows one holding <c>\</c>, which <c>Get-Item</c> /
+    /// <c>Test-Path</c> would fold to <c>/</c>; in transpiled bash a leading <c>~</c> or a drive name; and a relative name
+    /// after a <c>cd</c> the location could not follow. So the module's <c>Get-BashItem</c> and <c>Test-BashPath</c>
+    /// answer it through <see cref="LiteralItem"/> / <c>Invoke-BashTest</c> instead (<see cref="ProviderPaths.Misreads"/>).
     /// </summary>
-    public static bool FoldsBackslash(object? path) => ProviderPaths.FoldsBackslash(path);
+    public static bool MisreadsName(SessionState session, object? path) => ProviderPaths.Misreads(session, path);
 
-    /// <summary><c>Get-Item -LiteralPath -Force</c> for a name <see cref="FoldsBackslash"/> holds; throws
+    /// <summary><c>Get-Item -LiteralPath -Force</c> for a name <see cref="MisreadsName"/> holds; throws
     /// <see cref="System.IO.FileNotFoundException"/> when nothing is there.</summary>
     public static System.IO.FileSystemInfo LiteralItem(SessionState session, string path) =>
-        ProviderPaths.LiteralItem(session.Path, path);
+        ProviderPaths.LiteralItem(session, path);
 
     /// <summary>
     /// The bash-visible spelling of a filesystem path (<c>C:\x</c> → <c>C:/x</c> on Windows):
@@ -690,20 +703,19 @@ public static class BashRuntime
     }
 
     /// <summary>
-    /// The directory a relative <c>cd</c> target resolves against, and the <c>$OLDPWD</c> it leaves: bash's logical
-    /// <c>$PWD</c> — the path <c>cd</c> went by, links kept (<c>$global:__PsBashCwd</c>) — while it still names the
-    /// process cwd, else the process cwd. REGRESSION (macOS): the process cwd is getcwd(3), physical, so after
-    /// <c>cd /var/folders/x</c> a <c>cd sub</c> landed in <c>/private/var/folders/x/sub</c> and <c>pwd</c> printed that.
+    /// The directory a relative <c>cd</c> target resolves against, and the <c>$OLDPWD</c> it leaves: the session's own
+    /// (<see cref="SessionDirectory.Of"/>), as bash's logical <c>$PWD</c> — the path <c>cd</c> went by, links kept.
+    /// REGRESSION (macOS): a physical path here (getcwd(3)) made <c>cd sub</c> after <c>cd /var/folders/x</c> land in
+    /// <c>/private/var/folders/x/sub</c>, and <c>pwd</c> printed that.
     /// </summary>
-    public static string CdBase(SessionState? state)
-        => CdBase(state?.PSVariable.GetValue("global:__PsBashCwd") as string, Environment.CurrentDirectory);
+    public static string CdBase(SessionState? state) => SessionDirectory.Of(state);
 
-    /// <summary>The decision of <see cref="CdBase(SessionState?)"/> on given logical and physical directories.</summary>
+    /// <summary>The logical directory while it names <paramref name="physical"/> (the session's location), else that.</summary>
     public static string CdBase(string? logical, string physical)
     {
         if (string.IsNullOrEmpty(logical) || !Path.IsPathRooted(logical)) return physical;
         var cmp = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
-        if (string.Equals(logical.TrimEnd('/', '\\'), physical.TrimEnd('/', '\\'), cmp)) return logical;
+        if (string.Equals(logical.TrimEnd(Separators), physical.TrimEnd(Separators), cmp)) return logical;
         try
         {
             return Directory.Exists(logical)
@@ -712,8 +724,26 @@ public static class BashRuntime
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException) { return physical; }
     }
 
-    /// <summary>For the emitted <c>cd</c>: <see cref="WorkingDirectory.TryEnter"/>.</summary>
-    public static string? EnterDirectory(string path) => WorkingDirectory.TryEnter(path);
+    /// <summary>For the emitted <c>cd</c>, whose <c>Set-Location</c> comes next: <see cref="SessionDirectory.Enter"/>.</summary>
+    public static string? EnterDirectory(string path, SessionState session) => SessionDirectory.Enter(path, session, followed: true);
+
+    /// <summary>For the emitted <c>cd</c>, whose <c>Set-Location</c> failed: <see cref="SessionDirectory.LocationRefused"/>.</summary>
+    public static void LocationRefused(SessionState session, string folder) => SessionDirectory.LocationRefused(session, folder);
+
+    /// <summary>For script text: the folder this session's work starts in (<see cref="SessionDirectory.StartOf"/>).</summary>
+    public static string StartFolder(SessionState session) => SessionDirectory.StartOf(session);
+
+    /// <summary>For script text that shows or compares it: <see cref="SessionDirectory.Shown"/>.</summary>
+    public static string ShownFolder(SessionState session) => SessionDirectory.Shown(session);
+
+    /// <summary>For the script text of a started shell: <see cref="SessionDirectory.StandIn"/>.</summary>
+    public static void StandIn(SessionState session, string folder) => SessionDirectory.StandIn(session, folder);
+
+    /// <summary>For the script text of a started shell whose folder is gone: <see cref="SessionDirectory.StayIn"/>.</summary>
+    public static void StayIn(SessionState session, string folder) => SessionDirectory.StayIn(session, folder);
+
+    // Off Windows a `\` is part of a name.
+    private static readonly char[] Separators = OperatingSystem.IsWindows() ? ['/', '\\'] : ['/'];
 
     /// <summary>
     /// bash's logical <c>cd</c> checks each directory it walks through before applying a <c>..</c>:
@@ -723,7 +753,7 @@ public static class BashRuntime
     public static bool CdPathWalkExists(string path, string cwd)
     {
         if (string.IsNullOrEmpty(path) || path.IndexOf("..", StringComparison.Ordinal) < 0) return true;
-        var segments = path.Split('/', '\\');
+        var segments = path.Split(Separators);
         if (Array.IndexOf(segments, "..") < 0) return true;
         string current;
         int i = 0;
@@ -731,7 +761,7 @@ public static class BashRuntime
         {
             current = Path.GetPathRoot(path)!;
             var rest = path[current.Length..];
-            segments = rest.Split('/', '\\');
+            segments = rest.Split(Separators);
         }
         else
         {
@@ -741,7 +771,7 @@ public static class BashRuntime
         {
             var seg = segments[i];
             if (seg.Length == 0 || seg == ".") continue;
-            if (seg == "..") { current = Path.GetDirectoryName(current.TrimEnd('/', '\\')) ?? current; continue; }
+            if (seg == "..") { current = Path.GetDirectoryName(current.TrimEnd(Separators)) ?? current; continue; }
             current = Path.Combine(current, seg);
             if (!Directory.Exists(current)) return false;
         }
@@ -758,10 +788,7 @@ public static class BashRuntime
     /// </summary>
     public static string? CdPathLookup(string? target, string cwd)
     {
-        if (string.IsNullOrEmpty(target) || target[0] is '/' or '\\' || Path.IsPathRooted(target)) return null;
-        if (target == "." || target == ".." || target.StartsWith("./", StringComparison.Ordinal)
-            || target.StartsWith("../", StringComparison.Ordinal) || target.StartsWith(".\\", StringComparison.Ordinal)
-            || target.StartsWith("..\\", StringComparison.Ordinal)) return null;
+        if (string.IsNullOrEmpty(target) || Path.IsPathRooted(target) || target.Split(Separators, 2)[0] is "" or "." or "..") return null;
         string? cdpath = BashVariableStore.Get("CDPATH");
         if (string.IsNullOrEmpty(cdpath)) return null;
         var entries = OperatingSystem.IsWindows()
@@ -1391,32 +1418,6 @@ public static class BashRuntime
     }
 
     /// <summary>
-    /// A script may delete the directory it is standing in (<c>cd "$d"; ...; rm -rf "$d"</c>) and keep
-    /// running commands, which bash allows. .NET resolves a bare program name (<c>git</c>) against the
-    /// process cwd on Unix, and throws <see cref="FileNotFoundException"/> from getcwd when that
-    /// directory is gone, so every later spawn failed with an error naming no file. Move the process
-    /// to a directory that exists first: the child's own working directory when it has one, else temp.
-    /// Windows refuses to delete an in-use cwd, so this never fires there.
-    /// </summary>
-    private static void EnsureLiveCurrentDirectory(ProcessStartInfo startInfo)
-    {
-        try { _ = Directory.GetCurrentDirectory(); return; }
-        catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException) { }
-
-        var fallback = !string.IsNullOrEmpty(startInfo.WorkingDirectory) && Directory.Exists(startInfo.WorkingDirectory)
-            ? startInfo.WorkingDirectory
-            : null;
-        try { Directory.SetCurrentDirectory(fallback ?? PsBash.Core.HostTempPath.Get()); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
-    }
-
-    private static bool CwdVanished()
-    {
-        try { _ = System.IO.Directory.GetCurrentDirectory(); return false; }
-        catch (System.IO.IOException) { return true; }
-        catch (System.UnauthorizedAccessException) { return true; }
-    }
-
-    /// <summary>
     /// <see cref="RunChildProcess(string, IReadOnlyList{string}?, System.TimeSpan?)"/>
     /// overload taking a caller-prepared <see cref="ProcessStartInfo"/> (for env
     /// vars, working directory, etc.). The redirection + no-shell invariants the
@@ -1491,10 +1492,10 @@ public static class BashRuntime
     }
 
     /// <summary>
-    /// The spawn both child helpers share: exported variables applied, a live cwd, stdout/stderr redirected (output
+    /// The spawn both child helpers share: exported variables applied, stdout/stderr redirected (output
     /// decoded byte-faithfully) — through ONE pipe when <paramref name="mode"/> merges them — stdin a pipe unless
-    /// inherited, no shell, and one retry when the process cwd vanished under us. <see cref="ChildStdio.Start"/> does
-    /// the spawn.
+    /// inherited, and no shell. <see cref="ChildStdio.Start"/> does the spawn; it reads no process folder, so a script
+    /// that deleted its own still starts programs, and nothing moves the process to another one for it.
     /// </summary>
     private static SpawnedChild SpawnRedirected(ProcessStartInfo startInfo, ChildStdioMode mode)
     {
@@ -1506,23 +1507,12 @@ public static class BashRuntime
         // site. See BashVariableStore.ApplyTo.
         BashVariableStore.ApplyTo(startInfo);
 
-        EnsureLiveCurrentDirectory(startInfo);
-
         // Decode the child's output byte-faithfully: valid UTF-8 normally, every invalid byte as an
         // escaped-byte marker (RawBytes), so a native tool's binary output survives the string pipeline.
         // Stdin is a pipe (closed at once by the buffered helper) unless the mode inherits it: a non-interactive
         // capture must never inherit a live stdin that a child could block reading (e.g. ps-bash's no-args REPL,
         // or `sort`/`cat` with no file operand).
-        for (int spawnTry = 0; ; spawnTry++)
-        {
-            try { return ChildStdio.Start(startInfo, mode); }
-            catch (System.IO.FileNotFoundException) when (spawnTry == 0 && CwdVanished())
-            {
-                // Another thread removed the process-wide cwd between EnsureLiveCurrentDirectory and the
-                // spawn (Process.Start resolves a bare file name against it): re-anchor and retry once.
-                EnsureLiveCurrentDirectory(startInfo);
-            }
-        }
+        return ChildStdio.Start(startInfo, mode);
     }
 
     /// <summary>After a tree kill every writer is dead, so the pipes reach EOF at once; this only covers the readers' last chunk.</summary>

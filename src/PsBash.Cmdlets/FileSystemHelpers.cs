@@ -29,7 +29,7 @@ internal static class FileSystemHelpers
     /// a path error: a drive PowerShell does not know (<c>Q:\x</c>, or <c>/q/x</c> mapped under
     /// <c>PSBASH_UNIX_PATHS</c>) raised <c>DriveNotFoundException</c> ("Cannot find drive") out of the
     /// cmdlet — outside its per-file error handling, so <c>cat /x</c> printed PowerShell's text and
-    /// exited 0. Such a path is returned as typed; the file access that follows then fails with the
+    /// exited 0. On Windows such a path is returned as typed; the file access that follows then fails with the
     /// ordinary not-found error every cmdlet already reports bash-style (status 1).
     /// </summary>
     public static string ProviderPath(PSCmdlet cmdlet, string psPath)
@@ -49,8 +49,10 @@ internal static class FileSystemHelpers
         string typed = psPath;
         psPath = NormalizeOperandPath(psPath);
         string resolved;
-        try { resolved = ProviderPaths.Unresolved(cmdlet.SessionState.Path, psPath); }
-        catch (System.Management.Automation.DriveNotFoundException) { return psPath; }
+        try { resolved = ProviderPaths.Unresolved(cmdlet.SessionState, psPath); }
+        catch (System.Management.Automation.DriveNotFoundException) when (OperatingSystem.IsWindows()) { return psPath; }
+        // Off Windows `a:b` is an ordinary name in the session's folder; as typed, .NET looks it up in the process's.
+        catch (System.Management.Automation.DriveNotFoundException) { resolved = SessionDirectory.FullPath(cmdlet.SessionState, psPath); }
         catch (ArgumentException) when (ClimbsPastRoot(cmdlet, psPath) is { } clamped)
         {
             // POSIX: `..` of the root is the root, so `/../../etc/x` is /etc/x and `../../../..` from any
@@ -79,12 +81,13 @@ internal static class FileSystemHelpers
         {
             var loc = cmdlet.SessionState.Path.CurrentLocation;
             if (loc.Provider.Name != "FileSystem") return null;
-            cwd = loc.ProviderPath;
+            cwd = SessionDirectory.Ahead(cmdlet.SessionState) ?? loc.ProviderPath;
         }
         catch { return null; }
-        // A PowerShell drive-qualified path other than a Windows drive letter (`HKLM:\..`) is not ours to clamp.
+        // A PowerShell drive-qualified path other than a Windows drive letter (`HKLM:\..`) is not ours to clamp; in
+        // transpiled bash it is no such path (ProviderPaths) but a name with a colon in it.
         int colon = psPath.IndexOf(':');
-        if (colon >= 0 && !(colon == 1 && OperatingSystem.IsWindows())) return null;
+        if (colon >= 0 && !(colon == 1 && OperatingSystem.IsWindows()) && !OperandsShellExpanded(cmdlet)) return null;
         try { return System.IO.Path.GetFullPath(psPath, cwd); }
         catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException) { return null; }
     }
@@ -99,9 +102,14 @@ internal static class FileSystemHelpers
     /// </summary>
     public static bool OperandsShellExpanded(PSCmdlet cmdlet)
     {
-        try { return LanguagePrimitives.IsTrue(cmdlet.SessionState.PSVariable.GetValue("global:__BashOperandsExpanded")); }
+        try { return OperandsShellExpanded(cmdlet.SessionState); }
         catch (InvalidOperationException) { return false; }   // not running in a session (unit-constructed cmdlet)
     }
+
+    /// <summary><see cref="OperandsShellExpanded(PSCmdlet)"/> for a caller that has only the session: the module's helpers,
+    /// and <see cref="ProviderPaths"/>, for which the shell has expanded <c>~</c> as well.</summary>
+    public static bool OperandsShellExpanded(SessionState session) =>
+        LanguagePrimitives.IsTrue(session.PSVariable.GetValue("global:__BashOperandsExpanded"));
 
     /// <summary>
     /// Whether a file operand is a pattern the CMDLET must expand: it holds <c>*</c> or <c>?</c> and no shell
@@ -139,7 +147,7 @@ internal static class FileSystemHelpers
         var matched = new List<string>();
         try
         {
-            matched.AddRange(ProviderPaths.Resolved(cmdlet.SessionState.Path, raw));
+            matched.AddRange(ProviderPaths.Resolved(cmdlet.SessionState, raw));
         }
         catch
         {
@@ -217,7 +225,7 @@ internal static class FileSystemHelpers
         bool wildcard = expandWildcards && (raw.IndexOf('*') >= 0 || raw.IndexOf('?') >= 0 || raw.IndexOf('[') >= 0);
         var paths = new List<string>(ResolveOperandPaths(cmdlet, raw, expandWildcards));
         string? cwd = null;
-        try { cwd = cmdlet.SessionState.Path.CurrentFileSystemLocation.ProviderPath; } catch { /* non-filesystem location */ }
+        try { cwd = SessionDirectory.StartOf(cmdlet.SessionState); } catch { /* non-filesystem location */ }
 
         foreach (var p in paths)
         {
@@ -744,6 +752,9 @@ internal static class FileSystemHelpers
         Link,
     }
 
+    /// <summary>EINVAL's text, with the reason: no bash message would explain it.</summary>
+    internal const string ColonInName = "Invalid argument (a file name cannot hold ':' on Windows)";
+
     /// <summary>ENOENT's text, as <see cref="SlashedNameErrno"/> returns it.</summary>
     public const string NoSuchFileOrDirectory = "No such file or directory";
 
@@ -754,9 +765,12 @@ internal static class FileSystemHelpers
     /// "Not a directory" for an existing non-directory, else ENOENT; link/symlink are "File exists" for any existing
     /// entry, else ENOENT. Windows and .NET drop the slash, so without this <c>ln a eight/</c> made a file <c>eight</c>
     /// and <c>install a thirteen/</c> a directory. Guard: <c>TrailingSlashOperandGuardTests</c>.
+    /// <para>A name that would be a hidden stream on Windows is refused here too (<see cref="ProviderPaths.NamesStream"/>);
+    /// for a link the system refuses it itself.</para>
     /// </summary>
     public static string? SlashedNameErrno(string path, NameUse use)
     {
+        if (use != NameUse.Link && ProviderPaths.NamesStream(path, OperatingSystem.IsWindows())) return ColonInName;
         if (!Path.EndsInDirectorySeparator(path) || Directory.Exists(path)) return null;
         var name = WithoutTrailingSeparators(path);
         if (name.Length == path.Length) return null;   // a root
@@ -1091,7 +1105,7 @@ internal static class FileSystemHelpers
     public static bool IsDevicePresent(string? path)
     {
         var kind = DevicePath.Classify(path, out int fd);
-        return kind == DeviceKind.Fd ? BashFdTable.IsOpen(fd) : kind != DeviceKind.None;
+        return kind == DeviceKind.Fd ? BashFdTable.Current.IsOpen(fd) : kind != DeviceKind.None;
     }
 
     /// <summary>

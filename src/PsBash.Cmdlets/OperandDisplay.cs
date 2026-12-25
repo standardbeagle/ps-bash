@@ -49,12 +49,14 @@ internal static class OperandDisplay
     {
         if (message.Length == 0) return message;
         string? cwd;
-        try { cwd = cmdlet.SessionState.Path.CurrentFileSystemLocation.ProviderPath; }
+        try { cwd = SessionDirectory.StartOf(cmdlet.SessionState); }
         catch { return message; } // non-filesystem location / no session state
         if (string.IsNullOrEmpty(cwd)) return message;
 
         Table.TryGetValue(cmdlet, out var names);
-        return PathInMessage(cwd).Replace(message, m => Display(m.Value, m.Groups["rest"].Value, names));
+        return PathInMessage(cwd).Replace(message, m =>
+            message.AsSpan(0, m.Index).EndsWith(SessionDirectory.FolderGoneException.Says, StringComparison.Ordinal)
+                ? m.Value : Display(m.Value, m.Groups["rest"].Value, names));
     }
 
     private static string Display(string full, string rest, Names? names)

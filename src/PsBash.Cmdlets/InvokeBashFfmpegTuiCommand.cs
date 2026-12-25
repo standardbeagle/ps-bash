@@ -40,13 +40,13 @@ public sealed class InvokeBashFfmpegTuiCommand : BashCmdlet
         }
 
         string? cwd = null;
-        try { cwd = SessionState.Path.CurrentFileSystemLocation.Path; }
-        catch { /* provider path unavailable — ffprobe inherits the process cwd */ }
+        try { cwd = SessionDirectory.StartOf(SessionState); }
+        catch { /* provider path unavailable: names start from SessionDirectory.Of */ }
 
         var operand = args.FirstOrDefault(a => !a.StartsWith('-'));
         var target = operand is null
-            ? cwd ?? Directory.GetCurrentDirectory()
-            : Path.IsPathRooted(operand) ? operand : Path.Combine(cwd ?? Directory.GetCurrentDirectory(), operand);
+            ? cwd ?? SessionDirectory.Of(SessionState)
+            : Path.IsPathRooted(operand) ? operand : Path.Combine(cwd ?? SessionDirectory.Of(SessionState), operand);
 
         if (!File.Exists(target) && !Directory.Exists(target))
         {
@@ -61,7 +61,16 @@ public sealed class InvokeBashFfmpegTuiCommand : BashCmdlet
             return;
         }
 
-        StyledInteractiveSession.RunMediaGallery(target, cwd, _stop.Token);
+        string? folder;
+        try { folder = SessionDirectory.ForProgram(SessionState); }
+        catch (SessionDirectory.FolderGoneException ex)
+        {
+            FileSystemHelpers.WriteBashError(this, "avtui: " + ex.Message);
+            FileSystemHelpers.SetLastExitCode(this, SessionDirectory.FolderGoneException.Status);
+            return;
+        }
+
+        StyledInteractiveSession.RunMediaGallery(target, folder, _stop.Token);
         FileSystemHelpers.SetLastExitCode(this, 0);
     }
 

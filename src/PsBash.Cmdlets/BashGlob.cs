@@ -12,20 +12,10 @@ public static class BashGlobText
     /// Makes <paramref name="literal"/> inert inside a glob pattern: a quoted or escaped <c>* ? [ ] \</c> must
     /// match itself (<c>"*"</c>, <c>\*</c>, <c>"$x"</c> where x holds a star), and a quoted <c>]</c> cannot close a
     /// bracket (<c>[a"$x"</c> with x=<c>]</c> stays literal). The pattern dialect is bash's own:
-    /// <c>\</c> escapes the next character and <c>/</c> separates components.
+    /// <c>\</c> escapes the next character and <c>/</c> separates components. The rule is
+    /// <see cref="PsBash.Core.Parser.BashPattern.EscapeLiteral"/>, which the emitter uses for the text it knows.
     /// </summary>
-    public static string Escape(string? literal)
-    {
-        if (string.IsNullOrEmpty(literal)) return literal ?? string.Empty;
-        if (literal.AsSpan().IndexOfAny("*?[]\\") < 0) return literal;
-        var sb = new StringBuilder(literal.Length + 4);
-        foreach (char c in literal)
-        {
-            if (c is '*' or '?' or '[' or ']' or '\\') sb.Append('\\');
-            sb.Append(c);
-        }
-        return sb.ToString();
-    }
+    public static string Escape(string? literal) => PsBash.Core.Parser.BashPattern.EscapeLiteral(literal);
 
     /// <summary>
     /// Windows: <paramref name="word"/> (plain text, <c>\</c> an ordinary character) has a file name that begins with a

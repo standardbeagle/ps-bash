@@ -33,6 +33,28 @@ internal static class WordShapes
         @"/\\*", @"$e/\\*", @"./\\*", @"a/\\*", @"$x\\*", @"a\\b\\*", @"~\\*", @"$e\*", @"{\\*,$e\\*}", @"{}\\*", "{}/x", @"$e\\*{}/x",
     ];
 
+    /// <summary>
+    /// Quoted text that would be a pattern without its quotes, in every way a script quotes. Glued to an unquoted part it
+    /// is still text: with files <c>a[b]</c> and <c>ab</c>, <c>rm "$q"$e</c> removed <c>ab</c>, and <c>rm '*'$e</c> all.
+    /// </summary>
+    private static readonly string[] Quoted =
+        ["'a[b]'", "\"a[b]\"", @"a\[b\]", "\"$q\"", "\"${q}\"", "\"$(echo 'a[b]')\"", "'*'", "\"*\"", @"\*", "\"$s\"", "'?b'", "\"photo[1]\"", "\"$f\"", "\"$d\"/", "'[ab]'", "\"[\""];
+
+    /// <summary>What stands beside it: unquoted, so split and a pattern where it holds one.</summary>
+    private static readonly string[] Unquoted =
+        ["$e", "${e}", "$1", "$x", "${e:-.jpg}", "$pat", "$set", "$(echo)", "$(echo .jpg)", "`echo b]`", "$*", "*", "[b]", "{,.jpg}", "{'*',b}", "{$pat,\"$s\"}"];
+
+    /// <summary>The setup of <see cref="InFolder"/>: four files and a folder with one more, with names that tell a name from a pattern.</summary>
+    internal const string FolderSetup = "LC_ALL=C; x='c d'; q='a[b]'; s='*'; f='photo[1]'; d=sub; e=; pat='*.txt'; set='[ab]'; set -- ''; ";
+
+    internal static readonly string[] FolderFiles = ["a[b]", "ab", "b", "photo[1].jpg", "photo1.jpg", "z.txt", "sub/m.txt", "sub/a[b]", "sub/ab"];
+
+    /// <summary>The words printed in a folder that has files: quoted and unquoted parts, alone and glued in both orders.</summary>
+    internal static IReadOnlyList<string> InFolder { get; } =
+        Quoted.Concat(Unquoted).Concat(Quoted.SelectMany(a => Unquoted, (a, b) => a + b)).Concat(Unquoted.SelectMany(a => Quoted, (a, b) => a + b))
+            .Concat(["{'a[b]',c}", "{\"$q\",c}*", "{*.txt,'*.txt'}", "'*'{a,b}*", "\"$q\"{,*}", "{a,b}'*'", "[$x]", "[$q", "\"$q\"$e$e", "$e\"$q\"$e", "\"$q\"$x\"$q\"", "\"$d/\"$pat"])
+            .Distinct().ToList();
+
     /// <summary>Words that are no word, or whose value is not the same twice.</summary>
     private static readonly (string Pattern, string Why)[] Left =
     [
@@ -54,9 +76,9 @@ internal static class WordShapes
     /// joined word is never handed to a command that writes or deletes, which on a build with a fault would act on the wrong
     /// name.
     /// </summary>
-    internal static string Script(string dir, string printf, IReadOnlyList<(int Id, string Word)> words)
+    internal static string Script(string dir, string printf, IReadOnlyList<(int Id, string Word)> words, string setup = Setup)
     {
-        var sb = new StringBuilder("cd '" + dir.Replace('\\', '/') + "' || exit 1; unset OLDPWD; ").Append(Setup).Append("echo ~; echo \"$PWD\"\n");
+        var sb = new StringBuilder("cd '" + dir.Replace('\\', '/') + "' || exit 1; unset OLDPWD; ").Append(setup).Append("echo ~; echo \"$PWD\"\n");
         foreach (var (id, word) in words)
             sb.Append("printf '%d:' ").Append(id).Append("; ").Append(printf).Append(" '«%s»' S ").Append(word).Append("; echo\n");
         return sb.ToString();

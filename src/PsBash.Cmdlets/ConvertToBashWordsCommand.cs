@@ -26,10 +26,12 @@ public sealed class ConvertToBashWordsCommand : BashCmdlet
     [AllowEmptyString]
     public string? Text { get; set; }
 
-    /// <summary>With <see cref="Fields"/>: literal text glued before the expansion (<c>=$*=</c>, <c>a$x</c>).</summary>
+    /// <summary>With <see cref="Fields"/>: what is glued before the expansion (<c>=$*=</c>, <c>"$d"/$x</c>), as PATTERN text:
+    /// the emitter escapes its quoted parts with a backslash (<c>PsEmitter.AffixPatternExpr</c>, the rule of every pattern
+    /// word), so <c>"a[b]"$e</c> arrives as <c>a\[b\]</c> and names <c>a[b]</c>. It is never split.</summary>
     [Parameter] [AllowNull] [AllowEmptyString] public string? Prefix { get; set; }
 
-    /// <summary>With <see cref="Fields"/>: literal text glued after the expansion.</summary>
+    /// <summary>With <see cref="Fields"/>: what is glued after the expansion, as pattern text like <see cref="Prefix"/>.</summary>
     [Parameter] [AllowNull] [AllowEmptyString] public string? Suffix { get; set; }
 
     /// <summary>The expansion's values, one field source each (every positional parameter, or the one variable).</summary>
@@ -48,13 +50,13 @@ public sealed class ConvertToBashWordsCommand : BashCmdlet
             ? BashWordSplitter.AffixFields(Prefix ?? "", Suffix ?? "",
                 (Fields ?? Array.Empty<object?>()).Select(f => f is null ? null : (f is PSObject p ? p.BaseObject : f).ToString()).ToList(), ifs,
                 PrefixQuoted.IsPresent, SuffixQuoted.IsPresent)
-            : BashWordSplitter.Split(Text, ifs);
+            : BashWordSplitter.Split(Text, ifs).ConvertAll(w => BashField.OfValue(w));
         bool extglob = InvokeBashShoptCommand.IsEnabled("extglob");
         foreach (var word in words)
         {
-            if (!BashWordSplitter.HasGlobChars(word, extglob))
+            if (!BashWordSplitter.HasGlobChars(word.Pattern, extglob))
             {
-                WriteObject(word);
+                WriteObject(word.Text);
                 continue;
             }
 
@@ -67,17 +69,13 @@ public sealed class ConvertToBashWordsCommand : BashCmdlet
     /// Pathname expansion of one split word (the shared <see cref="BashGlob"/> engine, so a word from a
     /// substitution globs exactly like a literal pattern: relative matches, hidden files only for a
     /// <c>.</c> pattern, sorted; no match keeps the word, <c>nullglob</c> / <c>failglob</c> honoured).
-    /// A Windows drive path written with backslashes is read as separators, not escapes.
     /// </summary>
-    private IEnumerable<string> ExpandGlob(string word)
+    private IEnumerable<string> ExpandGlob(BashField field)
     {
-        string pattern = OperatingSystem.IsWindows() && word.Length >= 3 && char.IsAsciiLetter(word[0])
-            && word[1] == ':' && word[2] == '\\' && !BashGlobText.BeginsNameWithBackslash(word)
-            ? BashPath.ToShell(word)
-            : word;
+        string word = field.Text, pattern = field.Pattern;
         if (ConvertToBashGlobCommand.IsNoGlob(SessionState) || !BashGlob.HasPattern(pattern)) return new[] { word };
 
-        string cwd = SessionState.Path.CurrentFileSystemLocation.ProviderPath;
+        string cwd = SessionDirectory.StartOf(SessionState);
         var matches = BashGlob.Expand(pattern, cwd, InvokeBashShoptCommand.IsEnabled("dotglob"),
             InvokeBashShoptCommand.IsEnabled("globstar"), InvokeBashShoptCommand.IsEnabled("nocaseglob"),
             skipDots: InvokeBashShoptCommand.IsEnabled("globskipdots"));
@@ -85,6 +83,43 @@ public sealed class ConvertToBashWordsCommand : BashCmdlet
 
         if (InvokeBashShoptCommand.IsEnabled("failglob")) ConvertToBashGlobCommand.FailGlob(this, word);
         return InvokeBashShoptCommand.IsEnabled("nullglob") ? Array.Empty<string>() : new[] { word };
+    }
+}
+
+/// <summary>
+/// One field of a split word: its text (the word when nothing matches it) and the pattern it is matched with, in which the
+/// characters that were quoted or escaped in the script match themselves.
+/// </summary>
+internal readonly record struct BashField(string Text, string Pattern)
+{
+    public override string ToString() => Text;
+
+    /// <summary>A field made of an unquoted value alone: every character of it can be pattern syntax.</summary>
+    public static BashField OfValue(string text, bool? windows = null) => Of(text, null, windows);
+
+    /// <summary>
+    /// The field of <paramref name="text"/>, where <paramref name="literal"/> marks the characters that match themselves
+    /// (null: none). In an unquoted value a backslash escapes the character after it, as in bash; one that ends the value
+    /// escapes nothing, and least of all the quoted text glued to it, so it is a backslash. On Windows, in a path that starts
+    /// with a drive (<c>C:\dir\*</c>), every backslash is a separator.
+    /// </summary>
+    public static BashField Of(string text, IReadOnlyList<bool>? literal, bool? windows = null)
+    {
+        bool win = windows ?? OperatingSystem.IsWindows();
+        bool drivePath = win && text.Length >= 3 && char.IsAsciiLetter(text[0]) && text[1] == ':' && text[2] == '\\'
+            && !BashGlobText.BeginsNameWithBackslash(text, win);
+        if (literal is null && !drivePath) return new BashField(text, text);
+        var pattern = new System.Text.StringBuilder(text.Length + 4);
+        for (int i = 0; i < text.Length; i++)
+        {
+            char c = text[i];
+            if (drivePath && c == '\\') pattern.Append('/');
+            else if (literal is not null && literal[i]) pattern.Append(BashGlobText.Escape(c.ToString()));
+            else if (c != '\\') pattern.Append(c);
+            else if (i + 1 < text.Length && !(literal is not null && literal[i + 1])) pattern.Append(c).Append(text[++i]);
+            else pattern.Append("\\\\");
+        }
+        return new BashField(text, pattern.ToString());
     }
 }
 
@@ -148,62 +183,108 @@ internal static class BashWordSplitter
     /// An empty IFS splits nothing: each value is its own field (text glued to the first and last) and empty fields
     /// are dropped. No values at all is the prefix and suffix alone (<c>=$*=</c> is <c>==</c>).
     /// </summary>
-    /// <para>The prefix and suffix are literal text: they are never split (<c>IFS=:; x=c; a:b$x</c> is <c>a:bc</c>). A
+    /// <para>The prefix and suffix are pattern text, in which a backslash makes the next character match itself (the script
+    /// quoted it). They are never split (<c>IFS=:; x=c; a:b$x</c> is <c>a:bc</c>). A
     /// quoted affix (<paramref name="prefixQuoted"/> / <paramref name="suffixQuoted"/>) anchors a field even when it is
     /// empty, as bash's quoted null does: A='  abc  ', <c>""$A</c> is <c>""</c> <c>abc</c> and <c>$A""</c> is <c>abc</c> <c>""</c>.</para>
-    public static List<string> AffixFields(string prefix, string suffix, IReadOnlyList<string?> values, string? ifs,
+    public static List<BashField> AffixFields(string prefix, string suffix, IReadOnlyList<string?> values, string? ifs,
         bool prefixQuoted = false, bool suffixQuoted = false)
     {
+        var units = new Units();
+        var words = new List<BashField>();
         if (ifs is { Length: 0 })
         {
-            var fields = new List<string>(values.Count);
-            foreach (var v in values) fields.Add(v ?? "");
-            if (fields.Count == 0) fields.Add("");
-            fields[0] = prefix + fields[0];
-            fields[^1] = fields[^1] + suffix;
-            bool keepFirst = prefixQuoted || (fields.Count == 1 && suffixQuoted), keepLast = suffixQuoted;
-            for (int i = fields.Count - 1; i >= 0; i--)
-                if (fields[i].Length == 0 && !(i == 0 && keepFirst) && !(i == fields.Count - 1 && keepLast)) fields.RemoveAt(i);
-            return fields;
+            int count = Math.Max(values.Count, 1);
+            for (int i = 0; i < count; i++)
+            {
+                bool first = i == 0, last = i == count - 1;
+                units.Clear();
+                if (first) units.AddPattern(prefix);
+                if (i < values.Count) units.AddValue(values[i]);
+                if (last) units.AddPattern(suffix);
+                bool anchored = first && (prefixQuoted || count == 1 && suffixQuoted) || last && suffixQuoted;
+                if (units.Count > 0 || anchored) words.Add(units.Field(0, units.Count));
+            }
+            return words;
         }
-        char sep = ifs is null ? ' ' : ifs[0];
-        // Each character is tagged: 0 = expansion text (split on IFS), 1 = literal affix text, 2 = a quoted-null anchor
-        // (kept in no field, but it makes the field it sits in exist).
-        var sb = new System.Text.StringBuilder(prefix.Length + suffix.Length + 16);
-        var kind = new List<byte>(prefix.Length + suffix.Length + 16);
-        void Add(string text, byte k) { sb.Append(text); for (int j = 0; j < text.Length; j++) kind.Add(k); }
-        Add(prefix, 1);
-        if (prefixQuoted) { sb.Append('\0'); kind.Add(2); }
+        units.AddPattern(prefix);
+        if (prefixQuoted) units.AddAnchor();
         for (int i = 0; i < values.Count; i++)
         {
-            if (i > 0) Add(sep.ToString(), 0);
-            Add(values[i] ?? "", 0);
+            if (i > 0) units.AddValue((ifs is null ? ' ' : ifs[0]).ToString());
+            units.AddValue(values[i]);
         }
-        if (suffixQuoted) { sb.Append('\0'); kind.Add(2); }
-        Add(suffix, 1);
-        return SplitTagged(sb.ToString(), kind, ifs ?? " \t\n");
+        if (suffixQuoted) units.AddAnchor();
+        units.AddPattern(suffix);
+        return SplitTagged(units, ifs ?? " \t\n");
     }
 
-    /// <summary><see cref="Split"/> where only characters tagged 0 can delimit and characters tagged 2 are dropped from
-    /// the fields they anchor (see <see cref="AffixFields"/>).</summary>
-    private static List<string> SplitTagged(string text, List<byte> kind, string ifs)
+    private enum UnitKind : byte
     {
-        var words = new List<string>();
-        bool IsWs(int k) => kind[k] == 0 && ifs.IndexOf(text[k]) >= 0 && IsIfsWhitespace(text[k]);
-        bool IsNonWs(int k) => kind[k] == 0 && ifs.IndexOf(text[k]) >= 0 && !IsIfsWhitespace(text[k]);
-        bool IsIfs(int k) => kind[k] == 0 && ifs.IndexOf(text[k]) >= 0;
-        var field = new System.Text.StringBuilder();
-        int i = 0, n = text.Length;
+        /// <summary>A character of the expansion: split on IFS, pattern syntax.</summary>
+        Value,
+        /// <summary>Unquoted text beside it: not split, pattern syntax.</summary>
+        Text,
+        /// <summary>Quoted or escaped text beside it: not split, matches itself.</summary>
+        Quoted,
+        /// <summary>A quoted null: no character, but it makes the field it sits in exist.</summary>
+        Anchor,
+    }
+
+    /// <summary>The characters of a word before it is split, each with where it came from.</summary>
+    private sealed class Units
+    {
+        private readonly System.Text.StringBuilder _text = new();
+        private readonly List<UnitKind> _kinds = new();
+
+        public int Count => _kinds.Count;
+        public UnitKind Kind(int i) => _kinds[i];
+        public char Char(int i) => _text[i];
+
+        public void Clear() { _text.Clear(); _kinds.Clear(); }
+
+        private void Add(char c, UnitKind kind) { _text.Append(c); _kinds.Add(kind); }
+
+        public void AddValue(string? value) { foreach (char c in value ?? "") Add(c, UnitKind.Value); }
+
+        public void AddAnchor() => Add('\0', UnitKind.Anchor);
+
+        public void AddPattern(string pattern)
+        {
+            for (int i = 0; i < pattern.Length; i++)
+                if (pattern[i] == '\\' && i + 1 < pattern.Length) Add(pattern[++i], UnitKind.Quoted);
+                else Add(pattern[i], UnitKind.Text);
+        }
+
+        public BashField Field(int from, int to)
+        {
+            var text = new System.Text.StringBuilder(to - from);
+            var literal = new List<bool>(to - from);
+            for (int i = from; i < to; i++)
+            {
+                if (_kinds[i] == UnitKind.Anchor) continue;
+                text.Append(_text[i]);
+                literal.Add(_kinds[i] == UnitKind.Quoted);
+            }
+            return BashField.Of(text.ToString(), literal);
+        }
+    }
+
+    /// <summary><see cref="Split"/> where only the expansion's characters can delimit and anchors are dropped from the
+    /// fields they make exist (see <see cref="AffixFields"/>).</summary>
+    private static List<BashField> SplitTagged(Units units, string ifs)
+    {
+        var words = new List<BashField>();
+        bool IsIfs(int k) => units.Kind(k) == UnitKind.Value && ifs.IndexOf(units.Char(k)) >= 0;
+        bool IsWs(int k) => IsIfs(k) && IsIfsWhitespace(units.Char(k));
+        bool IsNonWs(int k) => IsIfs(k) && !IsIfsWhitespace(units.Char(k));
+        int i = 0, n = units.Count;
         while (i < n && IsWs(i)) i++;
         while (i < n)
         {
-            field.Clear();
-            while (i < n && !IsIfs(i))
-            {
-                if (kind[i] != 2) field.Append(text[i]);
-                i++;
-            }
-            words.Add(field.ToString());
+            int start = i;
+            while (i < n && !IsIfs(i)) i++;
+            words.Add(units.Field(start, i));
             if (i >= n) break;
 
             if (IsWs(i))
@@ -224,13 +305,15 @@ internal static class BashWordSplitter
         return words;
     }
 
-    /// <summary>A pattern character, or with <paramref name="extglob"/> an extglob group (<c>${undef:-@(foo|bar).py}</c> globs).</summary>
-    public static bool HasGlobChars(string word, bool extglob = false)
+    /// <summary>An unescaped pattern character, or with <paramref name="extglob"/> an extglob group (<c>${undef:-@(foo|bar).py}</c> globs).</summary>
+    public static bool HasGlobChars(string pattern, bool extglob = false)
     {
-        if (word.AsSpan().IndexOfAny('*', '?', '[') >= 0) return true;
-        if (!extglob) return false;
-        for (int i = 0; i + 1 < word.Length; i++)
-            if (word[i] is '@' or '+' or '!' && word[i + 1] == '(') return true;
+        for (int i = 0; i < pattern.Length; i++)
+        {
+            if (pattern[i] == '\\') { i++; continue; }
+            if (pattern[i] is '*' or '?' or '[') return true;
+            if (extglob && pattern[i] is '@' or '+' or '!' && i + 1 < pattern.Length && pattern[i + 1] == '(') return true;
+        }
         return false;
     }
 

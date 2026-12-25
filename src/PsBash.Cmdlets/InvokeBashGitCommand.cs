@@ -469,18 +469,21 @@ public sealed class InvokeBashGitCommand : BashCmdlet
         return true;
     }
 
-    /// <summary>Spawn the git binary (bounded + kill-tree) in the session's current directory. False = git not found.</summary>
+    /// <summary>Spawn the git binary (bounded + kill-tree) in the session's current directory. False: it could not start, which is reported.</summary>
     private bool TryRunGit(IReadOnlyList<string> args, out BashRuntime.ChildProcessResult result)
     {
         result = default;
-        string? cwd = null;
-        try { cwd = SessionState.Path.CurrentFileSystemLocation.Path; }
-        catch { /* provider path unavailable — inherit the process cwd */ }
-
         try
         {
+            string? cwd = SessionDirectory.ForProgram(SessionState);
             result = RunGitCapture(cwd, args, _stop.Token);
             return true;
+        }
+        catch (SessionDirectory.FolderGoneException ex)
+        {
+            FileSystemHelpers.WriteBashError(this, "psgit: " + ex.Message);
+            FileSystemHelpers.SetLastExitCode(this, SessionDirectory.FolderGoneException.Status);
+            return false;
         }
         catch (System.ComponentModel.Win32Exception)
         {
@@ -497,7 +500,7 @@ public sealed class InvokeBashGitCommand : BashCmdlet
     /// TTY and buffers output, so an un-answerable prompt fails fast with "terminal prompts disabled"
     /// instead of blocking to the timeout. Non-terminal auth (SSH agent, cached / GUI credential
     /// helpers) is unaffected and reuses your configured git auth. Throws Win32Exception if git is
-    /// not on PATH.
+    /// not on PATH, <see cref="SessionDirectory.FolderGoneException"/> where <paramref name="workingDir"/> is gone.
     /// </summary>
     internal static BashRuntime.ChildProcessResult RunGitCapture(string? workingDir, IReadOnlyList<string> args, CancellationToken stop = default)
     {
@@ -512,10 +515,7 @@ public sealed class InvokeBashGitCommand : BashCmdlet
         {
             psi.ArgumentList.Add(a);
         }
-        if (!string.IsNullOrEmpty(workingDir))
-        {
-            try { psi.WorkingDirectory = workingDir; } catch { /* inherit process cwd */ }
-        }
+        SessionDirectory.StartIn(psi, workingDir);
         psi.Environment["GIT_TERMINAL_PROMPT"] = "0";
         // A cmdlet run (stoppable) has no time limit; the interactive TUI's status probes keep the default budget.
         return BashRuntime.RunChildProcess(psi, stop.CanBeCanceled ? BashRuntime.NoTimeLimit : null, null, stop);

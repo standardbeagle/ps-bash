@@ -6,6 +6,23 @@ the most recent releases to stay under the PSGallery ReleaseNotes size cap; this
 file is the complete history. See also the GitHub releases:
 https://github.com/standardbeagle/ps-bash/releases
 
+## Unreleased
+
+**Quoted text beside a variable is text.** `"$x"$e` with `x='a[b]'` was taken for a pattern and gave the file `ab`; `'*'$e` and `{'*',c}`
+gave every file in the folder. Only unquoted text and the value of an unquoted variable are a pattern now, as in bash.
+
+**A quoted `~/x` and a name such as `Temp:x` are file names.** `cat '~/x'` read the file in your home folder, and `cat Temp:x` read `/tmp/x`.
+In a bash script they now mean the file of that name, as in bash. On Windows `C:/x` is still the drive. A ps-bash command that you call
+from PowerShell yourself still reads both the way PowerShell does. `[ -e 'q[b]' ]` no longer says yes for a file `qb`, and `pushd 'd[1]'`
+no longer enters `d1`.
+On Windows, which keeps the `:` for hidden streams, a command that would create `Temp:x` stops with an error instead of hiding the text in one.
+
+**A file named like an option can be read with `<`.** `cat < -n` and `x=$(< -n)` failed. A name that begins with `-` is only a name there.
+
+**The host log says when a host could not write its own file.** ps-bash's shared host writes a small file with its process id, by which
+`ps-bash host list` and `kill` find it. When that failed, the host kept working and nothing told you why it was missing. It still keeps
+working, and the host log now has a line `host metadata not written` with the path and the error.
+
 ## v0.15.14
 
 **On Windows, `/tmp` can no longer be the root of the drive.** `/tmp` was put together from `TEMP` each time it was used. With `TEMP`
@@ -46,9 +63,54 @@ one of them when the two differ. On Windows a script that points `HOME` at its o
 (`HOME=$d; ...; rm -rf "$d"`) is therefore refused now, as it already was on Linux and macOS. Use a folder inside it as the home:
 `mkdir "$d/home"; HOME=$d/home; ...; rm -rf "$d"`.
 
-**The host log says when a host could not write its own file.** ps-bash's shared host writes a small file with its process id, by which
-`ps-bash host list` and `kill` find it. When that failed, the host kept working and nothing told you why it was missing. It still keeps
-working, and the host log now has a line `host metadata not written` with the path and the error.
+**Inside a folder whose name holds a backslash, commands no longer work in the folder before it (Linux, macOS).** After `cd 'a\b'`,
+`pwd` named `a\b`, but PowerShell's location cannot enter such a folder and stayed where it was, and most commands went by it. So
+`cd 'a\b' && rm notes` removed `notes` in the folder you came from. Confirmed in 0.15.7 and 0.15.13 on Linux and macOS:
+
+- Deleting, moving and overwriting: `rm`, `rmdir`, `mv`, `cp`, `install`, `ln -f`, `sed -i`, `gzip`, `tee`, `sort -o`, `uniq IN OUT`,
+  `find -delete`, `find -exec rm`, `xargs rm`, awk's `print >`, sed's `w`, `exec N>`, and every program (`/bin/rm`, `sh -c 'echo > f'`),
+  also in a subshell, a job, `bash -c`, `nohup` and `env`.
+- Creating: `touch`, `mkdir`, `mktemp`, `ln -s`, `split`, `tar`, `git init`; `chmod` changed the mode there.
+- Reading: `cat`, `ls`, `grep`, `head`, `tail`, `sort`, `sed`, `awk`, `find`, `< f`, `$(< f)`, globs, `. ./script`, `./prog`.
+- `[ -e f ]`, `[[ -f f ]]`, `stat`, `wc -c < f` and `du` did not find a file that was there.
+
+A plain `>` or `>>` wrote to the right folder. `bash -c 'echo x > f'` did not in 0.15.7. Windows isn't affected: `\` separates there.
+For earlier versions: use full paths in such a folder.
+
+In such a folder `pwd -P`, `realpath` and `readlink -f` now name it `a\b`, not `a/b`, and `cd` by a path with `..` that ends in such a
+folder is no longer refused.
+
+**When the folder a script stands in is removed or renamed, later commands report an error instead of working in another folder.** After
+`( cd /other; rmdir "$dir" )`, for example, a relative name in the script itself meant one in `/other`, with status 0. Seen in 0.15.7 and
+0.15.13 on Linux, macOS and Windows. The script now stays in the folder that is gone: `pwd` and `$PWD` name it, relative names fail, and
+`cd` to a full path leads out of it. Two things are stricter than bash:
+
+- After a rename, relative names fail. bash follows the renamed folder.
+- A program (`git`, `/bin/ls`) started from such a folder can be refused with status 126, `the current folder is gone`. bash starts it.
+  Commands inside awk, sed's `e` command and `bash -l` are always refused there; `sed -i` then leaves the file as it was.
+
+A script that stops for this reason needs a `cd` to a full path before the next command: `cd /; rm -rf "$tmp"; git -C "$repo" status`.
+
+**`sed -i.bak` makes its backup when the edit is done**, as GNU sed does. An edit that stopped with an error left a backup, or replaced
+an earlier one.
+
+**A name with a colon (`a:b`) is a file in the current folder (Linux, macOS).** Some commands looked it up in the folder of the shared
+host's process, which another shell may have moved.
+
+**On macOS, closing a terminal no longer hangs.** When a program outlived the interactive shell that had started it, `ps-bash` could wait
+forever while it closed the terminal. Seen in 0.15.7 in our tests; 0.15.13 was not checked.
+
+**`history` keeps listing new commands after `( ... )` in a terminal that embeds ps-bash.** Such a terminal can give ps-bash its own
+history list. The first subshell replaced that list with a copy, so `history` stopped at the commands before it. The terminal's list now
+stays in place, and what the subshell did to the history is still undone. `( history -w file )` no longer makes a later `history -a`
+skip the commands before the subshell.
+
+**Differs from bash:** `pushd` from a folder whose name holds a backslash is refused with status 1 and moves nothing (`pushd` into one
+works).
+
+**The launch order of background jobs is tested by turn, not by clock.** Jobs start as before. A test failed on macOS because it compared
+the times that two jobs' first commands read, and those can swap by a fraction of a millisecond. ps-bash gives jobs their turns in launch
+order; the first commands of two jobs started right after each other can still run in either order.
 
 ## v0.15.13
 

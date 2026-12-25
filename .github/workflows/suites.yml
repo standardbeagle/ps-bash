@@ -115,6 +115,14 @@ jobs:
           PSBASH_TEST_EVIDENCE: ${{ github.workspace }}/TestResults/diag # a failed test's host log goes here
         run: ./scripts/ci-suite.sh ${{ matrix.suite }}
 
+      # Who sends which signal, uploaded only when this job fails or its agent disappears; the action says why.
+      - uses: ./.github/actions/signal-recorder
+        if: >-
+          matrix.suite == 'Shell' && runner.os == 'macOS' &&
+          (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        continue-on-error: true # Not blocking because the recorder is evidence about the machine, not a test.
+        timeout-minutes: 1
+
       # macOS: in the background, and every four minutes the job uploads what the suite has written so far. A macOS machine
       # once went silent in the middle of a suite, and nothing was left of it (scripts/ci-suite-watched.sh).
       - name: Start ${{ matrix.suite }}.Tests (macOS)

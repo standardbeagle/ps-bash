@@ -56,6 +56,8 @@ Every step sorts the same way: all entries together, compared with `StringCompar
 
 When the target is neither on disk nor claimed by a custom provider, `Get-BashLsProviderEntries` calls `Get-Item` and, for a container, `Get-ChildItem`. Each item becomes a `PsBash.LsEntry` through `Get-LsEntryFromPsItem`. These entries have read-only permissions (`dr-xr-xr-x` or `-r--r--r--`), no owner or group, and a size only when the item has a `Length`.
 
+This step is for `ls` called from PowerShell. In the ps-bash shell an operand is a file name, as in bash, so `ls Env:` prints `ls: cannot access 'Env:': No such file or directory`. A custom provider is asked in both.
+
 A target that resolves nowhere prints `ls: cannot access 'NAME': No such file or directory` and sets exit status 2.
 
 ## Bash compatibility

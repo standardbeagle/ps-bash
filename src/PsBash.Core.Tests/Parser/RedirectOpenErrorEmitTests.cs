@@ -61,7 +61,7 @@ public class RedirectOpenErrorEmitTests
     [Fact]
     public void Transpile_LoneFileReadWithItsOwnRedirect_KeepsReadingTheFile()
         // x=$(< nofile 2>/dev/null): the redirect applies; it was emitted as a command after a pipe (a parse error).
-        => Assert.Contains("Get-Content", T("x=$(< nofile 2>/dev/null)"));
+        => Assert.Contains("Invoke-BashCat nofile", T("x=$(< nofile 2>/dev/null)"));
 
     // ── the line of the diagnostic ──────────────────────────────────────────────────────────────
 

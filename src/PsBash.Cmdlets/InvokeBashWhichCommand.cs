@@ -104,8 +104,10 @@ public sealed class InvokeBashWhichCommand : BashCmdlet
                     "param($n, $all) @(Get-Command -Name $n -All:$all -ErrorAction SilentlyContinue)",
                     name, showAll);
 
-            // A program is looked up in the shell's PATH (a name with a slash is a file, wherever PATH points).
-            bool ownLookup = shellPath is not null && name.IndexOfAny(['/', '\\']) < 0;
+            // A program is looked up in the shell's PATH (a name with a slash is a file, wherever PATH points), and a file
+            // Get-Command would look for elsewhere by its own path.
+            string? own = ProgramPaths.Own(SessionState, name);
+            bool ownLookup = own is not null || (shellPath is not null && name.IndexOfAny(['/', '\\']) < 0);
             var matches = new List<(string Path, string Type)>();
 
             foreach (var raw in cmds)
@@ -130,7 +132,8 @@ public sealed class InvokeBashWhichCommand : BashCmdlet
 
             if (ownLookup)
             {
-                foreach (var file in PsBash.Core.ExecutableLookup.FindAll(name, shellPath!.Select(BashRuntime.MapPath)))
+                foreach (var file in own is null ? PsBash.Core.ExecutableLookup.FindAll(name, shellPath!.Select(BashRuntime.MapPath))
+                             : PsBash.Core.ExecutableLookup.IsExecutableFile(own) ? [own] : [])
                     matches.Add((PsBash.Core.BashPath.ToShell(file), "application"));
             }
 

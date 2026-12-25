@@ -363,7 +363,7 @@ public sealed class InvokeBashFileCommand : BashCmdlet
     {
         try
         {
-            var rel = Path.GetRelativePath(SessionState.Path.CurrentLocation.Path, resolved);
+            var rel = Path.GetRelativePath(SessionDirectory.StartOf(SessionState), resolved);
             return rel.StartsWith("..", StringComparison.Ordinal) || Path.IsPathRooted(rel) ? resolved : BashPath.ToShell(rel);
         }
         catch { return resolved; }

@@ -115,8 +115,9 @@ public class BashLocatorTests
         var psi = BashLocator.BuildPsi(host, "echo hello");
 
         Assert.NotNull(psi);
-        Assert.Equal("/bin/bash", psi!.FileName);
-        Assert.Equal(new[] { "-c", BashLocator.NativeArgv0Bash, "/bin/bash", "echo hello" }, psi.ArgumentList);
+        var bash = new[] { "/bin/bash", "-c", BashLocator.NativeArgv0Bash, "/bin/bash", "echo hello" };
+        var expected = OperatingSystem.IsLinux() ? new[] { "env", "--default-signal=PIPE" }.Concat(bash) : bash;
+        Assert.Equal(expected, psi!.ArgumentList.Prepend(psi.FileName));
     }
 
     [Fact]
@@ -155,6 +156,24 @@ public class BashLocatorTests
         Assert.StartsWith("bash: line ", await stderr);
         Assert.EndsWith(": unset: cannot simultaneously unset a function and a variable\n", await stderr);
         Assert.Equal(3, p.ExitCode);
+    }
+
+    // REGRESSION: .NET ignores SIGPIPE and bash inherited that, so a recording on Linux held "yes: standard output:
+    // Broken pipe" where a terminal, and every cassette recorded through wsl.exe, shows nothing.
+    [SkippableFact]
+    public async Task BashLocator_BuildPsi_NativeHost_AStoppedWriterEndsSilently()
+    {
+        Skip.If(!OperatingSystem.IsLinux() || !File.Exists("/bin/bash"), "needs Linux's /bin/bash and env");
+        var psi = BashLocator.BuildPsi(new BashHost(BashHostKind.Native, "/bin/bash", "5.0", "C"),
+            "yes | head -1; echo ${PIPESTATUS[0]}")!;
+        using var p = System.Diagnostics.Process.Start(psi)!;
+        p.StandardInput.Close();
+        var stdout = p.StandardOutput.ReadToEndAsync();
+        var stderr = p.StandardError.ReadToEndAsync();
+        await p.WaitForExitAsync();
+
+        Assert.Equal("", await stderr);
+        Assert.Equal("y\n141\n", await stdout);
     }
 
     // ── Integration: Find() and actually run bash if available ───────────────

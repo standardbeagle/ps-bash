@@ -497,8 +497,8 @@ programs, `for` lists and array assignments never expanded at all — `echo *` p
 iterated over absolute Windows paths including `.hid`.
 
 **Decision: every consumer gets names, expanded at the emitter step.** A glob word (`IsGlobWord`: a word
-with an unquoted `*`, `?` or `[set]` whose other parts are literals, quotes, expansions or a tilde; extglob,
-process substitution and quoted-brace mixes excluded) becomes `@(ConvertTo-BashGlob <pattern>)`:
+with an unquoted `*`, `?` or `[set]` whose other parts are literals, quotes, expansions or a tilde; process
+substitution excluded) becomes `@(ConvertTo-BashGlob <pattern>)`:
 
 ```powershell
 echo *.txt    ->  & { $__bashsplat0 = @(ConvertTo-BashGlob '*.txt'); Invoke-BashEcho @__bashsplat0 }
@@ -511,10 +511,18 @@ echo sub/{a,b}* -> … @(@('sub/a*','sub/b*') | ConvertTo-BashGlob) …   (brace
 It rides the RC-7 splat hoist (`IsUnquotedSplitWord` / `EmitCommandWithSplatArgs`, and the flat-list forms
 for `for`, arrays and `set --`), so an empty result (nullglob) is zero arguments and a pipe-stage input is
 forwarded (`$input | cmd @__bashsplat0`). The pattern text (`EmitGlobPatternExpr`) is bash's own dialect:
-glob parts verbatim, every quoted or escaped `* ? [ \` backslash-escaped (`"*"`, `\*`, `'a?'`), quoted
-expansions escaped at run time through `[PsBash.Cmdlets.BashGlobText]::Escape`, unquoted `$x` / `$(cmd)`
+glob parts verbatim, every quoted or escaped `* ? [ ] \ ( | )` backslash-escaped (`"*"`, `\*`, `'a?'`), quoted
+expansions escaped at run time through `[PsBash.Cmdlets.BashGlobText]::Escape` (one rule for both,
+`BashPattern.EscapeLiteral`), an unquoted bracket left as it is (`[$set]`), unquoted `$x` / `$(cmd)`
 spliced in active, `/tmp/` and a drive prefix mapped like any path word (forward slashes), and the `/` the
 parser eats after `~` re-added. A word with no unquoted glob part is unchanged (`echo "*"`, `echo \*`).
+
+The same pattern text is what a word glued to an unquoted expansion hands to `ConvertTo-BashWords -Prefix … -Suffix …`
+(`AffixPatternExpr`): only the value is split, only the value and unquoted text are a pattern. `"$x"$e` with
+x=`a[b]` is the name `a[b]`; it used to be sent as plain text and matched `ab`. Brace items are read as the script wrote
+them (`BracedTuple.Written`), and each resulting word is a pattern only if it still has an unquoted one
+(`EmitBraceGlobArray`): `{*.txt,'*.txt'}` is the matches and the name `*.txt`. Tests: `WordShapeTests` (`InFolder`),
+`QuotedPartsAreTextTests`.
 
 The engine (`Cmdlets/BashGlob.cs`, `ConvertTo-BashGlob`, fnmatch core shared with `ls -I` as `LsGlob`):
 `/`-separated components matched directory by directory (`*` `?` `[set]` `[!set]` `[^set]` ranges
@@ -888,7 +896,8 @@ The `$global:__BashErrexit` guard variable prevents strict-mode crashes when che
 
 ### `cd`
 
-`EmitCd` resolves the target against `[System.Environment]::CurrentDirectory` and, on success,
+`EmitCd` resolves the target against the session's own folder (`BashRuntime.CdBase` -> `SessionDirectory.Of`: the path
+`cd` went by while it names the session's PowerShell location, else that location) and, on success,
 updates `$global:__PsBashCwd`, `CurrentDirectory`, `$env:PWD`, and `Set-Location`. Every
 successful `cd` first records the directory it is leaving into `$env:OLDPWD` (captured before
 `CurrentDirectory` is overwritten) — this is what makes `cd -` work.
@@ -896,6 +905,9 @@ successful `cd` first records the directory it is leaving into `$env:OLDPWD` (ca
 - `cd` (no args) / `cd ~` -> `$HOME`
 - `cd -` -> `$env:OLDPWD`, and like bash echoes the directory it lands in (`Write-Output`).
   When `$OLDPWD` is unset it fails with `cd: OLDPWD not set` instead of resolving an empty path.
+- The process's current folder is written when a shell moves and never read back as the shell's: one process can hold
+  several sessions, and a job is a runspace of the same process. `pushd`, redirects and a subshell's restore follow the
+  same rule (guard: `SessionDirectoryGuardTests`). A folder PowerShell's location cannot enter: [paths.md](paths.md).
 - The process moves first (`BashRuntime.EnterDirectory` -> `WorkingDirectory.TryEnter`). When the OS refuses a directory that
   exists (`Permission denied`, on Windows `File name too long`), `cd` reports it, sets status 1, and changes nothing else.
 - A missing directory emits `cd: <target>: No such file or directory` and sets `$LASTEXITCODE = 1`.

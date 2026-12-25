@@ -90,6 +90,16 @@ public abstract record WordPart : BashNode
         /// </summary>
         public ImmutableArray<int> QuotedEmpty { get; init; }
 
+        /// <summary>
+        /// The items as the script wrote them, quotes and backslashes included; <see cref="Items"/> has them removed. Only
+        /// this tells a quoted pattern character from an unquoted one (<c>{'*',b}</c> is the word <c>*</c>, not every
+        /// file). Default: written like the items (a letter range).
+        /// </summary>
+        public ImmutableArray<string> Written { get; init; }
+
+        /// <summary>Item <paramref name="index"/> as written (see <see cref="Written"/>).</summary>
+        public string ItemAsWritten(int index) => Written.IsDefault ? Items[index] : Written[index];
+
         /// <summary>True when item <paramref name="index"/> is a quoted empty string, not a bare empty slot.</summary>
         public bool IsQuotedEmpty(int index) => !QuotedEmpty.IsDefault && QuotedEmpty.Contains(index);
     }

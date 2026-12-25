@@ -767,7 +767,7 @@ public sealed class InvokeBashTarCommand : BashCmdlet
     {
         string destDir = !string.IsNullOrEmpty(changeDir)
             ? changeDir!
-            : SessionState.Path.CurrentLocation.ProviderPath;
+            : SessionDirectory.StartOf(SessionState);
 
         var owned = new List<IDisposable>();
         TarReader? reader = null;
@@ -831,6 +831,14 @@ public sealed class InvokeBashTarCommand : BashCmdlet
                 if (keepOldFiles && entry.EntryType != TarEntryType.Directory && PathEntryExists(targetPath))
                 {
                     FileSystemHelpers.WriteBashError(this, $"tar: {name}: Cannot open: File exists");
+                    FileSystemHelpers.SetLastExitCode(this, 2);
+                    continue;
+                }
+
+                // Windows: the member `a.txt:b` would be a hidden stream of `a.txt`.
+                if (ProviderPaths.NamesStream(targetPath, OperatingSystem.IsWindows()))
+                {
+                    FileSystemHelpers.WriteBashError(this, $"tar: {name}: Cannot open: {FileSystemHelpers.ColonInName}");
                     FileSystemHelpers.SetLastExitCode(this, 2);
                     continue;
                 }

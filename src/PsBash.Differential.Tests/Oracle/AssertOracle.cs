@@ -108,32 +108,40 @@ public static class AssertOracle
     //      mid-run cannot leak recording mode into another test's comparison.
     //   2. BeginUpdateGoldens(), an AsyncLocal scope only the current async flow
     //      observes. A concurrently running test captured its own
-    //      ExecutionContext and stays in compare mode.
+    //      ExecutionContext and stays in the mode it was in.
+    // BeginCompareGoldens() is the opposite scope: it holds a flow in compare
+    // mode even in an UPDATE_GOLDENS=1 run, for a test about comparing.
     private static readonly bool EnvUpdateGoldens = string.Equals(
         Environment.GetEnvironmentVariable("UPDATE_GOLDENS"),
         "1",
         StringComparison.Ordinal);
 
-    private static readonly AsyncLocal<bool> ScopedUpdateGoldens = new();
+    // null: no scope is open, so EnvUpdateGoldens decides.
+    private static readonly AsyncLocal<bool?> ScopedUpdateGoldens = new();
 
     /// <summary>
     /// Enters golden-recording mode for the current async flow only; dispose to
     /// leave. Use for the self-tests and any in-process recording workflow.
     /// Other tests running concurrently in their own flows are unaffected.
     /// </summary>
-    public static IDisposable BeginUpdateGoldens()
-    {
-        var prior = ScopedUpdateGoldens.Value;
-        ScopedUpdateGoldens.Value = true;
-        return new RecordingScope(prior);
-    }
+    public static IDisposable BeginUpdateGoldens() => new RecordingScope(record: true);
+
+    /// <summary>
+    /// Holds the current async flow in compare mode, also when the process
+    /// started with <c>UPDATE_GOLDENS=1</c>; dispose to leave.
+    /// </summary>
+    internal static IDisposable BeginCompareGoldens() => new RecordingScope(record: false);
 
     private sealed class RecordingScope : IDisposable
     {
-        private readonly bool _prior;
+        private readonly bool? _prior;
         private bool _disposed;
 
-        public RecordingScope(bool prior) => _prior = prior;
+        public RecordingScope(bool record)
+        {
+            _prior = ScopedUpdateGoldens.Value;
+            ScopedUpdateGoldens.Value = record;
+        }
 
         public void Dispose()
         {
@@ -210,16 +218,27 @@ public static class AssertOracle
     /// cassetted: they run live under Live/Record and skip-with-reason under
     /// Replay rather than diffing against a stale frozen value.
     /// </param>
+    /// <param name="knownGap">
+    /// Why ps-bash is known to differ here. The case is skipped with that reason; Record still refreshes the cassette
+    /// first, so the bash side stays audited.
+    /// </param>
+    /// <param name="sinceBash">
+    /// The first bash (<c>major.minor</c>) that behaves this way. Live and Record skip on an older one, whose answer
+    /// would replace the recorded one; Replay always compares.
+    /// </param>
     /// <exception cref="XunitException">When outputs differ, or (Replay) the cassette is missing.</exception>
     public static async Task EqualAsync(
         string script,
         TimeSpan? timeout = null,
-        bool liveOnly = false)
+        bool liveOnly = false,
+        string? knownGap = null,
+        string? sinceBash = null)
     {
         if (PsBash.Testing.ScriptCapture.TryCapture(script, liveOnly)) return;
         Skip.If(Fixture.PsBashPath is null, "ps-bash binary not found -- build PsBash.Shell first");
 
         var mode = OracleCassette.CurrentMode;
+        Skip.If(knownGap is not null && mode != OracleRunMode.Record, "known gap: " + knownGap);
 
         if (mode == OracleRunMode.Replay)
         {
@@ -250,6 +269,7 @@ public static class AssertOracle
         // Live or Record: both need a bash host.
         var host = BashLocator.Find();
         Skip.If(!host.IsAvailable, "oracle: no bash available");
+        Skip.If(IsOlder(host.Version, sinceBash), $"oracle: bash {host.Version} is older than {sinceBash}, which this case records");
 
         var (bashResult, psBashResult) = await Fixture.RunBothAsync(script, timeout);
 
@@ -267,7 +287,19 @@ public static class AssertOracle
                 ExitCode: bashResult.ExitCode));
         }
 
+        Skip.If(knownGap is not null, "known gap: " + knownGap);
         AssertMatches(script, bashResult, psBashResult);
+    }
+
+    /// <summary>
+    /// Whether bash <paramref name="version"/> (<c>5.2.21(1)-release</c>) precedes <paramref name="since"/>
+    /// (<c>5.3</c>). A version that cannot be read counts as new enough: the comparison then speaks for itself.
+    /// </summary>
+    internal static bool IsOlder(string? version, string? since)
+    {
+        if (since is null) return false;
+        var digits = System.Text.RegularExpressions.Regex.Match(version ?? "", @"^\d+\.\d+").Value;
+        return Version.TryParse(digits, out var have) && have < Version.Parse(since);
     }
 
     /// <summary>
@@ -315,10 +347,11 @@ public static class AssertOracle
     ///
     /// Recording is enabled per call by <paramref name="updateGoldens"/> when it
     /// is not null, otherwise by the current recording mode: the
-    /// <c>UPDATE_GOLDENS=1</c> environment variable read at process start, or an
-    /// active <see cref="BeginUpdateGoldens"/> scope. Recording refuses a failed
-    /// spawn (non-zero exit or crash stderr) rather than overwrite a tracked
-    /// golden with empty output.
+    /// innermost open <see cref="BeginUpdateGoldens"/> or
+    /// <see cref="BeginCompareGoldens"/> scope, or without one the
+    /// <c>UPDATE_GOLDENS=1</c> environment variable read at process start. Recording refuses
+    /// a failed spawn (non-zero exit or crash stderr) rather than overwrite a
+    /// tracked golden with empty output.
     ///
     /// Never skips due to bash unavailability — golden mode is designed for
     /// platforms without live bash.
@@ -348,7 +381,7 @@ public static class AssertOracle
         Skip.If(Fixture.PsBashPath is null, "ps-bash binary not found -- build PsBash.Shell first");
 
         var goldenPath = GoldenFilePath(testName);
-        var recording = updateGoldens ?? (ScopedUpdateGoldens.Value || EnvUpdateGoldens);
+        var recording = updateGoldens ?? ScopedUpdateGoldens.Value ?? EnvUpdateGoldens;
 
         // QA rubric Directive 6: golden output must be machine-independent.
         // Spawn ps-bash under a canonical environment — the inherited block is
