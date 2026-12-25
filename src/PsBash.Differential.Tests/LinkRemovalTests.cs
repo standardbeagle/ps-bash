@@ -22,7 +22,7 @@ public class LinkRemovalTests
     [InlineData("rm -rf p/link p/link")]
     public Task ALinkThatCannotBeRemoved_LeavesItsTargetAlone(string command)
     {
-        Skip.If(OperatingSystem.IsWindows(), "the folder's mode does not stop a removal there");
+        Skip.If(OperatingSystem.IsWindows(), "Windows: the folder's mode does not stop a removal there");
         return AssertOracle.EqualAsync(Setup + command + " 2>/dev/null" + Left, timeout: TimeSpan.FromSeconds(30));
     }
 }
