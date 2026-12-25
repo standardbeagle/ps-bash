@@ -148,7 +148,7 @@ public static partial class PsEmitter
         => WithFdPrelude(all, commandName, () => { emit(); return 0; });
 
     /// <summary>A simple command, emitted with its name known to the redirect model (<see cref="_redirectCommandName"/>).</summary>
-    private static string EmitSimple(Command.Simple cmd)
+    private static string EmitSimpleWithRedirectName(Command.Simple cmd)
     {
         var priorName = _redirectCommandName;
         _redirectCommandName = cmd.Words.Length > 0 ? GetLiteralValue(cmd.Words[0]) : null;

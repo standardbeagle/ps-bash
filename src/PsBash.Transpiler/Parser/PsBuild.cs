@@ -1619,23 +1619,6 @@ public static class PsBuild
     public static string ReadWriteInputOpen(string target, string ok) =>
         "$global:LASTEXITCODE = 0; " + TouchRedirectTarget(target, append: true) + "; if ($global:LASTEXITCODE -eq 0) { " + ok + " }";
 
-    // ───────────────────────── Descriptor table steps ──────────────────────────
-
-    /// <summary>
-    /// <c>Invoke-BashExecFd N 'OP' TARGET</c>: open, duplicate or close numbered descriptor <paramref name="fd"/> in the
-    /// shell's descriptor table (operator <c>&lt;&lt;&lt;</c>: TARGET is the text to read). <paramref name="targetArg"/> is an
-    /// emitted argument (a quoted word, or a parenthesized expression).
-    /// </summary>
-    public static string ExecFd(int fd, string op, string targetArg) =>
-        "Invoke-BashExecFd " + fd.ToString(System.Globalization.CultureInfo.InvariantCulture) + " " + SingleQuote(op) + " " + targetArg;
-
-    /// <summary><c>{name}OP TARGET</c>: the runtime allocates a descriptor (10 up), opens it and stores its number in name.</summary>
-    public static string ExecFdNamed(string variable, string op, string targetArg) =>
-        "Invoke-BashExecFd -Variable " + SingleQuote(variable) + " -Operator " + SingleQuote(op) + " -Target " + targetArg;
-
-    /// <summary><c>N&gt;&amp;-</c>: close descriptor <paramref name="fd"/>.</summary>
-    public static string ExecFdClose(int fd) => ExecFd(fd, ">&", "'-'");
-
     /// <summary>
     /// The <c> | Invoke-BashRedirect …</c> stage that applies a command's final stdout/stderr
     /// destinations (see <c>PsEmitter.AppendRedirectTail</c>). Targets are emitted ARGUMENT-mode
