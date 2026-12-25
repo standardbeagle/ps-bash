@@ -57,7 +57,7 @@ public class CpMvDifferentialTests
     [SkippableFact] public Task Cp_DirDot_CopiesTheContents() =>
         Eq("d=$(mktemp -d) && cd \"$d\" && { mkdir -p s/k d e f g && echo 1 > s/f && echo 2 > s/k/g && echo 3 > s/.h && echo old > d/f; "
             + "cp -r s/. d; echo rc=$?; cp -r ./s/./ e/; echo rc=$?; cp -a s/k/.. f; echo rc=$?; (cd s && cp -r . ../g); echo rc=$?; "
-            + "cp -r s/. new; echo rc=$?; cat d/f; find . | sort; }; cd /; rm -rf \"$d\"");
+            + "cp -r s/. new; echo rc=$?; cat d/f; find . | LC_ALL=C sort; }; cd /; rm -rf \"$d\"");
 
     [SkippableFact] public Task Cp_DirDot_NamesTheDestinationAsGnuDoes() =>
         Eq("d=$(mktemp -d) && cd \"$d\" && { mkdir -p s d && echo 1 > s/f; cp -rv s/. d; cp -rv s/. new; ln -s s l; mkdir t; "
