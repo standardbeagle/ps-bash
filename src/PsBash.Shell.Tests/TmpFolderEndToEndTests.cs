@@ -281,6 +281,19 @@ public sealed class TmpFolderEndToEndTests : IDisposable
         Assert.Equal("mine", await Prints($"export TEMP='{Folder("other")}' TMP='C:\\'; {road}", Env(("TEMP", mine), ("TMP", mine))));
     }
 
+    // The file of a `<` whose name comes from a variable.
+    [SkippableTheory]
+    [InlineData("f=/tmp/marker-here; cat < $f")]
+    [InlineData("d=/tmp; while read -r l; do echo \"$l\"; done < $d/marker-here")]
+    [InlineData("d=/tmp; x=$(< \"$d/marker-here\"); echo \"$x\"")]
+    public async Task AnInputRedirectFromAVariable_ReadsTheCallersTmp(string script)
+    {
+        NeedsWindows();
+        var mine = Folder("mine");
+
+        Assert.Equal("mine", await Prints(script, Env(("TEMP", mine), ("TMP", mine))));
+    }
+
     // Row 14 and 15: `~+` without PWD is text in bash. As an empty word it made `~+/x` the root's `/x`.
     [SkippableTheory]
     [InlineData("unset PWD; echo ~+/x", "~+/x")]

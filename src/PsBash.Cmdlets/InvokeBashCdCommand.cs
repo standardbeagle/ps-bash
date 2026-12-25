@@ -44,10 +44,11 @@ public sealed class InvokeBashCdCommand : BashCmdlet
         // Splatted as a BOUND parameter, never concatenated into the script text, so a path
         // containing ; / $() / scriptblock characters stays a literal path (Directive 12).
         var before = InvokeBashPushdCommand.LogicalLocation(this);
-        var typed = args.Length == 0 ? "~" : Array.Find(args, a => a is "-" || a.Length > 0 && a[0] != '-' && a != "+");
-        if (typed is { } operand && Unreachable(operand) is { } full)
+        // No operand is the home folder; a `~` that arrives as text in transpiled bash is a folder of that name.
+        var operand = args.Length == 0 ? "~" : Array.Find(args, a => a is "-" || a.Length > 0 && a[0] != '-' && a != "+");
+        if ((args.Length == 0 ? ProviderPaths.HomeAside(SessionState) : operand is null ? null : Unreachable(operand)) is { } full)
         {
-            Move(operand, full, before);
+            Move(operand!, full, before);
             return;
         }
         var here = SessionDirectory.Here(SessionState);

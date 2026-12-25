@@ -1,0 +1,39 @@
+PSBASH-ORACLE-CASSETTE v1
+bash-version: 5.3.9(1)-release
+exit-code: 0
+script-length: 2407
+stdout-length: 156
+stderr-length: 0
+==== SCRIPT ====
+cd "$(mktemp -d)" || exit 1; LC_ALL=C; mkdir folder dirs1 dirs2 sub two; for n in one.log a.txt b.txt sub/m.log two/a.txt two/b.txt; do echo x > $n; done; : > no.empty; d=sub; s() { printf '%s ' $1; }; {
+[ -f *.none ]; s $?; [ ! -f *.none ]; s $?; test -f *.none; s $?; if [ -f *.none ]; then s y; else s n; fi; [[ -f *.none ]]; s $?; [[ ! -f *.none ]]; s $?; echo
+[ -f *.log ]; s $?; [ ! -f *.log ]; s $?; test -f *.log; s $?; if [ -f *.log ]; then s y; else s n; fi; [[ -f *.log ]]; s $?; [[ ! -f *.log ]]; s $?; echo
+[ -f *.txt ]; s $?; [ ! -f *.txt ]; s $?; test -f *.txt; s $?; if [ -f *.txt ]; then s y; else s n; fi; [[ -f *.txt ]]; s $?; [[ ! -f *.txt ]]; s $?; echo
+[ -f fold* ]; s $?; [ ! -f fold* ]; s $?; test -f fold*; s $?; if [ -f fold* ]; then s y; else s n; fi; [[ -f fold* ]]; s $?; [[ ! -f fold* ]]; s $?; echo
+[ -f dirs* ]; s $?; [ ! -f dirs* ]; s $?; test -f dirs*; s $?; if [ -f dirs* ]; then s y; else s n; fi; [[ -f dirs* ]]; s $?; [[ ! -f dirs* ]]; s $?; echo
+[ -f *.empty ]; s $?; [ ! -f *.empty ]; s $?; test -f *.empty; s $?; if [ -f *.empty ]; then s y; else s n; fi; [[ -f *.empty ]]; s $?; [[ ! -f *.empty ]]; s $?; echo
+[ -f ?ne.log ]; s $?; [ ! -f ?ne.log ]; s $?; test -f ?ne.log; s $?; if [ -f ?ne.log ]; then s y; else s n; fi; [[ -f ?ne.log ]]; s $?; [[ ! -f ?ne.log ]]; s $?; echo
+[ -f [o]ne.log ]; s $?; [ ! -f [o]ne.log ]; s $?; test -f [o]ne.log; s $?; if [ -f [o]ne.log ]; then s y; else s n; fi; [[ -f [o]ne.log ]]; s $?; [[ ! -f [o]ne.log ]]; s $?; echo
+[ -f sub/* ]; s $?; [ ! -f sub/* ]; s $?; test -f sub/*; s $?; if [ -f sub/* ]; then s y; else s n; fi; [[ -f sub/* ]]; s $?; [[ ! -f sub/* ]]; s $?; echo
+[ -f "$d"/*.log ]; s $?; [ ! -f "$d"/*.log ]; s $?; test -f "$d"/*.log; s $?; if [ -f "$d"/*.log ]; then s y; else s n; fi; [[ -f "$d"/*.log ]]; s $?; [[ ! -f "$d"/*.log ]]; s $?; echo
+[ -f $d/*.log ]; s $?; [ ! -f $d/*.log ]; s $?; test -f $d/*.log; s $?; if [ -f $d/*.log ]; then s y; else s n; fi; [[ -f $d/*.log ]]; s $?; [[ ! -f $d/*.log ]]; s $?; echo
+d=two; [ -f "$d"/*.txt ]; s $?; [ ! -f "$d"/*.txt ]; s $?; test -f "$d"/*.txt; s $?; if [ -f "$d"/*.txt ]; then s y; else s n; fi; [[ -f "$d"/*.txt ]]; s $?; [[ ! -f "$d"/*.txt ]]; s $?; echo
+[ -f "$d"/*.none ]; s $?; [ ! -f "$d"/*.none ]; s $?; test -f "$d"/*.none; s $?; if [ -f "$d"/*.none ]; then s y; else s n; fi; [[ -f "$d"/*.none ]]; s $?; [[ ! -f "$d"/*.none ]]; s $?; echo
+} 2>/dev/null
+==== STDOUT ====
+1 0 1 n 1 0
+0 1 0 y 1 0
+2 2 2 n 1 0
+1 0 1 n 1 0
+2 2 2 n 1 0
+0 1 0 y 1 0
+0 1 0 y 1 0
+0 1 0 y 1 0
+0 1 0 y 1 0
+0 1 0 y 1 0
+0 1 0 y 1 0
+2 2 2 n 1 0
+1 0 1 n 1 0
+
+==== STDERR ====
+

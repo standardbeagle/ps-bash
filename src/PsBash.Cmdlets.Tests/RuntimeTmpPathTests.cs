@@ -47,6 +47,35 @@ public class RuntimeTmpPathTests : IClassFixture<SharedPwshFixture>
         }
     }
 
+    // The file of `< $f` reaches cat through InputFile. cat maps /tmp once more itself, so only this shows that InputFile
+    // does: `[ -e ]`, asked first about the same name, and cat would otherwise go by two different policies.
+    [SkippableFact]
+    public void InputFile_AnOrdinaryName_GoesThroughMapPath()
+    {
+        Skip.IfNot(OperatingSystem.IsWindows(), "the /tmp mapping is the Windows policy");
+        var root = NewTempRoot();
+        var (tmp, scratch) = (PsBash.Core.ShellTmp.TryDir(), PsBash.Core.ShellTmp.TryScratch());
+        try
+        {
+            PsBash.Core.ShellTmp.Adopt(root, root);
+            Assert.Equal(Path.Combine(root, "f"), BashRuntime.InputFile("/tmp/f"));
+            Assert.Equal(BashRuntime.MapPath("/c/x/f"), BashRuntime.InputFile("/c/x/f"));
+            Assert.NotEqual("/c/x/f", BashRuntime.InputFile("/c/x/f"));
+        }
+        finally
+        {
+            PsBash.Core.ShellTmp.Adopt(tmp, scratch);
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData("-", "./-")]
+    [InlineData("-n", "./-n")]
+    [InlineData("f", "f")]
+    public void InputFile_ANameThatBeginsWithADash_IsAFile(string name, string file)
+        => Assert.Equal(file, BashRuntime.InputFile(name));
+
     // Each command receives /tmp/… as a RUNTIME string (a direct cmdlet call, exactly what an
     // expanded `$d/f` delivers). It must land in the folder /tmp was fixed to when the command
     // started — the file a literal /tmp/f names, and not one a TEMP changed since then names (Git Bash, side by side).

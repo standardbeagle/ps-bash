@@ -1,0 +1,27 @@
+PSBASH-ORACLE-CASSETTE v1
+bash-version: 5.3.9(1)-release
+exit-code: 0
+script-length: 330
+stdout-length: 94
+stderr-length: 0
+==== SCRIPT ====
+cd "$(mktemp -d)" || exit 1; LC_ALL=C; echo one > Temp:x; echo two > 'Env:PATH'; touch a:b; mkdir Temp:d; echo three | tee Temp:d/y; printf '%s\n' *; cat Temp:x Env:PATH Temp:d/y; wc -c Env:PATH; stat -c '%n %s' Temp:x; grep one Temp:x; find Temp:d; ls Temp:d; cat a:b/../../../../../../../../../../nosuch 2>/dev/null || echo none
+==== STDOUT ====
+three
+Env:PATH
+Temp:d
+Temp:x
+a:b
+one
+two
+three
+4 Env:PATH
+Temp:x 4
+one
+Temp:d
+Temp:d/y
+y
+none
+
+==== STDERR ====
+

@@ -11,13 +11,48 @@ public class AffixWordSplitTests
     private static string T(string bash) => PsEmitter.Transpile(bash)!;
 
     [Theory]
-    [InlineData("printf '[%s]' a$x", "-Prefix \"a\" -Suffix '' -Fields @($env:x)")]
-    [InlineData("f $x.c", "-Prefix '' -Suffix \".c\" -Fields @($env:x)")]
-    [InlineData("printf '[%s]' \"q\"$x", "-Prefix \"q\" -Suffix '' -Fields @($env:x)")]
-    [InlineData("echo $y'x'", "-Prefix '' -Suffix \"x\" -Fields @($env:y)")]
-    [InlineData("p=printf; $p '[%s]' f=$x", "-Prefix \"f=\" -Suffix '' -Fields @($env:x)")]
+    [InlineData("printf '[%s]' a$x", "-Prefix 'a' -Suffix '' -Fields @($env:x)")]
+    [InlineData("f $x.c", "-Prefix '' -Suffix '.c' -Fields @($env:x)")]
+    [InlineData("printf '[%s]' \"q\"$x", "-Prefix 'q' -Suffix '' -Fields @($env:x)")]
+    [InlineData("echo $y'x'", "-Prefix '' -Suffix 'x' -Fields @($env:y)")]
+    [InlineData("p=printf; $p '[%s]' f=$x", "-Prefix 'f=' -Suffix '' -Fields @($env:x)")]
     public void Transpile_UnquotedVarGluedToText_SplitsTheValue(string bash, string fields)
         => Assert.Contains("ConvertTo-BashWords " + fields, T(bash));
+
+    // The glued text is pattern text and its quoted part is escaped, by the rule every pattern word uses (EmitGlobPatternExpr):
+    // `rm "$x"$e` with x='a[b]' removed ab.
+    [Theory]
+    [InlineData("rm \"$x\"$e", "-Prefix ([PsBash.Cmdlets.BashGlobText]::Escape(\"$env:x\")) -Suffix ''")]
+    [InlineData("rm '*'$e", "-Prefix '\\*' -Suffix ''")]
+    [InlineData("rm \\*$e", "-Prefix '\\*' -Suffix ''")]
+    [InlineData("rm $e\"a[b]\"", "-Prefix '' -Suffix 'a\\[b\\]'")]
+    [InlineData("rm '+(a)'$e", "-Prefix '+\\(a\\)' -Suffix ''")]
+    [InlineData("echo [$e]", "-Prefix '[' -Suffix ']'")]
+    [InlineData("rm ''$e", "-Prefix '' -Suffix ''")]
+    public void Transpile_QuotedTextGluedToVar_IsEscaped(string bash, string expected)
+    {
+        string ps = T(bash);
+        Assert.Contains("ConvertTo-BashWords " + expected, ps);
+        foreach (string command in new[] { "mv", "cp", "ls", "cat", "/bin/prog", "f" })
+            Assert.Contains("ConvertTo-BashWords " + expected, T(command + bash[bash.IndexOf(' ')..]));
+    }
+
+    // Braces first, then each word on its own: `rm {'*',c}` removed every file.
+    [Theory]
+    [InlineData("rm {'*',c}")]
+    [InlineData("rm {\"a[b]\",c}")]
+    [InlineData("rm {a\\?,c}")]
+    [InlineData("for i in {'*',c}; do :; done")]
+    public void Transpile_QuotedPatternInABraceItem_IsNoPattern(string bash)
+        => Assert.DoesNotContain("BashGlob", T(bash));
+
+    [Fact]
+    public void Transpile_OnlyTheUnquotedBraceItem_IsExpanded()
+        => Assert.Contains("@(@(ConvertTo-BashGlob '*.txt'); '*.txt')", T("rm {*.txt,'*.txt'}").Replace("\"*.txt\"", "'*.txt'"));
+
+    [Fact]
+    public void Transpile_PlainBraceGlob_IsOneExpansion()
+        => Assert.Contains("| ConvertTo-BashGlob)", T("ls *.{c,h}"));
 
     // `""$A` / `$A""`: a quoted affix anchors a field of its own (bash's quoted null), so the runtime is told which side is quoted.
     [Theory]
@@ -34,7 +69,7 @@ public class AffixWordSplitTests
     public void Transpile_TmpPathGluedToVar_MapsTheTempDirectory()
     {
         var ps = T("cat /tmp/a$x");
-        Assert.Contains("-Prefix (" + PsBuild.TempDirExpr + " + '/' + \"a\")", ps);
+        Assert.Contains("-Prefix ([PsBash.Cmdlets.BashGlobText]::Escape(" + PsBuild.TempDirExpr + ") + '/' + 'a')", ps);
         Assert.Contains("-Fields @($env:x)", ps);
     }
 

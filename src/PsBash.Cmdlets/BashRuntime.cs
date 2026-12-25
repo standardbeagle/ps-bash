@@ -635,6 +635,10 @@ public static class BashRuntime
     /// </summary>
     public static string MapPath(string path) => PsBash.Core.RuntimePath.Map(path);
 
+    /// <summary><see cref="MapPath"/> for the file of a <c>&lt; $f</c> redirect: <c>-</c> and <c>-n</c> are names there, never
+    /// stdin or an option of the <c>cat</c> that reads it.</summary>
+    public static string InputFile(string path) => path.StartsWith('-') ? "./" + path : MapPath(path);
+
     /// <summary><see cref="PsBash.Core.ShellTmp.TryDir"/> for emitted code and the psm1: the folder <c>/tmp</c> names.</summary>
     public static string? TmpDir() => PsBash.Core.ShellTmp.TryDir();
 
@@ -656,8 +660,8 @@ public static class BashRuntime
     public static string UnresolvedProviderPath(SessionState session, string path) =>
         ProviderPaths.Unresolved(session, path);
 
-    /// <summary><c>Resolve-Path</c> for the module, for a pattern <see cref="FoldsBackslash(SessionState, object?)"/> holds:
-    /// the files it matches, none when there are none (<see cref="ProviderPaths.Resolved"/>).</summary>
+    /// <summary><c>Resolve-Path</c> for the module, for a pattern <see cref="MisreadsName"/> holds: the files it
+    /// matches, none when there are none (<see cref="ProviderPaths.Resolved"/>).</summary>
     public static string[] ResolvedProviderPaths(SessionState session, string pattern)
     {
         try { return ProviderPaths.Resolved(session, pattern).ToArray(); }
@@ -665,17 +669,14 @@ public static class BashRuntime
     }
 
     /// <summary>
-    /// Off Windows, true for a name holding <c>\</c>: <c>Get-Item</c> / <c>Test-Path</c> would fold it to <c>/</c>, so
-    /// the module's <c>Get-BashItem</c> and <c>Test-BashPath</c> answer it through <see cref="LiteralItem"/> /
-    /// <c>Invoke-BashTest</c> instead (<see cref="ProviderPaths"/>).
+    /// True for a name PowerShell would read as another one: off Windows one holding <c>\</c>, which <c>Get-Item</c> /
+    /// <c>Test-Path</c> would fold to <c>/</c>; in transpiled bash a leading <c>~</c> or a drive name; and a relative name
+    /// after a <c>cd</c> the location could not follow. So the module's <c>Get-BashItem</c> and <c>Test-BashPath</c>
+    /// answer it through <see cref="LiteralItem"/> / <c>Invoke-BashTest</c> instead (<see cref="ProviderPaths.Misreads"/>).
     /// </summary>
-    public static bool FoldsBackslash(object? path) => ProviderPaths.FoldsBackslash(path);
+    public static bool MisreadsName(SessionState session, object? path) => ProviderPaths.Misreads(session, path);
 
-    /// <summary><see cref="FoldsBackslash(object?)"/>, and a relative name after a <c>cd</c> the location could not follow
-    /// (<see cref="ProviderPaths.Misreads"/>).</summary>
-    public static bool FoldsBackslash(SessionState session, object? path) => ProviderPaths.Misreads(session, path);
-
-    /// <summary><c>Get-Item -LiteralPath -Force</c> for a name <see cref="FoldsBackslash"/> holds; throws
+    /// <summary><c>Get-Item -LiteralPath -Force</c> for a name <see cref="MisreadsName"/> holds; throws
     /// <see cref="System.IO.FileNotFoundException"/> when nothing is there.</summary>
     public static System.IO.FileSystemInfo LiteralItem(SessionState session, string path) =>
         ProviderPaths.LiteralItem(session, path);

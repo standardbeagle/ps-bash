@@ -961,8 +961,9 @@ function Get-BashItem {
         # The runtime path policy (/tmp → the caller's temporary folder, unix drive paths) — as every cmdlet resolver,
         # so `find $d` (d=/tmp) walks the directory `cat $d/f` reads. Errors keep the typed $Path.
         $native = [PsBash.Cmdlets.BashRuntime]::MapPath($Path)
-        # Off Windows a '\' is a file-name character that Get-Item would fold to '/' (docs/specs/paths.md).
-        if ([PsBash.Cmdlets.BashRuntime]::FoldsBackslash($ExecutionContext.SessionState, $native)) { [PsBash.Cmdlets.BashRuntime]::LiteralItem($ExecutionContext.SessionState, $native) }
+        # A name Get-Item would read as another one ('\' off Windows; a quoted ~ or drive name in transpiled bash) or look
+        # up in the folder before, after a cd the location could not follow.
+        if ([PsBash.Cmdlets.BashRuntime]::MisreadsName($ExecutionContext.SessionState, $native)) { [PsBash.Cmdlets.BashRuntime]::LiteralItem($ExecutionContext.SessionState, $native) }
         else { Get-Item -LiteralPath $native -Force -ErrorAction Stop }
     } catch {
         $normalized = [PsBash.Cmdlets.BashRuntime]::ToShellPath($Path)
@@ -984,10 +985,10 @@ function Get-BashTestItem {
     <#
     .SYNOPSIS
         The item a file comparison ([ a -nt b ], -ot, -ef) reads: Get-Item -LiteralPath -Force, $null when nothing is
-        there. Off Windows a name holding '\' is looked up as written (Get-Item would fold it to '/').
+        there. A name Get-Item would read as another one (BashRuntime.MisreadsName) is looked up as written.
     #>
     param([Parameter(Position = 0)] $Path)
-    if ($Path -is [string] -and [PsBash.Cmdlets.BashRuntime]::FoldsBackslash($ExecutionContext.SessionState, [string]$Path)) {
+    if ($Path -is [string] -and [PsBash.Cmdlets.BashRuntime]::MisreadsName($ExecutionContext.SessionState, $Path)) {
         try { return [PsBash.Cmdlets.BashRuntime]::LiteralItem($ExecutionContext.SessionState, $Path) } catch { return $null }
     }
     Get-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue
@@ -999,8 +1000,9 @@ function Test-BashPath {
         The emitted unary file tests: [ -e x ], [ -f x ] (-PathType Leaf), [ -d x ] (-PathType Container),
         [ -s x ] (-NonEmpty), [ -h x ] / [ -L x ] (-Link).
     .DESCRIPTION
-        Test-Path / Get-Item, except for a name holding '\' off Windows: PowerShell's provider folds it to '/',
-        where it is an ordinary file-name character (docs/specs/paths.md), so Invoke-BashTest answers that name.
+        Test-Path / Get-Item on the literal name: the shell has expanded an unquoted pattern, so [ -e 'q[b]' ] is not
+        true because of a file qb. A name PowerShell's provider would read as another one (BashRuntime.MisreadsName) is
+        answered by Invoke-BashTest.
     #>
     param(
         [Parameter(Position = 0)] $Path,
@@ -1008,7 +1010,7 @@ function Test-BashPath {
         [switch]$NonEmpty,
         [switch]$Link
     )
-    if ($Path -is [string] -and [PsBash.Cmdlets.BashRuntime]::FoldsBackslash($ExecutionContext.SessionState, [string]$Path)) {
+    if ($Path -is [string] -and [PsBash.Cmdlets.BashRuntime]::MisreadsName($ExecutionContext.SessionState, $Path)) {
         $op = if ($Link) { '-h' } elseif ($NonEmpty) { '-s' } elseif ($PathType -eq 'Leaf') { '-f' } elseif ($PathType -eq 'Container') { '-d' } else { '-e' }
         $saved = $global:LASTEXITCODE
         $null = Invoke-BashTest $op $Path
@@ -1017,8 +1019,8 @@ function Test-BashPath {
         return $ok
     }
     if ($Link) { return [bool]((Get-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue).Attributes -band [System.IO.FileAttributes]::ReparsePoint) }
-    if ($NonEmpty) { return ((Test-Path $Path -PathType Leaf) -and ((Get-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue).Length -gt 0)) }
-    Test-Path $Path -PathType $PathType
+    if ($NonEmpty) { return ((Test-Path -LiteralPath $Path -PathType Leaf) -and ((Get-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue).Length -gt 0)) }
+    Test-Path -LiteralPath $Path -PathType $PathType
 }
 
 function Read-BashFileRaw {
@@ -1205,7 +1207,7 @@ function Resolve-BashGlob {
         # *, ?, or a [..] character class → glob. A lone unmatched '[' resolves to
         # nothing and falls through as a literal path (bash treats it literally too).
         if ($p -match '[*?[]') {
-            $expanded = @(if ([PsBash.Cmdlets.BashRuntime]::FoldsBackslash($ExecutionContext.SessionState, $p)) {
+            $expanded = @(if ([PsBash.Cmdlets.BashRuntime]::MisreadsName($ExecutionContext.SessionState, $p)) {
                 [PsBash.Cmdlets.BashRuntime]::ResolvedProviderPaths($ExecutionContext.SessionState, $p)
             } else { Resolve-Path -Path $p -ErrorAction SilentlyContinue | ForEach-Object { $_.Path } })
             if ($expanded.Count -eq 0) {
@@ -1662,7 +1664,9 @@ function Get-BashLsProviderEntries {
     # nothing, exactly as the original Invoke-BashLs did.
     [OutputType('PsBash.LsEntry')]
     param(
-        [Parameter(Mandatory)][string]$Target,
+        [Parameter(Mandatory)][AllowEmptyString()][string]$Target,
+        # The operand as the user wrote it: a name of a custom provider's own (docker:x) is not a path.
+        [string]$Typed = $Target,
         [switch]$ShowHidden,
         [switch]$Recursive,
         [switch]$DirOnly
@@ -1670,17 +1674,19 @@ function Get-BashLsProviderEntries {
 
     # Tier 1: custom provider.
     foreach ($cp in $script:BashLsProviders) {
-        if (& $cp.Detect $Target) {
+        $name = if (& $cp.Detect $Target) { $Target } elseif ($Typed -cne $Target -and (& $cp.Detect $Typed)) { $Typed } else { $null }
+        if ($null -ne $name) {
             $flags = @{ Long = $false; Hidden = [bool]$ShowHidden; Recursive = [bool]$Recursive }
-            foreach ($e in (& $cp.List $Target $flags)) { $e }
+            foreach ($e in (& $cp.List $name $flags)) { $e }
             return
         }
     }
 
     # Tier 3: PS provider fallback (Registry:, Cert:, custom PSDrives).
-    # Get-Item would look a relative name up in the folder before, after a cd its location could not follow.
+    # Not for a name Get-Item would misread: in bash `Env:` is a file name, and after a cd the location could not follow
+    # a relative name would be looked up in the folder before.
     $psItem = $null
-    if (-not [PsBash.Cmdlets.BashRuntime]::FoldsBackslash($ExecutionContext.SessionState, $Target)) {
+    if (-not [PsBash.Cmdlets.BashRuntime]::MisreadsName($ExecutionContext.SessionState, $Target)) {
         try { $psItem = Get-Item -LiteralPath $Target -Force -ErrorAction Stop } catch { }
     }
 
@@ -4149,7 +4155,7 @@ function Initialize-BrowseAdapters {
         param($Current, [object[]]$Items)
         foreach ($item in $Items) {
             $path = Get-BrowseTargetText -InputObject $item
-            if ([PsBash.Cmdlets.BashRuntime]::FoldsBackslash($ExecutionContext.SessionState, $path)) {
+            if ([PsBash.Cmdlets.BashRuntime]::MisreadsName($ExecutionContext.SessionState, $path)) {
                 # Remove-Item reads `\` as `/` and would delete another file. A folder that isn't empty is refused.
                 try { [PsBash.Cmdlets.BashRuntime]::LiteralItem($ExecutionContext.SessionState, $path).Delete() }
                 catch { Write-Error -ErrorRecord $_ }

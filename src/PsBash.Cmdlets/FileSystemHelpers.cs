@@ -84,9 +84,10 @@ internal static class FileSystemHelpers
             cwd = SessionDirectory.Ahead(cmdlet.SessionState) ?? loc.ProviderPath;
         }
         catch { return null; }
-        // A PowerShell drive-qualified path other than a Windows drive letter (`HKLM:\..`) is not ours to clamp.
+        // A PowerShell drive-qualified path other than a Windows drive letter (`HKLM:\..`) is not ours to clamp; in
+        // transpiled bash it is no such path (ProviderPaths) but a name with a colon in it.
         int colon = psPath.IndexOf(':');
-        if (colon >= 0 && !(colon == 1 && OperatingSystem.IsWindows())) return null;
+        if (colon >= 0 && !(colon == 1 && OperatingSystem.IsWindows()) && !OperandsShellExpanded(cmdlet)) return null;
         try { return System.IO.Path.GetFullPath(psPath, cwd); }
         catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException) { return null; }
     }
@@ -101,9 +102,14 @@ internal static class FileSystemHelpers
     /// </summary>
     public static bool OperandsShellExpanded(PSCmdlet cmdlet)
     {
-        try { return LanguagePrimitives.IsTrue(cmdlet.SessionState.PSVariable.GetValue("global:__BashOperandsExpanded")); }
+        try { return OperandsShellExpanded(cmdlet.SessionState); }
         catch (InvalidOperationException) { return false; }   // not running in a session (unit-constructed cmdlet)
     }
+
+    /// <summary><see cref="OperandsShellExpanded(PSCmdlet)"/> for a caller that has only the session: the module's helpers,
+    /// and <see cref="ProviderPaths"/>, for which the shell has expanded <c>~</c> as well.</summary>
+    public static bool OperandsShellExpanded(SessionState session) =>
+        LanguagePrimitives.IsTrue(session.PSVariable.GetValue("global:__BashOperandsExpanded"));
 
     /// <summary>
     /// Whether a file operand is a pattern the CMDLET must expand: it holds <c>*</c> or <c>?</c> and no shell
@@ -746,6 +752,9 @@ internal static class FileSystemHelpers
         Link,
     }
 
+    /// <summary>EINVAL's text, with the reason: no bash message would explain it.</summary>
+    internal const string ColonInName = "Invalid argument (a file name cannot hold ':' on Windows)";
+
     /// <summary>ENOENT's text, as <see cref="SlashedNameErrno"/> returns it.</summary>
     public const string NoSuchFileOrDirectory = "No such file or directory";
 
@@ -756,9 +765,12 @@ internal static class FileSystemHelpers
     /// "Not a directory" for an existing non-directory, else ENOENT; link/symlink are "File exists" for any existing
     /// entry, else ENOENT. Windows and .NET drop the slash, so without this <c>ln a eight/</c> made a file <c>eight</c>
     /// and <c>install a thirteen/</c> a directory. Guard: <c>TrailingSlashOperandGuardTests</c>.
+    /// <para>A name that would be a hidden stream on Windows is refused here too (<see cref="ProviderPaths.NamesStream"/>);
+    /// for a link the system refuses it itself.</para>
     /// </summary>
     public static string? SlashedNameErrno(string path, NameUse use)
     {
+        if (use != NameUse.Link && ProviderPaths.NamesStream(path, OperatingSystem.IsWindows())) return ColonInName;
         if (!Path.EndsInDirectorySeparator(path) || Directory.Exists(path)) return null;
         var name = WithoutTrailingSeparators(path);
         if (name.Length == path.Length) return null;   // a root

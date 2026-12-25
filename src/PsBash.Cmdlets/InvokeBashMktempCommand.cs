@@ -234,6 +234,7 @@ public sealed class InvokeBashMktempCommand : BashCmdlet
                     };
                     if (!OperatingSystem.IsWindows())
                         fileOpts.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+                    FileSystemHelpers.ThrowIfNotWritableName(full);
                     using var fs = new FileStream(full, fileOpts);
                 }
                 if (!dryRun) WorkspaceCache.NotifyEntryChange(full);

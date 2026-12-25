@@ -1,0 +1,22 @@
+PSBASH-ORACLE-CASSETTE v1
+bash-version: 5.3.9(1)-release
+exit-code: 0
+script-length: 535
+stdout-length: 158
+stderr-length: 0
+==== SCRIPT ====
+cd "$(mktemp -d)" || exit 1; LC_ALL=C; mkdir sub "d[1]" d1; for n in "a[b]" ab "photo[1].jpg" photo1.jpg z.txt sub/m.txt "d[1]/f" d1/f; do echo "in $n" > "$n"; done; p() { printf '<%s>' "$@"; echo; }; x='a[b]'; e=; s='*'; f='photo[1]'; ext=.jpg; pat='*.txt'; d=sub; p "$d"/$pat "$d/"$pat $pat"$e"; y='q *.txt'; p "$x"$y; p "$x"$y"$x"; (IFS=:; z=':*.txt'; p "$x"$z); (IFS=; p "$x"$e $pat"$e"); t=ab; p [$t]"" a[$t]""
+(set -f; p "$x"$pat); (shopt -s nullglob; p "$x"$e '*.zz'$e "no"$pat "$d"/$pat); (GLOBIGNORE=z.txt; p "$d"/$pat ""$pat)
+==== STDOUT ====
+<sub/m.txt><sub/m.txt><z.txt>
+<a[b]q><z.txt>
+<a[b]q><*.txta[b]>
+<a[b]><z.txt>
+<a[b]><z.txt>
+<[ab]><ab>
+<a[b]*.txt>
+<a[b]><*.zz><sub/m.txt>
+<sub/m.txt><*.txt>
+
+==== STDERR ====
+

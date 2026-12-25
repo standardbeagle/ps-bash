@@ -1,0 +1,67 @@
+PSBASH-ORACLE-CASSETTE v1
+bash-version: 5.3.9(1)-release
+exit-code: 0
+script-length: 686
+stdout-length: 346
+stderr-length: 0
+==== SCRIPT ====
+cd "$(mktemp -d)" || exit 1; mkdir ./'~'; echo 'in here' > '~/x'; echo two >> "~/x"; t='~/x'; cat "$t"; cat < "$t"; cat $t; head -n 1 '~/x'; tail -n 1 "$t"; wc -l "$t"; grep two "$t"; sed -n 2p "$t"; awk 'NR==1' "$t"; sort "$t"; cut -c1 "$t"; md5sum "$t"; nl "$t"; tac "$t"; rev "$t"; uniq "$t"; paste "$t"; base64 "$t"; stat -c '%n %s' "$t"; ls "$t" '~'; find '~' -name x; echo "$t" | xargs cat; mapfile -t m < "$t"; echo "${m[1]}"; echo "$(<"$t")"
+[ -f "$t" ] && [ -s "$t" ] && [ -d '~' ] && echo tests; echo 'echo sourced' > '~/s'; . '~/s'; source "~/s"; (cd '~' && cat x); (pushd '~' > /dev/null && cat x); touch '~n'; ls '~n' ./~n; echo t | tee '~t'; cat '~t'; cat ./~/x "$PWD/~/x"
+==== STDOUT ====
+in here
+two
+in here
+two
+in here
+two
+in here
+two
+2 ~/x
+two
+two
+in here
+in here
+two
+i
+t
+d0d779aff1cdef9c139c3b8756acbe4d  ~/x
+     1	in here
+     2	two
+two
+in here
+ereh ni
+owt
+in here
+two
+in here
+two
+aW4gaGVyZQp0d28K
+~/x 12
+~/x
+
+~:
+x
+~/x
+in here
+two
+two
+in here
+two
+tests
+sourced
+sourced
+in here
+two
+in here
+two
+./~n
+~n
+t
+t
+in here
+two
+in here
+two
+
+==== STDERR ====
+

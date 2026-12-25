@@ -487,6 +487,7 @@ public sealed class InvokeBashSplitCommand : BashCmdlet
             string outPath = Path.IsPathRooted(outName) ? outName : Path.Combine(cwd, outName);
             try
             {
+                FileSystemHelpers.ThrowIfNotWritableName(outPath);
                 File.WriteAllBytes(outPath, chunk);
                 WorkspaceCache.NotifyWrite(outPath);
             }
@@ -603,6 +604,7 @@ public sealed class InvokeBashSplitCommand : BashCmdlet
         string content = string.Join("\n", chunk) + "\n";
         try
         {
+            FileSystemHelpers.ThrowIfNotWritableName(outPath);
             File.WriteAllBytes(outPath, RawBytes.GetBytes(content));
             WorkspaceCache.NotifyWrite(outPath);
             _lastPiecePath = outPath;

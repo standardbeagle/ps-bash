@@ -849,6 +849,51 @@ public sealed class SessionDirectoryTests : IClassFixture<TwoSessionsFixture>, I
         ps.Invoke();
     }
 
+    /// <summary>Both rules at once: in transpiled bash a quoted <c>~/x</c> and a drive name are file names, and such a name
+    /// starts in the folder <c>cd</c> entered, not in the one PowerShell's location is still in.</summary>
+    [SkippableTheory]
+    [InlineData("cat '~/zt' Temp:zt", "tilde-odd\ncolon-odd\n")]
+    [InlineData("cat < '~/zt'; cat < Temp:zt", "tilde-odd\ncolon-odd\n")]
+    [InlineData("echo $(< '~/zt') $(< Temp:zt)", "tilde-odd colon-odd\n")]
+    [InlineData("[ -f '~/zt' ] && [ -s Temp:zt ] && [ -d '~' ] && echo yes", "yes\n")]
+    [InlineData("stat -c %n '~/zt' Temp:zt", "~/zt\nTemp:zt\n")]
+    [InlineData("ls '~'; ls Temp:zt", "zprog\nzt\nTemp:zt\n")]
+    [InlineData("find '~' -name zt", "~/zt\n")]
+    [InlineData("cat '~/zno' 2>/dev/null; echo $?; cat Temp:zno 2>/dev/null; echo $?", "1\n1\n")]
+    [InlineData("'~/zprog'", "prog-tilde\n")]
+    [InlineData("Invoke-BashCd '~'; cat zt", "tilde-odd\n")]
+    public void InAFolderNamedWithABackslash_AQuotedTildeAndADriveNameAreFilesThere(string bash, string expected)
+    {
+        var (odd, _) = EnterOdd();
+        foreach (var (dir, who) in new[] { (_a, "a"), (odd, "odd") })
+        {
+            Directory.CreateDirectory(Path.Combine(dir, "~"));
+            File.WriteAllText(Path.Combine(dir, "~", "zt"), $"tilde-{who}\n");
+            File.WriteAllText(Path.Combine(dir, "Temp:zt"), $"colon-{who}\n");
+        }
+        string prog = Path.Combine(odd, "~", "zprog");
+        File.WriteAllText(prog, "#!/bin/sh\necho prog-tilde\n");
+        if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(prog, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        Assert.Equal(expected, InTranspiledBash(() => A(bash)));
+    }
+
+    /// <summary><c>cd</c> without a name is the home folder, also where a <c>~</c> as an operand is a file name.</summary>
+    [Fact]
+    public void InTranspiledBash_CdWithoutANameGoesHome()
+    {
+        PowerShellRuns(_one, "$global:zhome = (Get-PSProvider FileSystem).Home; (Get-PSProvider FileSystem).Home = $args[0]", _b);
+        try { Assert.Equal(Shell(_b) + "from-b\n", InTranspiledBash(() => A("Invoke-BashCd; pwd; cat zf"))); }
+        finally { PowerShellRuns(_one, "(Get-PSProvider FileSystem).Home = $global:zhome; Remove-Variable -Scope Global zhome"); }
+    }
+
+    /// <summary>With the mark the host puts on a runspace that runs transpiled bash.</summary>
+    private string InTranspiledBash(Func<string> run)
+    {
+        PowerShellRuns(_one, "$global:__BashOperandsExpanded = $true");
+        try { return run(); }
+        finally { PowerShellRuns(_one, "Remove-Variable -Scope Global __BashOperandsExpanded"); }
+    }
+
     /// <summary>The home folder's own name holds a <c>\</c>: <c>cd</c> alone and <c>~</c> go there, not to PowerShell's reading of it.</summary>
     [SkippableTheory]
     [InlineData("Invoke-BashCd", "from-odd\n")]

@@ -145,8 +145,9 @@ every OS, in `GetUnresolvedProviderPathFromPSPath`, `GetResolvedProviderPathFrom
   with `?` in place of each `\` and keeps only the matches that have the `\`.
 - The emitted file tests call module helpers instead of `Test-Path` / `Get-Item`. `[ -e/-f/-d/-s/-h x ]` call
   `Test-BashPath`, and `-nt`/`-ot`/`-ef` call `Get-BashTestItem`. `stat` and the `find` roots use `Get-BashItem`.
-  Each helper is the PowerShell cmdlet it replaced, except for a name holding `\` off Windows
-  (`BashRuntime.FoldsBackslash`): that name is answered by `Invoke-BashTest` / `BashRuntime.LiteralItem`.
+  Each helper is the PowerShell cmdlet it replaced, on the literal name, except for a name PowerShell would read as
+  another one (`BashRuntime.MisreadsName`: `\` off Windows, the names of the next section, and a relative name in the
+  folder of the next item): that name is answered by `Invoke-BashTest` / `BashRuntime.LiteralItem`.
 - `Set-Location` cannot enter a folder whose own name holds a `\`: the location stays in the folder before, or enters a
   folder `a/b` for the name `a\b`. `cd` moves the process and `$global:__PsBashCwd`, and `Cmdlets/SessionDirectory.cs`
   records per runspace that the location did not follow. `SessionDirectory.StartOf` is where the session's work starts;
@@ -158,7 +159,8 @@ every OS, in `GetUnresolvedProviderPathFromPSPath`, `GetResolvedProviderPathFrom
 - The record ends when the location moves again (`Set-Location`, `Push-Location dir`, `Pop-Location`; seen through
   `LocationChangedAction`, a handler already there keeps running): the shell is then where PowerShell was sent, also when
   that is the folder the location never left. The end of a subshell puts its parent's record back.
-- Off Windows a name with a colon and no such PowerShell drive (`a:b`) is a file in the session's folder.
+- Off Windows a name with a colon and no such PowerShell drive (`a:b`) is a file in the session's folder, also when a
+  command is called directly. In transpiled bash every name with a colon is one (next section).
 - PowerShell starts a program in its own location, and looks `./prog` up there. After such a `cd`, ps-bash starts the
   session's programs itself, and `ProgramPaths` finds a program named by its path.
 - `pushd` from such a folder is refused, status 1: the directory stack is PowerShell's and would hold the folder before.
@@ -188,6 +190,29 @@ Model: `models/races/session-folder.kdl` (`statewalk check`), its states in `mod
 `models/races/unprotected/` that lack one rule each and break (`models/races/expect-violations.sh`). Tests: `SessionFolderGoneTests`, and
 `SessionFolderModelTests`, which runs the model's scenarios. What removes a folder there runs on GitHub's machines only. The differences from
 bash are in [intentional-differences.md](intentional-differences.md).
+
+### A `~` or a drive name that reaches a command is text
+
+In bash the shell expands `~`, and only an unquoted one, so a command gets either the directory or a file name that begins
+with `~`. PowerShell's provider expands a leading `~` itself, and reads what stands before a `:` as a drive or a provider.
+`cat '~/x'` read the file in the home directory, `cat Temp:x` read `/tmp/x`, and `FileSystem::f` was `f`.
+
+| Operand | bash | Transpiled bash (the host, a job, a nested shell) | Direct call from PowerShell |
+|---|---|---|---|
+| `'~/x'`, `"$t"` with t=`~/x` | the file `~/x` here | the same | the home directory's `x` |
+| `Temp:x`, `Env:PATH`, `FileSystem::f` | a file of that name | the same | PowerShell's drive or provider |
+| `C:/x`, `C:\x` on Windows | the drive | the drive | the drive |
+| a new file `Temp:x`, `f.txt:s` on Windows | not compared | refused, status 1 | refused, status 1 |
+
+Windows keeps the `:` in a name for hidden streams: written to, `Temp:x` is an empty file `Temp` whose text nothing shows. A command
+that would create or write such a name says `Invalid argument (a file name cannot hold ':' on Windows)`
+(`FileSystemHelpers.SlashedNameErrno`, the check before a name is created). A letter alone is a drive: `a:b` is `b` on drive `a:`.
+Reading a stream that exists (`cat f.txt:Zone.Identifier`) still works.
+
+`ProviderPaths.Unresolved` decides, and `$global:__BashOperandsExpanded` tells the two kinds of caller apart: it is the switch
+that also stops a command from expanding `*` itself ("Pathname expansion" in [emitter-strategy.md](emitter-strategy.md)). A host
+that runs transpiled bash in a runspace of its own has to set it there. The characters pass through the provider the way `\` does.
+Tests: `LiteralOperandTests` (Cmdlets), `QuotedPartsAreTextTests` (Differential).
 
 ### Canonical names (one walk)
 

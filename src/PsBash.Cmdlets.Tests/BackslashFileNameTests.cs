@@ -83,14 +83,14 @@ public class BackslashFileNameTests : IClassFixture<SharedPwshFixture>
             var pwsh = _fixture.AcquireFresh();
             pwsh.AddScript($"Set-Location -LiteralPath '{dir}'").Invoke();
             pwsh.Commands.Clear();
-            var paths = ((EngineIntrinsics)pwsh.Runspace.SessionStateProxy.GetVariable("ExecutionContext")).SessionState;
-            Assert.Equal(Path.Combine(dir, "a\\b"), ProviderPaths.Unresolved(paths, "a\\b"));
-            Assert.Equal(Path.Combine(dir, "a\\b"), ProviderPaths.Unresolved(paths, "x/../a\\b"));   // `..` still folds
-            Assert.Equal("/a\\b", ProviderPaths.Unresolved(paths, "/../a\\b"));                    // past the root
-            Assert.Equal("\\lead", Path.GetFileName(ProviderPaths.Unresolved(paths, "\\lead")));    // never rooted by `\`
-            Assert.Equal(Path.Combine(dir, "plain"), ProviderPaths.Unresolved(paths, "plain"));
-            Assert.Equal(Path.Combine(dir, "a\\b"), Assert.Single(ProviderPaths.Resolved(paths, "a\\*")));
-            Assert.Throws<ItemNotFoundException>(() => ProviderPaths.Resolved(paths, "z\\*"));
+            var session = TestSession.Of(pwsh);
+            Assert.Equal(Path.Combine(dir, "a\\b"), ProviderPaths.Unresolved(session, "a\\b"));
+            Assert.Equal(Path.Combine(dir, "a\\b"), ProviderPaths.Unresolved(session, "x/../a\\b"));   // `..` still folds
+            Assert.Equal("/a\\b", ProviderPaths.Unresolved(session, "/../a\\b"));                    // past the root
+            Assert.Equal("\\lead", Path.GetFileName(ProviderPaths.Unresolved(session, "\\lead")));    // never rooted by `\`
+            Assert.Equal(Path.Combine(dir, "plain"), ProviderPaths.Unresolved(session, "plain"));
+            Assert.Equal(Path.Combine(dir, "a\\b"), Assert.Single(ProviderPaths.Resolved(session, "a\\*")));
+            Assert.Throws<ItemNotFoundException>(() => ProviderPaths.Resolved(session, "z\\*"));
         }
         finally { Directory.Delete(dir, recursive: true); }
     }
