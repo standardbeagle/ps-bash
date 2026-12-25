@@ -323,8 +323,7 @@ public partial class SignalForwarderTests
     private static readonly int SIGINT = PsBash.Core.Platform.OsSignals.ToNative(PsBash.Core.Platform.OsSignals.SIGINT);
     private static readonly int SIGTSTP = PsBash.Core.Platform.OsSignals.ToNative(PsBash.Core.Platform.OsSignals.SIGTSTP);
     private static readonly int SIGWINCH = PsBash.Core.Platform.OsSignals.ToNative(PsBash.Core.Platform.OsSignals.SIGWINCH);
-
-    private const int SIGKILL = 9;
+    private static readonly int SIGKILL = PsBash.Core.Platform.OsSignals.ToNative(PsBash.Core.Platform.OsSignals.SIGKILL);
 
     /// <summary>For a test that sends no signal to a host.</summary>
     private static bool NoHost(int signal) => false;
