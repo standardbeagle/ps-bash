@@ -285,7 +285,7 @@ public sealed class InvokeBashNativeCommand : BashCmdlet
     /// </summary>
     internal static string? MergedProgramPath(PSCmdlet cmdlet, string name, IEnumerable<string> args)
     {
-        ArgumentNullException.ThrowIfNull(argv);
+        ArgumentNullException.ThrowIfNull(args);
         // In a background job always: PowerShell would start it with the process environment, not the job's scalars.
         if (string.IsNullOrEmpty(name)) return null;
         // Likewise when its environment or argv has a value PowerShell's launcher would turn into U+FFFD (NativeRunner):
