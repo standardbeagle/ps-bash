@@ -935,9 +935,19 @@ internal static class FileSystemHelpers
     /// Recursively delete <paramref name="dir"/>. Tries the fast native recursive delete
     /// first; on <see cref="UnauthorizedAccessException"/> (a read-only descendant on
     /// Windows) falls back to a bottom-up walk that clears the read-only bit on each entry.
+    /// <para>
+    /// A link (symbolic link, junction) is removed as a link, and when that fails nothing else is tried: the walk would
+    /// list, and delete, what the link points to. Only a name with a slash at its end (<c>link/</c>) means the folder
+    /// behind the link, as in bash.
+    /// </para>
     /// </summary>
     public static void DeleteDirectoryForce(string dir)
     {
+        if (IsReparsePoint(dir) && !Path.EndsInDirectorySeparator(dir))
+        {
+            DeleteDirectoryLink(dir);
+            return;
+        }
         StepOutOfDirectory(dir);
         // Invalidate before deleting: even a partial/failed recursive delete leaves the tree changed, and a cached
         // listing/content under it must never be served after the command returns.
@@ -992,6 +1002,18 @@ internal static class FileSystemHelpers
             }
         }
         catch { /* best effort: the delete below reports a genuine failure */ }
+    }
+
+    /// <summary>Removes the link <paramref name="link"/> itself; on Windows a read-only link once more without that bit.</summary>
+    private static void DeleteDirectoryLink(string link)
+    {
+        WorkspaceCache.NotifyTree(link);
+        try { Directory.Delete(link, recursive: false); }
+        catch (Exception ex) when (OperatingSystem.IsWindows() && ex is (UnauthorizedAccessException or IOException))
+        {
+            ClearReadOnly(link);
+            Directory.Delete(link, recursive: false);
+        }
     }
 
     /// <summary>
