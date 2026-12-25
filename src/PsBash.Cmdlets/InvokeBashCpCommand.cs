@@ -236,9 +236,15 @@ public sealed class InvokeBashCpCommand : BashCmdlet
             }
 
             // `link/.` is the directory the link leads to, never the link (the resolved path lost the dot).
-            if (TransferValidation.IsDotOperand(srcDisplay) && FileSystemHelpers.IsReparsePoint(src)
-                && Directory.ResolveLinkTarget(src, returnFinalTarget: true) is { } linked)
-                src = linked.FullName;
+            if (TransferValidation.IsDotOperand(srcDisplay) && FileSystemHelpers.IsReparsePoint(src))
+            {
+                try
+                {
+                    if (Directory.ResolveLinkTarget(src, returnFinalTarget: true) is { } linked)
+                        src = linked.FullName;
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+            }
 
             string target, targetDisplay;
             if (plan.Parents)
