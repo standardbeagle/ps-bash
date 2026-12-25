@@ -112,8 +112,8 @@ public sealed class SessionFolderModelTests : IClassFixture<TwoSessionsFixture>,
             char folder = step[^1];
             if (OperatingSystem.IsWindows())
             {
-                Skip.If(step is "cdK" or "removeK" or "makeAgainK", "a name cannot hold a backslash there");
-                Skip.If(step == "removeX" && process == 'X', "a folder in use cannot be removed there");
+                Skip.If(step is "cdK" or "removeK" or "makeAgainK", "a name cannot hold a backslash on Windows");
+                Skip.If(step == "removeX" && process == 'X', "a folder in use cannot be removed on Windows");
             }
             switch (step)
             {

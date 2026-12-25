@@ -53,7 +53,7 @@ public sealed class InteractiveSessionFolderTests : IAsyncLifetime
     [SkippableFact]
     public async Task AProgram_IsLeftToTheSession_WhereItsFolderIsGone()
     {
-        Skip.If(OperatingSystem.IsWindows(), "no /bin/sh");
+        Skip.If(OperatingSystem.IsWindows(), "no /bin/sh on Windows");
         Assert.True(InteractiveShell.TryRunDirect("/bin/sh zz-here.sh", out int status));
         Assert.Equal(7, status);
 
@@ -83,7 +83,7 @@ public sealed class InteractiveSessionFolderTests : IAsyncLifetime
     [SkippableFact]
     public async Task AFolderWhoseNameEndsInABlank_IsNotTheOneWithout()
     {
-        Skip.If(OperatingSystem.IsWindows(), "a name cannot end in a blank there");
+        Skip.If(OperatingSystem.IsWindows(), "a name cannot end in a blank on Windows");
         await Go($"[PsBash.Cmdlets.BashRuntime]::StayIn($ExecutionContext.SessionState, '{_real} ')");
         Assert.Equal(Path.Combine(_real + " ", "zz-here.sh"), Sourced());
     }

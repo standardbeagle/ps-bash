@@ -138,7 +138,7 @@ public sealed class SessionFolderGoneTests : IClassFixture<TwoSessionsFixture>, 
     public void ANewFileByARelativeName_FailsAndLandsNowhere(string bash, How how)
     {
         ChangesFiles.OnlyOnGitHubsMachines();
-        Skip.If(OperatingSystem.IsWindows() && bash.Contains("/bin/"), "no /bin/sh");
+        Skip.If(OperatingSystem.IsWindows() && bash.Contains("/bin/"), "no /bin/sh on Windows");
         var said = RunNothingLands(bash + "; echo \"rc=$?\"", how);
         Assert.DoesNotContain("rc=0", said);
         Assert.DoesNotMatch(@"^rc=\d+\n$", said);                  // it says why
@@ -225,7 +225,7 @@ public sealed class SessionFolderGoneTests : IClassFixture<TwoSessionsFixture>, 
     public void AReadByARelativeName_FindsNoOtherFolder(string bash, How how)
     {
         ChangesFiles.OnlyOnGitHubsMachines();
-        Skip.If(OperatingSystem.IsWindows() && bash.Contains("/bin/"), "no /bin/cat");
+        Skip.If(OperatingSystem.IsWindows() && bash.Contains("/bin/"), "no /bin/cat on Windows");
         Skip.If(!OperatingSystem.IsWindows() && bash.Contains("findstr"), "a program of Windows");
         var said = RunNothingLands(bash, how);
         Assert.DoesNotContain("from-", said);
@@ -251,7 +251,7 @@ public sealed class SessionFolderGoneTests : IClassFixture<TwoSessionsFixture>, 
     {
         ChangesFiles.OnlyOnGitHubsMachines();
         Skip.If(OperatingSystem.IsWindows() && bash.StartsWith("cd ..; pushd x", StringComparison.Ordinal),
-            "the process went along with pushd, and a folder in use cannot be removed there");
+            "the process went along with pushd, and a folder in use cannot be removed on Windows");
         RunNothingLands(bash, how);
         Assert.Equal(PsBash.Core.BashPath.ToShell(_x) + "\n", Run("pwd"));
         Assert.Equal(PsBash.Core.BashPath.ToShell(_root) + "\nfrom-root\n", Run("cd ..; pwd; cat zf"));
@@ -393,7 +393,7 @@ public sealed class SessionFolderGoneTests : IClassFixture<TwoSessionsFixture>, 
     public void Pushd_IntoAFolderNamedWithABackslash_LeavesIt(How how)
     {
         ChangesFiles.OnlyOnGitHubsMachines();
-        Skip.If(OperatingSystem.IsWindows(), "a name cannot hold a backslash there");
+        Skip.If(OperatingSystem.IsWindows(), "a name cannot hold a backslash on Windows");
         Directory.CreateDirectory(Path.Combine(_b, "k\\y"));
         File.WriteAllText(Path.Combine(_b, "k\\y", "zf"), "from-k\n");
         Assert.Equal("rc=0\nfrom-k\n", RunNothingLands("GoneNow; pushd '../b/k\\y' > /dev/null; echo \"rc=$?\"; cat zf", how));
@@ -439,7 +439,7 @@ public sealed class SessionFolderGoneTests : IClassFixture<TwoSessionsFixture>, 
     public void WhereTheProcessStandsInItToo_AnotherPsBashIsRefused(string command, string bash)
     {
         ChangesFiles.OnlyOnGitHubsMachines();
-        Skip.If(OperatingSystem.IsWindows(), "a folder in use cannot be removed there");
+        Skip.If(OperatingSystem.IsWindows(), "a folder in use cannot be removed on Windows");
         Directory.SetCurrentDirectory(_x);
         Arm(How.Delete);
         if (!bash.Contains("rc=")) bash += "; echo \"rc=$?\"";
@@ -463,7 +463,7 @@ public sealed class SessionFolderGoneTests : IClassFixture<TwoSessionsFixture>, 
     public void WhereTheProcessStandsInItToo_SedInPlaceLeavesTheFile(string bash)
     {
         ChangesFiles.OnlyOnGitHubsMachines();
-        Skip.If(OperatingSystem.IsWindows(), "a folder in use cannot be removed there");
+        Skip.If(OperatingSystem.IsWindows(), "a folder in use cannot be removed on Windows");
         Directory.SetCurrentDirectory(_x);
         var said = RunNothingLands($"GoneNow; {bash.Replace("'B/", $"'{PsBash.Core.BashPath.ToShell(_b)}/")}; echo \"rc=$?\"", How.Delete);
         Assert.Contains("rc=126\n", said);
@@ -500,7 +500,7 @@ public sealed class SessionFolderGoneTests : IClassFixture<TwoSessionsFixture>, 
     public void WhereTheProcessStandsInAnotherRemovedFolder_AProgramIsRefused(string bash)
     {
         ChangesFiles.OnlyOnGitHubsMachines();
-        Skip.If(OperatingSystem.IsWindows(), "a folder in use cannot be removed there");
+        Skip.If(OperatingSystem.IsWindows(), "a folder in use cannot be removed on Windows");
         string others = Path.Combine(_b, "others"), its = Path.Combine(others, "gone");
         Directory.CreateDirectory(its);
         File.WriteAllText(Path.Combine(others, "zf"), "from-others\n");
@@ -523,7 +523,7 @@ public sealed class SessionFolderGoneTests : IClassFixture<TwoSessionsFixture>, 
     public void WhereTheProcessHasLeftIt_AProgramIsRefused(string bash)
     {
         ChangesFiles.OnlyOnGitHubsMachines();
-        Skip.If(OperatingSystem.IsWindows(), "a folder in use cannot be removed there");
+        Skip.If(OperatingSystem.IsWindows(), "a folder in use cannot be removed on Windows");
         Directory.SetCurrentDirectory(_x);
         var said = RunNothingLands(bash + "; echo \"rc=$?\"", How.Delete);
         Assert.Contains("the current folder is gone", said);
@@ -538,7 +538,7 @@ public sealed class SessionFolderGoneTests : IClassFixture<TwoSessionsFixture>, 
     public void WhereTheProcessStandsInItToo_NothingLands(string bash)
     {
         ChangesFiles.OnlyOnGitHubsMachines();
-        Skip.If(OperatingSystem.IsWindows(), "a folder in use cannot be removed there");
+        Skip.If(OperatingSystem.IsWindows(), "a folder in use cannot be removed on Windows");
         Directory.SetCurrentDirectory(_x);
         var said = RunNothingLands(bash + "; echo \"rc=$?\"", How.Delete);
         Assert.DoesNotContain("rc=0", said);
@@ -723,7 +723,7 @@ public sealed class SessionFolderGoneTests : IClassFixture<TwoSessionsFixture>, 
     [InlineData("{ StayElsewhere; echo x; } | command /bin/sh -c 'cat > /dev/null; /bin/pwd -P'")]
     public void AProgramInAPipeline_StartsWhereThePipelineDid(string bash)
     {
-        Skip.If(OperatingSystem.IsWindows(), "no /bin/sh");
+        Skip.If(OperatingSystem.IsWindows(), "no /bin/sh on Windows");
         PowerShellRuns(_one, "function global:StayElsewhere { [PsBash.Cmdlets.BashRuntime]::StayIn($ExecutionContext.SessionState, '"
             + Path.Combine(_root, "never").Replace("'", "''") + "') }");
         try { Assert.Equal(PsBash.Core.PhysicalPath.Of(_x) + "\n", Run(bash)); }

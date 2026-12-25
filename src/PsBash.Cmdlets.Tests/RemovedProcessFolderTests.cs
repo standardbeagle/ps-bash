@@ -24,7 +24,7 @@ public class RemovedProcessFolderTests
     [InlineData(null, "/q/x", false)]                          // no Linux, or no /proc: it cannot be shown
     public void TheProcessStandsInTheSessionsRemovedFolder_OnlyWhereItIsShown(string? link, string folder, bool stands)
     {
-        Skip.If(OperatingSystem.IsWindows(), "a folder in use cannot be removed there");
+        Skip.If(OperatingSystem.IsWindows(), "a folder in use cannot be removed on Windows");
         Assert.Equal(stands, SessionDirectory.IsRemoved(link, folder));
     }
 
@@ -32,7 +32,7 @@ public class RemovedProcessFolderTests
     [SkippableFact]
     public void ThroughALink_TheSessionsRemovedFolderIsTheSameOne()
     {
-        Skip.If(OperatingSystem.IsWindows(), "a folder in use cannot be removed there");
+        Skip.If(OperatingSystem.IsWindows(), "a folder in use cannot be removed on Windows");
         string own = Directory.CreateTempSubdirectory("psbash-link-").FullName, link = Path.Combine(own, "zlink");
         string physical = PsBash.Core.PhysicalPath.Of(own);
         try
