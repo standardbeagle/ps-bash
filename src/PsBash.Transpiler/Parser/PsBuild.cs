@@ -33,27 +33,33 @@ public static class PsBuild
     // ─────────────────────────────── Portable /tmp ───────────────────────────────
 
     /// <summary>
-    /// Runtime-evaluated temp directory for a bash <c>/tmp</c> operand. The transpiled text
-    /// may run on any OS: Windows has no <c>/tmp</c> (map to <c>$env:TEMP</c>), while on
-    /// Linux/macOS <c>$env:TEMP</c> is usually unset (keep the literal <c>/tmp</c>).
-    /// <c>$env:OS</c> is <c>Windows_NT</c> only on Windows.
+    /// The folder a bash <c>/tmp</c> operand names, asked at run time because the transpiled text may run on any OS:
+    /// <see cref="PsBash.Core.ShellTmp"/>, the owner the runtime path policy reads too. Never <c>$env:TEMP</c>: a script may
+    /// have emptied it, and <c>/tmp/x</c> was then <c>/x</c>, the root of the drive. Without a folder the shell ends with an
+    /// error (<c>Stop-BashWithoutTmp</c>), as at a failed <c>${x:?}</c>.
     /// </summary>
-    public const string TempDirExpr = "$($env:OS -eq 'Windows_NT' ? $env:TEMP : '/tmp')";
+    public const string TempDirExpr = "$([PsBash.Cmdlets.BashRuntime]::TmpDir() ?? (Stop-BashWithoutTmp))";
 
     /// <summary>
     /// Word form of <c>/tmp/REST</c>: <c>"TempDirExpr/REST"</c>. Double-quoted because a bare
     /// <c>$(…)/rest</c> is two arguments in PowerShell. <paramref name="rest"/> is emitted word
-    /// text and must already be safe inside double quotes (no bare <c>"</c>); a REST containing
-    /// one falls back to the Windows-only legacy form.
+    /// text and must already be safe inside double quotes (no bare <c>"</c>).
     /// </summary>
-    public static string TempPath(string rest)
-        => rest.Contains('"')
-            ? "$env:TEMP\\" + rest
-            : "\"" + TempDirExpr + "/" + rest + "\"";
+    public static string TempPath(string rest) => "\"" + TempDirExpr + "/" + rest + "\"";
+
+    /// <summary>
+    /// The home folder an unquoted <c>~</c> stands for. <c>$HOME</c> has an answer whenever the account has a home folder
+    /// (the session takes that one when the caller has no HOME). An account the system does not know has none, and
+    /// <c>~/x</c> must then not become <c>/x</c>: the shell ends with an error (<c>Stop-BashWithoutHome</c>), unless the
+    /// script set HOME itself. Safe as an expression and inside double quotes.
+    /// </summary>
+    public static string Home => PsBash.Core.Platform.AccountNames.CurrentHomeFolder() is null
+        ? "$($HOME ? $HOME : (Stop-BashWithoutHome))"
+        : "$HOME";
 
     /// <summary>
     /// <paramref name="valueExpr"/> (a PowerShell VALUE expression) through the runtime path policy:
-    /// <c>[PsBash.Cmdlets.BashRuntime]::MapPath([string](expr))</c> — <c>/tmp</c> → <c>$env:TEMP</c> and
+    /// <c>[PsBash.Cmdlets.BashRuntime]::MapPath([string](expr))</c> — <c>/tmp</c> → the caller's folder and
     /// unix drive paths on Windows, unchanged elsewhere (PsBash.Core.RuntimePath). For paths only
     /// known at run time (<c>cd $d</c>, <c>[ -e "$d/f" ]</c>); the Cmdlets static, not the Transpiler
     /// type, so it resolves in any runspace that has the cmdlets loaded.
@@ -79,6 +85,11 @@ public static class PsBuild
     /// </summary>
     public static string RuntimeWindowsPath(string argWord)
         => "$(& { " + RuntimeMapPath("$args[0]") + " } " + argWord + ")";
+
+    /// <summary><see cref="RuntimeWindowsPath"/> for the file of a <c>&lt; $f</c> redirect, which <c>Invoke-BashCat</c> reads:
+    /// a name that begins with <c>-</c> is given as <c>./-</c>, so it is neither an option nor stdin.</summary>
+    public static string RuntimeInputFile(string argWord)
+        => "$(& { [PsBash.Cmdlets.BashRuntime]::InputFile([string]($args[0])) } " + argWord + ")";
     // ─────────────────────────────── Quoting / escaping ───────────────────────────────
 
     /// <summary>The chars that must be escaped inside a PowerShell double-quoted string.</summary>
@@ -94,6 +105,13 @@ public static class PsBuild
 
     private static readonly System.Buffers.SearchValues<char> s_singleQuoteMarks =
         System.Buffers.SearchValues.Create(SingleQuoteMarks);
+
+    /// <summary>
+    /// True for a character that ends an unquoted PowerShell word and is ordinary text in bash, whose words end at space, tab
+    /// and newline only: a no-break space (U+00A0) and the other Unicode separators, VT, FF, a lone CR, NEL. REGRESSION:
+    /// <c>rm a&lt;U+00A0&gt;b</c> removed <c>a</c> and <c>b</c>.
+    /// </summary>
+    public static bool IsPowerShellBlank(char c) => c is '\v' or '\f' or '\r' or '\u0085' || c > '\u007f' && char.IsSeparator(c);
 
     // A token PowerShell starts with one of these is a -parameter, exactly like ASCII '-' (CharExtensions.IsDash):
     // bash `echo –n x` must print "–n x", not run `echo -n`. ASCII '-' itself stays bare: flags pass through as text.
@@ -516,6 +534,12 @@ public static class PsBuild
     /// <summary>Follows every bash write to PATH: on Windows the <c>:</c> separators a script wrote become <c>;</c>.</summary>
     public const string NormalizePathVariable = "[PsBash.Cmdlets.BashRuntime]::NormalizePathVariable()";
 
+    /// <summary><c>$SECONDS</c> (<c>BashRuntime.Seconds</c>): since the shell started, or the last assignment.</summary>
+    public const string SecondsRead = "$([PsBash.Cmdlets.BashRuntime]::Seconds($ExecutionContext.SessionState))";
+
+    /// <summary>Emitted after a write to SECONDS: the count restarts from the value assigned (<c>BashRuntime.SecondsAssigned</c>).</summary>
+    public const string SecondsAssigned = "[PsBash.Cmdlets.BashRuntime]::SecondsAssigned($ExecutionContext.SessionState)";
+
     // ─────────────────── the export attribute (PsBash.Core.ShellExports, via BashVariableStore) ───────────────────
     // Every scalar variable is `$env:NAME`, exported or not; these calls are what makes one exported. The only
     // text the emitter writes for the attribute (guard: ChildEnvironmentGuardTests).
@@ -609,8 +633,24 @@ public static class PsBuild
     /// <c>exit</c>. <paramref name="status"/> is evaluated once.
     /// </summary>
     public static string DynamicExit(string status) =>
-        "$__psbash_xc = " + status + "; if ($ExecutionContext.SessionState.PSVariable.Get('__psbash_ss')) { $global:LASTEXITCODE = $__psbash_xc; "
+        "$__psbash_xc = " + status + "; $global:LASTEXITCODE = $__psbash_xc; if ($ExecutionContext.SessionState.PSVariable.Get('__psbash_ss')) { "
         + "throw [PsBash.Cmdlets.BashSubshellExitException]::new([int]$__psbash_xc) }; exit $__psbash_xc";
+
+    /// <summary>
+    /// The statements that start a shell's script with its <c>$0</c>, positional parameters and <c>BASH_SOURCE</c>: a
+    /// script file (<paramref name="isFile"/>: <c>$0</c> is its path in the shell spelling, <c>BASH_SOURCE[0]</c> the file)
+    /// or a <c>-c</c> string (<c>$0</c> the NAME operand untouched, <c>BASH_SOURCE</c> empty, as in bash). The launcher and
+    /// a nested shell run inside the host both start with it.
+    /// </summary>
+    public static string PositionalPreamble(string script0, IReadOnlyList<string> scriptArgs, bool isFile)
+    {
+        // $0 is the script path / `-c` NAME as given (bash: `bash sub/s.sh` -> $0 = sub/s.sh); a script path in the
+        // shell spelling (`sub\s.sh` -> sub/s.sh, docs/specs/paths.md), a `-c` NAME untouched.
+        var scriptName = SingleQuote(isFile ? PsBash.Core.BashPath.ToShell(script0) : script0);
+        var arrayLiteral = scriptArgs.Count == 0 ? "@()" : "@(" + string.Join(", ", scriptArgs.Select(SingleQuote)) + ")";
+        var source = isFile ? "@(" + scriptName + ")" : "@()";
+        return "$global:BashPositional0 = " + scriptName + "; $global:BashPositional = " + arrayLiteral + "; $global:BASH_SOURCE = " + source + "; ";
+    }
 
     /// <summary>The pipeline element in front of a <see cref="StreamingReadLoopStage"/>: it stops the upstream once the loop has ended.</summary>
     public const string PipeGate = "Invoke-BashPipeGate";
@@ -706,14 +746,23 @@ public static class PsBuild
         => "[PsBash.Cmdlets.VarFrameStack]::ArraySlot($ExecutionContext.SessionState, " + SingleQuote(name) + ").Value";
 
     /// <summary>
+    /// The write target of <c>declare -g a=(…)</c>: the shell's global array, also while a running function holds a local
+    /// array of the name (<c>VarFrameStack.GlobalArraySlot</c>; a subshell's journal still puts it back). An
+    /// <see cref="IsArraySlot"/> target. REGRESSION: <c>f() { local -a g=(l); declare -ga g=(x); }; f</c> wrote the local.
+    /// </summary>
+    public static string GlobalArraySlot(string name)
+        => "[PsBash.Cmdlets.VarFrameStack]::GlobalArraySlot($ExecutionContext.SessionState, " + SingleQuote(name) + ").Value";
+
+    /// <summary>
     /// A write target as a COMMAND argument (<c>Set-BashElement T ...</c>): an <see cref="ArraySlot"/> is wrapped in
     /// parentheses, since argument mode reads <c>[Type]::M()</c> as text; a variable stays as it is.
     /// </summary>
     public static string TargetArg(string target) => IsArraySlot(target) ? "(" + target + ")" : target;
 
-    /// <summary>True for a write target <see cref="ArraySlot"/> made, or the one <see cref="BindArraySlot"/> bound.</summary>
+    /// <summary>True for a write target <see cref="ArraySlot"/> or <see cref="GlobalArraySlot"/> made, or the one <see cref="BindArraySlot"/> bound.</summary>
     public static bool IsArraySlot(string target)
-        => target.StartsWith("[PsBash.Cmdlets.VarFrameStack]::ArraySlot(", StringComparison.Ordinal) || target == BoundArraySlot;
+        => target.StartsWith("[PsBash.Cmdlets.VarFrameStack]::ArraySlot(", StringComparison.Ordinal)
+           || target.StartsWith("[PsBash.Cmdlets.VarFrameStack]::GlobalArraySlot(", StringComparison.Ordinal) || target == BoundArraySlot;
 
     /// <summary>The write target after <see cref="BindArraySlot"/>: the bound slot's value.</summary>
     public const string BoundArraySlot = "$__psbSlot.Value";
@@ -741,7 +790,7 @@ public static class PsBuild
     /// otherwise <paramref name="scalarWrite"/>, the ordinary scalar assignment, runs.
     /// </summary>
     public static string WriteElementZeroOrScalar(string arrayVar, string value, bool append, string scalarWrite)
-        => "if (" + arrayVar + " -is [array] -or " + arrayVar + " -is [System.Collections.IDictionary]) { " + arrayVar
+        => "if (" + arrayVar + " -is [System.Collections.IList] -or " + arrayVar + " -is [System.Collections.IDictionary]) { " + arrayVar
            + " = Set-BashElement " + TargetArg(arrayVar) + " '0' (" + value + ")" + (append ? " -Append" : "") + " } else { " + scalarWrite + " }";
 
     /// <summary>
@@ -833,6 +882,39 @@ public static class PsBuild
         return false;
     }
 
+    /// <summary>
+    /// True when <paramref name="psText"/> is ONE PowerShell pipeline element, which can stand after a <c>|</c> and receive
+    /// the records: a command (<c>Invoke-BashHead -n $($a = 1; 2)</c>, whose <c>; </c> is nested in an argument),
+    /// <c>&amp; { … }</c>, <c>. { … }</c>, <c>&amp; (…)</c>. False for a statement list (a <c>;</c> at depth 0,
+    /// <see cref="IsStatementList"/>), an expression (<c>$( … )</c>, <c>$x = …</c>, <c>[void]…</c>, <c>( … )</c>, a
+    /// string or number), and a statement keyword (<c>if</c>, <c>foreach</c>, <c>return</c>, …), none of which PowerShell
+    /// takes after a pipe. A <c>; </c> nested in an argument does not make a command unpipeable. REGRESSION: asked
+    /// as "has a <c>; </c> anywhere", <c>head -n $((n+1)) &lt; f</c> under <c>set -u</c> (the arithmetic guard is a
+    /// <c>$( …; … )</c> argument) and any reader with a <c>&lt;( )</c> argument were taken for statement lists and
+    /// re-emitted unfed: they printed nothing.
+    /// </summary>
+    public static bool IsPipeElement(string psText)
+    {
+        var t = psText.AsSpan().TrimStart();
+        if (t.IsEmpty || IsStatementList(psText)) return false;
+        char c = t[0];
+        if (c is '$' or '(' or '[' or '@' or '\'' or '"' or '-' or '!' or '+' or '{' || char.IsAsciiDigit(c)) return false;
+        int end = 0;
+        while (end < t.Length && char.IsAsciiLetter(t[end])) end++;
+        if (end > 0 && (end == t.Length || t[end] is ' ' or '\t' or '\r' or '\n' or '(' or '{')
+            && PsStatementKeywords.Contains(t[..end].ToString()))
+            return false;
+        return true;
+    }
+
+    /// <summary>PowerShell words that begin a statement (case-insensitive), never a command after a pipe.</summary>
+    private static readonly HashSet<string> PsStatementKeywords = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "if", "elseif", "else", "foreach", "for", "while", "do", "until", "switch", "try", "catch", "finally", "trap",
+        "function", "filter", "workflow", "return", "throw", "exit", "break", "continue", "data", "class", "enum",
+        "param", "using", "begin", "process", "end",
+    };
+
     /// <summary>The index of the quote closing the span opened at <paramref name="open"/> (or the end of the text).
     /// Single-quoted text is literal ('' reads as close-then-reopen); double-quoted text honours backtick escapes and
     /// <c>$( … )</c> subexpressions, which may hold quotes and semicolons of their own.</summary>
@@ -877,8 +959,10 @@ public static class PsBuild
         const string a = "$__psbash_ftA";
         const string b = "$__psbash_ftB";
         string probe =
-            a + " = Get-Item -LiteralPath " + lhs + " -Force -ErrorAction SilentlyContinue; " +
-            b + " = Get-Item -LiteralPath " + rhs + " -Force -ErrorAction SilentlyContinue; ";
+            // Get-BashTestItem (psm1) is Get-Item -LiteralPath -Force, except off Windows for a name holding `\`,
+            // which PowerShell's provider folds to `/` (docs/specs/paths.md).
+            a + " = Get-BashTestItem " + lhs + "; " +
+            b + " = Get-BashTestItem " + rhs + "; ";
 
         string body = op switch
         {
@@ -1078,6 +1162,39 @@ public static class PsBuild
     public static string SetExitFromBool(string boolExpr) =>
         "$(if (" + boolExpr + ") { $global:LASTEXITCODE = 0 } "
         + "else { $global:LASTEXITCODE = 1; Write-Error '' -ErrorAction SilentlyContinue })";
+
+    /// <summary>PIPESTATUS of a plain command: its own status, as the one stage it is.</summary>
+    public const string RecordStatusAsPipeStatus = "$global:PIPESTATUS = @([int]$global:LASTEXITCODE)";
+
+    /// <summary>bash's <c>!</c>: the status just set, inverted (0 becomes 1, any failure becomes 0).</summary>
+    public const string NegateLastStatus = "$global:LASTEXITCODE = if ($global:LASTEXITCODE -eq 0) { 1 } else { 0 }";
+
+    /// <summary>
+    /// True when emitted text can be an operand of PowerShell's <c>&amp;&amp;</c> / <c>||</c> as it is: ONE pipeline.
+    /// The chain takes only pipelines, so a statement list (only its first statement would join the chain), an
+    /// assignment (<c>$x = …</c>: "Unexpected token '='" for the WHOLE script) or a keyword statement (<c>if</c>,
+    /// <c>foreach</c>, <c>try</c>, …: a parse error, or a call to a command of that name) is no operand and goes in
+    /// <c>$( … )</c>. Flow statements (<c>return</c>, <c>exit</c>, <c>throw</c>, <c>break</c>, <c>continue</c>) are
+    /// valid operands. The ONE test for every operand the chain emitter appends: each construct that came to emit a
+    /// leading assignment (<c>time</c>'s timer, PIPESTATUS's slots, <c>set --</c>, <c>! x=1</c>) broke the chain until
+    /// its own branch learned the rule.
+    /// </summary>
+    public static bool IsPipelineChainOperand(string psText) =>
+        !IsStatementList(psText) && !LeadingStatement.IsMatch(psText);
+
+    /// <summary>An assignment (<c>$x = </c>, <c>$global:a[0] += </c>, <c>${x} = </c>) or a keyword statement at the start.</summary>
+    private static readonly System.Text.RegularExpressions.Regex LeadingStatement = new(
+        @"^(?:\$(?:\{[^}]*\}|[\w:]+)(?:\[[^\]]*\])?(?:\.\w+)*\s*[-+*/%]?=(?!=)"
+        + @"|(?:if|switch|foreach|for|while|do|try|trap|function|filter|data|class|enum|using)(?=[\s({]|$))",
+        System.Text.RegularExpressions.RegexOptions.CultureInvariant | System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+
+    /// <summary>
+    /// A <c>!</c> pipeline as an <c>&amp;&amp;</c> / <c>||</c> operand: the pipeline and the inversion of its status
+    /// in ONE operand, so the inversion runs only when the chain runs the pipeline. REGRESSION: the inversion followed
+    /// the operand as a statement of its own, so it ran after a skipped operand too (<c>false &amp;&amp; ! true &amp;&amp;
+    /// echo no</c> printed no), and <c>true &amp;&amp; ! x=1</c> left the assignment bare after the operator.
+    /// </summary>
+    public static string NegatedChainOperand(string pipelineText) => Subexpr(pipelineText + "; " + NegateLastStatus);
 
     /// <summary>
     /// Bridge a plain pipeline's <c>$global:LASTEXITCODE</c> to <c>$?</c> WITHOUT
@@ -1339,6 +1456,23 @@ public static class PsBuild
         "$__psbash_optErr = [PsBash.Cmdlets.BashRuntime]::BuiltinOptionError(" + SingleQuote(builtin) + ", [string[]]" + argsExpr + ", "
         + SingleQuote(letters) + ", '', " + DiagnosticPrefix + "); "
         + "if ($null -ne $__psbash_optErr) { Write-Error -Message $__psbash_optErr -ErrorAction Continue; " + SetStatus(2) + " } else { " + body + " }";
+    /// <summary>
+    /// The text of a word emitted as an ARGUMENT, as a value. PowerShell reads some words as several arguments
+    /// (<c>"$PWD"/a*</c> is <c>"$PWD"</c> and <c>/a*</c>): they are joined again. The first alone was another path, and
+    /// <c>cd "$PWD"/a*</c> succeeded in place.
+    /// </summary>
+    public static string ArgumentText(string argWord) =>
+        "$(& { -join ($args | ForEach-Object { [string]$_ }) } " + argWord + ")";
+
+    /// <summary>
+    /// <paramref name="move"/>, which enters <c>$__psbash_cd_target</c>, unless that is empty: then <c>cd: null directory</c>
+    /// and status 1, as bash 5.3 says for <c>cd ''</c>. An empty path resolves to the current directory, so without this a
+    /// cd whose word was lost on the way succeeds where it is, and <c>cd X &amp;&amp; rm -rf *</c> empties the wrong folder.
+    /// </summary>
+    public static string CdUnlessEmpty(string move, bool toHome) =>
+        "if ([string]::IsNullOrEmpty([string]$__psbash_cd_target)) { "
+        + ShellDiagnosticLine(toHome ? "'cd: HOME not set'" : "'cd: null directory'") + "; $global:LASTEXITCODE = 1 } else { " + move + " }";
+
     /// <summary>A shell diagnostic <paramref name="message"/> (a PowerShell string expression) with bash's source prefix, on stderr.
     /// A message that is one single-quoted literal names a variable by its bash name (<c>path: readonly variable</c>, not the
     /// store name the AST carries: <see cref="BashNameCase.ToBashText"/>); an expression is code and is left alone.</summary>
@@ -1863,7 +1997,9 @@ public static class PsBuild
         + "$__psbash_eval_src, [PsBash.Core.Transpiler.TranspileContext, PsBash.Transpiler]::Eval" + localsArg
         + ", ($null -ne (Get-Variable -Name __BashStdIn -Scope Global -ValueOnly -ErrorAction SilentlyContinue))) } "
         + "catch { Write-Error -Message (" + DiagnosticPrefix + " + '" + label + ": ' + $(if ($_.Exception.InnerException) { $_.Exception.InnerException.Message } else { $_.Exception.Message })) -ErrorAction Continue; $global:LASTEXITCODE = 2 }; "
-        + "if ($null -ne $__psbash_eval_pwsh) { " + EvalReturnVar + " = $false; " + EvalLinesScope("Invoke-Expression $__psbash_eval_pwsh") + " }";
+        // "" is text with no command (a comment): nothing runs, status 0 (Invoke-Expression refuses an empty string).
+        + "if ($__psbash_eval_pwsh) { " + EvalReturnVar + " = $false; " + EvalLinesScope("Invoke-Expression $__psbash_eval_pwsh") + " } "
+        + "elseif ($null -ne $__psbash_eval_pwsh) { $global:LASTEXITCODE = 0 }";
 
     /// <summary>
     /// The body of the script block Resolve-BashCommand (and <c>command</c> / <c>builtin</c>) runs for a builtin named at
@@ -1961,7 +2097,7 @@ public static class PsBuild
     {
         string held = "$__psbLk.Value";
         string other = "[PsBash.Cmdlets.BashAssoc]::" + (assoc ? "IsIndexedValue(" : "IsAssocValue(") + held + ")";
-        string same = assoc ? "[PsBash.Cmdlets.BashAssoc]::IsAssocValue(" + held + ")" : "(" + held + " -is [array])";
+        string same = assoc ? "[PsBash.Cmdlets.BashAssoc]::IsAssocValue(" + held + ")" : "(" + held + " -is [System.Collections.IList])";
         return "$__psbLk = Get-Variable -Name " + SingleQuote(name) + " -Scope 0 -ErrorAction Ignore; "
             + "if ($null -eq $__psbLk) { [PsBash.Cmdlets.VarFrameStack]::LocalAttributes(" + SingleQuote(name) + ") }; "
             + "if ($null -ne $__psbLk -and " + other + ") { "
@@ -2351,6 +2487,38 @@ public static class PsBuild
     /// <summary>The splat of <see cref="ArgvLiterals"/>.</summary>
     public const string ArgvSplat = "@__psbash_argv";
 
+    /// <summary>
+    /// The script a command-lookup hook puts in place of the program at <paramref name="path"/> so that ps-bash starts
+    /// it (<c>Invoke-BashNative</c>), not PowerShell's native-command processor: its environment is then built by
+    /// <c>BashVariableStore.ApplyTo</c> and a batch file's command line by <c>BatchFile</c>. Piped input is passed record
+    /// by record (a steppable pipeline) and never reaches a terminal; without input the cmdlet may take the host's
+    /// terminal (<c>-HostTerminal</c>). A failing status fails the command for PowerShell's <c>$?</c> too, so
+    /// <c>prog x &amp;&amp; next</c> in a PowerShell-mode line behaves as it does with the program itself.
+    /// </summary>
+    public static string NativeProgramStandIn(string path)
+    {
+        var p = SingleQuote(path);
+        return SteppedProgram(path)
+               + "end { if ($__psbtS) { if (-not $__psbtR.StoppedReading) { $__psbtS.End() } } else { Invoke-BashNative -HostTerminal -- " + p + " " + ArgvSplat + " }\n"
+               + "  if ($global:LASTEXITCODE -is [int] -and $global:LASTEXITCODE -ne 0) { [PsBash.Cmdlets.HostTerminalLookup]::FailCommand($ExecutionContext) } }";
+    }
+
+    /// <summary>
+    /// The <c>begin</c> and <c>process</c> blocks of a stand-in that steps <c>Invoke-BashNative</c> for the program at
+    /// <paramref name="path"/> when input is piped to it (<c>$__psbtS</c>; the caller's <c>end</c> ends it).
+    /// <para>
+    /// <b>Invariant:</b> a request to stop the stages before the program comes from the stand-in, never out of the
+    /// steppable pipeline. Thrown in there it skipped the return of <c>Process</c>, and with it everything the program had
+    /// printed, and it named a command the outer pipeline does not have, so the stages after it never ended. The cmdlet
+    /// says through <c>-Stepped</c> that the program reads no more, and <c>SteppedProgram.StopUpstream</c> asks here.
+    /// </para>
+    /// </summary>
+    public static string SteppedProgram(string path) =>
+        "begin { " + ArgvLiterals
+        + "; if ($MyInvocation.ExpectingInput) { $__psbtR = [PsBash.Cmdlets.SteppedProgram]::new(); $__psbtS = { Invoke-BashNative -Stepped $__psbtR -- "
+        + SingleQuote(path) + " " + ArgvSplat + " }.GetSteppablePipeline(); $__psbtS.Begin($true) } }\n"
+        + "process { if ($__psbtS -and -not $__psbtR.StoppedReading) { $__psbtS.Process($_); if ($__psbtR.StoppedReading) { $__psbtR.StopUpstream($__psbtS, $ExecutionContext) } } }\n";
+
     public static string ForwardStageInputIfAny(string command) => ForwardStageInputIfAny(command, "");
 
     /// <summary>
@@ -2428,10 +2596,13 @@ public static class PsBuild
 
     /// <summary>
     /// <see cref="InputRedirectGuard"/> without its own scope, for a loop whose variables must stay in the caller's scope
-    /// (a function's `local`s are plain PowerShell variables).
+    /// (a function's `local`s are plain PowerShell variables). Once the loop ran, a failure nested in its body that the
+    /// body already handled is not the loop's own (<see cref="RedirectFailedVariable"/> is lowered, as in
+    /// <see cref="SimpleInputRedirectGuard"/>).
     /// </summary>
     public static string InputRedirectGuardInline(string target, string ok, string? onFail = null, string? failTail = null) =>
         "$__psbash_ir = [string](Write-Output " + target + "); Invoke-BashTest -e $__psbash_ir; if ($global:LASTEXITCODE -eq 0) { " + ok
+        + "; " + LowerRedirectFailure
         + " } else { " + InputRedirectFailure(failTail, onFail) + " }";
     /// <summary>
     /// A compound command's <c>&lt; file</c> that cannot be opened fails the command: bash reports
@@ -2444,12 +2615,18 @@ public static class PsBuild
     /// </summary>
     public static string InputRedirectGuard(string target, string ok, string? failTail = null, bool clearsNested = true) =>
         "& { $__psbash_ir = [string](Write-Output " + target + "); Invoke-BashTest -e $__psbash_ir; if ($global:LASTEXITCODE -eq 0) { " + ok
-        + (clearsNested ? "; " + RedirectFailedVariable + " = $false" : "")
+        + (clearsNested ? "; " + LowerRedirectFailure : "")
         + " } else { " + InputRedirectFailure(failTail, RedirectFailedVariable + " = $true") + " } }";
 
     /// <summary>The global a redirect that could not be opened raises (Invoke-BashRedirect's
     /// <c>RedirectFailedVariable</c>, <see cref="InputRedirectGuard"/>), read by <see cref="RedirectFailureChecked"/>.</summary>
     public const string RedirectFailedVariable = "$global:__BashRedirectFailed";
+
+    /// <summary>
+    /// The statement that lowers <see cref="RedirectFailedVariable"/> once a command ran whose own redirect did not fail:
+    /// a failure inside its words that was already handled (<c>: "$(cat &lt; missing || true)" &lt; f</c>) is not its own.
+    /// </summary>
+    public const string LowerRedirectFailure = RedirectFailedVariable + " = $false";
 
     /// <summary>
     /// The failure branch of every input-redirect guard (<see cref="InputRedirectGuard"/>, <see cref="InputRedirectGuardInline"/>,
@@ -2572,9 +2749,14 @@ public static class PsBuild
     /// and still one pipeline element for a following <c>| …</c> or <c>|| …</c>.
     /// </summary>
     /// <para>The failure raises <see cref="RedirectFailedVariable"/>: a builtin whose own status errexit ignores
-    /// (<c>true &lt; missing</c>) is checked on it (<see cref="RedirectFailureChecked"/>).</para>
-    public static string SimpleInputRedirectGuard(string target, string ok, string? failTail = null) =>
+    /// (<c>true &lt; missing</c>) is checked on it (<see cref="RedirectFailureChecked"/>). The flag says only whether THIS
+    /// redirect failed: <paramref name="clearsNested"/> (the command has no output file of its own, whose
+    /// Invoke-BashRedirect would report on the flag after the command) lowers it once the command ran, so a failure inside
+    /// its words that was already handled (<c>: "$(cat &lt; missing || true)" &lt; f</c>) is not taken for this one.
+    /// REGRESSION: under set -e that ended the shell.</para>
+    public static string SimpleInputRedirectGuard(string target, string ok, string? failTail = null, bool clearsNested = true) =>
         ". { $__psbash_ir = [string](Write-Output " + target + "); Invoke-BashTest -e $__psbash_ir; if ($global:LASTEXITCODE -eq 0) { " + ok
+        + (clearsNested ? "; " + LowerRedirectFailure : "")
         + " } else { " + InputRedirectFailure(failTail, RedirectFailedVariable + " = $true") + " } }";
 
     /// <summary>
@@ -2600,6 +2782,34 @@ public static class PsBuild
         "$__psbash_stdin_prev = Get-Variable -Name __BashStdIn -Scope Global -ValueOnly -ErrorAction SilentlyContinue; "
         + "$global:__BashStdIn = New-BashLazyStdin " + SingleQuote(producerCommand) + "; "
         + "try { " + body + " } finally { try { $global:__BashStdIn.Close() } catch { }; $global:__BashStdIn = $__psbash_stdin_prev }";
+
+    /// <summary>
+    /// <c>cmd &lt; file</c> for a command whose emission is no pipe element (exec's <c>cmd; return</c>, eval / source text,
+    /// <c>true</c>'s <c>$( )</c>): <paramref name="body"/> runs in this shell (dot-sourced) with the file as its stdin
+    /// scope, a cursor that reads the file one record at a time as the readers in the body ask (<c>New-BashFileStdin</c>).
+    /// Not a pipe into the block: a block after a pipe starts only once the file was read to its end, so
+    /// <c>exec head -c 5 &lt; /dev/zero</c> never finished. The <c>finally</c> closes the file and restores the stdin
+    /// before it. <paramref name="saveVar"/> is unique per scope (a dot-sourced scope shares its caller's variables).
+    /// </summary>
+    public static string FileStdinScope(string target, string body, string saveVar) =>
+        ". { $" + saveVar + " = Get-Variable -Name __BashStdIn -Scope Global -ValueOnly -ErrorAction SilentlyContinue; "
+        + "$global:__BashStdIn = New-BashFileStdin " + target + "; "
+        + "try { " + body + " } finally { try { $global:__BashStdIn.Close() } catch { }; $global:__BashStdIn = $" + saveVar + " } }";
+
+    /// <summary>
+    /// <c>cmd &lt;&amp;N</c> / <c>cmd &lt;&amp;$fd</c> for a command or compound whose emission is no pipe element: a
+    /// statement list (callers wrap it) that runs <paramref name="body"/> with descriptor <paramref name="fdWord"/> as its
+    /// stdin scope. <c>New-BashFdStdin</c> reads the descriptor one line at a time as the readers ask (the rest stays
+    /// unread, as in bash), passes the current stdin on for 0-2 and for a descriptor that is the shell's stdin (it then
+    /// returns nothing, and nothing is closed), and gives an empty stdin for <c>-</c>. Never a raw <c>0&lt;&amp;N</c>, which
+    /// PowerShell ended at its background operator.
+    /// </summary>
+    public static string DescriptorStdinScope(string fdWord, string body, string saveVar) =>
+        "$" + saveVar + " = Get-Variable -Name __BashStdIn -Scope Global -ValueOnly -ErrorAction SilentlyContinue; "
+        + "$" + saveVar + "_in = New-BashFdStdin " + fdWord + "; "
+        + "if ($null -ne $" + saveVar + "_in) { $global:__BashStdIn = $" + saveVar + "_in }; "
+        + "try { " + body + " } finally { if ($null -ne $" + saveVar + "_in) { try { $" + saveVar + "_in.Close() } catch { } }; "
+        + "$global:__BashStdIn = $" + saveVar + " }";
 
     /// <summary>
     /// <c>cmd &lt; /dev/null</c>: run <paramref name="body"/> with an EMPTY stdin (end of input at once) instead
@@ -2721,9 +2931,12 @@ public static class PsBuild
     // ───────────────────────────── Special-variable mapping ────────────────────────────
 
     /// <summary>A bare <c>$PWD</c>: the shell variable, else PowerShell's location.</summary>
-    public const string PwdRead = "$(if ($null -ne $env:PWD) { $env:PWD } else { [PsBash.Cmdlets.BashRuntime]::ToShellPath([string]($ExecutionContext.SessionState.Path.CurrentFileSystemLocation.ProviderPath)) })";
+    public const string PwdRead = "$(if ($null -ne $env:PWD) { $env:PWD } else { [PsBash.Cmdlets.BashRuntime]::ToShellPath([PsBash.Cmdlets.BashRuntime]::StartFolder($ExecutionContext.SessionState)) })";
 
     /// <summary><c>$BASHPID</c>. A <c>$( )</c> whose text reads it must take the subshell scope that sets it.</summary>
+    /// <summary><c>$$</c>: the shell's pid, a nested shell's own (BashRuntime.ShellPid; PowerShell's <c>$PID</c> is a constant).</summary>
+    public const string ShellPidRead = "$([PsBash.Cmdlets.BashRuntime]::ShellPid())";
+
     public const string BashPidRead = "$([PsBash.Cmdlets.BashRuntime]::BashPid($ExecutionContext.SessionState))";
 
     /// <summary>The read of <c>$BASH_SUBSHELL</c>: the depth <c>BashShellState.Save</c> counts. A substitution that reads it
@@ -2808,7 +3021,7 @@ public static class PsBuild
                 // function the file it was defined in. It read the (unset) environment variable of that name.
                 return "$(@(" + BashSourceArray + ")[0])";
             case "$":
-                return braced ? "${PID}" : "$PID";
+                return ShellPidRead;
             case "!":
                 return braced ? "${global:BashBgLastPid}" : "$global:BashBgLastPid";
             case "-":
@@ -2816,7 +3029,7 @@ public static class PsBuild
             case "_":
                 return braced ? "${global:BashLastArg}" : "$global:BashLastArg";
             case "SECONDS":
-                return "$([math]::Floor(([DateTime]::UtcNow - $global:BashStartTime).TotalSeconds))";
+                return SecondsRead;
             case "PPID":
                 // Bound at shell start (ShellVariables.SeedShellStart); the parent of this process outside a shell host.
                 return "$(if ($null -ne $env:PPID) { $env:PPID } else { (Get-Process -Id $PID -ErrorAction SilentlyContinue).Parent.Id })";

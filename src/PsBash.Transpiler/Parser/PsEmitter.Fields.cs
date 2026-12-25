@@ -150,7 +150,7 @@ public static partial class PsEmitter
     private static string EmitUnquotedSplitWordArray(CompoundWord word)
     {
         // `ab+($ABC)`: the extglob's static text around a bare variable arm is text of the word (see TryFlattenSplitExtglob).
-        if (TryFlattenSplitExtglob(word, out var flatExtglob)) word = flatExtglob;
+        if (TryFlattenSplitExtglob(word, out var flatExtglob, out _)) word = flatExtglob;
         var parts = word.Parts;
 
         if (HasBraceExpansion(parts)) return EmitBraceWordFields(word);

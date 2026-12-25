@@ -1304,7 +1304,7 @@ public static class BashLexer
         tokens[^1] = last with { Kind = BashTokenKind.IoNumber };
     }
 
-    private static bool IsRedirectOperator(BashTokenKind kind) => RedirectOperators.IsOperator(kind);
+    private static bool IsRedirectOperator(BashTokenKind kind) => RedirectOperators.IsRedirect(kind);
 
     /// <summary>The operators a digit word right before them is the descriptor of: the one table, <see cref="RedirectOperators"/>.</summary>
     private static bool IsRedirectKind(BashTokenKind kind) => RedirectOperators.TakesFdPrefix(kind);
