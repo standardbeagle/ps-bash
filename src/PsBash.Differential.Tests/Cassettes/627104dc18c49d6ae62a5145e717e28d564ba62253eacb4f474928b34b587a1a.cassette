@@ -1,0 +1,26 @@
+PSBASH-ORACLE-CASSETTE v1
+bash-version: 5.2.21(1)-release
+exit-code: 0
+script-length: 217
+stdout-length: 121
+stderr-length: 0
+---SCRIPT---
+cd "$(mktemp -d)" || exit
+err() { sed -E 's/^([^:]*: )?(line [0-9]+: )?//' "$1"; }
+{ echo y 3>./nodir/f; echo "s=$?"; } 2>E
+err E
+( exec >./nodir/g; echo x ) 2>E2
+err E2
+{ exec 4>>./nodir/h; echo "s=$?"; } 2>E3
+err E3
+---STDOUT---
+s=1
+./nodir/f: No such file or directory
+x
+./nodir/g: No such file or directory
+s=1
+./nodir/h: No such file or directory
+
+---STDERR---
+
+---END---
