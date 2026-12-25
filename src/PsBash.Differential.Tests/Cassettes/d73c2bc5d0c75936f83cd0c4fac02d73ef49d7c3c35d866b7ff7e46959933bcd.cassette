@@ -4,7 +4,7 @@ exit-code: 0
 script-length: 534
 stdout-length: 130
 stderr-length: 0
----SCRIPT---
+==== SCRIPT ====
 exec 2>/dev/null
 t() { echo "$1=$2"; }
 history -c; fc -s; t fc_s $?
@@ -20,7 +20,7 @@ f() { history -c; fc -s; echo "in $?"; return 4; }; f; t fn_ret $?
 history -s 'false'; fc -s; t rerun_false $?
 history -s 'true'; false; fc -s; t rerun_true $?
 
----STDOUT---
+==== STDOUT ====
 fc_s=1
 fc_z=2
 fc_bogus=2
@@ -35,6 +35,5 @@ fn_ret=4
 rerun_false=1
 rerun_true=0
 
----STDERR---
+==== STDERR ====
 
----END---

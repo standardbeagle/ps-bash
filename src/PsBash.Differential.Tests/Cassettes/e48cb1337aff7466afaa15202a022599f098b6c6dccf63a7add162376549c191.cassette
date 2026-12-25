@@ -4,7 +4,7 @@ exit-code: 0
 script-length: 786
 stdout-length: 223
 stderr-length: 0
----SCRIPT---
+==== SCRIPT ====
 exec 2>/dev/null
 t() { echo "$1=$2"; }
 cd "$(mktemp -d)" || exit 1
@@ -36,7 +36,7 @@ let 0; t let $?
 read -u 9 v; t readu $?
 [ 1 -gt ]; t bracket $?
 
----STDOUT---
+==== STDOUT ====
 hist_d=1
 hist_z=2
 dyn_hist=1
@@ -65,6 +65,5 @@ let=1
 readu=1
 bracket=2
 
----STDERR---
+==== STDERR ====
 
----END---

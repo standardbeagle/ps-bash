@@ -4,7 +4,7 @@ exit-code: 0
 script-length: 451
 stdout-length: 52
 stderr-length: 0
----SCRIPT---
+==== SCRIPT ====
 cd "$(mktemp -d)" || exit
 cat > t.sh <<'EOF'
 printf 'FROM-FILE\n' > d
@@ -17,7 +17,7 @@ echo "6:$(echo low | tr a-z A-Z 7< d)"
 echo "7:$(while read -r l; do echo "r=$l"; cat 7< d; done <<< $'x\ny' | tr '\n' ' ')"
 EOF
 { bash t.sh; echo "rc=$?"; } 2>&1
----STDOUT---
+==== STDOUT ====
 1:stdin-text
 2:q
 3:q
@@ -27,6 +27,5 @@ EOF
 7:r=x y
 rc=0
 
----STDERR---
+==== STDERR ====
 
----END---
