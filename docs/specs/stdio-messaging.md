@@ -262,3 +262,49 @@ kills only that process on a stop. Routing every program through `Invoke-BashNat
 drain unbounded), `Cmdlets.Tests/ProcessTreeStopTests` (a parent with a grandchild holding the pipes, live-parent and
 orphan shapes, for the buffered path, the streaming path and `timeout`: the grandchild's pid is gone after a stop and
 alive after a normal exit), `Core.Tests/Runtime/JobProcessTests` (the primitive).
+
+## 5. A program's output is written byte for byte (implemented)
+
+**Rule.** Where a program's stdout or stderr goes to a file or to another program and nothing in between reads it as text,
+every byte arrives as the program wrote it: a CR before an LF, a last line without a line end, bytes that are not UTF-8.
+What reads the output as text (`$(prog)`, `prog | while read l`, `prog | grep x`) gets the lines without their CR, as for a
+file (`intentional-differences.md`, "CRLF line endings").
+
+**Why ps-bash starts the program.** PowerShell's native-command processor hands a program's output on as one string per line:
+the CR, and whether the last line ended, are gone before any ps-bash code sees them.
+
+**Which programs.** The emitter decides from the script text (`PsEmitter.WantsExactOutput`): a redirect of fd 1 or 2 to a file
+or to a descriptor above 2, on the command or on an enclosing `{ }`, `( )`, `if` or loop (`_exactOutputDepth`), or a next stage
+that takes bytes (`TakesOutputAsBytes`: another program, `cat`, `tee`, `od`, `base64`, the checksums, ...). It writes
+`Invoke-BashNative -ExactOutput -- prog args`. For a name known only at run time the word is
+`(Resolve-BashCommand ... -ForRunner)`, which gives a program's path and the words that lead its operands. When the name turns
+out to be a function, a cmdlet or a `#!` file, `Invoke-BashNative` runs it as it does under `2>&1` (section 4). The cmdlet is
+the pipe stage itself, not a block around it: a steppable pipeline inside a script block loses the marks beside a record.
+`command`, `env`, `xargs`, `find -exec`, `time` and `flock` look at the stage they feed instead (`ChildOutputForm.WrittenAsBytes`).
+
+**How the bytes travel** (`ChildOutputForm`). Before `Invoke-BashRedirect` with a file, each piece read is one exact record.
+Before anything else a record is a line whose CR, and the first line's byte-order mark, stand beside the text
+(`StdoutRecord.BesideProperty`): writers write them, readers of text do not meet them.
+
+**stderr.** Unredirected in a console host it is inherited, as PowerShell does (`fzf > f` draws its list there); otherwise it
+goes through the cmdlet's error stream, and unchanged when a redirect takes it (`2> f`).
+
+**Known gaps.** The body of a function and the text of a nested shell are emitted before their caller's redirect is known, so
+in `f() { prog; }; f > g` and `bash -c 'prog' > g` the program goes through PowerShell as before. A `#!` file started through
+its interpreter on Windows does too.
+
+**Guard.** `Differential.Tests/FileBytesTests`: every form that ends in a file, with CRLF text, no final line end, binary data,
+nothing, more than a pipe holds, and a program that fails half way, against bash's bytes.
+
+## 6. A program's piped input (implemented)
+
+**Rule.** A program that ends, or closes its stdin, before it read everything keeps what it printed and its status, and the
+stages before it stop, as bash's producer dies of SIGPIPE: `yes | prog`, `seq 20000 | prog > f`, `prog < big`.
+
+**Why ps-bash feeds the program.** PowerShell's native-command processor writes the pipeline's records to the program from the
+pipeline thread. When that write fails it reports `Broken pipe`, and on Linux and macOS what the program printed is dropped.
+
+**How.** A program in a later pipe stage or with a `< f` is started by `Invoke-BashNative -PipedInput`. Its stdin is written by a
+thread of its own (`StreamingChildProcess.WriteStdin`), many short records in one write, at most 64 KB waiting. When a write
+fails the cmdlet finishes the program, emits all its output and asks the stages before it to stop (`UpstreamStop`). In a
+console host a last stage stays with PowerShell, which gives the program the terminal.

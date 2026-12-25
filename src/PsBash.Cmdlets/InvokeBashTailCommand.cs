@@ -461,7 +461,7 @@ public sealed class InvokeBashTailCommand : BashCmdlet
 
         if (_plan.BytesMode)
         {
-            byte[] bytes = RawBytes.GetBytes(BashRuntime.RecordBytes(item));
+            byte[] bytes = RawBytes.GetBytes(BashRuntime.WrittenBytes(item));
 
             if (_plan.BytesFromStart)
             {
@@ -688,7 +688,7 @@ public sealed class InvokeBashTailCommand : BashCmdlet
     {
         if (plan.BytesMode)
         {
-            byte[] bytes = RawBytes.GetBytes(BashRuntime.RecordStreamText(records));
+            byte[] bytes = RawBytes.GetBytes(string.Concat(records.Select(r => BashRuntime.WrittenBytes(r))));
             long start = plan.BytesFromStart
                 ? Math.Min(Math.Max((long)plan.ByteCount - 1, 0), bytes.Length)
                 : Math.Max(0, bytes.Length - (long)Math.Max(plan.ByteCount, 0));
@@ -759,7 +759,7 @@ public sealed class InvokeBashTailCommand : BashCmdlet
             if (plan.FromLine)
             {
                 int li = 0;
-                foreach (var line in BashFileSystem.ReadTextLines(filePath))
+                foreach (var line in BashFileSystem.ReadTextLines(filePath, exactIfBinary: true, keepCr: true, keepMark: true))
                 {
                     li++;
                     if (li >= count)
@@ -770,12 +770,12 @@ public sealed class InvokeBashTailCommand : BashCmdlet
 
             if (count == 0)
             {
-                foreach (var _ in BashFileSystem.ReadTextLines(filePath)) { break; } // still opens/validates the file
+                foreach (var _ in BashFileSystem.ReadTextLines(filePath, exactIfBinary: true, keepCr: true, keepMark: true)) { break; } // still opens/validates the file
                 return true;
             }
             var ring = new Queue<(string Text, bool Unterminated)>();
             int total = 0;
-            foreach (var line in BashFileSystem.ReadTextLines(filePath))
+            foreach (var line in BashFileSystem.ReadTextLines(filePath, exactIfBinary: true, keepCr: true, keepMark: true))
             {
                 ring.Enqueue((line.Text, !line.HasTrailingNewline));
                 if (ring.Count > count) ring.Dequeue();
@@ -874,6 +874,7 @@ public sealed class InvokeBashTailCommand : BashCmdlet
 
     private static PSObject MakeCatLine(int lineNumber, string content, string fileName, bool unterminated = false)
     {
+        int beside = BashRuntime.TakeBeside(ref content, first: lineNumber == 1, terminated: !unterminated);
         var obj = new PSObject();
         obj.TypeNames.Insert(0, "PsBash.CatLine");
         obj.Properties.Add(new PSNoteProperty("LineNumber", lineNumber));
@@ -882,6 +883,6 @@ public sealed class InvokeBashTailCommand : BashCmdlet
         obj.Properties.Add(new PSNoteProperty(
             "BashText", BashRuntime.NormalizeBashText(content)));
         if (unterminated) obj.Properties.Add(new PSNoteProperty("NoTrailingNewline", true));
-        return obj;
+        return (PSObject)BashRuntime.WithBeside(obj, beside);
     }
 }

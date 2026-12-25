@@ -42,9 +42,34 @@ public sealed class TerminalBrokerBackpressureTests
         }
     }
 
-    private sealed class StubPty : IPty
+    /// <summary>Keys typed after the shell's end reach a dead terminal. The client stays: it still gets the last output and the status.</summary>
+    [Fact]
+    public async Task KeysForADeadTerminal_DoNotDropTheClient()
     {
-        public Stream Input { get; } = new MemoryStream();
+        var dead = new DeadTerminal();
+        await using var pty = new StubPty(dead);
+        var broker = new TerminalBroker(pty, 80, 24);
+        using var lifetime = new CancellationTokenSource(HangGuard.Limit);
+        using var client = await ClientStream.CreateAsync(stallWrites: false, keys: ["a", "b"]);
+
+        await broker.HandleClientAsync(client, lifetime.Token);
+
+        Assert.Equal(2, dead.Tried); // the second only comes when the first did not end the client
+    }
+
+    private sealed class DeadTerminal : MemoryStream
+    {
+        public int Tried { get; private set; }
+        public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken ct = default)
+        {
+            Tried++;
+            throw new IOException("Input/output error");
+        }
+    }
+
+    private sealed class StubPty(Stream? input = null) : IPty
+    {
+        public Stream Input { get; } = input ?? new MemoryStream();
         public Stream Output => Stream.Null;
         public IntPtr SlaveHandle => IntPtr.Zero;
         public int SlaveFileDescriptor => -1;
@@ -60,10 +85,12 @@ public sealed class TerminalBrokerBackpressureTests
         public bool Disposed { get; private set; }
         private readonly TaskCompletionSource _neverWritable = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        public static async Task<ClientStream> CreateAsync(bool stallWrites)
+        public static async Task<ClientStream> CreateAsync(bool stallWrites, string[]? keys = null)
         {
             var input = new MemoryStream();
             await TerminalProtocol.WriteAsync(input, TerminalProtocol.Hello, new byte[] { 0 }, default);
+            foreach (var key in keys ?? [])
+                await TerminalProtocol.WriteAsync(input, TerminalProtocol.Input, System.Text.Encoding.UTF8.GetBytes(key), default);
             input.Position = 0;
             return new(input, stallWrites);
         }

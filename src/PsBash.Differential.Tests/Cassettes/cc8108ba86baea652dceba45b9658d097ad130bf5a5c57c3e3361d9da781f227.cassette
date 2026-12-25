@@ -1,0 +1,14 @@
+PSBASH-ORACLE-CASSETTE v1
+bash-version: 5.3.9(1)-release
+exit-code: 0
+script-length: 94
+stdout-length: 4
+stderr-length: 0
+==== SCRIPT ====
+cd "$(mktemp -d)" || exit 1; set -o pipefail; sh -c 'echo a; exit 3' | cat > o; echo $?; cat o
+==== STDOUT ====
+3
+a
+
+==== STDERR ====
+

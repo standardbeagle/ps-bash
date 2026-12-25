@@ -936,9 +936,9 @@ public static class BashRuntime
     /// </summary>
     /// <summary>
     /// The exact bytes-as-text a stdout record contributes to a file (<c>tee</c>,
-    /// <c>&gt; file</c>): <see cref="RecordBytes"/>.
+    /// <c>&gt; file</c>): <see cref="WrittenBytes"/>.
     /// </summary>
-    public static string RecordFilePayload(PSObject record) => RecordBytes(record);
+    public static string RecordFilePayload(PSObject record) => WrittenBytes(record);
 
     /// <summary>
     /// True when <paramref name="item"/> carries its EXACT bytes (<c>NoTrailingNewline</c>: <c>printf</c>, <c>echo -n</c>,
@@ -957,6 +957,44 @@ public static class BashRuntime
     /// </summary>
     public static string RecordBytes(object? item, string eol = "\n")
         => PsBash.Core.StdoutRecord.Bytes(GetBashText(item), IsExactBytes(item), eol);
+
+    /// <summary><see cref="RecordBytes"/> as they are WRITTEN, to a file, a program or the host's output: with what the
+    /// file's line had beside its text (<see cref="PsBash.Core.StdoutRecord.BesideProperty"/>).</summary>
+    internal static string WrittenBytes(object? item, string eol = "\n")
+        => Beside(item) is not 0 and int beside
+            ? PsBash.Core.StdoutRecord.Written(GetBashText(item), IsExactBytes(item), beside, eol)
+            : RecordBytes(item, eol);
+
+    /// <summary>What the record's line had beside its text; 0 for a plain string and for every other record.</summary>
+    internal static int Beside(object? item)
+        => item is PSObject { BaseObject: not string } pso && pso.Properties[PsBash.Core.StdoutRecord.BesideProperty]?.Value is int beside ? beside : 0;
+
+    internal static bool HasMark(object? item) => (Beside(item) & PsBash.Core.StdoutRecord.Mark) != 0;
+
+    /// <summary>Takes the byte-order mark of a file's <paramref name="first"/> line and the CR of a terminated CRLF line out of
+    /// <paramref name="text"/>; what was taken, for <see cref="WithBeside"/>.</summary>
+    internal static int TakeBeside(ref string text, bool first, bool terminated)
+    {
+        int beside = 0;
+        if (first && text.Length > 0 && text[0] == '\uFEFF') { text = text[1..]; beside |= PsBash.Core.StdoutRecord.Mark; }
+        if (terminated && text.Length > 0 && text[^1] == '\r') { text = text[..^1]; beside |= PsBash.Core.StdoutRecord.Cr; }
+        return beside;
+    }
+
+    /// <summary><paramref name="record"/>, a fresh one, with what its line had beside the text.</summary>
+    internal static object WithBeside(object record, int beside)
+    {
+        if (beside == 0) return record;
+        var pso = record as PSObject;
+        if (pso is null || pso.BaseObject is string)
+        {
+            pso = new PSObject();
+            pso.TypeNames.Insert(0, "PsBash.TextOutput");
+            pso.Properties.Add(new PSNoteProperty("BashText", GetBashText(record)));
+        }
+        pso.Properties.Add(new PSNoteProperty(PsBash.Core.StdoutRecord.BesideProperty, beside));
+        return pso;
+    }
 
     // ---- Pipeline record kinds (docs/specs/runtime-functions.md "Pipeline record kinds") ----
     // FILTERS (output line == an input line) pass the upstream object through; TRANSFORMERS
@@ -1485,10 +1523,12 @@ public static class BashRuntime
     /// into its stdout, <see cref="StderrMerge.JoinsStdout"/>). <see cref="ChildStdioMode.InheritStdin"/>: the child reads
     /// the process stdin, as a native program run by PowerShell does.
     /// </param>
-    public static StreamingChildProcess StartChildProcessStreaming(ProcessStartInfo startInfo, bool keepStdinOpen, ChildStdioMode mode = default)
+    /// <param name="form">How the output becomes records (<see cref="ChildOutputForm"/>).</param>
+    public static StreamingChildProcess StartChildProcessStreaming(ProcessStartInfo startInfo, bool keepStdinOpen, ChildStdioMode mode = default,
+        ChildOutputForm form = default)
     {
         ArgumentNullException.ThrowIfNull(startInfo);
-        return new StreamingChildProcess(SpawnRedirected(startInfo, mode), keepStdinOpen);
+        return new StreamingChildProcess(SpawnRedirected(startInfo, mode), keepStdinOpen, form);
     }
 
     /// <summary>

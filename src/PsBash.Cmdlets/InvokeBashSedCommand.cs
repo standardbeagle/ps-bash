@@ -439,6 +439,8 @@ public sealed class InvokeBashSedCommand : BashCmdlet
             return;
         }
 
+        _hideCr = !SedLineEnds.WorksOnExactBytes(scripts.Select(s => s.Text), commands, plan.NullData);
+
         if (plan.InPlace && operands.Count == 0)
         {
             EmitError("sed: no input files");
@@ -520,7 +522,9 @@ public sealed class InvokeBashSedCommand : BashCmdlet
     {
         if (_term == '\n')
         {
-            WriteObject(BashRuntime.BytesRecord(terminated ? record + "\n" : record));
+            // A CR (and a named file's mark) the script did not see: a reader of sed's output does not see it either.
+            int beside = _hideCr ? BashRuntime.TakeBeside(ref record, first: !_pipelineMode || _sawMark, terminated) : 0;
+            WriteObject(BashRuntime.WithBeside(BashRuntime.BytesRecord(terminated ? record + "\n" : record), beside));
         }
         else
         {
@@ -529,6 +533,12 @@ public sealed class InvokeBashSedCommand : BashCmdlet
                 terminated ? record + _term : record, "PsBash.TextOutput", noTrailingNewline: true));
         }
     }
+
+    /// <summary>The script does not see the CR of a CRLF, and each line is written with the end it had (<see cref="SedLineEnds"/>).</summary>
+    private bool _hideCr = true;
+
+    /// <summary>The pipeline brought the first line of a named file with a byte-order mark.</summary>
+    private bool _sawMark;
 
     // ---- pipeline mode: records stream through the engine as they arrive -------------------------------
 
@@ -539,7 +549,7 @@ public sealed class InvokeBashSedCommand : BashCmdlet
         _lines.Terminator = _term;
         _sink = new RecordSink(WriteStdoutRecord);
         _debugSink = _sink;
-        _engine = new SedEngine(commands, suppressDefault, _sink.Add, _rt);
+        _engine = new SedEngine(commands, suppressDefault, _sink.Add, _rt, _hideCr);
     }
 
     // Records become LINES first: a piece without its newline (`printf a`) waits for the rest (LineAssembler).
@@ -595,13 +605,18 @@ public sealed class InvokeBashSedCommand : BashCmdlet
 
         if (_term == '\n')
         {
-            var parts = BashRuntime.SplitRecord(InputObject, out bool unterminated);
+            var parts = BashRuntime.SplitRecordExact(InputObject, out bool unterminated);
             if (parts.Length == 0) return; // `printf ''`: no bytes, so no line
             _sawRecord = true;
+            // `cat f | sed`: the first line of a file with a byte-order mark, as if sed had read the file.
+            int beside = BashRuntime.Beside(InputObject);
+            bool marked = (beside & StdoutRecord.Mark) != 0;
+            if (marked) { parts[0] = "\uFEFF" + parts[0]; _sawMark = true; }
+            if ((beside & StdoutRecord.Cr) != 0) parts[^1] += "\r";
             for (int i = 0; i < parts.Length; i++)
             {
                 // Only the unterminated tail of the input is a line without its newline.
-                _engine!.Feed(parts[i], terminated: !(unterminated && i == parts.Length - 1));
+                _engine!.Feed(parts[i], terminated: !(unterminated && i == parts.Length - 1), fileStart: marked && i == 0);
                 if (_engine.Done) break;
             }
         }
@@ -699,12 +714,12 @@ public sealed class InvokeBashSedCommand : BashCmdlet
     }
 
     /// <summary>
-    /// Lazily stream a file's records, split on <paramref name="term"/> (CRLF normalized like the whole-document
-    /// reader, BOM-aware). Opens the file eagerly so an unreadable operand throws at the call, not mid-stream.
+    /// Lazily stream a file's records, split on <paramref name="term"/>, with their CR and byte-order mark (the engine
+    /// decides what the script sees of them); a UTF-16 file is decoded. Opens the file eagerly so an unreadable operand throws at the call, not mid-stream.
     /// </summary>
     private static IEnumerable<BashFileSystem.TextLine> OpenRecords(string path, char term)
     {
-        if (term == '\n') return BashFileSystem.ReadTextLines(path);
+        if (term == '\n') return BashFileSystem.ReadTextLines(path, keepCr: true, keepMark: true);
         return NulRecords(BashFileSystem.OpenRead(path));
     }
 
@@ -715,19 +730,12 @@ public sealed class InvokeBashSedCommand : BashCmdlet
         {
             var sb = new StringBuilder(256);
             var buf = new char[16384];
-            bool pendingCr = false;
             int read;
             while ((read = reader.Read(buf, 0, buf.Length)) > 0)
             {
                 for (int i = 0; i < read; i++)
                 {
                     char c = buf[i];
-                    if (pendingCr)
-                    {
-                        pendingCr = false;
-                        if (c != '\n') sb.Append('\r'); // CRLF -> LF, as the whole-document read does
-                    }
-                    if (c == '\r') { pendingCr = true; continue; }
                     if (c == '\0')
                     {
                         yield return new BashFileSystem.TextLine(sb.ToString(), HasTrailingNewline: true);
@@ -737,7 +745,6 @@ public sealed class InvokeBashSedCommand : BashCmdlet
                     sb.Append(c);
                 }
             }
-            if (pendingCr) sb.Append('\r');
             if (sb.Length > 0) yield return new BashFileSystem.TextLine(sb.ToString(), HasTrailingNewline: false);
         }
     }
@@ -778,10 +785,10 @@ public sealed class InvokeBashSedCommand : BashCmdlet
         void Pump(IEnumerable<BashFileSystem.TextLine> lines, SedEngine engine, string? path)
         {
             using var en = lines.GetEnumerator();
-            while (true)
+            for (bool first = path is not null; ; first = false)
             {
                 if (!TryReadNext(en, path, out var line)) return;
-                engine.Feed(line.Text, line.HasTrailingNewline);
+                engine.Feed(line.Text, line.HasTrailingNewline, fileStart: first);
                 if (engine.Done) return;
             }
         }
@@ -852,7 +859,7 @@ public sealed class InvokeBashSedCommand : BashCmdlet
                 {
                     oneSink ??= new RecordSink(WriteStdoutRecord);
                     _debugSink = oneSink;
-                    oneEngine ??= new SedEngine(commands, suppressDefault, oneSink.Add, _rt);
+                    oneEngine ??= new SedEngine(commands, suppressDefault, oneSink.Add, _rt, _hideCr);
                     Pump(lines, oneEngine, path);
                     if (oneEngine.Done) quitAll = true;
                     continue;
@@ -867,7 +874,7 @@ public sealed class InvokeBashSedCommand : BashCmdlet
 
                 var sink = new RecordSink(WriteStdoutRecord);
                 _debugSink = sink;
-                var engine = new SedEngine(commands, suppressDefault, sink.Add, _rt);
+                var engine = new SedEngine(commands, suppressDefault, sink.Add, _rt, _hideCr);
                 Pump(lines, engine, path);
                 engine.Finish();
                 sink.Complete();
@@ -913,10 +920,10 @@ public sealed class InvokeBashSedCommand : BashCmdlet
                     writer.Write(record);
                     if (terminated) writer.Write(term);
                 });
-                var engine = new SedEngine(commands, suppressDefault, sink.Add, _rt);
+                var engine = new SedEngine(commands, suppressDefault, sink.Add, _rt, _hideCr);
                 using (var en = lines.GetEnumerator())
                 {
-                    while (true)
+                    for (bool first = true; ; first = false)
                     {
                         // Only reading the file is a "can't read" error; the engine runs outside the catch.
                         BashFileSystem.TextLine line;
@@ -934,7 +941,7 @@ public sealed class InvokeBashSedCommand : BashCmdlet
                             File.Delete(tmp);
                             return true;
                         }
-                        engine.Feed(line.Text, line.HasTrailingNewline);
+                        engine.Feed(line.Text, line.HasTrailingNewline, fileStart: first);
                         if (engine.Done) break;
                     }
                 }

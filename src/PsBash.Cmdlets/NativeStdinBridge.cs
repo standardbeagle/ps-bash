@@ -275,8 +275,8 @@ public sealed class NativeStdinBridge
         }
     }
 
-    /// <summary>A record's exact bytes (<see cref="BashRuntime.RecordBytes"/>) as the child's stdin bytes.</summary>
-    internal static byte[] RecordBytes(object? record) => RawBytes.GetBytes(BashRuntime.RecordBytes(record));
+    /// <summary>A record's exact bytes (<see cref="BashRuntime.WrittenBytes"/>) as the child's stdin bytes.</summary>
+    internal static byte[] RecordBytes(object? record) => RawBytes.GetBytes(BashRuntime.WrittenBytes(record));
 
     /// <summary>The unread text as records again (lines; an unterminated last piece stays unterminated), in front.</summary>
     private void PutBack(string text)

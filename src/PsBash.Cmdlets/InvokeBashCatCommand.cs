@@ -367,10 +367,15 @@ public sealed class InvokeBashCatCommand : BashCmdlet
             if (!_hasFlags)
             {
                 // `cmd < f`: the reader may ask whether its stdin is a regular file (wc's column width, RegularStdin).
+                bool first = true;
                 bool offer = RawStdinBytes && File.Exists(filePath) && !FileSystemHelpers.IsNullDevice(filePath);
-                foreach (var line in BashFileSystem.ReadTextLines(filePath, exact: RawStdinBytes, exactIfBinary: true))
+                foreach (var line in BashFileSystem.ReadTextLines(filePath, exact: RawStdinBytes, exactIfBinary: true, keepCr: true, keepMark: true))
                 {
-                    var record = BashRuntime.NewBashObject(line.Text, noTrailingNewline: !line.HasTrailingNewline);
+                    // `cat f`: a mark and a CR go beside the text (StdoutRecord.BesideProperty); `< f` is the file's bytes.
+                    string text = line.Text;
+                    int beside = RawStdinBytes ? 0 : BashRuntime.TakeBeside(ref text, first, line.HasTrailingNewline);
+                    first = false;
+                    var record = BashRuntime.WithBeside(BashRuntime.NewBashObject(text, noTrailingNewline: !line.HasTrailingNewline), beside);
                     if (offer)
                     {
                         offer = false;
@@ -382,8 +387,8 @@ public sealed class InvokeBashCatCommand : BashCmdlet
             else
             {
                 // -v shows control bytes (a CR before the LF is ^M), so the read must be exact.
-                foreach (var line in BashFileSystem.ReadTextLines(filePath, exact: _showNonprinting, exactIfBinary: true))
-                    EmitLine(line.Text, filePath, !line.HasTrailingNewline);
+                foreach (var line in BashFileSystem.ReadTextLines(filePath, exact: _showNonprinting, exactIfBinary: true, keepCr: true, keepMark: true))
+                    EmitLine(line.Text, filePath, !line.HasTrailingNewline, ofFile: !RawStdinBytes);
             }
         }
         catch (Exception ex)
@@ -401,7 +406,7 @@ public sealed class InvokeBashCatCommand : BashCmdlet
     /// end marker. Counters are instance state so a stdin stream and trailing
     /// file reads number continuously.
     /// </summary>
-    private void EmitLine(string content, string fileName, bool unterminated = false)
+    private void EmitLine(string content, string fileName, bool unterminated = false, bool ofFile = false)
     {
         bool isBlank = content.Length == 0;
         // A piece that continues an unterminated line (the input before it ended without a newline:
@@ -456,6 +461,8 @@ public sealed class InvokeBashCatCommand : BashCmdlet
             text = _lineNum.ToString().PadLeft(6) + "\t" + text;
         }
 
+        // The CR of a named file's CRLF line, where nothing was put behind it (-E), goes beside the text (StdoutRecord.BesideProperty).
+        int beside = ofFile ? BashRuntime.TakeBeside(ref text, first: false, terminated: !unterminated) : 0;
         var obj = new PSObject();
         obj.TypeNames.Insert(0, "PsBash.CatLine");
         obj.Properties.Add(new PSNoteProperty("LineNumber", _lineNum));
@@ -464,7 +471,7 @@ public sealed class InvokeBashCatCommand : BashCmdlet
         obj.Properties.Add(new PSNoteProperty(
             "BashText", BashRuntime.NormalizeBashText(text + "\n")));
         if (unterminated) obj.Properties.Add(new PSNoteProperty("NoTrailingNewline", true));
-        WriteObject(obj);
+        WriteObject(BashRuntime.WithBeside(obj, beside));
     }
 
     private void EmitReadError(string path, string command, Exception ex)

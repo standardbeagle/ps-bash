@@ -14,6 +14,10 @@ way there. In the instant in which ps-bash was starting, a `SIGTSTP` went to ps-
 the program that had started it. After the shell had ended, the signal went to its old process number, which may already belong to
 another program. Both were found by reading the code; earlier versions have them too.
 
+**With `PSBASH_PTY=1` on Linux and macOS, ps-bash ends after `exit`.** In this opt-in terminal mode the shell ended, but ps-bash itself
+never returned, because it kept its own terminal open and waited for that terminal's output to end. If a program the shell started still
+holds the terminal, ps-bash waits two seconds for the last output and then returns.
+
 ## v0.15.15
 
 **Quoted text beside a variable is text.** `"$x"$e` with `x='a[b]'` was taken for a pattern and gave the file `ab`; `'*'$e` and `{'*',c}`

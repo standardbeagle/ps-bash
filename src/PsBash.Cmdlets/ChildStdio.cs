@@ -20,12 +20,14 @@ namespace PsBash.Cmdlets;
 /// input: the launcher's forwarded stdin through <see cref="NativeStdinBridge"/>, or nothing) instead of a pipe the
 /// caller writes and closes.
 /// </param>
+/// <param name="InheritStderr">The child's stderr is the process stderr, as PowerShell leaves it when nothing redirects it in a
+/// console host: <c>fzf &gt; f</c> draws its list there. Not with <paramref name="MergeStderr"/>.</param>
 /// <param name="Stdin">
 /// The child's stdin is this pipe read end, which the caller owns and keeps (<see cref="NativeStdinBridge.ForChild"/>:
 /// a compound's stdin for a program started outside the foreground). Wins over <paramref name="InheritStdin"/>.
 /// </param>
 public readonly record struct ChildStdioMode(bool MergeStderr = false, bool InheritStdin = false,
-    System.Runtime.InteropServices.SafeHandle? Stdin = null)
+    bool InheritStderr = false, System.Runtime.InteropServices.SafeHandle? Stdin = null)
 {
     /// <summary>Separate stdout/stderr pipes, a stdin pipe: the default.</summary>
     public static ChildStdioMode Separate => default;
@@ -99,7 +101,7 @@ public sealed class SpawnedChild : IDisposable
     /// <summary>The child's stdout — and, when <see cref="StderrMerged"/>, its stderr in write order.</summary>
     public StreamReader StandardOutput { get; }
 
-    /// <summary>The child's stderr pipe; null when merged into <see cref="StandardOutput"/>.</summary>
+    /// <summary>The child's stderr pipe; null when merged into <see cref="StandardOutput"/> or inherited.</summary>
     public StreamReader? StandardError { get; }
 
     public bool StderrMerged => StandardError is null;
@@ -175,7 +177,7 @@ public static class ChildStdio
         try
         {
             output = new AnonymousPipeServerStream(PipeDirection.In, childEnd);
-            if (!mode.MergeStderr) error = new AnonymousPipeServerStream(PipeDirection.In, childEnd);
+            if (!mode.MergeStderr && !mode.InheritStderr) error = new AnonymousPipeServerStream(PipeDirection.In, childEnd);
             if (!mode.InheritStdin && mode.Stdin is null) input = new AnonymousPipeServerStream(PipeDirection.Out, childEnd);
 
             IntPtr childOut = output.ClientSafePipeHandle.DangerousGetHandle();
@@ -192,8 +194,8 @@ public static class ChildStdio
                     mode.Stdin?.DangerousGetHandle() ?? input?.ClientSafePipeHandle.DangerousGetHandle(),
                     childOut,
                     // THE merge: one handle for fd 1 and fd 2.
-                    error is null ? childOut : error.ClientSafePipeHandle.DangerousGetHandle(),
-                    InheritStdin: mode.InheritStdin && mode.Stdin is null),
+                    mode.InheritStderr && !mode.MergeStderr ? null : error is null ? childOut : error.ClientSafePipeHandle.DangerousGetHandle(),
+                    InheritStdin: mode.InheritStdin && mode.Stdin is null, InheritStderr: mode.InheritStderr && !mode.MergeStderr),
             };
 
             JobProcess job;

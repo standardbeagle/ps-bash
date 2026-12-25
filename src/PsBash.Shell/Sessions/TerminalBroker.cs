@@ -105,7 +105,8 @@ internal sealed class TerminalBroker
             catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception) { }
         }
 
-        // Let the last output reach the clients before announcing the exit.
+        // Let the last output reach the clients before announcing the exit. It ends only without our own handle.
+        _ = Task.Run(pty.CloseSlave, CancellationToken.None);
         try { await pump.WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false); } catch { }
         await broker.BroadcastAsync(TerminalProtocol.Exit, TerminalProtocol.EncodeExit(code)).ConfigureAwait(false);
         stop.Cancel();
@@ -186,8 +187,12 @@ internal sealed class TerminalBroker
                 switch (frame.Value.Type)
                 {
                     case TerminalProtocol.Input when !client.ReadOnly:
-                        await _ptyInput.WriteAsync(frame.Value.Payload, ct).ConfigureAwait(false);
-                        await _ptyInput.FlushAsync(ct).ConfigureAwait(false);
+                        try
+                        {
+                            await _ptyInput.WriteAsync(frame.Value.Payload, ct).ConfigureAwait(false);
+                            await _ptyInput.FlushAsync(ct).ConfigureAwait(false);
+                        }
+                        catch (IOException) { /* the shell has ended: this client still gets the last output and Exit */ }
                         break;
                     case TerminalProtocol.Quit when !client.ReadOnly:
                         _quit.TrySetResult();

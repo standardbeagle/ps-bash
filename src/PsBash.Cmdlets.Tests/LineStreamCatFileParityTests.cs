@@ -43,7 +43,7 @@ public class LineStreamCatFileParityTests : LineStreamParityHarness, IDisposable
     }
 
     private string WriteUtf8(string name, string content, bool bom = false)
-        => WriteFile(name, new UTF8Encoding(bom).GetBytes(content));
+        => WriteFile(name, [.. bom ? Encoding.UTF8.GetPreamble() : [], .. Encoding.UTF8.GetBytes(content)]);
 
     /// <summary>Core output vs the real cmdlet's, line for line, for `cat FILE…`.</summary>
     private void AssertCatFile(params string[] paths)
@@ -68,14 +68,14 @@ public class LineStreamCatFileParityTests : LineStreamParityHarness, IDisposable
         => AssertCatFile(WriteUtf8("blanks.txt", "a\n\n\nb\n\n"));
 
     [Fact]
-    public void CatFile_CrlfFile_MatchesCmdlet()
-        // CRLF→LF normalization must come from BashFileSystem, not a re-derivation.
-        => AssertCatFile(WriteUtf8("crlf.txt", "alpha\r\nbeta\r\ngamma\r\n"));
+    public void CatFile_CrlfFile_Declines()
+        // The cmdlet passes the CR on and the reader behind it drops it; the lane has one text for both.
+        => Assert.False(LineStreamRegistry.TryCreate("cat", new[] { WriteUtf8("crlf.txt", "alpha\nbeta\r\ngamma\n") }, out _));
 
     [Fact]
-    public void CatFile_Utf8BomFile_MatchesCmdlet()
-        // A mishandled BOM corrupts the FIRST line of every file in the lane.
-        => AssertCatFile(WriteUtf8("bom.txt", "alpha\nbeta\n", bom: true));
+    public void CatFile_Utf8BomFile_Declines()
+        // The cmdlet carries the mark beside the first line; the lane has only text.
+        => Assert.False(LineStreamRegistry.TryCreate("cat", new[] { WriteUtf8("bom.txt", "alpha\nbeta\n", bom: true) }, out _));
 
     [Fact]
     public void CatFile_UnicodeContent_MatchesCmdlet()

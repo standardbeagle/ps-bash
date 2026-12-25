@@ -721,7 +721,7 @@ public class PsEmitterTests
     {
         var result = PsEmitter.Transpile("cmd |& other");
 
-        Assert.Equal("Invoke-BashNative -- cmd 2>&1 | Invoke-BashRedirect -MergeErrors | ConvertTo-BashNativeStdin 'other' | other", result);
+        Assert.Equal("Invoke-BashNative -- cmd 2>&1 | Invoke-BashRedirect -MergeErrors | ConvertTo-BashNativeStdin 'other' | Invoke-BashNative -PipedInput -- other", result);
     }
 
     [Fact]
@@ -1113,7 +1113,7 @@ public class PsEmitterTests
     // x={myvar} and related cases": `echo + {myvar}>/dev/stdout` left myvar unchanged).
     [Theory]
     [InlineData("cmd {fd}>out.txt", ". { Invoke-BashExecFd -Variable 'fd' -Operator '>' -Target out.txt; cmd }")]
-    [InlineData("cmd a {v}<in.txt >o", ". { Invoke-BashExecFd -Variable 'v' -Operator '<' -Target in.txt; cmd a | Invoke-BashRedirect -Path o }")]
+    [InlineData("cmd a {v}<in.txt >o", ". { Invoke-BashExecFd -Variable 'v' -Operator '<' -Target in.txt; Invoke-BashNative -ExactOutput -- cmd a | Invoke-BashRedirect -Path o }")]
     public void Transpile_NamedFdRedirect_OnASimpleCommand_OpensADescriptor(string bash, string expected)
         => Assert.Equal(expected, PsEmitter.Transpile(bash));
 
@@ -1206,7 +1206,7 @@ public class PsEmitterTests
         // `exec 3>file` open the descriptor and `cmd >&3` pipes the command into it, which is valid
         // PowerShell however the descriptor was opened.
         var result = PsEmitter.Transpile("cmd >&3");
-        Assert.Equal("cmd | Write-BashFd 3", result);
+        Assert.Equal("Invoke-BashNative -ExactOutput -- cmd | Write-BashFd 3", result);
     }
 
     [Fact]
@@ -1246,7 +1246,7 @@ public class PsEmitterTests
     {
         var result = PsEmitter.Transpile("cmd 2>&3");
         // Every dup with no PowerShell form is one comment (PsEmitter.EmitDupRedirect), never text PowerShell parses.
-        Assert.Equal("cmd <# ps-bash: fd 2>&3 has no PowerShell equivalent #>", result);
+        Assert.Equal("Invoke-BashNative -ExactOutput -- cmd <# ps-bash: fd 2>&3 has no PowerShell equivalent #>", result);
     }
 
     [Fact]
@@ -1320,7 +1320,7 @@ public class PsEmitterTests
         // non-mapped pipe target carries the shared native-stdin conversion.
         var result = PsEmitter.Transpile("! ! cmd1 | cmd2");
 
-        Assert.Equal("cmd1 | ConvertTo-BashNativeStdin 'cmd2' | cmd2", result);
+        Assert.Equal("Invoke-BashNative -ExactOutput -- cmd1 | ConvertTo-BashNativeStdin 'cmd2' | Invoke-BashNative -PipedInput -- cmd2", result);
     }
 
     [Fact]
@@ -1340,7 +1340,7 @@ public class PsEmitterTests
 
         // Negation checks $global:LASTEXITCODE (bash exit code) not PowerShell's $?.
         Assert.Equal(
-            "cmd1 | ConvertTo-BashNativeStdin 'cmd2' | cmd2; $global:LASTEXITCODE = if ($global:LASTEXITCODE -eq 0) { 1 } else { 0 }",
+            "Invoke-BashNative -ExactOutput -- cmd1 | ConvertTo-BashNativeStdin 'cmd2' | Invoke-BashNative -PipedInput -- cmd2; $global:LASTEXITCODE = if ($global:LASTEXITCODE -eq 0) { 1 } else { 0 }",
             result);
     }
 
@@ -1912,7 +1912,7 @@ public class PsEmitterTests
     {
         var result = PsEmitter.Transpile("cmd > file");
 
-        Assert.Equal("cmd | Invoke-BashRedirect -Path file", result);
+        Assert.Equal("Invoke-BashNative -ExactOutput -- cmd | Invoke-BashRedirect -Path file", result);
     }
 
     [Fact]
@@ -1920,7 +1920,7 @@ public class PsEmitterTests
     {
         var result = PsEmitter.Transpile("cmd >> file");
 
-        Assert.Equal("cmd | Invoke-BashRedirect -Path file -Append", result);
+        Assert.Equal("Invoke-BashNative -ExactOutput -- cmd | Invoke-BashRedirect -Path file -Append", result);
     }
 
     [Fact]
@@ -1946,7 +1946,7 @@ public class PsEmitterTests
 
         // Exact records (no CRLF/BOM rewrite, invalid bytes kept), handed to the program as the bytes bash would
         // write — not as text, which PowerShell's native binder ends with `\r\n` per record.
-        Assert.Contains("Invoke-BashCat input.txt -RawStdinBytes | ConvertTo-BashNativeStdin 'cmd' | cmd", result);
+        Assert.Contains("Invoke-BashCat input.txt -RawStdinBytes | ConvertTo-BashNativeStdin 'cmd' | Invoke-BashNative -PipedInput -- cmd", result);
     }
 
     [Fact]
@@ -1970,7 +1970,7 @@ public class PsEmitterTests
     {
         var result = PsEmitter.Transpile("cmd > /tmp/out.log");
 
-        Assert.Equal("cmd | Invoke-BashRedirect -Path \"$([PsBash.Cmdlets.BashRuntime]::TmpDir() ?? (Stop-BashWithoutTmp))/out.log\"", result);
+        Assert.Equal("Invoke-BashNative -ExactOutput -- cmd | Invoke-BashRedirect -Path \"$([PsBash.Cmdlets.BashRuntime]::TmpDir() ?? (Stop-BashWithoutTmp))/out.log\"", result);
     }
 
     [Fact]
@@ -3424,7 +3424,7 @@ public class PsEmitterTests
     {
         var result = PsEmitter.Transpile("echo x | FOO=1 python3");
 
-        Assert.Contains("try { $env:FOO = \"1\"; $input | ConvertTo-BashNativeStdin 'python3' | python3 }", result);
+        Assert.Contains("try { $env:FOO = \"1\"; $input | ConvertTo-BashNativeStdin 'python3' | Invoke-BashNative -PipedInput -- python3 }", result);
     }
 
     [Fact]
@@ -5602,7 +5602,7 @@ public class PsEmitterTests
     public void Transpile_StderrToFile_EmitsFileRedirect()
     {
         var result = PsEmitter.Transpile("cmd 2> err.log");
-        Assert.Equal("cmd 2>&1 | Invoke-BashRedirect -ErrorPath err.log", result);
+        Assert.Equal("Invoke-BashNative -ExactOutput -- cmd 2>&1 | Invoke-BashRedirect -ErrorPath err.log", result);
     }
 
     // The fd model (AppendRedirectTail): bash applies redirects left to right, per fd, last wins.
@@ -5612,19 +5612,19 @@ public class PsEmitterTests
     [InlineData("cmd >/dev/null >/dev/null", "cmd >$null")]
     [InlineData("cmd 2>/dev/null 2>/dev/null", "cmd 2>$null")]
     [InlineData("cmd &>/dev/null 2>&1", "cmd >$null 2>&1")]
-    [InlineData("cmd >a >b", "cmd | Invoke-BashRedirect -Path b -Truncate @(& { $args } a)")]
-    [InlineData("cmd >p >q >r", "cmd | Invoke-BashRedirect -Path r -Truncate @(& { $args } p q)")]
-    [InlineData("cmd >>s >u", "cmd | Invoke-BashRedirect -Path u -Touch @(& { $args } s)")]
+    [InlineData("cmd >a >b", "Invoke-BashNative -ExactOutput -- cmd | Invoke-BashRedirect -Path b -Truncate @(& { $args } a)")]
+    [InlineData("cmd >p >q >r", "Invoke-BashNative -ExactOutput -- cmd | Invoke-BashRedirect -Path r -Truncate @(& { $args } p q)")]
+    [InlineData("cmd >>s >u", "Invoke-BashNative -ExactOutput -- cmd | Invoke-BashRedirect -Path u -Touch @(& { $args } s)")]
     // -OpenPlan: an open error of f2 is reported into f1 (fd 2 pointed there); docs/specs/error-handling.md.
-    [InlineData("cmd 2>f1 2>f2", "cmd 2>&1 | Invoke-BashRedirect -ErrorPath f2 -Truncate @(& { $args } f1) -OpenPlan 't0 e:t0'")]
-    [InlineData("cmd >/dev/null >f", "cmd | Invoke-BashRedirect -Path f")]
-    [InlineData("cmd >f >/dev/null", "cmd | Invoke-BashRedirect -Path $null -Truncate @(& { $args } f)")]
-    [InlineData("cmd 2>>e", "cmd 2>&1 | Invoke-BashRedirect -ErrorPath e -ErrorAppend")]
-    [InlineData("cmd >o 2>e", "cmd 2>&1 | Invoke-BashRedirect -Path o -ErrorPath e")]
-    [InlineData("cmd >o 2>/dev/null", "cmd 2>$null | Invoke-BashRedirect -Path o")]
-    [InlineData("cmd >/dev/null 2>e", "cmd 2>&1 | Invoke-BashRedirect -Path $null -ErrorPath e")]
+    [InlineData("cmd 2>f1 2>f2", "Invoke-BashNative -ExactOutput -- cmd 2>&1 | Invoke-BashRedirect -ErrorPath f2 -Truncate @(& { $args } f1) -OpenPlan 't0 e:t0'")]
+    [InlineData("cmd >/dev/null >f", "Invoke-BashNative -ExactOutput -- cmd | Invoke-BashRedirect -Path f")]
+    [InlineData("cmd >f >/dev/null", "Invoke-BashNative -ExactOutput -- cmd | Invoke-BashRedirect -Path $null -Truncate @(& { $args } f)")]
+    [InlineData("cmd 2>>e", "Invoke-BashNative -ExactOutput -- cmd 2>&1 | Invoke-BashRedirect -ErrorPath e -ErrorAppend")]
+    [InlineData("cmd >o 2>e", "Invoke-BashNative -ExactOutput -- cmd 2>&1 | Invoke-BashRedirect -Path o -ErrorPath e")]
+    [InlineData("cmd >o 2>/dev/null", "Invoke-BashNative -ExactOutput -- cmd 2>$null | Invoke-BashRedirect -Path o")]
+    [InlineData("cmd >/dev/null 2>e", "Invoke-BashNative -ExactOutput -- cmd 2>&1 | Invoke-BashRedirect -Path $null -ErrorPath e")]
     // `2>&1 >o`: stderr dup'd to the ORIGINAL stdout before stdout moves — it flows on, not into o.
-    [InlineData("cmd 2>&1 >o", "cmd 2>&1 | Invoke-BashRedirect -Path o -PassErrors -OpenPlan 'p:out'")]
+    [InlineData("cmd 2>&1 >o", "Invoke-BashNative -ExactOutput -- cmd 2>&1 | Invoke-BashRedirect -Path o -PassErrors -OpenPlan 'p:out'")]
     [InlineData("cmd >o 2>&1", "Invoke-BashNative -- cmd 2>&1 | Invoke-BashRedirect -Path o")]
     public void Transpile_RedirectFdModel_LastWinsPerFd(string bash, string expected)
         => Assert.Equal(expected, PsEmitter.Transpile(bash));
@@ -8444,7 +8444,7 @@ public class PsEmitterTests
         // function or alias of that name the text — either way never the formatted object.
         var result = PsEmitter.Transpile("printf 'a\\n' | sed s/a/b/ | xxd -c 4")!;
 
-        Assert.Contains("| ConvertTo-BashNativeStdin 'xxd' | xxd -c 4", result);
+        Assert.Contains("| ConvertTo-BashNativeStdin 'xxd' | Invoke-BashNative -PipedInput -- xxd '-c' 4", result);
     }
 
     [Fact]

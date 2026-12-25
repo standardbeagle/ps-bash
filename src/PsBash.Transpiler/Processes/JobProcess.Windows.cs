@@ -44,7 +44,7 @@ public sealed unsafe partial class JobProcess
         var envBlock = BuildEnvironmentBlock(spec.Environment, spec.EnvironmentIsComplete);
         var nulName = Marshal.StringToHGlobalUni("NUL");
         var cwd = string.IsNullOrEmpty(spec.WorkingDirectory) ? IntPtr.Zero : Marshal.StringToHGlobalUni(spec.WorkingDirectory);
-        IntPtr nul = InvalidHandle, stdinDup = IntPtr.Zero, attrList = IntPtr.Zero, handleArray = IntPtr.Zero, job = IntPtr.Zero;
+        IntPtr nul = InvalidHandle, stdinDup = IntPtr.Zero, stderrDup = IntPtr.Zero, attrList = IntPtr.Zero, handleArray = IntPtr.Zero, job = IntPtr.Zero;
         var pi = default(ProcessInformation);
         bool started = false;
         try
@@ -77,7 +77,17 @@ public sealed unsafe partial class JobProcess
             }
             else childIn = NullDevice();
             IntPtr childOut = stdio.Stdout ?? NullDevice();
-            IntPtr childErr = stdio.Stderr ?? NullDevice();
+            IntPtr childErr;
+            if (stdio.Stderr is { } givenErr) childErr = givenErr;
+            else
+            {
+                var current = GetCurrentProcess();
+                IntPtr std = stdio.InheritStderr ? GetStdHandle(StdErrorHandle) : IntPtr.Zero;
+                bool inherited = std != IntPtr.Zero && std != InvalidHandle
+                    && DuplicateHandle(current, std, current, out stderrDup, 0, 1, DuplicateSameAccess) != 0;
+                if (!inherited) stderrDup = IntPtr.Zero;
+                childErr = inherited ? stderrDup : NullDevice();
+            }
 
             nuint size = 0;
             InitializeProcThreadAttributeList(IntPtr.Zero, 1, 0, &size); // sizing call; fails by design
@@ -164,6 +174,7 @@ public sealed unsafe partial class JobProcess
             if (handleArray != IntPtr.Zero) Marshal.FreeHGlobal(handleArray);
             if (nul != InvalidHandle) CloseHandle(nul);
             if (stdinDup != IntPtr.Zero) CloseHandle(stdinDup);
+            if (stderrDup != IntPtr.Zero) CloseHandle(stderrDup);
             if (cwd != IntPtr.Zero) Marshal.FreeHGlobal(cwd);
             Marshal.FreeHGlobal(cmdLine);
             Marshal.FreeHGlobal(nulName);
@@ -275,6 +286,7 @@ public sealed unsafe partial class JobProcess
         CreateNewProcessGroup = 0x200, CreateUnicodeEnvironment = 0x400;
     private const uint JobObjectLimitKillOnJobClose = 0x2000, JobObjectLimitBreakawayOk = 0x800;
     private const int StdInputHandle = -10;
+    private const int StdErrorHandle = -12;
     private const uint DuplicateSameAccess = 0x2;
     private const int JobObjectBasicProcessIdList = 3, JobObjectExtendedLimitInformationClass = 9;
     private const uint ProcessSuspendResume = 0x0800;

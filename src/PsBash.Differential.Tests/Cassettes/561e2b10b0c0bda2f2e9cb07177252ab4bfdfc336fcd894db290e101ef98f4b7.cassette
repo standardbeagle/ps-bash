@@ -1,0 +1,13 @@
+PSBASH-ORACLE-CASSETTE v1
+bash-version: 5.3.9(1)-release
+exit-code: 0
+script-length: 97
+stdout-length: 31
+stderr-length: 0
+==== SCRIPT ====
+cd "$(mktemp -d)" || exit 1; printf '\357\273\277b x\r\na\n' > f; sed s/b/B/ f > g; od -An -tx1 g
+==== STDOUT ====
+ ef bb bf 42 20 78 0d 0a 61 0a
+
+==== STDERR ====
+

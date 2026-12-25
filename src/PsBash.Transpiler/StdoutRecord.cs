@@ -21,6 +21,28 @@ public static class StdoutRecord
     /// <summary>The note property that marks a record as carrying its exact bytes (no record boundary appended).</summary>
     public const string ExactBytesProperty = "NoTrailingNewline";
 
+    /// <summary>
+    /// The note property of a line of a named file (<c>cat f</c>, <c>head f</c>, <c>grep x f</c>, <c>sed … f</c>) that has more bytes
+    /// than its text: <see cref="Mark"/> when it is the first line of a file with a UTF-8 byte-order mark, <see cref="Cr"/>
+    /// when it ends in CRLF, or both.
+    /// <para>
+    /// <b>Rule.</b> A command that reads text (<c>grep '^x'</c>, <c>$(cat f)</c>, <c>while read</c>) meets the text alone; whatever
+    /// WRITES the record's bytes, to a file, a program or the host's output, writes them too (<see cref="Written"/>). Spec:
+    /// intentional-differences.md, "Byte-order mark" and "CRLF line endings".
+    /// </para>
+    /// </summary>
+    public const string BesideProperty = "BesideText";
+
+    public const int Mark = 1, Cr = 2;
+
+    /// <summary>The bytes to write for a record with <paramref name="beside"/> its text (0: none).</summary>
+    public static string Written(string text, bool exact, int beside, string eol = "\n")
+    {
+        if ((beside & Cr) != 0) text = exact && text.EndsWith('\n') ? text[..^1] + "\r\n" : text + "\r";
+        string bytes = Bytes(text, exact, eol);
+        return (beside & Mark) != 0 ? "\uFEFF" + bytes : bytes;
+    }
+
     /// <summary>The bytes of a record whose text is <paramref name="text"/>: the text verbatim when it is
     /// <paramref name="exact"/>, otherwise the text plus the line boundary <paramref name="eol"/>.</summary>
     public static string Bytes(string text, bool exact, string eol = "\n") => exact ? text : text + eol;

@@ -62,7 +62,7 @@ internal sealed class SedEngine
     private readonly bool _chrono;
 
     // ---- input side ----
-    private readonly Queue<(string Text, bool Terminated)> _in = new();
+    private readonly Queue<SedLine> _in = new();
     private bool _eof;
     private int _pulled;          // raw records handed to the cycle so far (cycle starts + N pulls), 1-based count
 
@@ -80,6 +80,7 @@ internal sealed class SedEngine
     private Stage _stage = Stage.Start;
     private string _ps = "";
     private bool _psTerm = true;  // GNU line.chomped: the pattern space prints with its newline (see SedEnd)
+    private string _psMark = "", _psCr = "";  // what the current line had around the text the script sees (SedLine)
     private int _lineNum;         // GNU's line number: the last record read (a cycle start, n or N)
     private bool _quit;
     private Regex? _lastRx;       // the last regex used: what the empty regex (`//`, `s//x/`) stands for
@@ -93,8 +94,9 @@ internal sealed class SedEngine
     private bool _stdoutOwed;     // the last write to stdout owes its newline (SedEnd.Owed)
     private bool _quitWithNewline; // `q` ran: GNU settles stdout's owed newline and autoprints WITH a newline
 
-    public SedEngine(List<SedCommand> commands, bool suppressDefault, Action<string, SedEnd> emit, SedRuntime? runtime = null)
+    public SedEngine(List<SedCommand> commands, bool suppressDefault, Action<string, SedEnd> emit, SedRuntime? runtime = null, bool hideCr = false)
     {
+        _hideCr = hideCr;
         _cmds = commands;
         _suppress = suppressDefault;
         _emit = (text, end) =>
@@ -151,13 +153,29 @@ internal sealed class SedEngine
     /// <summary>True when a <c>q</c>/<c>Q</c> ended the script.</summary>
     public bool Quit { get; private set; }
 
-    /// <summary>One input record; <paramref name="terminated"/> = false for a last line that had no newline.</summary>
-    public void Feed(string line, bool terminated = true)
+    /// <summary>An input line: its text as the script sees it, and what a write of the pattern space puts back around it:
+    /// a byte-order mark before it, the CR of a CRLF after it (<see cref="SedLineEnds"/>).</summary>
+    private readonly record struct SedLine(string Text, bool Terminated, string Mark, string Cr);
+
+    private readonly bool _hideCr;
+
+    /// <summary>One input record; <paramref name="terminated"/> = false for a last line that had no newline.
+    /// <paramref name="fileStart"/>: the first line of a file, whose byte-order mark the script does not see.</summary>
+    public void Feed(string line, bool terminated = true, bool fileStart = false)
     {
         if (_stage == Stage.Done) return;
-        _in.Enqueue((line, terminated));
+        string mark = "", cr = "";
+        if (fileStart && line.Length > 0 && line[0] == '\uFEFF') { mark = "\uFEFF"; line = line[1..]; }
+        if (_hideCr && terminated && line.Length > 0 && line[^1] == '\r') { cr = "\r"; line = line[..^1]; }
+        _in.Enqueue(new SedLine(line, terminated, mark, cr));
         Pump();
     }
+
+    /// <summary>The next input line becomes the pattern space.</summary>
+    private void Take() => (_ps, _psTerm, _psMark, _psCr) = _in.Dequeue();
+
+    /// <summary>The pattern space as it is written: with the mark and the CR its line had.</summary>
+    private string PsText => _psMark.Length + _psCr.Length == 0 ? _ps : _psMark + _ps + _psCr;
 
     public void Finish()
     {
@@ -179,7 +197,7 @@ internal sealed class SedEngine
                     if (_eof) _stage = Stage.Done;
                     return;
                 }
-                (_ps, _psTerm) = _in.Dequeue();
+                Take();
                 _pulled++;
                 _lineNum = _pulled;
                 _quit = false;
@@ -260,13 +278,14 @@ internal sealed class SedEngine
     /// <summary>The autoprint: the pattern space one line per record, only its last line inheriting <see cref="PsEnd"/>.</summary>
     private void EmitPatternLines()
     {
+        string ps = PsText;
         int start = 0;
-        for (int nl = _ps.IndexOf('\n'); nl >= 0; nl = _ps.IndexOf('\n', start))
+        for (int nl = ps.IndexOf('\n'); nl >= 0; nl = ps.IndexOf('\n', start))
         {
-            _emit(_ps.Substring(start, nl - start), SedEnd.Newline);
+            _emit(ps.Substring(start, nl - start), SedEnd.Newline);
             start = nl + 1;
         }
-        _emit(start == 0 ? _ps : _ps.Substring(start), PsEnd);
+        _emit(start == 0 ? ps : ps.Substring(start), PsEnd);
     }
 
     /// <summary>Output of <c>p P = s///p</c>: queued for the cycle's flush (historical) or written at once (GNU).</summary>
@@ -286,8 +305,9 @@ internal sealed class SedEngine
     /// or the whole pattern space ending like it (<see cref="PsEnd"/>) when it has none.</summary>
     private SedOut FirstLine()
     {
-        int nlIdx = _ps.IndexOf('\n');
-        return nlIdx >= 0 ? new SedOut(_ps.Substring(0, nlIdx), SedEnd.Newline) : new SedOut(_ps, PsEnd);
+        string ps = PsText;
+        int nlIdx = ps.IndexOf('\n');
+        return nlIdx >= 0 ? new SedOut(ps.Substring(0, nlIdx), SedEnd.Newline) : new SedOut(ps, PsEnd);
     }
 
     private void Next() { _ci++; _announced = false; }
@@ -371,8 +391,8 @@ internal sealed class SedEngine
                         _tflag = true;
                         if (cmd.Eval && _rt?.RunCommand != null) _ps = TrimNewline(_rt.RunCommand(_ps));
                     }
-                    if (cmd.PrintOnSub && subbed) Out(_ps, PsEnd);
-                    if (subbed && cmd.FileName != null) WriteTo(cmd.FileName, new SedOut(_ps, PsEnd));
+                    if (cmd.PrintOnSub && subbed) Out(PsText, PsEnd);
+                    if (subbed && cmd.FileName != null) WriteTo(cmd.FileName, new SedOut(PsText, PsEnd));
                     if (Dbg) DbgPattern();
                     break;
                 }
@@ -400,7 +420,7 @@ internal sealed class SedEngine
                     break;
                 }
                 case 'p':
-                    Out(_ps, PsEnd);
+                    Out(PsText, PsEnd);
                     break;
                 case 'P':
                 {
@@ -411,7 +431,7 @@ internal sealed class SedEngine
                 case 'N':
                     if (_in.Count > 0)
                     {
-                        var (next, nextTerm) = _in.Dequeue();
+                        var (next, nextTerm, _, _) = _in.Dequeue();
                         _pulled++;
                         // GNU's line number follows the input: after N it is the pulled line (`1~2N;1p` prints nothing).
                         _lineNum = _pulled;
@@ -439,7 +459,7 @@ internal sealed class SedEngine
                         _printed = new List<SedOut>();
                         _append = new List<SedOut>();
                         _insert = new List<SedOut>();
-                        (_ps, _psTerm) = _in.Dequeue();
+                        Take();
                         _pulled++;
                         _lineNum = _pulled;
                         _tflag = false;
@@ -586,7 +606,7 @@ internal sealed class SedEngine
                     break;
                 }
                 case 'w':
-                    WriteTo(cmd.FileName!, new SedOut(_ps, PsEnd));
+                    WriteTo(cmd.FileName!, new SedOut(PsText, PsEnd));
                     break;
                 case 'W':
                     WriteTo(cmd.FileName!, FirstLine());
