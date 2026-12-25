@@ -45,6 +45,7 @@ public class EmitterStateGuardTests
         ["PsEmitter._launcherStdin"] = "input: set by TranspileWithLauncherStdin around its Transpile",
         ["PsEmitter._transpileNesting"] = "the nesting count that decides a top-level transpile: 0 there by definition",
         ["NestingGuard.t_depth"] = "the parser's recursion depth, raised and lowered by each NestingGuard.Scope (using); a transpile can start inside one",
+        ["NestingGuard.t_arithDepth"] = "the arithmetic parser's recursion depth, raised and lowered by each NestingGuard.ArithScope (using); a transpile can start inside one",
         ["NestingGuard.t_onLargeStack"] = "a fact about the thread (set on the large-stack worker OnLargeStack starts), not about a unit",
         ["NestingGuard.t_stackExhausted"] = "cleared by WithStackFallback before the work it wraps, which may be several units or part of one",
         ["CommandHashTable._probeDepth"] = "run-time command lookup (hash), not emission: raised and lowered by each CommandHashTable.ProbeScope (using)",

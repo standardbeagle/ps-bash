@@ -388,7 +388,7 @@ public class BashTranspilerReviewRegressionTests
     [InlineData("echo \"${!#}\"", "$__pp")]
     [InlineData("n=2; echo \"${!n}\"", "$__pp")]
     [InlineData("echo \"${@:$#}\"", "$__psbO")]
-    [InlineData("echo \"${a[@]:$i:2}\"", "[PsBash.Cmdlets.BashIndexedArray]::Slice($a, [int](")]
+    [InlineData("echo \"${a[@]:$i:2}\"", "[PsBash.Cmdlets.BashIndexedArray]::Slice($a, ([PsBash.Core.Parser.BashArithmeticParser, PsBash.Transpiler]::PlainDecimal(")]
     [InlineData("echo \"${m[@]:-none}\"", ".Count -gt 1 -or (")]
     [InlineData("echo \"${m[@]:+yes}\"", ".Count -gt 1 -or (")]
     public void Transpile_IndirectPositionalVariableSliceAndArrayDefault_AreRuntimeEvaluated(string bash, string expected)

@@ -55,7 +55,7 @@ public sealed class ScalarOverlay
     /// session with a host's store and in what it starts, else the process environment's.
     /// </summary>
     internal static string? SessionValue(string name)
-        => Current is { InHostSession: true } store ? store.Get(name) : Environment.GetEnvironmentVariable(name);
+        => Current is { InHostSession: true } store ? store.Get(name) : ProcessScalars.Get(name);
 
     internal readonly object Gate = new();
     private readonly Dictionary<string, string> _values;
