@@ -303,4 +303,23 @@ public class NestedShellTests : IClassFixture<SharedPwshFixture>
         using var env = PsBash.Testing.ProcessEnv.Set(NestedShell.ModeVariable, "process");
         Assert.Null(NestedShell.TryPlan(["-c", "echo x"], Path.GetTempPath(), expectingInput: false));
     }
+
+    [Fact]
+    public void ExportedShellOpts_RunsInHost_AndAppliesOptions()
+    {
+        var (lines, inHost) = Run(
+            "export SHELLOPTS; set -o pipefail; bash -c 'echo \"$SHELLOPTS\"' | tr : '\\n' | grep -c -x pipefail; set +o pipefail",
+            "exported SHELLOPTS in nested host shell");
+        Assert.Equal(["1"], lines);
+        Assert.Equal(1, inHost);
+    }
+
+    [Fact]
+    public void TryPlan_ExportedShellOpts_TakesSupported_LeavesUnsupportedToLauncher()
+    {
+        using (PsBash.Testing.ProcessEnv.Set("SHELLOPTS", "braceexpand:noglob:pipefail"))
+            Assert.NotNull(NestedShell.TryPlan(["-c", "echo x"], Path.GetTempPath(), expectingInput: false));
+        using (PsBash.Testing.ProcessEnv.Set("SHELLOPTS", "braceexpand:allexport"))
+            Assert.Null(NestedShell.TryPlan(["-c", "echo x"], Path.GetTempPath(), expectingInput: false));
+    }
 }

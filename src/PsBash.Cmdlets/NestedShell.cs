@@ -29,7 +29,7 @@ namespace PsBash.Cmdlets;
 /// </para>
 /// <para>
 /// The launcher still runs what this does not model (<see cref="TryPlan"/> returns null): an interactive or login shell,
-/// the program on stdin, an option other than <c>-e -u -x -v -f</c> / <c>-o NAME</c>, an exported <c>SHELLOPTS</c>, a
+/// the program on stdin, an option other than <c>-e -u -x -v -f</c> / <c>-o NAME</c>, an exported <c>SHELLOPTS</c> with any other option, a
 /// script that does not parse, a <c>.ps1</c>, and a script that uses what is still process-wide here
 /// (<see cref="ProcessWideWords"/>: traps and signals, <c>exec</c>, the file-creation mask, resource limits).
 /// <c>PSBASH_NESTED=process</c> sends every nested shell to the launcher.
@@ -103,9 +103,16 @@ public sealed class NestedShell : IDisposable
     internal static Plan? TryPlan(IReadOnlyList<string> argv, string location, bool expectingInput)
     {
         if (string.Equals(BashVariableStore.Get(ModeVariable), "process", StringComparison.OrdinalIgnoreCase)) return null;
-        // An exported SHELLOPTS turns options on at start (ShellArgs.WithInheritedShellOpts in the launcher).
-        if (ShellExports.Get("SHELLOPTS") is not null) return null;
         var sets = new List<string>();
+        // An exported SHELLOPTS turns its options on at start (ShellArgs.WithInheritedShellOpts in the launcher). Here, not in
+        // a launcher process: a process has a pipe for each of its streams, and when only an outer command merges them
+        // (`bash -c '...; bash -c "echo 2"' 2>&1`), a trace line could come after the output it announces.
+        foreach (var name in (ShellExports.Get("SHELLOPTS") ?? "").Split(':', StringSplitOptions.RemoveEmptyEntries))
+        {
+            if (name is "braceexpand" or "hashall" or "interactive-comments") continue;   // on in every shell
+            if (!SetONames.Contains(name)) return null;
+            sets.Add("set -o " + name);
+        }
         bool dashC = false;
         int k = 0;
         for (; k < argv.Count; k++)
