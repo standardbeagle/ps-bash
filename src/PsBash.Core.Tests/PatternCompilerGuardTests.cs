@@ -63,7 +63,7 @@ public class PatternCompilerGuardTests
         ["BashPattern.cs:BashPatternProgram"] = "THE compiler: a program compiles its pattern",
         ["BashPattern.cs:PrefixShort"] = "THE compiler: the lazy (shortest-prefix) reading of the same pattern",
         ["RgTypes.cs:GlobRegex"] = "rg --type definitions: ripgrep's own glob dialect for file types, not a shell pattern",
-        ["InvokeBashDuCommand.cs:EndProcessing"] = "du --exclude: the tool's own option (GNU fnmatch); not a shell pattern context (follow-up)",
+        ["ProviderPaths.cs:Resolved"] = "PowerShell provider path expansion (Get-Item / Get-ChildItem): PowerShell wildcard dialect, not a bash pattern context",
         ["InvokeBashFindCommand.cs:GlobMatch"] = "find -name: the tool's own option; not a shell pattern context (follow-up)",
         ["InvokeBashFindCommand.cs:PathGlobMatch"] = "find -path: the tool's own option; not a shell pattern context (follow-up)",
         ["InvokeBashGrepCommand.cs:BuildRecursiveFileFilter"] = "grep --include / --exclude: the tool's own option; not a shell pattern context (follow-up)",

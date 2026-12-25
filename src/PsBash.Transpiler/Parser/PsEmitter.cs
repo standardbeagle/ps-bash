@@ -1312,9 +1312,8 @@ public static partial class PsEmitter
     /// .FailOpen); this check is what ends the shell. REGRESSION: <c>( set -e; : &gt; /nodir/f; echo x )</c> printed x.
     /// </summary>
     private static bool IsErrexitCheckedSimple(Command.Simple simple) =>
-        simple.Words.IsDefaultOrEmpty
-            ? OpensFile(simple.Redirects)
-            : !(GetLiteralValue(simple.Words[0]) is { } name && ErrexitNeutralBuiltins.Contains(name)) || OpensFile(simple.Redirects);
+        !simple.Words.IsDefaultOrEmpty
+        && !(GetLiteralValue(simple.Words[0]) is { } name && ErrexitNeutralBuiltins.Contains(name));
 
     private static bool ContainsCommandSub(Command.ShAssignment assign)
     {

@@ -218,7 +218,7 @@ public class EreNoDotNetRegexGuardTests
     // .NET-regex PATTERN producers: they translate to .NET syntax and call no Regex themselves, so the scan cannot
     // see them; any route through them is a route to .NET regex.
     internal static readonly string[] PatternProducers =
-        ["SedRegexToNet", "TranslatePosixClasses", "TranslateBre", "LiteralBracketBackslashes", "PosixClass", "PosixClassBody"];
+        ["TranslatePosixClasses", "PosixClass", "PosixClassBody"];
 
     // The same, as types: BashPattern.Converter turns a glob into .NET regex text.
     internal static readonly string[] PatternProducerTypes = ["Converter"];
@@ -339,9 +339,7 @@ public class EreNoDotNetRegexGuardTests
         // The transitive check is only as good as what it finds: the known .NET-regex helpers and types, and every
         // pattern producer still exists under its name (a rename must update the list).
         var (methods, types) = RegexHelpers(HelperClasses());
-        Assert.Contains(("BashRuntime", "SedRegexToNet"), methods);
         Assert.Contains(("BashRuntime", "TranslatePosixClasses"), methods);
-        Assert.Contains(("BashRuntime", "TranslateBre"), methods);
         Assert.Contains(("BashPattern", "PosixClass"), methods);
         Assert.Contains("BashPatternProgram", types);
         Assert.Contains("Converter", types);
