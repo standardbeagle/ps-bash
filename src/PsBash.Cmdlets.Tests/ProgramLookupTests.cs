@@ -55,7 +55,7 @@ public class ProgramLookupTests : IClassFixture<SharedPwshFixture>
     [SkippableFact]
     public void Plain_AnArgumentWithAnInvalidByte_IsNotForPowerShellsLauncher()
     {
-        Skip.If(ProcessScalars.EnvironmentHoldsEveryString, "a child gets UTF-16 here: no byte is lost by PowerShell's launcher");
+        Skip.If(ProcessScalars.EnvironmentHoldsEveryString, "Windows: a child gets UTF-16 here: no byte is lost by PowerShell's launcher");
         var pwsh = _fixture.AcquireFresh();
         pwsh.AddScript("param($p, $a) [PsBash.Cmdlets.ProgramLookup]::Plain($ExecutionContext, $p, [string[]]@($a)) -eq $null")
             .AddArgument(Program).AddArgument("a" + RawBytes.ToMarker(0xFF));
