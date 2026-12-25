@@ -45,6 +45,10 @@ public static class PowerShellFallback
     {
         if (string.IsNullOrWhiteSpace(input)) return false;
 
+        // A signal inside quotes or a comment is bash data (`echo "Write-Output" )`), not the shape of the command.
+        input = BlankQuotesAndComments(input);
+        if (string.IsNullOrWhiteSpace(input)) return false;
+
         // A Pascal-case hyphenated cmdlet token: Get-Content, Test-Path, New-Item, ... Bash command names are lower-case,
         // so a Capitalized-Capitalized token is a strong PowerShell signal.
         if (Regex.IsMatch(input, @"\b[A-Z][a-z]+-[A-Z][A-Za-z]+\b"))
@@ -68,5 +72,30 @@ public static class PowerShellFallback
             return true;
 
         return false;
+    }
+
+    private static string BlankQuotesAndComments(string input)
+    {
+        var chars = input.ToCharArray();
+        for (int i = 0; i < chars.Length; i++)
+        {
+            char c = chars[i];
+            if (c == '\\' && i + 1 < chars.Length) { i++; continue; }
+            char close = c switch { '\'' => '\'', '"' => '"', _ => '\0' };
+            bool comment = c == '#' && (i == 0 || char.IsWhiteSpace(chars[i - 1]) || chars[i - 1] is ';' or '&' or '|' or '(');
+            if (close == '\0' && !comment) continue;
+            bool ansiC = c == '\'' && i > 0 && chars[i - 1] == '$';
+            int j = i + 1;
+            for (; j < chars.Length; j++)
+            {
+                if (comment) { if (chars[j] is '\n' or '\r') break; }
+                else if ((close == '"' || ansiC) && chars[j] == '\\' && j + 1 < chars.Length) { chars[j++] = ' '; chars[j] = ' '; continue; }
+                else if (chars[j] == close) break;
+                if (chars[j] is not ('\n' or '\r')) chars[j] = ' ';
+            }
+            if (comment) chars[i] = ' ';
+            i = j;
+        }
+        return new string(chars);
     }
 }

@@ -310,7 +310,7 @@ public class PsEmitterTests
     public void Transpile_LoneInputRedirectInCommandSub_ReadsTheFile()
     {
         var ps = PsEmitter.Transpile("x=$(< f)")!;
-        Assert.Contains("Get-Content", ps);
+        Assert.Contains("Invoke-BashCat f", ps);
         Assert.DoesNotContain("Out-Null", ps);
     }
 
@@ -321,7 +321,7 @@ public class PsEmitterTests
     public void Transpile_BareInputRedirectElsewhere_OnlyOpensTheFile(string bash)
     {
         var ps = PsEmitter.Transpile(bash)!;
-        Assert.Contains("Get-Content", ps);
+        Assert.Contains("Invoke-BashCat f", ps);
         Assert.Contains("Out-Null", ps);
     }
 
@@ -899,18 +899,18 @@ public class PsEmitterTests
 
     [Theory]
     // `$(<file)` is bash's read-a-file shorthand: an input redirect with NO command,
-    // whose value is the file's contents. The usual `Get-Content f | <cmd>` shape left
+    // whose value is the file's contents. The usual `Invoke-BashCat f | <cmd>` shape left
     // a dangling `|` when <cmd> was empty ("An empty pipe element is not allowed"),
     // failing the parse of the entire file. With no command, the redirect IS the
     // command. Oracle-verified: `x=$(<f)` equals `x=$(cat f)`.
-    [InlineData("x=$(<f.txt)", "Get-Content f.txt |")]
-    [InlineData("x=$(< f.txt)", "Get-Content f.txt |")]
+    [InlineData("x=$(<f.txt)", "Invoke-BashCat f.txt |")]
+    [InlineData("x=$(< f.txt)", "Invoke-BashCat f.txt |")]
     public void Transpile_ReadFileShorthand_EmitsNoDanglingPipe(
         string bash, string notExpected)
     {
         var result = PsEmitter.Transpile(bash);
 
-        Assert.Contains("Get-Content f.txt", result);
+        Assert.Contains("Invoke-BashCat f.txt", result);
         Assert.DoesNotContain("|  |", result);
         Assert.DoesNotContain(notExpected + " |", result);
     }
@@ -1030,9 +1030,10 @@ public class PsEmitterTests
     public void Transpile_TildePlus_MapsToPwd()
     {
         // ~+ -> $PWD (was emitted as the literal ~+): the env value, the shell form C:/x (docs/specs/paths.md).
+        // The word itself is what bash keeps when PWD is unset, so it stands behind `??` and nowhere else.
         var result = PsEmitter.Transpile("echo ~+");
-        Assert.Contains("${env:PWD}", result);   // braced: `~+:` must not read as the drive-qualified `$env:PWD:`
-        Assert.DoesNotContain("~+", result);
+        Assert.Contains("$($env:PWD ?? '~+')", result);
+        Assert.DoesNotContain("~+", result.Replace("?? '~+'", ""));
     }
 
     [Fact]
@@ -1058,8 +1059,8 @@ public class PsEmitterTests
     public void Transpile_TildeMinus_MapsToOldPwd()
     {
         var result = PsEmitter.Transpile("echo ~-");
-        Assert.Contains("${env:OLDPWD}", result);
-        Assert.DoesNotContain("~-", result);
+        // bash leaves the text when OLDPWD is unset: `~-/x` must not become `/x`.
+        Assert.Contains("$($env:OLDPWD ?? '~-')", result);
     }
 
     [Fact]
@@ -1249,7 +1250,8 @@ public class PsEmitterTests
     public void Transpile_GreatAndUserFdFromStderr_DegradesToComment()
     {
         var result = PsEmitter.Transpile("cmd 2>&3");
-        Assert.Equal("cmd <# ps-bash: fd merge 2>&3 has no PowerShell equivalent #>", result);
+        // Every dup with no PowerShell form is one comment (PsEmitter.EmitDupRedirect), never text PowerShell parses.
+        Assert.Equal("cmd <# ps-bash: fd 2>&3 has no PowerShell equivalent #>", result);
     }
 
     [Fact]
@@ -1973,7 +1975,7 @@ public class PsEmitterTests
     {
         var result = PsEmitter.Transpile("cmd > /tmp/out.log");
 
-        Assert.Equal("cmd | Invoke-BashRedirect -Path \"$($env:OS -eq 'Windows_NT' ? $env:TEMP : '/tmp')/out.log\"", result);
+        Assert.Equal("cmd | Invoke-BashRedirect -Path \"$([PsBash.Cmdlets.BashRuntime]::TmpDir() ?? (Stop-BashWithoutTmp))/out.log\"", result);
     }
 
     [Fact]
@@ -1983,7 +1985,7 @@ public class PsEmitterTests
 
         Assert.StartsWith("Invoke-BashMkdir dir; $(if (-not $? -or $global:LASTEXITCODE -ne 0) { Write-Error '' -ErrorAction SilentlyContinue }) && $($__psbash_cd_target = 'dir'", result);
         Assert.Contains("$global:__PsBashCwd = $__psbash_cd_resolved", result);
-        Assert.Contains("[System.Environment]::CurrentDirectory = $__psbash_cd_resolved", result);
+        Assert.Contains("[PsBash.Cmdlets.BashRuntime]::EnterDirectory($__psbash_cd_resolved, $ExecutionContext.SessionState)", result);
         Assert.Contains("$env:PWD = [PsBash.Cmdlets.BashRuntime]::ToShellPath([string]($__psbash_cd_resolved))", result);
     }
 
@@ -2118,11 +2120,12 @@ public class PsEmitterTests
     }
 
     [Fact]
-    public void Transpile_SpecialVarDollarDollar_EmitsPid()
+    public void Transpile_SpecialVarDollarDollar_EmitsTheShellsPid()
     {
+        // Not PowerShell's $PID (a constant): a nested shell run inside the host has a $$ of its own (BashRuntime.ShellPid).
         var result = PsEmitter.Transpile("echo $$");
 
-        Assert.Equal("Invoke-BashEcho $PID", result);
+        Assert.Equal("Invoke-BashEcho $([PsBash.Cmdlets.BashRuntime]::ShellPid())", result);
     }
 
     [Fact]
@@ -2269,14 +2272,14 @@ public class PsEmitterTests
         // Runtime-clamped slice (bash offset/length semantics) so an out-of-range
         // offset yields @() instead of a reversed PowerShell range. Wrapped in $(...)
         // so the scriptblock is a valid command argument.
-        Assert.Contains("$(& { $__psbS = $a; if ($__psbS -is [PsBash.Cmdlets.BashSparseArray]) { $__psbS.Slice(1, [Math]::Max(0, 2)) } else { $__psbA = @(if ($__psbS -is [System.Collections.IDictionary]) { $__psbS.Values } else { $__psbS }); $__psbO = 1; if ($__psbO -lt 0) { $__psbO = $__psbA.Count + $__psbO; if ($__psbO -lt 0) { $__psbO = $__psbA.Count } }; $__psbO = [Math]::Max(0, [Math]::Min($__psbO, $__psbA.Count)); $__psbN = 2; if ($__psbN -lt 0) { $__psbN = 0 }; $__psbN = [Math]::Min($__psbN, $__psbA.Count - $__psbO); if ($__psbN -le 0) { @() } else { $__psbA[$__psbO..($__psbO + $__psbN - 1)] } } })", result);
+        Assert.Contains("$([PsBash.Cmdlets.BashIndexedArray]::Slice($a, 1, 2))", result);
     }
 
     [Fact]
     public void Transpile_ArraySliceOffsetOnly_EmitsRangeToEnd()
     {
         var result = PsEmitter.Transpile("echo ${a[@]:2}");
-        Assert.Contains("$(& { $__psbS = $a; if ($__psbS -is [PsBash.Cmdlets.BashSparseArray]) { $__psbS.Slice(2, -1) } else { $__psbA = @(if ($__psbS -is [System.Collections.IDictionary]) { $__psbS.Values } else { $__psbS }); $__psbO = 2; if ($__psbO -lt 0) { $__psbO = $__psbA.Count + $__psbO; if ($__psbO -lt 0) { $__psbO = $__psbA.Count } }; $__psbO = [Math]::Max(0, [Math]::Min($__psbO, $__psbA.Count)); $__psbN = $__psbA.Count - $__psbO; if ($__psbN -lt 0) { $__psbN = 0 }; $__psbN = [Math]::Min($__psbN, $__psbA.Count - $__psbO); if ($__psbN -le 0) { @() } else { $__psbA[$__psbO..($__psbO + $__psbN - 1)] } } })", result);
+        Assert.Contains("$([PsBash.Cmdlets.BashIndexedArray]::Slice($a, 2, $null))", result);
     }
 
     [Fact]
@@ -2284,7 +2287,7 @@ public class PsEmitterTests
     {
         // ${arr[@]: -2} -> last 2 elements, runtime-clamped (negative offset from end).
         var result = PsEmitter.Transpile("echo ${arr[@]: -2}");
-        Assert.Contains("$(& { $__psbS = $arr; if ($__psbS -is [PsBash.Cmdlets.BashSparseArray]) { $__psbS.Slice(-2, -1) } else { $__psbA = @(if ($__psbS -is [System.Collections.IDictionary]) { $__psbS.Values } else { $__psbS }); $__psbO = -2; if ($__psbO -lt 0) { $__psbO = $__psbA.Count + $__psbO; if ($__psbO -lt 0) { $__psbO = $__psbA.Count } }; $__psbO = [Math]::Max(0, [Math]::Min($__psbO, $__psbA.Count)); $__psbN = $__psbA.Count - $__psbO; if ($__psbN -lt 0) { $__psbN = 0 }; $__psbN = [Math]::Min($__psbN, $__psbA.Count - $__psbO); if ($__psbN -le 0) { @() } else { $__psbA[$__psbO..($__psbO + $__psbN - 1)] } } })", result);
+        Assert.Contains("$([PsBash.Cmdlets.BashIndexedArray]::Slice($arr, -2, $null))", result);
     }
 
     [Fact]
@@ -2309,7 +2312,7 @@ public class PsEmitterTests
     [Fact]
     public void Transpile_ArrayKeys_BareArg_UsesArraySubexprNotDollarSubexpr()
     {
-        // Regression (parity-followups-2026-06-17): as a BARE argument the
+        // Regression (parity-followups-2026-06-17 oracle sweep; write-up in git history): as a BARE argument the
         // indices expansion must use `@(...)`, not `$(...)`. A `$(...)` that
         // yields an empty collection still binds ONE $null positional argument,
         // so `echo ${!arr[@]}` on an empty array crashed the cmdlet
@@ -2541,7 +2544,7 @@ public class PsEmitterTests
     {
         var result = PsEmitter.Transpile("cat /tmp/log.txt");
 
-        Assert.Equal("Invoke-BashCat \"$($env:OS -eq 'Windows_NT' ? $env:TEMP : '/tmp')/log.txt\"", result);
+        Assert.Equal("Invoke-BashCat \"$([PsBash.Cmdlets.BashRuntime]::TmpDir() ?? (Stop-BashWithoutTmp))/log.txt\"", result);
     }
 
     // The /tmp rewrite works on the word's PARTS: the leading `/tmp/` of the first part is
@@ -2549,7 +2552,7 @@ public class PsEmitterTests
     // the normal double-quote part emitters. It used to splice already-EMITTED text (which still
     // carried bash's quote characters) into a PowerShell string, so `/tmp/psb_'s p'` named a file
     // with LITERAL single quotes in it.
-    private const string TmpDir = "$($env:OS -eq 'Windows_NT' ? $env:TEMP : '/tmp')";
+    private const string TmpDir = "$([PsBash.Cmdlets.BashRuntime]::TmpDir() ?? (Stop-BashWithoutTmp))";
 
     [Theory]
     [InlineData("cat /tmp/psb_'s p'", "Invoke-BashCat \"" + TmpDir + "/psb_s p\"")]
@@ -2633,10 +2636,10 @@ public class PsEmitterTests
     // (BashRuntime.MapPath → RuntimePath.Map), as the emitter's literal /tmp rewrite does at
     // transpile time; a literal keeps its transpile-time mapping and no runtime call.
     [Theory]
-    [InlineData("cd $d/sub", "$__psbash_cd_target = $(& { [string]$args[0] } \"$env:d/sub\");")]
+    [InlineData("cd $d/sub", "$__psbash_cd_target = $(& { -join ($args | ForEach-Object { [string]$_ }) } \"$env:d/sub\");")]
     [InlineData("cd $d/sub", "GetFullPath([PsBash.Cmdlets.BashRuntime]::MapPath([string]([string]$__psbash_cd_target))")]
-    [InlineData("[ -e \"$d/f\" ]", "Test-Path $(& { [PsBash.Cmdlets.BashRuntime]::MapPath([string]($args[0])) } \"$env:d/f\")")]
-    [InlineData("while read l; do :; done < $d/f", "Invoke-BashCat $(& { [PsBash.Cmdlets.BashRuntime]::MapPath([string]($args[0])) } \"$env:d/f\") -RawStdinBytes")]
+    [InlineData("[ -e \"$d/f\" ]", "Test-BashPath $(& { [PsBash.Cmdlets.BashRuntime]::MapPath([string]($args[0])) } \"$env:d/f\")")]
+    [InlineData("while read l; do :; done < $d/f", "Invoke-BashCat $(& { [PsBash.Cmdlets.BashRuntime]::InputFile([string]($args[0])) } \"$env:d/f\") -RawStdinBytes")]
     public void Transpile_RuntimeKnownPath_GoesThroughRuntimePathPolicy(string bash, string fragment)
         => Assert.Contains(fragment, PsEmitter.Transpile(bash));
 
@@ -2652,12 +2655,12 @@ public class PsEmitterTests
     {
         var result = PsEmitter.Transpile("cd ~");
 
-        Assert.StartsWith("$__psbash_cd_target = $HOME", result);
+        Assert.StartsWith("$__psbash_cd_target = $null; $__psbash_cd_target = $HOME", result);
         Assert.Contains("Set-Location -LiteralPath $__psbash_cd_resolved -ErrorAction SilentlyContinue", result);
     }
 
     [Theory]
-    [InlineData("cd ~/work/x", "$__psbash_cd_target = $(& { [string]$args[0] } \"$HOME/work/x\")")]
+    [InlineData("cd ~/work/x", "$__psbash_cd_target = $null; $__psbash_cd_target = $(& { -join ($args | ForEach-Object { [string]$_ }) } \"$HOME/work/x\")")]
     [InlineData("ls ~/work/x", "Invoke-BashLs \"$HOME/work/x\"")]
     public void Transpile_TildeSlash_KeepsForwardSlashSeparator(string bash, string expectedPrefix)
     {
@@ -2756,13 +2759,55 @@ public class PsEmitterTests
     }
 
     [Fact]
-    public void Transpile_CdEscapedSpaceOnlyWord_StaysOnNormalEmission()
+    public void Transpile_CdEscapedSpaceWord_IsOneString()
     {
-        // No backslash survives reconstruction (`my\ dir` -> "my dir"), so the word is not a
-        // Windows path and must not be hijacked into a quoted drive-path literal.
+        // This test held the fault: it asked that the word NOT be a string, so `cd my\ dir` ran a command `my dir`.
         var result = PsEmitter.Transpile(@"cd my\ dir");
 
-        Assert.DoesNotContain(@"$__psbash_cd_target = 'my", result);
+        Assert.StartsWith(@"$__psbash_cd_target = 'my dir'", result);
+    }
+
+    /// <summary>
+    /// What stands on the right of the target's assignment is a value: a string, a variable or a parenthesis. A bare word
+    /// there is a command PowerShell runs, and a target only the run knows is cleared first and checked before cd moves.
+    /// </summary>
+    [Theory]
+    [InlineData(@"./my\ dir")]
+    [InlineData("./'my dir'")]
+    [InlineData("a\"b\"")]
+    [InlineData("ab''")]
+    [InlineData("a$'b'")]
+    [InlineData(@"\~")]
+    [InlineData(@"x\(1\)")]
+    [InlineData(@"C:\Users\x")]
+    [InlineData("'my dir'")]
+    [InlineData("a*")]
+    [InlineData("*")]
+    [InlineData("a*'b'")]
+    [InlineData("x[y]")]
+    [InlineData("{a,b}")]
+    [InlineData("a{b,c}'d'")]
+    [InlineData("$x")]
+    [InlineData("$x/'y z'")]
+    [InlineData("./$x")]
+    [InlineData("a$(b)c")]
+    [InlineData("$((1))")]
+    [InlineData("1$((1))")]
+    [InlineData("\"$x\"")]
+    [InlineData("~/'y z'")]
+    [InlineData("''")]
+    [InlineData("")]
+    public void Transpile_CdTarget_IsAlwaysAValueAndNeverSilentlyEmpty(string word)
+    {
+        foreach (string options in new[] { "", "-- ", "-P " })
+        {
+            string ps = PsEmitter.Transpile("cd " + options + word)!;
+
+            Assert.DoesNotMatch(@"\$__psbash_cd_target = [^$'""(@]", ps);
+            if (System.Text.RegularExpressions.Regex.IsMatch(ps, @"^\$__psbash_cd_target = '[^']")) continue;
+            Assert.Contains("$__psbash_cd_target = $null; $__psbash_cd_target = ", ps);
+            Assert.Contains("if ([string]::IsNullOrEmpty([string]$__psbash_cd_target))", ps);
+        }
     }
 
     [Fact]
@@ -2831,7 +2876,7 @@ public class PsEmitterTests
     {
         var result = PsEmitter.Transpile("if [ -f file ]; then echo yes; fi");
 
-        Assert.Equal("if ((($global:LASTEXITCODE = [int](-not (Test-Path \"file\" -PathType Leaf))) -eq 0)) { Invoke-BashEcho yes } else { $global:LASTEXITCODE = 0 }", result);
+        Assert.Equal("if ((($global:LASTEXITCODE = [int](-not (Test-BashPath \"file\" -PathType Leaf))) -eq 0)) { Invoke-BashEcho yes } else { $global:LASTEXITCODE = 0 }", result);
     }
 
     [Fact]
@@ -2847,7 +2892,7 @@ public class PsEmitterTests
     {
         var result = PsEmitter.Transpile("if [ -d dir ]; then echo yes; fi");
 
-        Assert.Equal("if ((($global:LASTEXITCODE = [int](-not (Test-Path \"dir\" -PathType Container))) -eq 0)) { Invoke-BashEcho yes } else { $global:LASTEXITCODE = 0 }", result);
+        Assert.Equal("if ((($global:LASTEXITCODE = [int](-not (Test-BashPath \"dir\" -PathType Container))) -eq 0)) { Invoke-BashEcho yes } else { $global:LASTEXITCODE = 0 }", result);
     }
 
     [Fact]
@@ -2863,7 +2908,7 @@ public class PsEmitterTests
     {
         var result = PsEmitter.Transpile("[ -f file ]");
 
-        Assert.Equal("$(if ((Test-Path \"file\" -PathType Leaf)) { $global:LASTEXITCODE = 0 } else { $global:LASTEXITCODE = 1 })", result);
+        Assert.Equal("$(if ((Test-BashPath \"file\" -PathType Leaf)) { $global:LASTEXITCODE = 0 } else { $global:LASTEXITCODE = 1 })", result);
     }
 
     [Fact]
@@ -2871,7 +2916,7 @@ public class PsEmitterTests
     {
         var result = PsEmitter.Transpile("[ -d dir ]");
 
-        Assert.Equal("$(if ((Test-Path \"dir\" -PathType Container)) { $global:LASTEXITCODE = 0 } else { $global:LASTEXITCODE = 1 })", result);
+        Assert.Equal("$(if ((Test-BashPath \"dir\" -PathType Container)) { $global:LASTEXITCODE = 0 } else { $global:LASTEXITCODE = 1 })", result);
     }
 
     [Fact]
@@ -2879,7 +2924,7 @@ public class PsEmitterTests
     {
         var result = PsEmitter.Transpile("[ -f file ] && echo yes");
 
-        Assert.Equal("$(if ((Test-Path \"file\" -PathType Leaf)) { $global:LASTEXITCODE = 0 } else { $global:LASTEXITCODE = 1; Write-Error '' -ErrorAction SilentlyContinue }) && Invoke-BashEcho yes", result);
+        Assert.Equal("$(if ((Test-BashPath \"file\" -PathType Leaf)) { $global:LASTEXITCODE = 0 } else { $global:LASTEXITCODE = 1; Write-Error '' -ErrorAction SilentlyContinue }) && Invoke-BashEcho yes", result);
     }
 
     [Fact]
@@ -2903,7 +2948,7 @@ public class PsEmitterTests
     {
         var result = PsEmitter.Transpile("[[ -f file ]]");
 
-        Assert.Equal("$(if ((Test-Path \"file\" -PathType Leaf)) { $global:LASTEXITCODE = 0 } else { $global:LASTEXITCODE = 1 })", result);
+        Assert.Equal("$(if ((Test-BashPath \"file\" -PathType Leaf)) { $global:LASTEXITCODE = 0 } else { $global:LASTEXITCODE = 1 })", result);
     }
 
     [Fact]
@@ -3463,7 +3508,7 @@ public class PsEmitterTests
     {
         var result = PsEmitter.Transpile("[[ -f file && -d dir ]]");
 
-        Assert.Equal("$(if (((Test-Path \"file\" -PathType Leaf) -and (Test-Path \"dir\" -PathType Container))) { $global:LASTEXITCODE = 0 } else { $global:LASTEXITCODE = 1 })", result);
+        Assert.Equal("$(if (((Test-BashPath \"file\" -PathType Leaf) -and (Test-BashPath \"dir\" -PathType Container))) { $global:LASTEXITCODE = 0 } else { $global:LASTEXITCODE = 1 })", result);
     }
 
     [Fact]
@@ -3559,7 +3604,7 @@ public class PsEmitterTests
     {
         var result = PsEmitter.Transpile("[ -f file ] || echo no");
 
-        Assert.Equal("$(if ((Test-Path \"file\" -PathType Leaf)) { $global:LASTEXITCODE = 0 } else { $global:LASTEXITCODE = 1; Write-Error '' -ErrorAction SilentlyContinue }) || Invoke-BashEcho no", result);
+        Assert.Equal("$(if ((Test-BashPath \"file\" -PathType Leaf)) { $global:LASTEXITCODE = 0 } else { $global:LASTEXITCODE = 1; Write-Error '' -ErrorAction SilentlyContinue }) || Invoke-BashEcho no", result);
     }
 
     [Fact]
@@ -3567,7 +3612,7 @@ public class PsEmitterTests
     {
         var result = PsEmitter.Transpile("for x in a b c; do echo $x; done");
 
-        Assert.Equal("$__psbash_iter = 0; :__psbash_l0 foreach ($__psbash_lv0 in 'a','b','c') { if (++$__psbash_iter -gt ($env:PSBASH_MAX_ITERATIONS ?? 100000)) { throw \"ps-bash: loop iteration limit exceeded ($(($env:PSBASH_MAX_ITERATIONS ?? 100000)))\" }; [PsBash.Cmdlets.BashVariableStore]::Set('x', [string]($__psbash_lv0)); Invoke-BashEcho $env:x }; if ($__psbash_iter -eq 0) { $global:LASTEXITCODE = 0 }", result);
+        Assert.Equal("$__psbash_iter = 0; :__psbash_l0 foreach ($__psbash_lv0 in 'a','b','c') { $__psbash_iter = 1; [PsBash.Cmdlets.BashVariableStore]::Set('x', [string]($__psbash_lv0)); Invoke-BashEcho $env:x }; if ($__psbash_iter -eq 0) { $global:LASTEXITCODE = 0 }", result);
     }
 
     [Fact]
@@ -3575,7 +3620,7 @@ public class PsEmitterTests
     {
         var result = PsEmitter.Transpile("for i in 1 2 3; do echo $i; done");
 
-        Assert.Equal("$__psbash_iter = 0; :__psbash_l0 foreach ($__psbash_lv0 in '1','2','3') { if (++$__psbash_iter -gt ($env:PSBASH_MAX_ITERATIONS ?? 100000)) { throw \"ps-bash: loop iteration limit exceeded ($(($env:PSBASH_MAX_ITERATIONS ?? 100000)))\" }; [PsBash.Cmdlets.BashVariableStore]::Set('i', [string]($__psbash_lv0)); Invoke-BashEcho $env:i }; if ($__psbash_iter -eq 0) { $global:LASTEXITCODE = 0 }", result);
+        Assert.Equal("$__psbash_iter = 0; :__psbash_l0 foreach ($__psbash_lv0 in '1','2','3') { $__psbash_iter = 1; [PsBash.Cmdlets.BashVariableStore]::Set('i', [string]($__psbash_lv0)); Invoke-BashEcho $env:i }; if ($__psbash_iter -eq 0) { $global:LASTEXITCODE = 0 }", result);
     }
 
     [Fact]
@@ -3586,7 +3631,7 @@ public class PsEmitterTests
         // ConvertTo-BashGlob: the shell's pathname expansion (relative names, no hidden files,
         // sorted); an unmatched glob falls back to the literal word so the loop still runs
         // once — bash nullglob is OFF by default.
-        Assert.Equal("$global:__BashFailGlob = $false; $__psbash_iter = 0; :__psbash_l0 foreach ($__psbash_lv0 in @(ConvertTo-BashGlob '*.txt')) { if (++$__psbash_iter -gt ($env:PSBASH_MAX_ITERATIONS ?? 100000)) { throw \"ps-bash: loop iteration limit exceeded ($(($env:PSBASH_MAX_ITERATIONS ?? 100000)))\" }; [PsBash.Cmdlets.BashVariableStore]::Set('f', [string]($__psbash_lv0)); Invoke-BashCat $env:f }; if (-not $global:__BashFailGlob) { if ($__psbash_iter -eq 0) { $global:LASTEXITCODE = 0 } }", result);
+        Assert.Equal("$global:__BashFailGlob = $false; $__psbash_iter = 0; :__psbash_l0 foreach ($__psbash_lv0 in @(ConvertTo-BashGlob '*.txt')) { $__psbash_iter = 1; [PsBash.Cmdlets.BashVariableStore]::Set('f', [string]($__psbash_lv0)); Invoke-BashCat $env:f }; if (-not $global:__BashFailGlob) { if ($__psbash_iter -eq 0) { $global:LASTEXITCODE = 0 } }", result);
     }
 
     [Fact]
@@ -3621,7 +3666,7 @@ public class PsEmitterTests
         // $(if ...) subexpression — a bare (if ...) is parsed by PowerShell as an
         // invocation of a command named "if" and fails at runtime; the subexpression
         // operator is required for the implicit-$@ iteration to actually run.
-        Assert.Equal("$__psbash_iter = 0; :__psbash_l0 foreach ($__psbash_lv0 in $(if ($null -ne $global:BashPositional) { $global:BashPositional } else { $args })) { if (++$__psbash_iter -gt ($env:PSBASH_MAX_ITERATIONS ?? 100000)) { throw \"ps-bash: loop iteration limit exceeded ($(($env:PSBASH_MAX_ITERATIONS ?? 100000)))\" }; [PsBash.Cmdlets.BashVariableStore]::Set('x', [string]($__psbash_lv0)); Invoke-BashEcho \"$env:x\" }; if ($__psbash_iter -eq 0) { $global:LASTEXITCODE = 0 }", result);
+        Assert.Equal("$__psbash_iter = 0; :__psbash_l0 foreach ($__psbash_lv0 in $(if ($null -ne $global:BashPositional) { $global:BashPositional } else { $args })) { $__psbash_iter = 1; [PsBash.Cmdlets.BashVariableStore]::Set('x', [string]($__psbash_lv0)); Invoke-BashEcho \"$env:x\" }; if ($__psbash_iter -eq 0) { $global:LASTEXITCODE = 0 }", result);
     }
 
     [Fact]
@@ -3634,7 +3679,7 @@ public class PsEmitterTests
         // full C operator set — including << / >> shifts — is honored. See
         // Transpile_ForArith_ShiftOperatorInCondition_NotShredded.
         // Each clause records whether it failed: a failed init, condition or step ends the loop with status 1.
-        Assert.Equal("$__psbash_iter = 0; $__psbash_fst0 = 0; $__psbash_afe0 = $false; :__psbash_l0 for ($__psbash_afe0 = @(Invoke-BashArith 'i=0' -Label '((').Count -eq 0; -not $__psbash_afe0 -and ((@($__psbash_afe0v = @(Invoke-BashArith 'i<10' -Label '(('); $__psbash_afe0 = $__psbash_afe0v.Count -eq 0; $__psbash_afe0v) -ne 0)); $__psbash_afe0 = @(Invoke-BashArith 'i++' -Label '((').Count -eq 0) { if (++$__psbash_iter -gt ($env:PSBASH_MAX_ITERATIONS ?? 100000)) { throw \"ps-bash: loop iteration limit exceeded ($(($env:PSBASH_MAX_ITERATIONS ?? 100000)))\" }; $__psbash_fst0 = 0; Invoke-BashEcho $env:i; $__psbash_fst0 = $global:LASTEXITCODE }; $global:LASTEXITCODE = $__psbash_fst0; if ($__psbash_afe0) { $global:LASTEXITCODE = 1 }", result);
+        Assert.Equal("$__psbash_fst0 = 0; $__psbash_afe0 = $false; :__psbash_l0 for ($__psbash_afe0 = @(Invoke-BashArith 'i=0' -Label '((').Count -eq 0; -not $__psbash_afe0 -and ((@($__psbash_afe0v = @(Invoke-BashArith 'i<10' -Label '(('); $__psbash_afe0 = $__psbash_afe0v.Count -eq 0; $__psbash_afe0v) -ne 0)); $__psbash_afe0 = @(Invoke-BashArith 'i++' -Label '((').Count -eq 0) { $__psbash_fst0 = 0; Invoke-BashEcho $env:i; $__psbash_fst0 = $global:LASTEXITCODE }; $global:LASTEXITCODE = $__psbash_fst0; if ($__psbash_afe0) { $global:LASTEXITCODE = 1 }", result);
 
     }
 
@@ -3719,7 +3764,7 @@ public class PsEmitterTests
     {
         var result = PsEmitter.Transpile("while true; do echo hi; done");
 
-        Assert.Equal("$__psbash_iter = 0; :__psbash_l0 while ($true) { if (++$__psbash_iter -gt ($env:PSBASH_MAX_ITERATIONS ?? 100000)) { throw \"ps-bash: loop iteration limit exceeded ($(($env:PSBASH_MAX_ITERATIONS ?? 100000)))\" }; $global:LASTEXITCODE = 0; Invoke-BashEcho hi }", result);
+        Assert.Equal(":__psbash_l0 while ($true) { $global:LASTEXITCODE = 0; Invoke-BashEcho hi }", result);
     }
 
     [Fact]
@@ -3727,7 +3772,7 @@ public class PsEmitterTests
     {
         var result = PsEmitter.Transpile("while cmd; do body; done");
 
-        Assert.Equal("$__psbash_iter = 0; $__psbash_wst0 = 0; :__psbash_l0 while ($true) { if (++$__psbash_iter -gt ($env:PSBASH_MAX_ITERATIONS ?? 100000)) { throw \"ps-bash: loop iteration limit exceeded ($(($env:PSBASH_MAX_ITERATIONS ?? 100000)))\" }; cmd; if ($global:LASTEXITCODE -ne 0) { $global:LASTEXITCODE = $__psbash_wst0; break }; $__psbash_wst0 = 0; body; $__psbash_wst0 = $global:LASTEXITCODE }", result);
+        Assert.Equal("$__psbash_wst0 = 0; :__psbash_l0 while ($true) { cmd; if ($global:LASTEXITCODE -ne 0) { $global:LASTEXITCODE = $__psbash_wst0; break }; $__psbash_wst0 = 0; body; $__psbash_wst0 = $global:LASTEXITCODE }", result);
     }
 
     [Fact]
@@ -3735,7 +3780,7 @@ public class PsEmitterTests
     {
         var result = PsEmitter.Transpile("until cmd; do body; done");
 
-        Assert.Equal("$__psbash_iter = 0; $__psbash_wst0 = 0; :__psbash_l0 while ($true) { if (++$__psbash_iter -gt ($env:PSBASH_MAX_ITERATIONS ?? 100000)) { throw \"ps-bash: loop iteration limit exceeded ($(($env:PSBASH_MAX_ITERATIONS ?? 100000)))\" }; cmd; if ($global:LASTEXITCODE -eq 0) { $global:LASTEXITCODE = $__psbash_wst0; break }; $__psbash_wst0 = 0; body; $__psbash_wst0 = $global:LASTEXITCODE }", result);
+        Assert.Equal("$__psbash_wst0 = 0; :__psbash_l0 while ($true) { cmd; if ($global:LASTEXITCODE -eq 0) { $global:LASTEXITCODE = $__psbash_wst0; break }; $__psbash_wst0 = 0; body; $__psbash_wst0 = $global:LASTEXITCODE }", result);
     }
 
     [Fact]
@@ -3788,7 +3833,7 @@ public class PsEmitterTests
     {
         var result = PsEmitter.Transpile("while [ -f file ]; do echo yes; done");
 
-        Assert.Equal("$__psbash_iter = 0; $__psbash_wst0 = 0; :__psbash_l0 while ($true) { if (++$__psbash_iter -gt ($env:PSBASH_MAX_ITERATIONS ?? 100000)) { throw \"ps-bash: loop iteration limit exceeded ($(($env:PSBASH_MAX_ITERATIONS ?? 100000)))\" }; if (-not ((($global:LASTEXITCODE = [int](-not (Test-Path \"file\" -PathType Leaf))) -eq 0))) { $global:LASTEXITCODE = $__psbash_wst0; break }; $__psbash_wst0 = 0; Invoke-BashEcho yes; $__psbash_wst0 = $global:LASTEXITCODE }", result);
+        Assert.Equal("$__psbash_wst0 = 0; :__psbash_l0 while ($true) { if (-not ((($global:LASTEXITCODE = [int](-not (Test-BashPath \"file\" -PathType Leaf))) -eq 0))) { $global:LASTEXITCODE = $__psbash_wst0; break }; $__psbash_wst0 = 0; Invoke-BashEcho yes; $__psbash_wst0 = $global:LASTEXITCODE }", result);
     }
 
     [Fact]
@@ -3796,7 +3841,7 @@ public class PsEmitterTests
     {
         var result = PsEmitter.Transpile("until [ -f file ]; do sleep 1; done");
 
-        Assert.Equal("$__psbash_iter = 0; $__psbash_wst0 = 0; :__psbash_l0 while ($true) { if (++$__psbash_iter -gt ($env:PSBASH_MAX_ITERATIONS ?? 100000)) { throw \"ps-bash: loop iteration limit exceeded ($(($env:PSBASH_MAX_ITERATIONS ?? 100000)))\" }; if ((($global:LASTEXITCODE = [int](-not (Test-Path \"file\" -PathType Leaf))) -eq 0)) { $global:LASTEXITCODE = $__psbash_wst0; break }; $__psbash_wst0 = 0; Invoke-BashSleep 1; $__psbash_wst0 = $global:LASTEXITCODE }", result);
+        Assert.Equal("$__psbash_wst0 = 0; :__psbash_l0 while ($true) { if ((($global:LASTEXITCODE = [int](-not (Test-BashPath \"file\" -PathType Leaf))) -eq 0)) { $global:LASTEXITCODE = $__psbash_wst0; break }; $__psbash_wst0 = 0; Invoke-BashSleep 1; $__psbash_wst0 = $global:LASTEXITCODE }", result);
     }
 
     [Fact]
@@ -3804,7 +3849,7 @@ public class PsEmitterTests
     {
         var result = PsEmitter.Transpile("while true; do echo a; echo b; done");
 
-        Assert.Equal("$__psbash_iter = 0; :__psbash_l0 while ($true) { if (++$__psbash_iter -gt ($env:PSBASH_MAX_ITERATIONS ?? 100000)) { throw \"ps-bash: loop iteration limit exceeded ($(($env:PSBASH_MAX_ITERATIONS ?? 100000)))\" }; $global:LASTEXITCODE = 0; Invoke-BashEcho a; Invoke-BashEcho b }", result);
+        Assert.Equal(":__psbash_l0 while ($true) { $global:LASTEXITCODE = 0; Invoke-BashEcho a; Invoke-BashEcho b }", result);
     }
 
     [Fact]
@@ -4669,7 +4714,7 @@ public class PsEmitterTests
     public void Transpile_ForInGlobCharClass_EmitsConvertToBashGlob()
     {
         var result = PsEmitter.Transpile("for f in [abc]*.txt; do cat $f; done");
-        Assert.Equal("$global:__BashFailGlob = $false; $__psbash_iter = 0; :__psbash_l0 foreach ($__psbash_lv0 in @(ConvertTo-BashGlob '[abc]*.txt')) { if (++$__psbash_iter -gt ($env:PSBASH_MAX_ITERATIONS ?? 100000)) { throw \"ps-bash: loop iteration limit exceeded ($(($env:PSBASH_MAX_ITERATIONS ?? 100000)))\" }; [PsBash.Cmdlets.BashVariableStore]::Set('f', [string]($__psbash_lv0)); Invoke-BashCat $env:f }; if (-not $global:__BashFailGlob) { if ($__psbash_iter -eq 0) { $global:LASTEXITCODE = 0 } }", result);
+        Assert.Equal("$global:__BashFailGlob = $false; $__psbash_iter = 0; :__psbash_l0 foreach ($__psbash_lv0 in @(ConvertTo-BashGlob '[abc]*.txt')) { $__psbash_iter = 1; [PsBash.Cmdlets.BashVariableStore]::Set('f', [string]($__psbash_lv0)); Invoke-BashCat $env:f }; if (-not $global:__BashFailGlob) { if ($__psbash_iter -eq 0) { $global:LASTEXITCODE = 0 } }", result);
     }
 
     [Fact]
@@ -5160,7 +5205,7 @@ public class PsEmitterTests
     {
         var result = PsEmitter.Transpile("echo ${#arr[@]}");
         Assert.Contains("ConvertTo-BashWords", result);
-        Assert.Contains("$(if ($arr -is [System.Collections.IDictionary]) { $arr.Count } elseif ($null -ne $arr) { @($arr).Count } elseif ($null -ne $env:arr) { 1 } else { 0 })", result);
+        Assert.Contains("$(if ($arr -is [System.Collections.IDictionary]) { $arr.Count } elseif ($arr -is [System.Collections.ICollection]) { $arr.Count } elseif ($null -ne $arr) { @($arr).Count } elseif ($null -ne $env:arr) { 1 } else { 0 })", result);
     }
 
     [Fact]
@@ -5619,7 +5664,7 @@ public class PsEmitterTests
     // `cmd 3<&0`: the descriptor table has no stdin to name; ignored rather than a "Bad file descriptor" on every run.
     [Fact]
     public void Transpile_HighDescriptorDupOfStdin_IsIgnored()
-        => Assert.Equal("cmd <# ps-bash: fd 3 <& redirect ignored #>", PsEmitter.Transpile("cmd 3<&0"));
+        => Assert.Equal("cmd <# ps-bash: fd 3<&0 has no PowerShell equivalent #>", PsEmitter.Transpile("cmd 3<&0"));
 
     // `cmd >&2` pipes into Write-BashHostStderr, which writes each record to PowerShell's
     // ERROR STREAM (not $Host.UI.WriteErrorLine, which no redirection can see), so an
@@ -5796,7 +5841,7 @@ public class PsEmitterTests
     public void Transpile_ArrayAppend_EmitsPlusEquals()
     {
         var result = PsEmitter.Transpile("Fruits+=('Watermelon')");
-        Assert.Contains("$Fruits = Add-BashArray ($Fruits ?? ${env:Fruits}) @('Watermelon')", result);
+        Assert.Contains("$Fruits = [PsBash.Cmdlets.BashIndexedArray]::Append(($Fruits ?? ${env:Fruits}), @('Watermelon'))", result);
     }
 
     [Theory]
@@ -5999,6 +6044,33 @@ public class PsEmitterTests
     [InlineData("{ false; } > log")]
     public void Transpile_CompoundWithoutAnOpenedFile_HasNoRedirectCheck(string script)
         => Assert.DoesNotContain("__BashRedirectFailed", PsEmitter.Transpile(script));
+
+    // Oracle: `set -e; : "$(cat < /nonexistent 2>/dev/null || true)" < f; echo ok` prints ok (and so with `{ }`, a function
+    // call or `<( )` in the word). REGRESSION: the handled inner failure raised the flag the builtin's check read, and the
+    // shell ended. The input guard lowers it once the command ran; an output file of the command's own reports instead.
+    [Theory]
+    [InlineData("set -e\n: \"$(nf || true)\" < f", true)]
+    [InlineData("set -e\ntrue \"$(nf || :)\" < f", true)]
+    [InlineData("set -e\n: \"$(nf || true)\" < f > out", false)]
+    [InlineData("set -e\n: \"$(nf || true)\" < f 2> err", false)]
+    [InlineData("set -e\n: \"$(nf || true)\" < f > /dev/null", true)]
+    public void Transpile_NeutralBuiltinWithAnInputFile_ChecksOnlyItsOwnOpen(string script, bool guardLowers)
+    {
+        var ps = PsEmitter.Transpile(script)!;
+        Assert.Contains("if ($global:__BashRedirectFailed)", ps);
+        Assert.Equal(guardLowers, ps.Contains("; $global:__BashRedirectFailed = $false } else { ", StringComparison.Ordinal));
+    }
+
+    // Oracle: `set -e; export Q="$(cat < /nonexistent 2>/dev/null || true)" < f; echo ok` prints ok, and so for local.
+    // With a value's `$( )` the declaration's redirects are not applied, so the flag the check reads after it is lowered
+    // once it ran. REGRESSION: the handled inner failure ended the shell. (A top-level `declare` / `readonly` / `x=` with
+    // a redirect is a simple command: its input guard lowers the flag, above.)
+    [Theory]
+    [InlineData("set -e\nexport Q=\"$(nf || true)\" < f")]
+    [InlineData("set -e\ng() { local L=\"$(nf || true)\" < f; }")]
+    [InlineData("set -e\nexport Q=\"$(nf || true)\" > out")]
+    public void Transpile_DeclarationWithACommandSubAndARedirect_LowersTheFlagBeforeTheCheck(string script)
+        => Assert.Contains(PsBuild.LowerRedirectFailure + "; if (" + PsBuild.RedirectFailedVariable + ")", PsEmitter.Transpile(script)!);
 
     [Theory]
     [InlineData("true | (false)", 3)]
@@ -6284,7 +6356,7 @@ public class PsEmitterTests
     public void Transpile_FileExistsTest_EmitsTestPath()
     {
         var result = PsEmitter.Transpile("if [[ -e file.txt ]]; then echo yes; fi");
-        Assert.Contains("Test-Path", result);
+        Assert.Contains("Test-BashPath", result);
         Assert.Contains("file.txt", result);
     }
 
@@ -6718,8 +6790,8 @@ public class PsEmitterTests
     {
         var result = PsEmitter.Transpile("echo line1 > /tmp/test.txt && echo append >> /tmp/test.txt");
 
-        Assert.Contains("Invoke-BashEcho line1 | Invoke-BashRedirect -Path \"$($env:OS -eq 'Windows_NT' ? $env:TEMP : '/tmp')/test.txt\"", result);
-        Assert.Contains("Invoke-BashEcho append | Invoke-BashRedirect -Path \"$($env:OS -eq 'Windows_NT' ? $env:TEMP : '/tmp')/test.txt\" -Append", result);
+        Assert.Contains("Invoke-BashEcho line1 | Invoke-BashRedirect -Path \"$([PsBash.Cmdlets.BashRuntime]::TmpDir() ?? (Stop-BashWithoutTmp))/test.txt\"", result);
+        Assert.Contains("Invoke-BashEcho append | Invoke-BashRedirect -Path \"$([PsBash.Cmdlets.BashRuntime]::TmpDir() ?? (Stop-BashWithoutTmp))/test.txt\" -Append", result);
     }
 
     [Fact]
@@ -6798,29 +6870,34 @@ public class PsEmitterTests
     }
 
     [Fact]
-    public void Transpile_WhileTrue_ContainsIterGuard()
+    public void Transpile_Loops_HaveNoPassLimit()
     {
-        var result = PsEmitter.Transpile("while true; do echo hi; done");
-        Assert.Contains("$__psbash_iter = 0;", result);
-        Assert.Contains("++$__psbash_iter", result);
-        Assert.Contains("PSBASH_MAX_ITERATIONS", result);
-        Assert.Contains("loop iteration limit exceeded", result);
+        // bash has no loop pass limit: a `while read` over a long file or a server's `while true` runs on.
+        // REGRESSION: every loop threw "loop iteration limit exceeded" after 100000 passes.
+        foreach (var bash in new[] { "while true; do echo hi; done", "for ((i=0;i<9;i++)); do :; done", "for x in a b; do :; done", "until false; do :; done" })
+        {
+            var result = PsEmitter.Transpile(bash);
+            Assert.DoesNotContain("PSBASH_MAX_ITERATIONS", result);
+            Assert.DoesNotContain("limit exceeded", result);
+            Assert.DoesNotContain("++$__psbash_iter", result);
+        }
     }
 
     [Fact]
-    public void Transpile_ForIn_ContainsIterGuard()
+    public void Transpile_ForIn_MarksAPassWithoutALimit()
     {
+        // `for x in` records that it ran a pass (its zero-pass status); there is no pass limit.
         var result = PsEmitter.Transpile("for x in a b; do echo $x; done");
         Assert.Contains("$__psbash_iter = 0;", result);
-        Assert.Contains("++$__psbash_iter", result);
+        Assert.Contains("$__psbash_iter = 1;", result);
+        Assert.DoesNotContain("++$__psbash_iter", result);
     }
 
     [Fact]
-    public void Transpile_ForArith_ContainsIterGuard()
+    public void Transpile_ForArith_HasNoPassCounter()
     {
         var result = PsEmitter.Transpile("for ((i=0; i<10; i++)); do echo $i; done");
-        Assert.Contains("$__psbash_iter = 0;", result);
-        Assert.Contains("++$__psbash_iter", result);
+        Assert.DoesNotContain("$__psbash_iter", result);
     }
 
     [Fact]
@@ -6831,19 +6908,14 @@ public class PsEmitterTests
     }
 
     [Fact]
-    public void Transpile_WhileRead_StripsTrailingNewlineBeforeSplit()
+    public void Transpile_WhileRead_SplitsEachRecordThroughReadLoopLines()
     {
-        // A loop over its own input's records (a body that reads nothing) splits each record into lines.
+        // A loop over its own input's records (a body that reads nothing) splits each record into lines in the runtime
+        // (BashRuntime.ReadLoopLines: one final newline dropped, a CRLF's CR dropped), never in emitted text: the
+        // emitted `-split "`n"` kept a CR at the end of every line of a Windows file.
         var result = PsEmitter.Transpile("while read x; do echo $x; done < f");
-        // `\z`: .NET's `$` also matches before a final newline, so a record ending in a blank line lost it.
-        Assert.Contains(@"-replace ""`n\z"","""") -split ""`n""", result);
-    }
-
-    [Fact]
-    public void Transpile_IterGuard_DefaultIs100000()
-    {
-        var result = PsEmitter.Transpile("while true; do echo hi; done");
-        Assert.Contains("?? 100000)", result);
+        Assert.Contains("foreach ($_ in [PsBash.Cmdlets.BashRuntime]::ReadLoopLines($__psbash_rec", result);
+        Assert.DoesNotContain(@"-split ""`n""", result);
     }
 
     // Bug fix: $1-$9 inside double quotes need $() subexpression wrapping
@@ -7562,11 +7634,13 @@ public class PsEmitterTests
         // `exit` is a PowerShell STATEMENT keyword, not a command, so
         // `exit @__bashsplat0` is a hard parse error that poisons the whole
         // emitted file. Found by the real-world .sh corpus sweep on
-        // scripts/test.sh (`exit $test_exit`) and scripts/skip-report.sh.
+        // scripts/test.sh (`exit $test_exit`).
         var result = PsEmitter.Transpile("exit $code");
 
         Assert.DoesNotContain("@__bashsplat", result);
-        Assert.StartsWith("exit $(", result);
+        // The status goes into $LASTEXITCODE first (a host-less runspace drops exit's argument: NestedShell), then exit.
+        Assert.StartsWith("$global:LASTEXITCODE = $(", result);
+        Assert.EndsWith("; exit $global:LASTEXITCODE", result);
         // Empty unquoted operand is elided in bash, so `exit` keeps $? —
         // modeled as the $global:LASTEXITCODE fallback.
         Assert.Contains("$global:LASTEXITCODE", result);
@@ -7959,7 +8033,7 @@ public class PsEmitterTests
 
     [Theory]
     [InlineData("echo hi > a,b", "Invoke-BashEcho hi | Invoke-BashRedirect -Path 'a,b'")]
-    [InlineData("echo /tmp/a,b", "Invoke-BashEcho \"$($env:OS -eq 'Windows_NT' ? $env:TEMP : '/tmp')/a,b\"")]
+    [InlineData("echo /tmp/a,b", "Invoke-BashEcho \"$([PsBash.Cmdlets.BashRuntime]::TmpDir() ?? (Stop-BashWithoutTmp))/a,b\"")]
     [InlineData("echo a\\,b", "Invoke-BashEcho a`,b")]
     [InlineData("x=a,b", "$env:x = \"a,b\"")]
     [InlineData("arr=(a,b c)", "$arr = @(\"a,b\",\"c\")")]
@@ -8066,8 +8140,8 @@ public class PsEmitterTests
         var result = PsEmitter.Transpile($"[ \"$a\" {op} \"$b\" ]");
 
         Assert.DoesNotContain($" {op} ", result);
-        Assert.Contains("Get-Item -LiteralPath $env:a", result);
-        Assert.Contains("Get-Item -LiteralPath $env:b", result);
+        Assert.Contains("Get-BashTestItem $env:a", result);
+        Assert.Contains("Get-BashTestItem $env:b", result);
     }
 
     [Fact]
