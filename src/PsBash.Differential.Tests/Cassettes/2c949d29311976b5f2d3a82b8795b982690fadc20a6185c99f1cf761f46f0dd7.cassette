@@ -1,0 +1,61 @@
+PSBASH-ORACLE-CASSETTE v1
+bash-version: 5.3.9(1)-release
+exit-code: 0
+script-length: 9914
+stdout-length: 288
+stderr-length: 0
+==== SCRIPT ====
+cd "$(mktemp -d)" || exit 1; mkdir dir; echo old > old; touch -t 200001010000 old; for i in abc "a c" dir/abc; do echo "$i" > "$i"; done; x=b; x0=a; xc=c; n=abc; d=dir; sp=" "
+y() { if [ $? = 0 ]; then printf y; else printf n; fi; }
+[ a'b'c = 'abc' ] 2>/dev/null; y; [ 'abc' = a'b'c ] 2>/dev/null; y; [ a'b'c != 'abc' ] 2>/dev/null; y; [ -n a'b'c ] 2>/dev/null; y; [ -z a'b'c ] 2>/dev/null; y; [ xa'b'c = 'xabc' ] 2>/dev/null; y; [[ a'b'c == 'abc' ]] 2>/dev/null; y; [[ 'abc' == a'b'c ]] 2>/dev/null; y; [[ a'b'c != 'abc' ]] 2>/dev/null; y; [[ a'b'c == a*c ]] 2>/dev/null; y; [[ xa'b'c = 'xabc' ]] 2>/dev/null; y; echo
+[ a"b"c = 'abc' ] 2>/dev/null; y; [ 'abc' = a"b"c ] 2>/dev/null; y; [ a"b"c != 'abc' ] 2>/dev/null; y; [ -n a"b"c ] 2>/dev/null; y; [ -z a"b"c ] 2>/dev/null; y; [ xa"b"c = 'xabc' ] 2>/dev/null; y; [[ a"b"c == 'abc' ]] 2>/dev/null; y; [[ 'abc' == a"b"c ]] 2>/dev/null; y; [[ a"b"c != 'abc' ]] 2>/dev/null; y; [[ a"b"c == a*c ]] 2>/dev/null; y; [[ xa"b"c = 'xabc' ]] 2>/dev/null; y; echo
+[ 'a'bc = 'abc' ] 2>/dev/null; y; [ 'abc' = 'a'bc ] 2>/dev/null; y; [ 'a'bc != 'abc' ] 2>/dev/null; y; [ -n 'a'bc ] 2>/dev/null; y; [ -z 'a'bc ] 2>/dev/null; y; [ x'a'bc = 'xabc' ] 2>/dev/null; y; [[ 'a'bc == 'abc' ]] 2>/dev/null; y; [[ 'abc' == 'a'bc ]] 2>/dev/null; y; [[ 'a'bc != 'abc' ]] 2>/dev/null; y; [[ 'a'bc == a*c ]] 2>/dev/null; y; [[ x'a'bc = 'xabc' ]] 2>/dev/null; y; echo
+[ ab'c' = 'abc' ] 2>/dev/null; y; [ 'abc' = ab'c' ] 2>/dev/null; y; [ ab'c' != 'abc' ] 2>/dev/null; y; [ -n ab'c' ] 2>/dev/null; y; [ -z ab'c' ] 2>/dev/null; y; [ xab'c' = 'xabc' ] 2>/dev/null; y; [[ ab'c' == 'abc' ]] 2>/dev/null; y; [[ 'abc' == ab'c' ]] 2>/dev/null; y; [[ ab'c' != 'abc' ]] 2>/dev/null; y; [[ ab'c' == a*c ]] 2>/dev/null; y; [[ xab'c' = 'xabc' ]] 2>/dev/null; y; echo
+[ a\bc = 'abc' ] 2>/dev/null; y; [ 'abc' = a\bc ] 2>/dev/null; y; [ a\bc != 'abc' ] 2>/dev/null; y; [ -n a\bc ] 2>/dev/null; y; [ -z a\bc ] 2>/dev/null; y; [ xa\bc = 'xabc' ] 2>/dev/null; y; [[ a\bc == 'abc' ]] 2>/dev/null; y; [[ 'abc' == a\bc ]] 2>/dev/null; y; [[ a\bc != 'abc' ]] 2>/dev/null; y; [[ a\bc == a*c ]] 2>/dev/null; y; [[ xa\bc = 'xabc' ]] 2>/dev/null; y; echo
+[ a"$x"c = 'abc' ] 2>/dev/null; y; [ 'abc' = a"$x"c ] 2>/dev/null; y; [ a"$x"c != 'abc' ] 2>/dev/null; y; [ -n a"$x"c ] 2>/dev/null; y; [ -z a"$x"c ] 2>/dev/null; y; [ xa"$x"c = 'xabc' ] 2>/dev/null; y; [[ a"$x"c == 'abc' ]] 2>/dev/null; y; [[ 'abc' == a"$x"c ]] 2>/dev/null; y; [[ a"$x"c != 'abc' ]] 2>/dev/null; y; [[ a"$x"c == a*c ]] 2>/dev/null; y; [[ xa"$x"c = 'xabc' ]] 2>/dev/null; y; echo
+[ "$x0"bc = 'abc' ] 2>/dev/null; y; [ 'abc' = "$x0"bc ] 2>/dev/null; y; [ "$x0"bc != 'abc' ] 2>/dev/null; y; [ -n "$x0"bc ] 2>/dev/null; y; [ -z "$x0"bc ] 2>/dev/null; y; [ x"$x0"bc = 'xabc' ] 2>/dev/null; y; [[ "$x0"bc == 'abc' ]] 2>/dev/null; y; [[ 'abc' == "$x0"bc ]] 2>/dev/null; y; [[ "$x0"bc != 'abc' ]] 2>/dev/null; y; [[ "$x0"bc == a*c ]] 2>/dev/null; y; [[ x"$x0"bc = 'xabc' ]] 2>/dev/null; y; echo
+[ ab"$xc" = 'abc' ] 2>/dev/null; y; [ 'abc' = ab"$xc" ] 2>/dev/null; y; [ ab"$xc" != 'abc' ] 2>/dev/null; y; [ -n ab"$xc" ] 2>/dev/null; y; [ -z ab"$xc" ] 2>/dev/null; y; [ xab"$xc" = 'xabc' ] 2>/dev/null; y; [[ ab"$xc" == 'abc' ]] 2>/dev/null; y; [[ 'abc' == ab"$xc" ]] 2>/dev/null; y; [[ ab"$xc" != 'abc' ]] 2>/dev/null; y; [[ ab"$xc" == a*c ]] 2>/dev/null; y; [[ xab"$xc" = 'xabc' ]] 2>/dev/null; y; echo
+[ ./"$n" = 'abc' ] 2>/dev/null; y; [ 'abc' = ./"$n" ] 2>/dev/null; y; [ ./"$n" != 'abc' ] 2>/dev/null; y; [ -n ./"$n" ] 2>/dev/null; y; [ -z ./"$n" ] 2>/dev/null; y; [ x./"$n" = 'xabc' ] 2>/dev/null; y; [[ ./"$n" == 'abc' ]] 2>/dev/null; y; [[ 'abc' == ./"$n" ]] 2>/dev/null; y; [[ ./"$n" != 'abc' ]] 2>/dev/null; y; [[ ./"$n" == a*c ]] 2>/dev/null; y; [[ x./"$n" = 'xabc' ]] 2>/dev/null; y; echo
+[ ./'abc' = 'abc' ] 2>/dev/null; y; [ 'abc' = ./'abc' ] 2>/dev/null; y; [ ./'abc' != 'abc' ] 2>/dev/null; y; [ -n ./'abc' ] 2>/dev/null; y; [ -z ./'abc' ] 2>/dev/null; y; [ x./'abc' = 'xabc' ] 2>/dev/null; y; [[ ./'abc' == 'abc' ]] 2>/dev/null; y; [[ 'abc' == ./'abc' ]] 2>/dev/null; y; [[ ./'abc' != 'abc' ]] 2>/dev/null; y; [[ ./'abc' == a*c ]] 2>/dev/null; y; [[ x./'abc' = 'xabc' ]] 2>/dev/null; y; echo
+[ $x0"b"c = 'abc' ] 2>/dev/null; y; [ 'abc' = $x0"b"c ] 2>/dev/null; y; [ $x0"b"c != 'abc' ] 2>/dev/null; y; [ -n $x0"b"c ] 2>/dev/null; y; [ -z $x0"b"c ] 2>/dev/null; y; [ x$x0"b"c = 'xabc' ] 2>/dev/null; y; [[ $x0"b"c == 'abc' ]] 2>/dev/null; y; [[ 'abc' == $x0"b"c ]] 2>/dev/null; y; [[ $x0"b"c != 'abc' ]] 2>/dev/null; y; [[ $x0"b"c == a*c ]] 2>/dev/null; y; [[ x$x0"b"c = 'xabc' ]] 2>/dev/null; y; echo
+[ ab$xc = 'abc' ] 2>/dev/null; y; [ 'abc' = ab$xc ] 2>/dev/null; y; [ ab$xc != 'abc' ] 2>/dev/null; y; [ -n ab$xc ] 2>/dev/null; y; [ -z ab$xc ] 2>/dev/null; y; [ xab$xc = 'xabc' ] 2>/dev/null; y; [[ ab$xc == 'abc' ]] 2>/dev/null; y; [[ 'abc' == ab$xc ]] 2>/dev/null; y; [[ ab$xc != 'abc' ]] 2>/dev/null; y; [[ ab$xc == a*c ]] 2>/dev/null; y; [[ xab$xc = 'xabc' ]] 2>/dev/null; y; echo
+[ "$d"/'abc' = 'abc' ] 2>/dev/null; y; [ 'abc' = "$d"/'abc' ] 2>/dev/null; y; [ "$d"/'abc' != 'abc' ] 2>/dev/null; y; [ -n "$d"/'abc' ] 2>/dev/null; y; [ -z "$d"/'abc' ] 2>/dev/null; y; [ x"$d"/'abc' = 'xabc' ] 2>/dev/null; y; [[ "$d"/'abc' == 'abc' ]] 2>/dev/null; y; [[ 'abc' == "$d"/'abc' ]] 2>/dev/null; y; [[ "$d"/'abc' != 'abc' ]] 2>/dev/null; y; [[ "$d"/'abc' == a*c ]] 2>/dev/null; y; [[ x"$d"/'abc' = 'xabc' ]] 2>/dev/null; y; echo
+[ $d/"$n" = 'abc' ] 2>/dev/null; y; [ 'abc' = $d/"$n" ] 2>/dev/null; y; [ $d/"$n" != 'abc' ] 2>/dev/null; y; [ -n $d/"$n" ] 2>/dev/null; y; [ -z $d/"$n" ] 2>/dev/null; y; [ x$d/"$n" = 'xabc' ] 2>/dev/null; y; [[ $d/"$n" == 'abc' ]] 2>/dev/null; y; [[ 'abc' == $d/"$n" ]] 2>/dev/null; y; [[ $d/"$n" != 'abc' ]] 2>/dev/null; y; [[ $d/"$n" == a*c ]] 2>/dev/null; y; [[ x$d/"$n" = 'xabc' ]] 2>/dev/null; y; echo
+[ a"$(echo b)"c = 'abc' ] 2>/dev/null; y; [ 'abc' = a"$(echo b)"c ] 2>/dev/null; y; [ a"$(echo b)"c != 'abc' ] 2>/dev/null; y; [ -n a"$(echo b)"c ] 2>/dev/null; y; [ -z a"$(echo b)"c ] 2>/dev/null; y; [ xa"$(echo b)"c = 'xabc' ] 2>/dev/null; y; [[ a"$(echo b)"c == 'abc' ]] 2>/dev/null; y; [[ 'abc' == a"$(echo b)"c ]] 2>/dev/null; y; [[ a"$(echo b)"c != 'abc' ]] 2>/dev/null; y; [[ a"$(echo b)"c == a*c ]] 2>/dev/null; y; [[ xa"$(echo b)"c = 'xabc' ]] 2>/dev/null; y; echo
+[ a$(echo b)'c' = 'abc' ] 2>/dev/null; y; [ 'abc' = a$(echo b)'c' ] 2>/dev/null; y; [ a$(echo b)'c' != 'abc' ] 2>/dev/null; y; [ -n a$(echo b)'c' ] 2>/dev/null; y; [ -z a$(echo b)'c' ] 2>/dev/null; y; [ xa$(echo b)'c' = 'xabc' ] 2>/dev/null; y; [[ a$(echo b)'c' == 'abc' ]] 2>/dev/null; y; [[ 'abc' == a$(echo b)'c' ]] 2>/dev/null; y; [[ a$(echo b)'c' != 'abc' ]] 2>/dev/null; y; [[ a$(echo b)'c' == a*c ]] 2>/dev/null; y; [[ xa$(echo b)'c' = 'xabc' ]] 2>/dev/null; y; echo
+[ a$'b'c = 'abc' ] 2>/dev/null; y; [ 'abc' = a$'b'c ] 2>/dev/null; y; [ a$'b'c != 'abc' ] 2>/dev/null; y; [ -n a$'b'c ] 2>/dev/null; y; [ -z a$'b'c ] 2>/dev/null; y; [ xa$'b'c = 'xabc' ] 2>/dev/null; y; [[ a$'b'c == 'abc' ]] 2>/dev/null; y; [[ 'abc' == a$'b'c ]] 2>/dev/null; y; [[ a$'b'c != 'abc' ]] 2>/dev/null; y; [[ a$'b'c == a*c ]] 2>/dev/null; y; [[ xa$'b'c = 'xabc' ]] 2>/dev/null; y; echo
+[ abc'' = 'abc' ] 2>/dev/null; y; [ 'abc' = abc'' ] 2>/dev/null; y; [ abc'' != 'abc' ] 2>/dev/null; y; [ -n abc'' ] 2>/dev/null; y; [ -z abc'' ] 2>/dev/null; y; [ xabc'' = 'xabc' ] 2>/dev/null; y; [[ abc'' == 'abc' ]] 2>/dev/null; y; [[ 'abc' == abc'' ]] 2>/dev/null; y; [[ abc'' != 'abc' ]] 2>/dev/null; y; [[ abc'' == a*c ]] 2>/dev/null; y; [[ xabc'' = 'xabc' ]] 2>/dev/null; y; echo
+[ a' 'c = 'a c' ] 2>/dev/null; y; [ 'a c' = a' 'c ] 2>/dev/null; y; [ a' 'c != 'a c' ] 2>/dev/null; y; [ -n a' 'c ] 2>/dev/null; y; [ -z a' 'c ] 2>/dev/null; y; [ xa' 'c = 'xa c' ] 2>/dev/null; y; [[ a' 'c == 'a c' ]] 2>/dev/null; y; [[ 'a c' == a' 'c ]] 2>/dev/null; y; [[ a' 'c != 'a c' ]] 2>/dev/null; y; [[ a' 'c == a*c ]] 2>/dev/null; y; [[ xa' 'c = 'xa c' ]] 2>/dev/null; y; echo
+[ a\ c = 'a c' ] 2>/dev/null; y; [ 'a c' = a\ c ] 2>/dev/null; y; [ a\ c != 'a c' ] 2>/dev/null; y; [ -n a\ c ] 2>/dev/null; y; [ -z a\ c ] 2>/dev/null; y; [ xa\ c = 'xa c' ] 2>/dev/null; y; [[ a\ c == 'a c' ]] 2>/dev/null; y; [[ 'a c' == a\ c ]] 2>/dev/null; y; [[ a\ c != 'a c' ]] 2>/dev/null; y; [[ a\ c == a*c ]] 2>/dev/null; y; [[ xa\ c = 'xa c' ]] 2>/dev/null; y; echo
+[ 'a c' = 'a c' ] 2>/dev/null; y; [ 'a c' = 'a c' ] 2>/dev/null; y; [ 'a c' != 'a c' ] 2>/dev/null; y; [ -n 'a c' ] 2>/dev/null; y; [ -z 'a c' ] 2>/dev/null; y; [ x'a c' = 'xa c' ] 2>/dev/null; y; [[ 'a c' == 'a c' ]] 2>/dev/null; y; [[ 'a c' == 'a c' ]] 2>/dev/null; y; [[ 'a c' != 'a c' ]] 2>/dev/null; y; [[ 'a c' == a*c ]] 2>/dev/null; y; [[ x'a c' = 'xa c' ]] 2>/dev/null; y; echo
+[ ./'a c' = 'a c' ] 2>/dev/null; y; [ 'a c' = ./'a c' ] 2>/dev/null; y; [ ./'a c' != 'a c' ] 2>/dev/null; y; [ -n ./'a c' ] 2>/dev/null; y; [ -z ./'a c' ] 2>/dev/null; y; [ x./'a c' = 'xa c' ] 2>/dev/null; y; [[ ./'a c' == 'a c' ]] 2>/dev/null; y; [[ 'a c' == ./'a c' ]] 2>/dev/null; y; [[ ./'a c' != 'a c' ]] 2>/dev/null; y; [[ ./'a c' == a*c ]] 2>/dev/null; y; [[ x./'a c' = 'xa c' ]] 2>/dev/null; y; echo
+[ a"$sp"c = 'a c' ] 2>/dev/null; y; [ 'a c' = a"$sp"c ] 2>/dev/null; y; [ a"$sp"c != 'a c' ] 2>/dev/null; y; [ -n a"$sp"c ] 2>/dev/null; y; [ -z a"$sp"c ] 2>/dev/null; y; [ xa"$sp"c = 'xa c' ] 2>/dev/null; y; [[ a"$sp"c == 'a c' ]] 2>/dev/null; y; [[ 'a c' == a"$sp"c ]] 2>/dev/null; y; [[ a"$sp"c != 'a c' ]] 2>/dev/null; y; [[ a"$sp"c == a*c ]] 2>/dev/null; y; [[ xa"$sp"c = 'xa c' ]] 2>/dev/null; y; echo
+[ 'a '"c" = 'a c' ] 2>/dev/null; y; [ 'a c' = 'a '"c" ] 2>/dev/null; y; [ 'a '"c" != 'a c' ] 2>/dev/null; y; [ -n 'a '"c" ] 2>/dev/null; y; [ -z 'a '"c" ] 2>/dev/null; y; [ x'a '"c" = 'xa c' ] 2>/dev/null; y; [[ 'a '"c" == 'a c' ]] 2>/dev/null; y; [[ 'a c' == 'a '"c" ]] 2>/dev/null; y; [[ 'a '"c" != 'a c' ]] 2>/dev/null; y; [[ 'a '"c" == a*c ]] 2>/dev/null; y; [[ x'a '"c" = 'xa c' ]] 2>/dev/null; y; echo
+==== STDOUT ====
+yynynyyynyy
+yynynyyynyy
+yynynyyynyy
+yynynyyynyy
+yynynyyynyy
+yynynyyynyy
+yynynyyynyy
+yynynyyynyy
+nnyynnnnynn
+nnyynnnnynn
+yynynyyynyy
+yynynyyynyy
+nnyynnnnynn
+nnyynnnnynn
+yynynyyynyy
+yynynyyynyy
+yynynyyynyy
+yynynyyynyy
+yynynyyynyy
+yynynyyynyy
+yynynyyynyy
+nnyynnnnynn
+yynynyyynyy
+yynynyyynyy
+
+==== STDERR ====
+

@@ -1,0 +1,61 @@
+PSBASH-ORACLE-CASSETTE v1
+bash-version: 5.3.9(1)-release
+exit-code: 0
+script-length: 5792
+stdout-length: 168
+stderr-length: 0
+==== SCRIPT ====
+cd "$(mktemp -d)" || exit 1; mkdir dir; echo old > old; touch -t 200001010000 old; for i in abc "a c" dir/abc; do echo "$i" > "$i"; done; x=b; x0=a; xc=c; n=abc; d=dir; sp=" "
+y() { if [ $? = 0 ]; then printf y; else printf n; fi; }
+[ a'b'c -nt old ] 2>/dev/null; y; [ old -ot a'b'c ] 2>/dev/null; y; [ a'b'c -ef a'b'c ] 2>/dev/null; y; [[ a'b'c -nt old ]] 2>/dev/null; y; [[ old -ot a'b'c ]] 2>/dev/null; y; [[ a'b'c -ef a'b'c ]] 2>/dev/null; y; echo
+[ a"b"c -nt old ] 2>/dev/null; y; [ old -ot a"b"c ] 2>/dev/null; y; [ a"b"c -ef a"b"c ] 2>/dev/null; y; [[ a"b"c -nt old ]] 2>/dev/null; y; [[ old -ot a"b"c ]] 2>/dev/null; y; [[ a"b"c -ef a"b"c ]] 2>/dev/null; y; echo
+[ 'a'bc -nt old ] 2>/dev/null; y; [ old -ot 'a'bc ] 2>/dev/null; y; [ 'a'bc -ef 'a'bc ] 2>/dev/null; y; [[ 'a'bc -nt old ]] 2>/dev/null; y; [[ old -ot 'a'bc ]] 2>/dev/null; y; [[ 'a'bc -ef 'a'bc ]] 2>/dev/null; y; echo
+[ ab'c' -nt old ] 2>/dev/null; y; [ old -ot ab'c' ] 2>/dev/null; y; [ ab'c' -ef ab'c' ] 2>/dev/null; y; [[ ab'c' -nt old ]] 2>/dev/null; y; [[ old -ot ab'c' ]] 2>/dev/null; y; [[ ab'c' -ef ab'c' ]] 2>/dev/null; y; echo
+[ a\bc -nt old ] 2>/dev/null; y; [ old -ot a\bc ] 2>/dev/null; y; [ a\bc -ef a\bc ] 2>/dev/null; y; [[ a\bc -nt old ]] 2>/dev/null; y; [[ old -ot a\bc ]] 2>/dev/null; y; [[ a\bc -ef a\bc ]] 2>/dev/null; y; echo
+[ a"$x"c -nt old ] 2>/dev/null; y; [ old -ot a"$x"c ] 2>/dev/null; y; [ a"$x"c -ef a"$x"c ] 2>/dev/null; y; [[ a"$x"c -nt old ]] 2>/dev/null; y; [[ old -ot a"$x"c ]] 2>/dev/null; y; [[ a"$x"c -ef a"$x"c ]] 2>/dev/null; y; echo
+[ "$x0"bc -nt old ] 2>/dev/null; y; [ old -ot "$x0"bc ] 2>/dev/null; y; [ "$x0"bc -ef "$x0"bc ] 2>/dev/null; y; [[ "$x0"bc -nt old ]] 2>/dev/null; y; [[ old -ot "$x0"bc ]] 2>/dev/null; y; [[ "$x0"bc -ef "$x0"bc ]] 2>/dev/null; y; echo
+[ ab"$xc" -nt old ] 2>/dev/null; y; [ old -ot ab"$xc" ] 2>/dev/null; y; [ ab"$xc" -ef ab"$xc" ] 2>/dev/null; y; [[ ab"$xc" -nt old ]] 2>/dev/null; y; [[ old -ot ab"$xc" ]] 2>/dev/null; y; [[ ab"$xc" -ef ab"$xc" ]] 2>/dev/null; y; echo
+[ ./"$n" -nt old ] 2>/dev/null; y; [ old -ot ./"$n" ] 2>/dev/null; y; [ ./"$n" -ef ./"$n" ] 2>/dev/null; y; [[ ./"$n" -nt old ]] 2>/dev/null; y; [[ old -ot ./"$n" ]] 2>/dev/null; y; [[ ./"$n" -ef ./"$n" ]] 2>/dev/null; y; echo
+[ ./'abc' -nt old ] 2>/dev/null; y; [ old -ot ./'abc' ] 2>/dev/null; y; [ ./'abc' -ef ./'abc' ] 2>/dev/null; y; [[ ./'abc' -nt old ]] 2>/dev/null; y; [[ old -ot ./'abc' ]] 2>/dev/null; y; [[ ./'abc' -ef ./'abc' ]] 2>/dev/null; y; echo
+[ $x0"b"c -nt old ] 2>/dev/null; y; [ old -ot $x0"b"c ] 2>/dev/null; y; [ $x0"b"c -ef $x0"b"c ] 2>/dev/null; y; [[ $x0"b"c -nt old ]] 2>/dev/null; y; [[ old -ot $x0"b"c ]] 2>/dev/null; y; [[ $x0"b"c -ef $x0"b"c ]] 2>/dev/null; y; echo
+[ ab$xc -nt old ] 2>/dev/null; y; [ old -ot ab$xc ] 2>/dev/null; y; [ ab$xc -ef ab$xc ] 2>/dev/null; y; [[ ab$xc -nt old ]] 2>/dev/null; y; [[ old -ot ab$xc ]] 2>/dev/null; y; [[ ab$xc -ef ab$xc ]] 2>/dev/null; y; echo
+[ "$d"/'abc' -nt old ] 2>/dev/null; y; [ old -ot "$d"/'abc' ] 2>/dev/null; y; [ "$d"/'abc' -ef "$d"/'abc' ] 2>/dev/null; y; [[ "$d"/'abc' -nt old ]] 2>/dev/null; y; [[ old -ot "$d"/'abc' ]] 2>/dev/null; y; [[ "$d"/'abc' -ef "$d"/'abc' ]] 2>/dev/null; y; echo
+[ $d/"$n" -nt old ] 2>/dev/null; y; [ old -ot $d/"$n" ] 2>/dev/null; y; [ $d/"$n" -ef $d/"$n" ] 2>/dev/null; y; [[ $d/"$n" -nt old ]] 2>/dev/null; y; [[ old -ot $d/"$n" ]] 2>/dev/null; y; [[ $d/"$n" -ef $d/"$n" ]] 2>/dev/null; y; echo
+[ a"$(echo b)"c -nt old ] 2>/dev/null; y; [ old -ot a"$(echo b)"c ] 2>/dev/null; y; [ a"$(echo b)"c -ef a"$(echo b)"c ] 2>/dev/null; y; [[ a"$(echo b)"c -nt old ]] 2>/dev/null; y; [[ old -ot a"$(echo b)"c ]] 2>/dev/null; y; [[ a"$(echo b)"c -ef a"$(echo b)"c ]] 2>/dev/null; y; echo
+[ a$(echo b)'c' -nt old ] 2>/dev/null; y; [ old -ot a$(echo b)'c' ] 2>/dev/null; y; [ a$(echo b)'c' -ef a$(echo b)'c' ] 2>/dev/null; y; [[ a$(echo b)'c' -nt old ]] 2>/dev/null; y; [[ old -ot a$(echo b)'c' ]] 2>/dev/null; y; [[ a$(echo b)'c' -ef a$(echo b)'c' ]] 2>/dev/null; y; echo
+[ a$'b'c -nt old ] 2>/dev/null; y; [ old -ot a$'b'c ] 2>/dev/null; y; [ a$'b'c -ef a$'b'c ] 2>/dev/null; y; [[ a$'b'c -nt old ]] 2>/dev/null; y; [[ old -ot a$'b'c ]] 2>/dev/null; y; [[ a$'b'c -ef a$'b'c ]] 2>/dev/null; y; echo
+[ abc'' -nt old ] 2>/dev/null; y; [ old -ot abc'' ] 2>/dev/null; y; [ abc'' -ef abc'' ] 2>/dev/null; y; [[ abc'' -nt old ]] 2>/dev/null; y; [[ old -ot abc'' ]] 2>/dev/null; y; [[ abc'' -ef abc'' ]] 2>/dev/null; y; echo
+[ a' 'c -nt old ] 2>/dev/null; y; [ old -ot a' 'c ] 2>/dev/null; y; [ a' 'c -ef a' 'c ] 2>/dev/null; y; [[ a' 'c -nt old ]] 2>/dev/null; y; [[ old -ot a' 'c ]] 2>/dev/null; y; [[ a' 'c -ef a' 'c ]] 2>/dev/null; y; echo
+[ a\ c -nt old ] 2>/dev/null; y; [ old -ot a\ c ] 2>/dev/null; y; [ a\ c -ef a\ c ] 2>/dev/null; y; [[ a\ c -nt old ]] 2>/dev/null; y; [[ old -ot a\ c ]] 2>/dev/null; y; [[ a\ c -ef a\ c ]] 2>/dev/null; y; echo
+[ 'a c' -nt old ] 2>/dev/null; y; [ old -ot 'a c' ] 2>/dev/null; y; [ 'a c' -ef 'a c' ] 2>/dev/null; y; [[ 'a c' -nt old ]] 2>/dev/null; y; [[ old -ot 'a c' ]] 2>/dev/null; y; [[ 'a c' -ef 'a c' ]] 2>/dev/null; y; echo
+[ ./'a c' -nt old ] 2>/dev/null; y; [ old -ot ./'a c' ] 2>/dev/null; y; [ ./'a c' -ef ./'a c' ] 2>/dev/null; y; [[ ./'a c' -nt old ]] 2>/dev/null; y; [[ old -ot ./'a c' ]] 2>/dev/null; y; [[ ./'a c' -ef ./'a c' ]] 2>/dev/null; y; echo
+[ a"$sp"c -nt old ] 2>/dev/null; y; [ old -ot a"$sp"c ] 2>/dev/null; y; [ a"$sp"c -ef a"$sp"c ] 2>/dev/null; y; [[ a"$sp"c -nt old ]] 2>/dev/null; y; [[ old -ot a"$sp"c ]] 2>/dev/null; y; [[ a"$sp"c -ef a"$sp"c ]] 2>/dev/null; y; echo
+[ 'a '"c" -nt old ] 2>/dev/null; y; [ old -ot 'a '"c" ] 2>/dev/null; y; [ 'a '"c" -ef 'a '"c" ] 2>/dev/null; y; [[ 'a '"c" -nt old ]] 2>/dev/null; y; [[ old -ot 'a '"c" ]] 2>/dev/null; y; [[ 'a '"c" -ef 'a '"c" ]] 2>/dev/null; y; echo
+==== STDOUT ====
+yyyyyy
+yyyyyy
+yyyyyy
+yyyyyy
+yyyyyy
+yyyyyy
+yyyyyy
+yyyyyy
+yyyyyy
+yyyyyy
+yyyyyy
+yyyyyy
+yyyyyy
+yyyyyy
+yyyyyy
+yyyyyy
+yyyyyy
+yyyyyy
+yyyyyy
+yyyyyy
+yyyyyy
+yyyyyy
+yyyyyy
+yyyyyy
+
+==== STDERR ====
+

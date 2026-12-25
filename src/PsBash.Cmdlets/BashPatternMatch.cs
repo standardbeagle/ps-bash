@@ -65,7 +65,7 @@ public static class BashPatternMatch
     public static string Ere(object? pattern)
     {
         string p = Text(pattern);
-        if (p.IndexOf('{') < 0 && !p.Contains("[:", StringComparison.Ordinal)) return p;
+        if (!PsBash.Core.Parser.BashEre.NeedsConversion(p)) return p;
         if (EreCache.TryGetValue(p, out var hit)) return hit;
         string result = PsBash.Core.Parser.BashEre.ToDotNet(p);
         if (EreCache.Count > MaxCached) EreCache.Clear();

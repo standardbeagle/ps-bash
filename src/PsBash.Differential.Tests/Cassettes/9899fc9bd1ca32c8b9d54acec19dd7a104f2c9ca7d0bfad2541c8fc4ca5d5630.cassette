@@ -1,0 +1,61 @@
+PSBASH-ORACLE-CASSETTE v1
+bash-version: 5.3.9(1)-release
+exit-code: 0
+script-length: 4176
+stdout-length: 120
+stderr-length: 0
+==== SCRIPT ====
+cd "$(mktemp -d)" || exit 1; mkdir dir; echo old > old; touch -t 200001010000 old; for i in abc "a c" dir/abc; do echo "$i" > "$i"; done; x=b; x0=a; xc=c; n=abc; d=dir; sp=" "
+y() { if [ $? = 0 ]; then printf y; else printf n; fi; }
+[[ 'abc' =~ a'b'c ]] 2>/dev/null; y; [[ 'xabcy' =~ a'b'c ]] 2>/dev/null; y; [[ 'abc' =~ ^a'b'c$ ]] 2>/dev/null; y; [[ a'b'c =~ ^a.*c$ ]] 2>/dev/null; y; echo
+[[ 'abc' =~ a"b"c ]] 2>/dev/null; y; [[ 'xabcy' =~ a"b"c ]] 2>/dev/null; y; [[ 'abc' =~ ^a"b"c$ ]] 2>/dev/null; y; [[ a"b"c =~ ^a.*c$ ]] 2>/dev/null; y; echo
+[[ 'abc' =~ 'a'bc ]] 2>/dev/null; y; [[ 'xabcy' =~ 'a'bc ]] 2>/dev/null; y; [[ 'abc' =~ ^'a'bc$ ]] 2>/dev/null; y; [[ 'a'bc =~ ^a.*c$ ]] 2>/dev/null; y; echo
+[[ 'abc' =~ ab'c' ]] 2>/dev/null; y; [[ 'xabcy' =~ ab'c' ]] 2>/dev/null; y; [[ 'abc' =~ ^ab'c'$ ]] 2>/dev/null; y; [[ ab'c' =~ ^a.*c$ ]] 2>/dev/null; y; echo
+[[ 'abc' =~ a\bc ]] 2>/dev/null; y; [[ 'xabcy' =~ a\bc ]] 2>/dev/null; y; [[ 'abc' =~ ^a\bc$ ]] 2>/dev/null; y; [[ a\bc =~ ^a.*c$ ]] 2>/dev/null; y; echo
+[[ 'abc' =~ a"$x"c ]] 2>/dev/null; y; [[ 'xabcy' =~ a"$x"c ]] 2>/dev/null; y; [[ 'abc' =~ ^a"$x"c$ ]] 2>/dev/null; y; [[ a"$x"c =~ ^a.*c$ ]] 2>/dev/null; y; echo
+[[ 'abc' =~ "$x0"bc ]] 2>/dev/null; y; [[ 'xabcy' =~ "$x0"bc ]] 2>/dev/null; y; [[ 'abc' =~ ^"$x0"bc$ ]] 2>/dev/null; y; [[ "$x0"bc =~ ^a.*c$ ]] 2>/dev/null; y; echo
+[[ 'abc' =~ ab"$xc" ]] 2>/dev/null; y; [[ 'xabcy' =~ ab"$xc" ]] 2>/dev/null; y; [[ 'abc' =~ ^ab"$xc"$ ]] 2>/dev/null; y; [[ ab"$xc" =~ ^a.*c$ ]] 2>/dev/null; y; echo
+[[ 'abc' =~ ./"$n" ]] 2>/dev/null; y; [[ 'xabcy' =~ ./"$n" ]] 2>/dev/null; y; [[ 'abc' =~ ^./"$n"$ ]] 2>/dev/null; y; [[ ./"$n" =~ ^a.*c$ ]] 2>/dev/null; y; echo
+[[ 'abc' =~ ./'abc' ]] 2>/dev/null; y; [[ 'xabcy' =~ ./'abc' ]] 2>/dev/null; y; [[ 'abc' =~ ^./'abc'$ ]] 2>/dev/null; y; [[ ./'abc' =~ ^a.*c$ ]] 2>/dev/null; y; echo
+[[ 'abc' =~ $x0"b"c ]] 2>/dev/null; y; [[ 'xabcy' =~ $x0"b"c ]] 2>/dev/null; y; [[ 'abc' =~ ^$x0"b"c$ ]] 2>/dev/null; y; [[ $x0"b"c =~ ^a.*c$ ]] 2>/dev/null; y; echo
+[[ 'abc' =~ ab$xc ]] 2>/dev/null; y; [[ 'xabcy' =~ ab$xc ]] 2>/dev/null; y; [[ 'abc' =~ ^ab$xc$ ]] 2>/dev/null; y; [[ ab$xc =~ ^a.*c$ ]] 2>/dev/null; y; echo
+[[ 'abc' =~ "$d"/'abc' ]] 2>/dev/null; y; [[ 'xabcy' =~ "$d"/'abc' ]] 2>/dev/null; y; [[ 'abc' =~ ^"$d"/'abc'$ ]] 2>/dev/null; y; [[ "$d"/'abc' =~ ^a.*c$ ]] 2>/dev/null; y; echo
+[[ 'abc' =~ $d/"$n" ]] 2>/dev/null; y; [[ 'xabcy' =~ $d/"$n" ]] 2>/dev/null; y; [[ 'abc' =~ ^$d/"$n"$ ]] 2>/dev/null; y; [[ $d/"$n" =~ ^a.*c$ ]] 2>/dev/null; y; echo
+[[ 'abc' =~ a"$(echo b)"c ]] 2>/dev/null; y; [[ 'xabcy' =~ a"$(echo b)"c ]] 2>/dev/null; y; [[ 'abc' =~ ^a"$(echo b)"c$ ]] 2>/dev/null; y; [[ a"$(echo b)"c =~ ^a.*c$ ]] 2>/dev/null; y; echo
+[[ 'abc' =~ a$(echo b)'c' ]] 2>/dev/null; y; [[ 'xabcy' =~ a$(echo b)'c' ]] 2>/dev/null; y; [[ 'abc' =~ ^a$(echo b)'c'$ ]] 2>/dev/null; y; [[ a$(echo b)'c' =~ ^a.*c$ ]] 2>/dev/null; y; echo
+[[ 'abc' =~ a$'b'c ]] 2>/dev/null; y; [[ 'xabcy' =~ a$'b'c ]] 2>/dev/null; y; [[ 'abc' =~ ^a$'b'c$ ]] 2>/dev/null; y; [[ a$'b'c =~ ^a.*c$ ]] 2>/dev/null; y; echo
+[[ 'abc' =~ abc'' ]] 2>/dev/null; y; [[ 'xabcy' =~ abc'' ]] 2>/dev/null; y; [[ 'abc' =~ ^abc''$ ]] 2>/dev/null; y; [[ abc'' =~ ^a.*c$ ]] 2>/dev/null; y; echo
+[[ 'a c' =~ a' 'c ]] 2>/dev/null; y; [[ 'xa cy' =~ a' 'c ]] 2>/dev/null; y; [[ 'a c' =~ ^a' 'c$ ]] 2>/dev/null; y; [[ a' 'c =~ ^a.*c$ ]] 2>/dev/null; y; echo
+[[ 'a c' =~ a\ c ]] 2>/dev/null; y; [[ 'xa cy' =~ a\ c ]] 2>/dev/null; y; [[ 'a c' =~ ^a\ c$ ]] 2>/dev/null; y; [[ a\ c =~ ^a.*c$ ]] 2>/dev/null; y; echo
+[[ 'a c' =~ 'a c' ]] 2>/dev/null; y; [[ 'xa cy' =~ 'a c' ]] 2>/dev/null; y; [[ 'a c' =~ ^'a c'$ ]] 2>/dev/null; y; [[ 'a c' =~ ^a.*c$ ]] 2>/dev/null; y; echo
+[[ 'a c' =~ ./'a c' ]] 2>/dev/null; y; [[ 'xa cy' =~ ./'a c' ]] 2>/dev/null; y; [[ 'a c' =~ ^./'a c'$ ]] 2>/dev/null; y; [[ ./'a c' =~ ^a.*c$ ]] 2>/dev/null; y; echo
+[[ 'a c' =~ a"$sp"c ]] 2>/dev/null; y; [[ 'xa cy' =~ a"$sp"c ]] 2>/dev/null; y; [[ 'a c' =~ ^a"$sp"c$ ]] 2>/dev/null; y; [[ a"$sp"c =~ ^a.*c$ ]] 2>/dev/null; y; echo
+[[ 'a c' =~ 'a '"c" ]] 2>/dev/null; y; [[ 'xa cy' =~ 'a '"c" ]] 2>/dev/null; y; [[ 'a c' =~ ^'a '"c"$ ]] 2>/dev/null; y; [[ 'a '"c" =~ ^a.*c$ ]] 2>/dev/null; y; echo
+==== STDOUT ====
+yyyy
+yyyy
+yyyy
+yyyy
+yyyy
+yyyy
+yyyy
+yyyy
+nnnn
+nnnn
+yyyy
+yyyy
+nnnn
+nnnn
+yyyy
+yyyy
+yyyy
+yyyy
+yyyy
+yyyy
+yyyy
+nnnn
+yyyy
+yyyy
+
+==== STDERR ====
+
