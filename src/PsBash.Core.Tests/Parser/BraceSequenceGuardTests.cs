@@ -108,7 +108,7 @@ public class BraceSequenceGuardTests
     {
         Skip.If(OperatingSystem.IsWindows(), "Windows has no passwd database: ~root stays literal (intentional difference)");
         Skip.IfNot(PsBash.Core.Platform.AccountNames.TryHomeFolder("root", out var rootHome), "POSIX: no root account home in passwd");
-        Assert.Equal(new WordPart.SingleQuoted(rootHome), BashParser.DecomposeWord("~root/z")[0]);
+        Assert.Equal(new WordPart.SingleQuoted(rootHome, "~root"), BashParser.DecomposeWord("~root/z")[0]);
         Assert.IsNotType<WordPart.SingleQuoted>(BashParser.DecomposeWord("~nosuchuserx")[0]);
     }
 
@@ -117,8 +117,8 @@ public class BraceSequenceGuardTests
     public void Transpile_TildePlusMinusBeforeColon_AreBraced()
     {
         string ps = PsEmitter.Transpile("w=a:~+:~-")!;
-        Assert.Contains("${env:PWD}", ps);
-        Assert.Contains("${env:OLDPWD}", ps);
+        Assert.Contains("$($env:PWD ?? '~+')", ps);
+        Assert.Contains("$($env:OLDPWD ?? '~-')", ps);
         Assert.DoesNotContain("$env:PWD:", ps);
     }
 }
