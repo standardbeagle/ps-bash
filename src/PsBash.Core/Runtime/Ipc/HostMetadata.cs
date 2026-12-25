@@ -62,11 +62,13 @@ public sealed record HostMetadata(
     /// far more than its ownership metadata. The burn-in surfaced exactly this:
     /// an unhandled <see cref="UnauthorizedAccessException"/> from this method
     /// killed a serving host (exit 0xE0434352). We retry once for the common
-    /// momentary race, then give up quietly. Programming errors
+    /// momentary race, then return false with the reason in <paramref name="error"/>;
+    /// the host logs it. Programming errors
     /// (<see cref="ArgumentException"/> from an unknown scheme) still throw.
     /// </remarks>
-    public bool Write(string scheme, string endpoint)
+    public bool Write(string scheme, string endpoint, out string? error)
     {
+        error = null;
         var path = PathFor(scheme, endpoint);
         var dir = System.IO.Path.GetDirectoryName(path);
         var tmp = path + ".tmp";
@@ -79,16 +81,22 @@ public sealed record HostMetadata(
                 File.WriteAllText(tmp, JsonSerializer.Serialize(this, HostMetadataJsonContext.Default.HostMetadata));
                 try { File.Move(tmp, path, overwrite: true); }
                 catch { try { File.Delete(tmp); } catch { } throw; }
+                error = null;
                 return true;
             }
-            catch (IOException) { }
-            catch (UnauthorizedAccessException) { }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                error = $"{path}: {ex.GetType().Name}: {ex.Message}";
+            }
             // Clean up a half-written temp so a retry (or a later TryRead of a
             // sibling's write) never trips over our orphan.
             try { File.Delete(tmp); } catch { }
         }
         return false;
     }
+
+    /// <summary><see cref="Write(string, string, out string?)"/> for a caller with no use for the reason.</summary>
+    public bool Write(string scheme, string endpoint) => Write(scheme, endpoint, out _);
 
     /// <summary>
     /// Read and parse the sidecar. Returns <c>null</c> when the file is

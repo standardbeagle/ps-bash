@@ -234,6 +234,9 @@ The record path is derived from the canonical endpoint:
 
 - `<endpoint>.host.json`, next to the socket path.
 
+A host that cannot write it (two attempts) serves without it and logs `host metadata not written`, with the
+path and the error, in the host log.
+
 A separate lifecycle lock may be stored beside the metadata record. The lock is
 for writers racing to start or replace a host; it is not proof that a host is
 alive.

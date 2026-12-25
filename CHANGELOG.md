@@ -19,6 +19,10 @@ On Windows, which keeps the `:` for hidden streams, a command that would create 
 
 **A file named like an option can be read with `<`.** `cat < -n` and `x=$(< -n)` failed. A name that begins with `-` is only a name there.
 
+**The host log says when a host could not write its own file.** ps-bash's shared host writes a small file with its process id, by which
+`ps-bash host list` and `kill` find it. When that failed, the host kept working and nothing told you why it was missing. It still keeps
+working, and the host log now has a line `host metadata not written` with the path and the error.
+
 ## v0.15.14
 
 **On Windows, `/tmp` can no longer be the root of the drive.** `/tmp` was put together from `TEMP` each time it was used. With `TEMP`
