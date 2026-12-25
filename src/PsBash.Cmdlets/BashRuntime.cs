@@ -635,6 +635,10 @@ public static class BashRuntime
     /// </summary>
     public static string MapPath(string path) => PsBash.Core.RuntimePath.Map(path);
 
+    /// <summary><see cref="MapPath"/> for the file of a <c>&lt; $f</c> redirect: <c>-</c> and <c>-n</c> are names there, never
+    /// stdin or an option of the <c>cat</c> that reads it.</summary>
+    public static string InputFile(string path) => path.StartsWith('-') ? "./" + path : MapPath(path);
+
     /// <summary><see cref="PsBash.Core.ShellTmp.TryDir"/> for emitted code and the psm1: the folder <c>/tmp</c> names.</summary>
     public static string? TmpDir() => PsBash.Core.ShellTmp.TryDir();
 

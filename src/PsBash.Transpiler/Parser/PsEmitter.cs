@@ -6376,17 +6376,19 @@ public static partial class PsEmitter
         r.Op == ">&" && r.Fd == 1 && GetLiteralValue(r.Target) == "2";
 
     /// <summary>
-    /// The file of a <c>&lt; file</c> redirect, as an argument for the native <c>Get-Content</c> that
+    /// The file of a <c>&lt; file</c> redirect, as an argument for the <c>Invoke-BashCat</c> that
     /// reads it. A literal was mapped by <see cref="TransformRedirectTarget"/>; a target known only at
-    /// run time (<c>&lt; $d/f</c>, d=/tmp) goes through the runtime path policy, or Get-Content —
-    /// which no ps-bash resolver sees — read <c>C:\tmp\f</c> where every cmdlet reads the caller's temporary folder.
+    /// run time (<c>&lt; $d/f</c>, d=/tmp) goes through the runtime path policy
+    /// (<see cref="PsBuild.RuntimeInputFile"/>).
     /// </summary>
     private static string EmitInputRedirectTarget(CompoundWord word)
     {
+        // The name is no option and no stdin: `$(< -)` and `cat < -n` read the files of those names.
+        if (TryGetPureLiteralText(word.Parts, out var name) && name.StartsWith('-')) return PsBuild.SingleQuote("./" + name);
         var target = TransformRedirectTarget(EmitArgWord(word));
         return target == "$null" || TryGetPureLiteralText(word.Parts, out _)
             ? target
-            : PsBuild.RuntimeWindowsPath(target);
+            : PsBuild.RuntimeInputFile(target);
     }
 
     // Input redirects (< file) become "Invoke-BashCat file | cmd".

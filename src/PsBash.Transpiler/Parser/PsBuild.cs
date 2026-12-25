@@ -85,6 +85,11 @@ public static class PsBuild
     /// </summary>
     public static string RuntimeWindowsPath(string argWord)
         => "$(& { " + RuntimeMapPath("$args[0]") + " } " + argWord + ")";
+
+    /// <summary><see cref="RuntimeWindowsPath"/> for the file of a <c>&lt; $f</c> redirect, which <c>Invoke-BashCat</c> reads:
+    /// a name that begins with <c>-</c> is given as <c>./-</c>, so it is neither an option nor stdin.</summary>
+    public static string RuntimeInputFile(string argWord)
+        => "$(& { [PsBash.Cmdlets.BashRuntime]::InputFile([string]($args[0])) } " + argWord + ")";
     // ─────────────────────────────── Quoting / escaping ───────────────────────────────
 
     /// <summary>The chars that must be escaped inside a PowerShell double-quoted string.</summary>
