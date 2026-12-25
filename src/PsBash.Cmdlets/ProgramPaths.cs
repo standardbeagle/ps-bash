@@ -82,7 +82,7 @@ internal static class ProgramPaths
         {
             if (CommandLookupRaw.Active || Own(session, e.CommandName) is not { } own) return;
             e.CommandScriptBlock = ScriptBlock.Create(StandIn(own, e.CommandName)
-                ?? (ScalarOverlay.Current is null ? PsBuild.NativeProgramStandIn(own) : JobProgramLookup.StandIn(own)));
+                ?? (ScalarOverlay.CurrentJob is null ? PsBuild.NativeProgramStandIn(own) : JobProgramLookup.StandIn(own)));
         }
     }
 }

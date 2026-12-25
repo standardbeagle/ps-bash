@@ -196,7 +196,7 @@ public sealed class InvokeBashNativeCommand : BashCmdlet
     /// Only a cursor whose wait can be cancelled: the feed must end when the program does, read or not.
     /// </summary>
     internal static PsBash.Core.StdinCursor? JobStdin(SessionState state)
-        => PsBash.Core.ScalarOverlay.Current is not null && SharedStdin.Get(state) is PsBash.Core.StdinCursor { CanCancelWait: true } cursor
+        => PsBash.Core.ScalarOverlay.CurrentJob is not null && SharedStdin.Get(state) is PsBash.Core.StdinCursor { CanCancelWait: true } cursor
             ? cursor : null;
 
     /// <summary>
@@ -238,10 +238,11 @@ public sealed class InvokeBashNativeCommand : BashCmdlet
     /// <summary>
     /// Whether a program started now must get its environment from ps-bash (<see cref="BashVariableStore.ApplyTo"/>)
     /// rather than from PowerShell's launcher, which copies the process environment: in a background job (its scalars
-    /// are its own store) and in a session that holds secrets (they are never in the process environment).
+    /// are its own store) and in a session that holds secrets (they are never in the process environment). A session with a
+    /// host's store and no secrets keeps the launcher its host chose.
     /// </summary>
-    private static bool OwnsEnvironment
-        => PsBash.Core.ScalarOverlay.Current is not null || PsBash.Core.ShellSecrets.Current is not null;
+    internal static bool OwnsEnvironment
+        => PsBash.Core.ScalarOverlay.CurrentJob is not null || PsBash.Core.ShellSecrets.Current is not null;
 
     /// <summary>Whether ps-bash starts this session's programs itself: for their environment (<see cref="OwnsEnvironment"/>),
     /// or because PowerShell would start them in another folder than the session's (one its location could not enter, or one

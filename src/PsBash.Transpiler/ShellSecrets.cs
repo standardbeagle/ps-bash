@@ -116,7 +116,8 @@ public sealed class ShellSecrets
         get
         {
             if (Volatile.Read(ref s_inUse) == 0) return null;
-            if (ScalarOverlay.Current is { } overlay) return overlay.Secrets;
+            // A host's store holds the session's variables only; its secrets are registered for the runspace, as without one.
+            if (ScalarOverlay.CurrentJob is { } overlay) return overlay.Secrets;
             return For(ScalarOverlay.CurrentOwner?.Invoke());
         }
     }

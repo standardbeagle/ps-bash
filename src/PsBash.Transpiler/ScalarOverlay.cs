@@ -20,6 +20,11 @@ namespace PsBash.Core;
 /// Keyed by the job's runspace (<see cref="Attach"/>), never by variable name. This assembly does not reference
 /// PowerShell, so the cmdlets install <see cref="CurrentOwner"/> (the thread's default runspace).
 /// </para>
+/// <para>
+/// A host that runs several sessions in one process can attach a store of its own to each (<see cref="ForHost"/>,
+/// <see cref="IShellVariables"/>). Such an overlay copies nothing: every read and write goes to the host's store. It is a
+/// SESSION's store, not a job's: code that treats a job specially asks <see cref="CurrentJob"/>.
+/// </para>
 /// </summary>
 public sealed class ScalarOverlay
 {
@@ -42,18 +47,44 @@ public sealed class ScalarOverlay
         }
     }
 
+    /// <summary><see cref="Current"/> when it is a job's, a command's or a nested shell's own; null in the foreground, also
+    /// where the host gave the session its store.</summary>
+    public static ScalarOverlay? CurrentJob => Current is { IsHost: false } job ? job : null;
+
+    /// <summary>
+    /// A variable that code outside the shell's own expansions looks up (<c>PATH</c>, <c>TEMP</c>): the calling code's in a
+    /// session with a host's store and in what it starts, else the process environment's.
+    /// </summary>
+    internal static string? SessionValue(string name)
+        => Current is { InHostSession: true } store ? store.Get(name) : Environment.GetEnvironmentVariable(name);
+
     internal readonly object Gate = new();
     private readonly Dictionary<string, string> _values;
+    private readonly IShellVariables? _host;
+
+    /// <summary>Whether this is a host's store for a session (<see cref="ForHost"/>).</summary>
+    internal bool IsHost => _host is not null;
+
+    /// <summary>Whether this is a host's store, or the store of a job, command or nested shell started in such a session.</summary>
+    internal bool InHostSession { get; private init; }
     internal ShellExports.Table Exports { get; }
 
     /// <summary>The session's secrets as this store's code sees them (<see cref="ShellSecrets"/>): a job's copy taken at
     /// its <c>&amp;</c>, a command's own environment's passed-on ones; null for none.</summary>
     public ShellSecrets? Secrets { get; private init; }
 
-    private ScalarOverlay(Dictionary<string, string> values, ShellExports.Table exports)
+    private ScalarOverlay(Dictionary<string, string> values, ShellExports.Table exports, IShellVariables? host = null)
     {
         _values = values;
         Exports = exports;
+        _host = host;
+    }
+
+    /// <summary>The store of a session whose host keeps its variables: <paramref name="variables"/>, read and written in place.</summary>
+    public static ScalarOverlay ForHost(IShellVariables variables)
+    {
+        ArgumentNullException.ThrowIfNull(variables);
+        return new ScalarOverlay([], new ShellExports.Table(), variables) { InHostSession = true };
     }
 
     /// <summary>
@@ -72,9 +103,10 @@ public sealed class ScalarOverlay
         }
         else
         {
-            lock (from.Gate) values = new Dictionary<string, string>(from._values, ShellExports.NameComparer);
+            values = new Dictionary<string, string>(ShellExports.NameComparer);
+            foreach (var (name, value) in from.Entries()) values[name] = value;
         }
-        return new ScalarOverlay(values, ShellExports.CopyTable(from)) { Secrets = ShellSecrets.Current?.Copy(passedOnOnly: false) };
+        return new ScalarOverlay(values, ShellExports.CopyTable(from)) { InHostSession = from is { InHostSession: true }, Secrets = ShellSecrets.Current?.Copy(passedOnOnly: false) };
     }
 
     /// <summary>
@@ -103,7 +135,7 @@ public sealed class ScalarOverlay
         foreach (var name in unset) { values.Remove(BashNameCase.ToStore(name)); secrets?.Remove(name); }
         foreach (var (name, value) in assignments) { values[BashNameCase.ToStore(name)] = value; secrets?.Remove(name); }
         var exports = new ShellExports.Table { Exported = new HashSet<string>(values.Keys, ShellExports.NameComparer) };
-        return new ScalarOverlay(values, exports) { Secrets = secrets };
+        return new ScalarOverlay(values, exports) { InHostSession = Current is { InHostSession: true }, Secrets = secrets };
     }
 
     /// <summary>
@@ -126,15 +158,16 @@ public sealed class ScalarOverlay
             values[name] = value;
             if (export) exported.Add(name); else exported.Remove(name);
         }
-        return new ScalarOverlay(values, new ShellExports.Table { Exported = exported }) { Secrets = secrets };
+        return new ScalarOverlay(values, new ShellExports.Table { Exported = exported }) { InHostSession = Current is { InHostSession: true }, Secrets = secrets };
     }
 
     /// <summary>The job running in <paramref name="owner"/> (its runspace) uses this store from now on.</summary>
     public void Attach(object owner)
     {
         ArgumentNullException.ThrowIfNull(owner);
+        bool had = ByOwner.TryGetValue(owner, out _);
         ByOwner.AddOrUpdate(owner, this);
-        Interlocked.Increment(ref s_attached);
+        if (!had) Interlocked.Increment(ref s_attached);
     }
 
     /// <summary>
@@ -176,6 +209,7 @@ public sealed class ScalarOverlay
     /// <summary>The value of <paramref name="name"/>; null when unset.</summary>
     public string? Get(string name)
     {
+        if (_host is not null) return string.IsNullOrEmpty(name) ? null : _host.Get(name);
         lock (Gate) return _values.TryGetValue(name, out var v) ? v : null;
     }
 
@@ -183,6 +217,7 @@ public sealed class ScalarOverlay
     public void Set(string name, string? value)
     {
         if (string.IsNullOrEmpty(name)) return;
+        if (_host is not null) { _host.Set(name, value); return; }
         lock (Gate)
         {
             if (value is null) _values.Remove(name);
@@ -193,6 +228,7 @@ public sealed class ScalarOverlay
     /// <summary>Every set variable, copied under the lock (the caller may write while it walks the result).</summary>
     public List<KeyValuePair<string, string>> Entries()
     {
+        if (_host is not null) return [.. _host.Entries()];
         lock (Gate) return new List<KeyValuePair<string, string>>(_values);
     }
 

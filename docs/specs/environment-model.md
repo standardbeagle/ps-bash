@@ -525,3 +525,23 @@ Model: `models/races/host-spares.kdl` (`statewalk check`), with variants in `unp
 (`models/races/expect-violations.sh`). Tests: `Host.Tests/Runtime/HostFoldersTests`, `RunspaceOpeningOutputTests`, `Shell.Tests/HostRobustnessTests`
 (`ACallersUnusableHome_…`, `ACallersTempFolder_…`). Not covered: a command that sets one of these folders and puts it back itself, both
 while a spare opens; job runspaces, which open while their own caller's command runs.
+
+## 15. A host's own session variables (`IShellVariables`)
+
+A host that runs several sessions in one process can hand ps-bash the store it keeps a session's variables in.
+`ShellVariablesSession.Attach(runspace, variables)` (`Cmdlets/ShellVariablesSession.cs`; an overload takes the three members
+as delegates) attaches it to the session's runspace as a `ScalarOverlay` that copies nothing: every read and write goes to
+the host's store. Without an attachment nothing changes: the process environment is the store (§1).
+
+- **Set to empty is set.** The store tells `""` from "not set", as bash does (`${x-unset}`).
+- **`$env:` is the same store.** Transpiled bash reads `$x` as `$env:x`, so the runspace's `Env:` drive must be over it: the
+  host's own provider, or ps-bash's (`ShellSecretsSession.UseShellEnvironmentDrive`).
+- **It is a session, not a job.** Code that treats a job specially asks `ScalarOverlay.CurrentJob`. A job, a command with its
+  own environment and a nested shell started in the session take their copy from the host's store.
+- **Export.** As for the module in a plain PowerShell (§3), every variable that is set counts as exported.
+- **Secrets** (§13) stay registered for the runspace and are never written to the host's store.
+- **Lookups** outside the shell's own expansions (`PATH` in `ExecutableLookup`, `TEMP` in `ShellTmp`) read
+  `ScalarOverlay.SessionValue`: the session's value there, the process's elsewhere.
+
+Tests: `Cmdlets.Tests/HostSessionVariablesTests`, over the shared table `PsBash.Testing/SessionCases.json`, which
+`Differential.Tests/SessionCasesTests` checks against bash and ps-bash as a program.
