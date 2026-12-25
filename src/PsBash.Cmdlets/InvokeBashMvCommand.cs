@@ -297,7 +297,7 @@ public sealed class InvokeBashMvCommand : BashCmdlet
             }
             if (!srcIsFile && !srcIsDir) srcIsFile = true; // a dangling symbolic link moves as a file
 
-            var targetPath = TransferValidation.ResolveTarget(src, destAbs, destIsExistingDir);
+            var targetPath = TransferValidation.ResolveTarget(src, srcDisplay, destAbs, destIsExistingDir);
             // Diagnostics name the destination as typed (GNU): `mv f d/` reports 'd/f'.
             var targetDisplay = destIsExistingDir ? FileSystemHelpers.JoinDisplay(destRaw, srcDisplay) : destRaw;
             bool targetExists = File.Exists(targetPath) || Directory.Exists(targetPath) || FileSystemHelpers.IsReparsePoint(targetPath);
@@ -331,6 +331,14 @@ public sealed class InvokeBashMvCommand : BashCmdlet
             if (identityError != null)
             {
                 FileSystemHelpers.WriteBashError(this, identityError);
+                hadError = true;
+                continue;
+            }
+
+            // rename(2) refuses `.` and `..`; the resolved source is a plain path and would really be moved.
+            if (srcIsDir && TransferValidation.IsDotOperand(srcDisplay))
+            {
+                FileSystemHelpers.WriteBashError(this, $"mv: cannot move '{srcDisplay}' to '{targetDisplay}': Device or resource busy");
                 hadError = true;
                 continue;
             }

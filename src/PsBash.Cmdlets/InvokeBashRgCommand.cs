@@ -707,6 +707,7 @@ public sealed class InvokeBashRgCommand : BashCmdlet
                 // Files are read and split into lines ahead of their turn; matching and output stay here, in order.
                 foreach (var (inp, ready, readError) in OrderedParallel.Select(inputs, f => ReadAhead(f, read, screen)))
                 {
+                    if (!inp.Explicit && !ready.Done && readError is null && !BashFileSystem.IsPlainFile(inp.Abs)) continue; // a pipe, a socket
                     RgSource? src;
                     try
                     {

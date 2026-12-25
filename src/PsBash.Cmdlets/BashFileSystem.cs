@@ -195,7 +195,8 @@ public static class BashFileSystem
         }
     }
 
-    private static bool IsPlainFile(string path)
+    /// <summary>False for a pipe, a socket or a device, whose open can block; a tree search passes over them.</summary>
+    internal static bool IsPlainFile(string path)
     {
         if (OperatingSystem.IsWindows()) return true;
         return !PsBash.Core.Platform.PosixStat.TryStat(path, out var st) || st.IsRegularFile;
@@ -469,17 +470,22 @@ public static class BashFileSystem
         string root, bool includeIgnored, bool includeHidden)
         => EnumerateSearchEntries(root, includeIgnored, includeHidden).Select(e => e.FullName);
 
-    /// <summary><see cref="EnumerateSearchFiles"/> with what the listing said about each file.</summary>
+    /// <summary>
+    /// <see cref="EnumerateSearchFiles"/> with what the listing said about each file. Links found on the way, to files and
+    /// to directories, are passed over (<c>grep -r</c>) unless <paramref name="followLinks"/> (<c>grep -R</c>); the root
+    /// itself is always entered. A followed link that leads back to a directory being walked is reported to
+    /// <paramref name="onLoop"/> and not entered.
+    /// </summary>
     internal static IEnumerable<DirEntry> EnumerateSearchEntries(
-        string root, bool includeIgnored, bool includeHidden)
+        string root, bool includeIgnored, bool includeHidden, bool followLinks = false, Action<string>? onLoop = null)
     {
         var listings = new DirLookahead<List<DirEntry>>(GetDirectoryEntries);
-        var stack = new Stack<string>();
-        stack.Push(root);
+        var stack = new Stack<(string Dir, RealDir? Real)>();
+        stack.Push((root, followLinks ? new RealDir(RealDir.Resolve(root), null) : null));
 
         while (stack.Count > 0)
         {
-            string dir = stack.Pop();
+            var (dir, real) = stack.Pop();
 
             List<DirEntry> entries;
             try { entries = listings.Take(dir); }
@@ -492,15 +498,43 @@ public static class BashFileSystem
                 if (!e.IsDirectory) continue;
                 if (!includeHidden && IsHiddenName(e.Name)) continue;
                 if (!includeIgnored && PrunedDirLookup.Contains(e.Name)) continue;
-                stack.Push(e.FullName);
+                if (e.IsSymlink && !followLinks) continue;
+                RealDir? child = null;
+                if (real is not null)
+                {
+                    string target = Path.Combine(real.Path, e.Name);
+                    if (e.IsSymlink) target = RealDir.Resolve(target);
+                    if (real.IsBelow(target)) { onLoop?.Invoke(e.FullName); continue; }
+                    child = new RealDir(target, real);
+                }
+                stack.Push((e.FullName, child));
             }
-            listings.Start(stack);
+            listings.Start(stack.Select(s => s.Dir));
 
             foreach (var e in entries)
             {
                 if (e.IsDirectory || (!includeHidden && IsHiddenName(e.Name))) continue;
+                if (e.IsSymlink && !followLinks) continue;
                 yield return e;
             }
+        }
+    }
+
+    /// <summary>A directory a link-following walk is in, by the path its links lead to, and the ones it was reached through.</summary>
+    private sealed record RealDir(string Path, RealDir? Parent)
+    {
+        internal static string Resolve(string dir)
+        {
+            try { return Directory.ResolveLinkTarget(dir, returnFinalTarget: true)?.FullName ?? dir; }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return dir; }
+        }
+
+        /// <summary>True when <paramref name="dir"/> is this directory or one the walk came through.</summary>
+        internal bool IsBelow(string dir)
+        {
+            for (var d = this; d is not null; d = d.Parent)
+                if (TransferValidation.IsSamePath(d.Path, dir)) return true;
+            return false;
         }
     }
 

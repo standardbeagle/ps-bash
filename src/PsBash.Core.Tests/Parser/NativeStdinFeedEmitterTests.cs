@@ -32,6 +32,14 @@ public class NativeStdinFeedEmitterTests
         Assert.DoesNotContain("ForEach-Object { Get-BashText $_ } | ssh", ps);
     }
 
+    // REGRESSION: cmp was listed as a ps-bash command that reads no stdin, and got each record as a line of text.
+    [Theory]
+    [InlineData("printf a | cmp - f")]
+    [InlineData("cmp f - < g")]
+    [InlineData("cmp - f <<< a")]
+    public void Transpile_InputIntoCmp_FeedsExactBytes(string bash) =>
+        Assert.Contains("ConvertTo-BashNativeStdin 'cmp' | cmp ", T(bash));
+
     [Theory]
     [InlineData("printf 'a\\n' | wc -l")]                    // mapped: records as they are
     [InlineData("printf 'a\\n' | sort")]

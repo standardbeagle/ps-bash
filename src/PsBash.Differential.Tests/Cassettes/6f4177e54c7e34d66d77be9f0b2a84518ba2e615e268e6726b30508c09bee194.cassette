@@ -1,0 +1,17 @@
+PSBASH-ORACLE-CASSETTE v1
+bash-version: 5.3.9(1)-release
+exit-code: 0
+script-length: 162
+stdout-length: 60
+stderr-length: 0
+==== SCRIPT ====
+d=$(mktemp -d) && cd "$d" && { mkdir -p s d && echo 1 > s/f; cp -rv s/. d; cp -rv s/. new; ln -s s l; mkdir t; cp -r l/. t; echo rc=$?; ls t; }; cd /; rm -rf "$d"
+==== STDOUT ====
+'s/./f' -> 'd/./f'
+'s/.' -> 'new'
+'s/./f' -> 'new/f'
+rc=0
+f
+
+==== STDERR ====
+
