@@ -360,15 +360,13 @@ public static class HostProtocol
                 AppendSessionHeader(sb, cmd.Session);
                 AppendEnvironmentHeaders(sb, cmd.Environment);
                 if (cmd.StdinFollows) sb.Append(StdinFeedHeader).Append('\n');
-                sb.Append(cmd.Body);
-                if (!cmd.Body.EndsWith('\n')) sb.Append('\n');
+                AppendCommandBody(sb, cmd.Body);
                 break;
             case Mode.Stdin stdin:
                 sb.Append(ModeHeaderPrefix).Append("Stdin").Append('\n');
                 AppendSessionHeader(sb, stdin.Session);
                 AppendEnvironmentHeaders(sb, stdin.Environment);
-                sb.Append(stdin.Body);
-                if (!stdin.Body.EndsWith('\n')) sb.Append('\n');
+                AppendCommandBody(sb, stdin.Body);
                 break;
             case Mode.Script script:
                 sb.Append(ModeHeaderPrefix).Append("Script").Append('\n');
@@ -615,6 +613,8 @@ public static class HostProtocol
         // The STDIN-FEED header follows the same rule.
         var inHeaderBlock = true;
         var stdinFollows = false;
+        // BODY: lines (AppendCommandBody) carry the whole body, base64 in chunks; no raw body line follows them.
+        StringBuilder? encoded = null;
         if (carryover is not null)
         {
             if (carryover == EndSentinel) return (string.Empty, session, null, false);
@@ -622,6 +622,8 @@ public static class HostProtocol
                 (environment ??= new()).Add(ParseEnvironmentLine(carryover));
             else if (carryover == StdinFeedHeader)
                 stdinFollows = true;
+            else if (carryover.StartsWith(BodyHeaderPrefix, StringComparison.Ordinal))
+                (encoded = new()).Append(DecodeBodyChunk(carryover));
             else
             {
                 lines.Add(carryover);
@@ -633,6 +635,13 @@ public static class HostProtocol
             var line = await reader.ReadLineAsync(ct).ConfigureAwait(false)
                 ?? throw new IOException("Request stream closed before END sentinel");
             if (line == EndSentinel) break;
+            if (encoded is not null)
+            {
+                if (!line.StartsWith(BodyHeaderPrefix, StringComparison.Ordinal))
+                    throw new IOException($"Expected '{BodyHeaderPrefix}' or END sentinel after an encoded body, got a raw line");
+                encoded.Append(DecodeBodyChunk(line));
+                continue;
+            }
             if (inHeaderBlock && line.StartsWith(EnvironmentHeaderPrefix, StringComparison.Ordinal))
             {
                 (environment ??= new()).Add(ParseEnvironmentLine(line));
@@ -643,10 +652,27 @@ public static class HostProtocol
                 stdinFollows = true;
                 continue;
             }
+            if (inHeaderBlock && line.StartsWith(BodyHeaderPrefix, StringComparison.Ordinal))
+            {
+                (encoded = new()).Append(DecodeBodyChunk(line));
+                continue;
+            }
             lines.Add(line);
             inHeaderBlock = false;
         }
-        return (string.Join('\n', lines), session, BuildEnvironmentBlock(environment), stdinFollows);
+        return (encoded?.ToString() ?? string.Join('\n', lines), session, BuildEnvironmentBlock(environment), stdinFollows);
+    }
+
+    private static string DecodeBodyChunk(string line)
+    {
+        try
+        {
+            return DecodeBase64(line[BodyHeaderPrefix.Length..]);
+        }
+        catch (FormatException ex)
+        {
+            throw new IOException($"Malformed {BodyHeaderPrefix} line: invalid base64", ex);
+        }
     }
 
     private static async Task<string> ReadBodyUntilEndAsync(StreamLineReader reader, CancellationToken ct)
