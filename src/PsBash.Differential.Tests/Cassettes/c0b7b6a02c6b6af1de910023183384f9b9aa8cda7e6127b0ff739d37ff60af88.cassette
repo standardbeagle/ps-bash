@@ -1,0 +1,25 @@
+PSBASH-ORACLE-CASSETTE v1
+bash-version: 5.2.21(1)-release
+exit-code: 0
+script-length: 199
+stdout-length: 62
+stderr-length: 0
+---SCRIPT---
+exec 2>/dev/null
+t() { echo "$1=$2"; }
+false; eval ''; t eval_blank $?
+false; eval; t eval_none $?
+eval 'false'; t eval_false $?
+eval "$(exit 3)"; t eval_subst $?
+x=; false; eval "$x"; t eval_var $?
+
+---STDOUT---
+eval_blank=0
+eval_none=0
+eval_false=1
+eval_subst=0
+eval_var=0
+
+---STDERR---
+
+---END---

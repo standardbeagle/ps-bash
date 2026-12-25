@@ -1,0 +1,19 @@
+PSBASH-ORACLE-CASSETTE v1
+bash-version: 5.2.21(1)-release
+exit-code: 0
+script-length: 135
+stdout-length: 16
+stderr-length: 0
+---SCRIPT---
+exec 2>/dev/null
+t() { echo "$1=$2"; }
+( set -e; history -c; fc -s; echo after ); t e_fcs $?
+( set -e; fc -z; echo after ); t e_fcz $?
+
+---STDOUT---
+e_fcs=1
+e_fcz=2
+
+---STDERR---
+
+---END---
