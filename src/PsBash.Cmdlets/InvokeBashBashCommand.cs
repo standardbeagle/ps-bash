@@ -205,7 +205,8 @@ public sealed class InvokeBashBashCommand : BashCmdlet
         // In the host when it can be (NestedShell): no launcher process, no slot host; the launcher runs the rest.
         if (!_programOnStdin && TryStartInHost(forwarded, keepStdinOpen)) return;
 
-        string? psBashExe = ResolvePsBashExecutable(this) ?? ResolveHostShell();
+        string? own = ResolvePsBashExecutable(this);
+        string? psBashExe = own ?? ResolveHostShell();
         if (string.IsNullOrEmpty(psBashExe))
         {
             FileSystemHelpers.WriteBashError(this, "bash: ps-bash executable not found");
@@ -245,7 +246,7 @@ public sealed class InvokeBashBashCommand : BashCmdlet
 
         try
         {
-            if (SessionDirectory.ForProgram(SessionState) is { } folder) psi.WorkingDirectory = folder;
+            SessionDirectory.StartIn(psi, SessionState, psBash: own is not null);
             // Streaming spawn: output is emitted while the child runs (progress shows, `2>&1` keeps its order), no
             // time budget, kill-tree on StopProcessing. Without piped input the child's stdin is closed at once, so a
             // no-args / REPL-mode child sees EOF and exits instead of hanging on a read. Under `2>&1` (or any merge) the
@@ -257,7 +258,7 @@ public sealed class InvokeBashBashCommand : BashCmdlet
         {
             if (FileSystemHelpers.IsPipelineStop(ex)) throw;
             FileSystemHelpers.WriteBashError(this, "bash: " + ex.Message);
-            FileSystemHelpers.SetLastExitCode(this, 1);
+            FileSystemHelpers.SetLastExitCode(this, ex is SessionDirectory.FolderGoneException ? SessionDirectory.FolderGoneException.Status : 1);
         }
     }
 
@@ -270,7 +271,7 @@ public sealed class InvokeBashBashCommand : BashCmdlet
         string location;
         try { location = SessionDirectory.StartOf(SessionState); }
         catch (Exception) { return false; }
-        if (string.IsNullOrEmpty(location) || !System.IO.Directory.Exists(location)) return false;
+        if (string.IsNullOrEmpty(location)) return false;
         if (NestedShell.TryPlan(argv, location, feedsStdin) is not { } plan) return false;
         try
         {

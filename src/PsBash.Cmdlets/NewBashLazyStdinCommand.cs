@@ -39,13 +39,14 @@ public sealed class NewBashLazyStdinCommand : BashCmdlet
         var ps = PowerShell.Create();
         ps.Runspace = runspace;
         var cwd = SessionDirectory.StartOf(SessionState);
+        // No module script runs there to install it: without it a program of a session whose folder is gone starts elsewhere.
+        ProgramPaths.TakeOver(runspace.SessionStateProxy.GetVariable("ExecutionContext"));
         if (SessionDirectory.NeedsStand(cwd))
         {
             SessionDirectory.Stand(runspace, cwd);
-            ProgramPaths.TakeOver(runspace.SessionStateProxy.GetVariable("ExecutionContext"));
             ps.AddScript(Script);
         }
-        else ps.AddScript("param($d) Set-Location -LiteralPath $d; " + Script).AddArgument(cwd);
+        else ps.AddScript("param($d) " + SessionDirectory.MoveText("$d") + Script).AddArgument(cwd);
 
         var output = new PSDataCollection<PSObject>();
         var source = new ProducerSource(output);

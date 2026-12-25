@@ -14682,6 +14682,8 @@ public static partial class PsEmitter
             "$global:__PsBashCwd = $__psbash_cd_resolved; " +
             "$env:PWD = " + PsBuild.RuntimeToShellPath("$__psbash_cd_resolved") + "; " +
             "Set-Location -LiteralPath $__psbash_cd_resolved -ErrorAction SilentlyContinue; " +
+            // The process is there, so cd succeeded; a location left behind would make the next relative name the old folder's.
+            "if (-not $?) { [PsBash.Cmdlets.BashRuntime]::LocationRefused($ExecutionContext.SessionState, $__psbash_cd_resolved) }; " +
             (isDash ? "Write-Output $env:PWD; " : useCdPath ? "if ($__psbash_cd_via) { Write-Output $env:PWD }; " : "") +
             "$global:LASTEXITCODE = 0 " +
             "} else { " + PsBuild.ShellDiagnosticLine("'cd: ' + $__psbash_cd_target + ': ' + $__psbash_cd_why") + "; $global:LASTEXITCODE = 1 } " +

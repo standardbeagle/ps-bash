@@ -68,7 +68,7 @@ public sealed class NestedShell : IDisposable
     private readonly BlockingCollection<(bool Error, object Item)> _out = new(boundedCapacity: 4096);
     private readonly CancellationTokenSource _stop = new();
     private readonly BlockingCollection<object>? _stdin;
-    private readonly string _processCwd;
+    private readonly string? _processCwd; // null: the process stands in a folder that is gone
     private IAsyncResult? _started;
     // Set once BeginInvoke returned (_started is assigned), and once End ran and the runspace was let go (BindShell's release).
     private readonly ManualResetEventSlim _invoked = new();
@@ -91,7 +91,8 @@ public sealed class NestedShell : IDisposable
         _cmdlet = cmdlet;
         _ps = ps;
         _stdin = stdin;
-        _processCwd = Environment.CurrentDirectory;
+        try { _processCwd = Environment.CurrentDirectory; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
     }
 
     /// <summary>
@@ -248,7 +249,7 @@ public sealed class NestedShell : IDisposable
             var quotedLocation = PsBuild.SingleQuote(location);
             bool stands = SessionDirectory.NeedsStand(location);
             if (stands) SessionDirectory.Stand(rs, location);
-            var text = (stands ? "" : "Set-Location -LiteralPath " + quotedLocation + " -ErrorAction SilentlyContinue; $global:__PsBashCwd = " + quotedLocation + "; ")
+            var text = (stands ? "" : SessionDirectory.MoveText(quotedLocation) + "$global:__PsBashCwd = " + quotedLocation + "; ")
                 + Preamble(plan) + "\n" + plan.Script + "\n$global:" + RanToEndVariable + " = $true";
             // End is NOT the script's `finally`: inside a `try`, PowerShell turns a statement-terminating error (failglob's no
             // match, a refused assignment) into one that unwinds the whole block, so a script bash goes on with past that line
@@ -494,12 +495,8 @@ public sealed class NestedShell : IDisposable
     /// <summary>A <c>cd</c> in the shell moved the process directory, which is the caller's too: put it back.</summary>
     private void RestoreProcessCwd()
     {
-        try
-        {
-            if (!string.Equals(Environment.CurrentDirectory, _processCwd, StringComparison.Ordinal) && Directory.Exists(_processCwd))
-                Environment.CurrentDirectory = _processCwd;
-        }
-        catch (Exception) { }
+        // Not compared with where it stands now: that cannot be read in a folder the shell removed.
+        if (_processCwd is not null) WorkingDirectory.TryEnter(_processCwd);
     }
 
     /// <summary>Ctrl-C, or the pipeline stopping: the shell stops with it.</summary>

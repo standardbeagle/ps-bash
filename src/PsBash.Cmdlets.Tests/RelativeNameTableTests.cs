@@ -21,7 +21,7 @@ public class RelativeNameTableTests
     private static readonly (string Why, string Commands)[] NoCase =
     [
         ("takes no path", """
-            Clear-BashFd ConvertTo-BashCapture ConvertTo-PowerShell Enter-BashJobTurn Enter-BashNativeStdin Exit-BashNativeStdin
+            Clear-BashFd ConvertTo-BashCapture ConvertTo-PowerShell Enter-BashNativeStdin Exit-BashNativeStdin
             Format-Compact Get-BashHook New-BashFdStdin Read-BashFd Test-BashSyntax Write-BashFd
             Register-BashChpwdHook Register-BashPromptHook Unregister-BashChpwdHook Unregister-BashPromptHook
             Invoke-BashAlias Invoke-BashArith Invoke-BashBind Invoke-BashBrowse Invoke-BashCaller Invoke-BashComplete
@@ -36,6 +36,7 @@ public class RelativeNameTableTests
         ("takes no path: `mapfile < file` is read by the redirect", "Invoke-BashMapfile"),
         ("takes no path: names where the shell stands; " + nameof(SessionDirectoryTests.InAFolderNamedWithABackslash_PwdNamesIt), "Invoke-BashPwd Invoke-BashDirs"),
         ("takes no path: goes back to a folder on the stack; " + nameof(SessionDirectoryTests.InAFolderNamedWithABackslash_PushdGoesIn_AndRefusesToKeepIt), "Invoke-BashPopd"),
+        ("gets the job's folder as a full path from the job's starter", "Enter-BashJobTurn"),
         (TextOnly, "Invoke-BashBasename Invoke-BashDirname Invoke-BashEcho"),
         ("runs a body it is given; the names in it are looked up by the commands in it", """
             Invoke-BashBackground Invoke-BashBg Invoke-BashFg Invoke-BashJobs Invoke-BashKeepStderr Invoke-BashPipeGate

@@ -3388,8 +3388,9 @@ $global:__psbashBgJobTable = [PsBash.Cmdlets.BashBgJobTable]::new($script:BashBg
 # A Windows batch file (npm, npx, yarn) is started by ps-bash in every runspace that imports the module, not only in the
 # ps-bash host: PowerShell's own launcher hands cmd.exe its arguments unescaped, so a bash function sourced with
 # Invoke-BashSource that ran `npm run x "$arg"` would let `a&calc` run calc (CVE-2024-24576; program-files.md
-# §Batch files). The hook chains any lookup action installed before it and leaves every other program to PowerShell.
-if ($IsWindows) { [PsBash.Cmdlets.HostTerminalLookup]::Install($ExecutionContext.InvokeCommand) }
+# §Batch files). And in a folder that is gone, PowerShell would start any program in the process's folder instead, on every
+# system. The hook chains any lookup action installed before it and leaves every other program to PowerShell.
+[PsBash.Cmdlets.HostTerminalLookup]::Install($ExecutionContext.InvokeCommand, $ExecutionContext.SessionState)
 
 function Invoke-BashWait {
     <#

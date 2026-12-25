@@ -54,7 +54,9 @@ internal static class OperandDisplay
         if (string.IsNullOrEmpty(cwd)) return message;
 
         Table.TryGetValue(cmdlet, out var names);
-        return PathInMessage(cwd).Replace(message, m => Display(m.Value, m.Groups["rest"].Value, names));
+        return PathInMessage(cwd).Replace(message, m =>
+            message.AsSpan(0, m.Index).EndsWith(SessionDirectory.FolderGoneException.Says, StringComparison.Ordinal)
+                ? m.Value : Display(m.Value, m.Groups["rest"].Value, names));
     }
 
     private static string Display(string full, string rest, Names? names)

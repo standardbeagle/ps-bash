@@ -420,7 +420,7 @@ public static class BashShellState
     }
 
     /// <summary>The working directory a subshell must put back (see <see cref="SaveWorkingDirectory"/>).</summary>
-    internal sealed record WorkingDirectory(string Location, string ProviderPath, string Folder, string? Logical, string[] Stack);
+    internal sealed record WorkingDirectory(string Location, string ProviderPath, string Folder, string? Logical, (string Location, string ProviderPath)[] Stack);
 
     /// <summary>
     /// Reads only: the location, the session's folder (<see cref="SessionDirectory"/>), and the <c>pushd</c> stack paths (top first; empty when
@@ -434,17 +434,17 @@ public static class BashShellState
     {
         var here = session.Path.CurrentLocation;
         var stack = session.Path.LocationStack(null);
-        var paths = stack.Count == 0 ? [] : new string[stack.Count];
+        var paths = stack.Count == 0 ? [] : new (string, string)[stack.Count];
         int i = 0;
-        foreach (var entry in stack) paths[i++] = entry.Path;
+        foreach (var entry in stack) paths[i++] = (entry.Path, entry.ProviderPath);
         return new WorkingDirectory(here.Path, here.ProviderPath, SessionDirectory.Of(session), SessionDirectory.LogicalOf(session), paths);
     }
 
     /// <summary>
     /// Puts back what <see cref="SaveWorkingDirectory"/> read, touching PowerShell's location only for
-    /// what the body changed. It runs in a <c>finally</c>, so it never throws: when a saved directory is
-    /// gone (the body removed it), the restore stops there, and the parent stays where the body left it - except in a folder
-    /// the location cannot enter, which stays the parent's (<see cref="SessionDirectory.Return"/>).
+    /// what the body changed. It runs in a <c>finally</c>, so it never throws. A saved directory that is gone (the body
+    /// removed it) is the parent's again all the same (<see cref="SessionDirectory.ReturnLocation"/>): the parent never
+    /// stays where the body went.
     /// </summary>
     private static void RestoreWorkingDirectory(SessionState session, WorkingDirectory saved)
     {
@@ -456,21 +456,27 @@ public static class BashShellState
             if (!SameStack(stackNow, saved.Stack))
             {
                 // `( pushd sub )` / `( popd )`: rebuild the stack the parent had. Rare, so the slow cmdlets are fine.
-                for (int n = stackNow.Count; n > 0; n--) path.PopLocation(null);
-                for (int k = saved.Stack.Length - 1; k >= 0; k--)
-                {
-                    path.SetLocation(WildcardPattern.Escape(saved.Stack[k]));
-                    path.PushCurrentLocation(null);
-                }
                 moved = true;
+                SessionDirectory.Unannounced(session, () =>
+                {
+                    // A pop onto a folder that is gone throws, with the entry off the stack all the same.
+                    for (int n = stackNow.Count; n > 0; n--)
+                        try { path.PopLocation(null); } catch (Exception) { /* the next one */ }
+                    for (int k = saved.Stack.Length - 1; k >= 0; k--)
+                    {
+                        try { SessionDirectory.ReturnLocation(session, saved.Stack[k].Location, saved.Stack[k].ProviderPath); }
+                        catch (Exception) { continue; /* on a drive that is gone: no entry any more, and the parent's own folder is still to come */ }
+                        path.PushCurrentLocation(null);
+                    }
+                });
             }
             if (moved || !string.Equals(path.CurrentLocation.Path, saved.Location, StringComparison.Ordinal))
             {
-                path.SetLocation(WildcardPattern.Escape(saved.Location));
                 moved = true;
+                SessionDirectory.ReturnLocation(session, saved.Location, saved.ProviderPath);
             }
         }
-        catch (Exception) { /* a removed directory: see the summary */ }
+        catch (Exception) { /* a location on another provider (a registry key) that is gone */ }
 
         if (!moved)
         {
@@ -485,19 +491,20 @@ public static class BashShellState
         bool unfollowed = SessionDirectory.NeedsStand(saved.Folder);
         var folder = unfollowed ? saved.Folder : saved.ProviderPath;
         // A non-filesystem location (a registry drive) has no process working directory to give back.
-        if (!unfollowed && !Directory.Exists(folder)) return;
-        if (SessionDirectory.Return(folder, session) is not null) return;
+        if (!unfollowed && !Path.IsPathFullyQualified(folder)) return;
+        // Refused when the folder is gone. It is the parent's all the same, and so are pwd and $PWD.
+        SessionDirectory.Return(folder, session);
         session.PSVariable.Set("global:__PsBashCwd", folder);
         // $PWD is the script-visible shell form (C:/x, docs/specs/paths.md), as every cd writes it.
         BashVariableStore.Set("PWD", BashRuntime.ToShellPath(folder));
     }
 
-    private static bool SameStack(PathInfoStack now, string[] saved)
+    private static bool SameStack(PathInfoStack now, (string Location, string ProviderPath)[] saved)
     {
         if (now.Count != saved.Length) return false;
         int i = 0;
         foreach (var entry in now)
-            if (!string.Equals(entry.Path, saved[i++], StringComparison.Ordinal)) return false;
+            if (!string.Equals(entry.Path, saved[i++].Location, StringComparison.Ordinal)) return false;
         return true;
     }
 

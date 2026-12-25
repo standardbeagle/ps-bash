@@ -115,7 +115,7 @@ internal static class InnerCommand
         // directly). A batch file always: PowerShell's launcher passes its arguments to cmd.exe unescaped (BatchFile). And when
         // PowerShell would expand an argument again (`env prog '*'`, ProgramArguments).
         if (program is not null
-            && (own is not null || StderrMerge.JoinsStdout(cmdlet) || InvokeBashNativeCommand.OwnsLaunch
+            && (own is not null || StderrMerge.JoinsStdout(cmdlet) || InvokeBashNativeCommand.OwnsLaunch(cmdlet.SessionState)
                 || InvokeBashNativeCommand.IsBatchFile(program) || ProgramArguments.Rewritten(cmdlet, argv.Skip(1))))
         {
             try
@@ -127,6 +127,7 @@ internal static class InnerCommand
             {
                 if (FileSystemHelpers.IsPipelineStop(ex)) throw;
                 FileSystemHelpers.WriteBashError(cmdlet, $"{wrapper.Name}: {name}: {ex.Message}");
+                if (ex is SessionDirectory.FolderGoneException) FileSystemHelpers.SetLastExitCode(cmdlet, SessionDirectory.FolderGoneException.Status);
             }
             return;
         }

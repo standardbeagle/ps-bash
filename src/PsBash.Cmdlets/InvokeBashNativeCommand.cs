@@ -90,7 +90,7 @@ public sealed class InvokeBashNativeCommand : BashCmdlet
             return;
         // A batch file always: PowerShell's launcher passes its arguments to cmd.exe unescaped (PsBash.Core.Runtime.Processes.BatchFile).
         if (standIn is null && program is not null
-            && (own is not null || merge || OwnsLaunch || IsBatchFile(program) || ProgramArguments.Rewritten(this, args)))
+            && (own is not null || merge || OwnsLaunch(SessionState) || IsBatchFile(program) || ProgramArguments.Rewritten(this, args)))
         {
             StartProgram(program, args, merge);
             return;
@@ -244,8 +244,10 @@ public sealed class InvokeBashNativeCommand : BashCmdlet
         => PsBash.Core.ScalarOverlay.Current is not null || PsBash.Core.ShellSecrets.Current is not null;
 
     /// <summary>Whether ps-bash starts this session's programs itself: for their environment (<see cref="OwnsEnvironment"/>),
-    /// or because the session may be in a folder PowerShell's location, where it starts them, could not enter.</summary>
-    internal static bool OwnsLaunch => OwnsEnvironment || SessionDirectory.MayBeAhead;
+    /// or because PowerShell would start them in another folder than the session's (one its location could not enter, or one
+    /// that is gone).</summary>
+    internal static bool OwnsLaunch(SessionState session)
+        => OwnsEnvironment || SessionDirectory.MayBeAhead || SessionDirectory.WouldStartElsewhere(session);
 
     /// <summary>
     /// For a cmdlet that runs a command by name (<c>env</c>, <c>xargs</c>, <c>find -exec</c>, <c>command</c>): the program
@@ -261,7 +263,7 @@ public sealed class InvokeBashNativeCommand : BashCmdlet
     {
         // In a background job always: PowerShell would start it with the process environment, not the job's scalars.
         if (string.IsNullOrEmpty(name)) return null;
-        bool ours = StderrMerge.Redirected(cmdlet) || OwnsLaunch || ProgramArguments.Rewritten(cmdlet, args);
+        bool ours = StderrMerge.Redirected(cmdlet) || OwnsLaunch(cmdlet.SessionState) || ProgramArguments.Rewritten(cmdlet, args);
         // Off Windows there is no batch file: no lookup unless the program is ours to start anyway.
         if (!ours && !OperatingSystem.IsWindows()) return null;
         try
@@ -320,7 +322,7 @@ public sealed class InvokeBashNativeCommand : BashCmdlet
         {
             foreach (var a in args) psi.ArgumentList.Add(a);
         }
-        if (SessionDirectory.ForProgram(cmdlet.SessionState) is { } folder) psi.WorkingDirectory = folder;
+        SessionDirectory.StartIn(psi, cmdlet.SessionState);
         return psi;
     }
 
