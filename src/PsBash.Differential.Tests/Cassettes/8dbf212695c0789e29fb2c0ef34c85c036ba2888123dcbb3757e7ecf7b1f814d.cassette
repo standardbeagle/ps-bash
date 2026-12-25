@@ -1,0 +1,39 @@
+PSBASH-ORACLE-CASSETTE v1
+bash-version: 5.2.21(1)-release
+exit-code: 0
+script-length: 506
+stdout-length: 67
+stderr-length: 0
+---SCRIPT---
+printf 'a\nb\nc\n' > in.txt
+while read x; do /usr/bin/true & /usr/bin/echo $x; done < in.txt; wait; echo end-file
+seq 3 | while read x; do /usr/bin/true & /usr/bin/echo $x; done; wait; echo end-pipe
+printf 'a\nb\nc\n' | while read x; do /usr/bin/sleep 0.3 & echo "$x"; done; wait; echo end-sleep
+seq 5 | { /usr/bin/sleep 1 & sleep 0.5; read a; echo "a=$a"; wait; read b; echo "b=$b"; /usr/bin/cat; }
+printf 'hi\n' | { /usr/bin/sleep 1 & sleep 0.5; /usr/bin/cat; wait; }
+echo hi2 | { /usr/bin/cat & wait; }
+
+---STDOUT---
+a
+b
+c
+end-file
+1
+2
+3
+end-pipe
+a
+b
+c
+end-sleep
+a=1
+b=2
+3
+4
+5
+hi
+hi2
+
+---STDERR---
+
+---END---
