@@ -92,10 +92,6 @@ public sealed class InvokeBashNativeCommand : BashCmdlet
 
     protected override void BeginProcessing()
     {
-<<<<<<< HEAD
-        // A program file PowerShell would look for in another folder is found here, and only here.
-        string? own = ProgramPaths.Own(SessionState, Name);
-=======
         var command = Command is PSObject wrapped ? wrapped.BaseObject : Command;
         var args = new List<string>();
         if (command is not (string or ScriptBlock) && command is IEnumerable words)
@@ -111,7 +107,8 @@ public sealed class InvokeBashNativeCommand : BashCmdlet
             return;
         }
         Name = command as string ?? command?.ToString() ?? "";
->>>>>>> 9021918e (fix: a program's output reaches a file and another program byte for byte)
+        // A program file PowerShell would look for in another folder is found here, and only here.
+        string? own = ProgramPaths.Own(SessionState, Name);
         // The one lookup of NAME (the host's command-lookup hook counts it as a use, as running it would).
         CommandInfo? info = null;
         // A job runspace's hook would hand back the stand-in that calls this cmdlet (JobProgramLookup): look past it.
