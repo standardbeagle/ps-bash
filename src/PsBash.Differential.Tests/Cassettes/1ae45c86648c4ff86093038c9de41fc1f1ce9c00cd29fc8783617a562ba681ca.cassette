@@ -1,0 +1,24 @@
+PSBASH-ORACLE-CASSETTE v1
+bash-version: 5.3.9(1)-release
+exit-code: 0
+script-length: 859
+stdout-length: 40
+stderr-length: 0
+==== SCRIPT ====
+cd "$(mktemp -d)" || exit 1
+export PY=$(command -v python3 || command -v python)
+printf '%s\n' 'import sys' 'd = open(sys.argv[1], "rb").read()' 's = sys.stderr if "err" in sys.argv else sys.stdout' 's.buffer.write(d)' 's.buffer.flush()' 'sys.exit(3 if sys.argv[1] == "half" else 0)' > emit.py
+printf '%s\n' 'import sys' 'while True:' '    b = sys.stdin.buffer.raw.read(4096)' '    if not b: break' '    sys.stdout.buffer.write(b)' '    sys.stdout.buffer.flush()' > copy.py
+printf 'a\r\nb\r\n' > crlf; printf 'a\r\nb' > nofinal; printf '\000\001\377\r\nA\r\n\n\000\310' > bin; : > empty; printf 'a\r\nb' > half
+$PY -c 'open("big", "wb").write(b"".join(b"line %d\r\n" % i for i in range(30000)) + b"end")'
+A=1 $PY emit.py crlf > f
+wc -c < f | tr -d ' '; head -c 40 f | od -An -tx1 | tr -d ' \n'; echo; tail -c 20 f | od -An -tx1 | tr -d ' \n'; echo; cksum < f
+
+==== STDOUT ====
+6
+610d0a620d0a
+610d0a620d0a
+781980509 6
+
+==== STDERR ====
+

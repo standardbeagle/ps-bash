@@ -95,14 +95,14 @@ public sealed partial class JobProcess
         {
             Check("posix_spawn_file_actions_init", Posix.posix_spawn_file_actions_init(actions)); actionsInit = true;
             // fd 0/1/2 are the caller's handles (dup2: the copies are not close-on-exec) or /dev/null (O_RDWR);
-            // every other descriptor is CLOEXEC in .NET. An inherited stdin gets no action at all.
+            // every other descriptor is CLOEXEC in .NET. An inherited stdin or stderr gets no action at all.
             var stdio = spec.Stdio ?? default;
             IntPtr?[] given = [stdio.Stdin, stdio.Stdout, stdio.Stderr];
             for (int fd = 0; fd <= 2; fd++)
             {
                 if (given[fd] is { } handle)
                     Check("adddup2", Posix.posix_spawn_file_actions_adddup2(actions, (int)handle, fd));
-                else if (fd != 0 || !stdio.InheritStdin)
+                else if (!(fd == 0 && stdio.InheritStdin || fd == 2 && stdio.InheritStderr))
                     Check("addopen", Posix.posix_spawn_file_actions_addopen(actions, fd, nullPath, 2 /* O_RDWR */, 0));
             }
             if (cwdPath != IntPtr.Zero)

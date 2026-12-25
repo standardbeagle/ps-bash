@@ -252,7 +252,7 @@ public sealed class InvokeBashBashCommand : BashCmdlet
             // no-args / REPL-mode child sees EOF and exits instead of hanging on a read. Under `2>&1` (or any merge) the
             // child's stdout and stderr are ONE pipe, so its lines keep the order it wrote them in.
             _child = BashRuntime.StartChildProcessStreaming(psi, keepStdinOpen,
-                new ChildStdioMode(MergeStderr: StderrMerge.JoinsStdout(this)));
+                new ChildStdioMode(MergeStderr: StderrMerge.JoinsStdout(this)), ChildOutputForm.For(this, exact: false));
         }
         catch (Exception ex)
         {

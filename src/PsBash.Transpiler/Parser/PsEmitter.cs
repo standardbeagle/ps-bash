@@ -170,6 +170,10 @@ public static partial class PsEmitter
     [ThreadStatic]
     private static int _stderrMergeDepth;
 
+    /// <summary>Nonzero while emitting commands whose output is written as bytes (<see cref="WantsExactOutput"/>).</summary>
+    [ThreadStatic]
+    private static int _exactOutputDepth;
+
     /// <summary>Names declared <c>declare -i</c> in the script being emitted: later plain assignments evaluate arithmetically.</summary>
     [ThreadStatic]
     private static HashSet<string>? _intVars;
@@ -1522,10 +1526,14 @@ public static partial class PsEmitter
     // deep (but depth-cap-accepted) AST from overflowing a small caller stack (NestingGuard).
     public static string Emit(Command cmd)
     {
-        if (cmd is Command.Simple || !RedirectsMergeStderr(CompoundRedirects(cmd))) return EmitCommand(cmd);
-        _stderrMergeDepth++;
+        if (cmd is Command.Simple) return EmitCommand(cmd);
+        var redirects = CompoundRedirects(cmd);
+        int merge = RedirectsMergeStderr(redirects) ? 1 : 0, exact = RedirectsOutputToFile(redirects) ? 1 : 0;
+        if (merge + exact == 0) return EmitCommand(cmd);
+        _stderrMergeDepth += merge;
+        _exactOutputDepth += exact;
         try { return EmitCommand(cmd); }
-        finally { _stderrMergeDepth--; }
+        finally { _stderrMergeDepth -= merge; _exactOutputDepth -= exact; }
     }
 
     /// <summary>
@@ -1649,6 +1657,8 @@ public static partial class PsEmitter
         _unitFunctions = null;
         var priorStderrMergeDepth = _stderrMergeDepth;
         _stderrMergeDepth = 0;
+        var priorExactOutputDepth = _exactOutputDepth;
+        _exactOutputDepth = 0;
         var priorPipefail = _pipefailMode;
         var priorFailglob = _lineAbandonMode;
         var priorRoot = _rootCommand; var priorDiscardInteractive = _discardInteractive; var priorLiveJobs = _liveJobs;
@@ -1783,6 +1793,7 @@ public static partial class PsEmitter
             _nounsetMode = priorNounset;
             _unitFunctions = priorUnitFunctions;
             _stderrMergeDepth = priorStderrMergeDepth;
+            _exactOutputDepth = priorExactOutputDepth;
             _definedFunctions = priorDefined;
             _runsDynamicCode = priorDynamicCode;
             _aliasDefs = priorAliasDefs; _expandAliasesLine = priorAliasLine; _aliasStaticOnly = priorAliasStatic;
@@ -1818,7 +1829,7 @@ public static partial class PsEmitter
         _dynLocals = null; _functionLocalNames = null; _collectScalarLocals = null; _splitLoopVars = null;
         _pipefailMode = false; _lineAbandonMode = false; _rootCommand = null; _execRestRoot = null; _discardInteractive = false;
         _pipeStatusMode = false; _xtraceMode = false; _trapMode = false; _debugTrapMode = false; _declarePrintMode = false;
-        _nounsetMode = false; _loopDepth = 0; _stderrMergeDepth = 0;
+        _nounsetMode = false; _loopDepth = 0; _stderrMergeDepth = 0; _exactOutputDepth = 0; _processSubAsText = false;
         _intVars = null; _assocVars = null; _arrayVars = null; _caseVars = null; _localAttrNames = null; _globalAttrsInFunctions = null;
         _readonlyVars = null; _readonlyViolation = false; _runtimeReadonly = false;
         _scriptReadsStatus = false; _scriptReadsLastArg = false; _scriptPosix = false; _posixSplitNode = null;
@@ -2624,14 +2635,14 @@ public static partial class PsEmitter
                 if (bodyReads)
                     readLoop = PsBuild.StdinScope(readLoop, "__psbash_rlin_prev" + _loopDepth, source);
                 // `done < missing`: the redirect fails the loop (status 1, body never runs, and under set -e the script ends).
-                if (only is { Op: "<" } && EmitInputRedirectTarget(only.Target) is var readTarget && readTarget != "$null")
+                if (only is { Op: "<" } && EmitInputRedirectTarget(only.Target, asText: true) is var readTarget && readTarget != "$null")
                     readLoop = PsBuild.InputRedirectGuardInline(readTarget, readLoop, RedirectFailExit());
                 return readLoop;
             }
 
             // Otherwise as any compound: its own input (`done < in > out`) becomes the stdin scope its lines come from.
-            return ApplyCompoundRedirects(EmitCompoundBody(whileCmd.Redirects, () => EmitWhileRead(readVar, readIfs, whileCmd.Body)),
-                whileCmd.Redirects);
+            string loop = EmitCompoundBody(whileCmd.Redirects, () => EmitWhileRead(readVar, readIfs, whileCmd.Body));
+            return WithProcessSubAsText(true, () => ApplyCompoundRedirects(loop, whileCmd.Redirects));
         }
 
         return EmitCompoundBody(whileCmd.Redirects, () => EmitWhileLoop(whileCmd));
@@ -3486,8 +3497,9 @@ public static partial class PsEmitter
         // unconditionally, `printf`/`test` never ran on an empty queue and failed to bind a queued line.
         const string dynPrefix = "& (Resolve-BashCommand ";
         if (_inStdinScope && simple.EnvPairs.IsEmpty && simple.HereDocs.IsDefaultOrEmpty && !HasOwnStdin(simple.Redirects)
-            && text.StartsWith(dynPrefix, StringComparison.Ordinal) && !PsBuild.IsStatementList(text))
-            return dynPrefix + "-Fed " + text.Substring(dynPrefix.Length);
+            && (text.StartsWith(dynPrefix, StringComparison.Ordinal) || text.StartsWith(PsBuild.ProgramRunner(exactOutput: true, pipedInput: false, records: true) + dynPrefix[2..], StringComparison.Ordinal))
+            && !PsBuild.IsStatementList(text))
+            return dynPrefix + "-Fed " + text.Substring(text.IndexOf(dynPrefix[2..], StringComparison.Ordinal) + dynPrefix.Length - 2);
         // The same with a splatted operand (`f() { $SH --norc "$@"; }`): the head is resolved first inside `& { ... }`.
         const string dynHoist = "& { $__bashhead = (Resolve-BashCommand -Words ";
         if (_inStdinScope && simple.EnvPairs.IsEmpty && simple.HereDocs.IsDefaultOrEmpty && !HasOwnStdin(simple.Redirects)
@@ -3764,7 +3776,7 @@ public static partial class PsEmitter
     {
         if (input.Here is { } here)
             return $"@({EmitHereDocLiteral(here)} | Emit-BashLine | {RecordText})";
-        var target = EmitInputRedirectTarget(input.Target);
+        var target = EmitInputRedirectTarget(input.Target, asText: true);
         return target == "$null" ? "@()" : $"@(Invoke-BashCat {target} -RawStdinBytes | {RecordText})";
     }
 
@@ -6400,11 +6412,13 @@ public static partial class PsEmitter
     /// run time (<c>&lt; $d/f</c>, d=/tmp) goes through the runtime path policy
     /// (<see cref="PsBuild.RuntimeInputFile"/>).
     /// </summary>
-    private static string EmitInputRedirectTarget(CompoundWord word)
+    /// <param name="word">The target.</param>
+    /// <param name="asText">What reads it reads text, so <c>&lt; &lt;(cat f)</c> comes without f's byte-order mark, as <c>cat f | ...</c> does.</param>
+    private static string EmitInputRedirectTarget(CompoundWord word, bool asText = false)
     {
         // The name is no option and no stdin: `$(< -)` and `cat < -n` read the files of those names.
         if (TryGetPureLiteralText(word.Parts, out var name) && name.StartsWith('-')) return PsBuild.SingleQuote("./" + name);
-        var target = TransformRedirectTarget(EmitArgWord(word));
+        var target = TransformRedirectTarget(WithProcessSubAsText(asText || _processSubAsText, () => EmitArgWord(word)));
         return target == "$null" || TryGetPureLiteralText(word.Parts, out _)
             ? target
             : PsBuild.RuntimeInputFile(target);
@@ -6426,7 +6440,7 @@ public static partial class PsEmitter
 
         var remaining = cmd.Redirects.Remove(inputRedirect);
         var innerCmd = new Command.Simple(cmd.Words, cmd.EnvPairs, remaining);
-        var target = EmitInputRedirectTarget(inputRedirect.Target);
+        var target = EmitInputRedirectTarget(inputRedirect.Target, asText: ReadsStdinAsText(cmd));
 
         if (target == "$null")
         {
@@ -6506,7 +6520,7 @@ public static partial class PsEmitter
         // The command is the pipe stage after the file: one pipeline element (an expression or a statement list was fed above).
         result = mappedConsumer
             ? $"Invoke-BashCat {target} -RawStdinBytes | {inner}"
-            : $"Invoke-BashCat {target} -RawStdinBytes | {NativeStdinFeedStage(innerCmd)}{inner}";
+            : $"Invoke-BashCat {target} -RawStdinBytes | {NativeStdinFeedStage(innerCmd, inner)}{inner}";
         if (guarded)
             result = InputRedirectGuarded(target, result, static r => r, failTail, clearsNested);
         return true;
@@ -7161,7 +7175,7 @@ public static partial class PsEmitter
             return false;
 
         var restCmd = new Command.Simple(cmd.Words, cmd.EnvPairs, rest.ToImmutable());
-        string body = inFd is null ? EmitSimple(restCmd) : PipedAfterDescriptor(restCmd);
+        string body = WithExactOutput(outFd is not null, () => inFd is null ? EmitSimple(restCmd) : PipedAfterDescriptor(restCmd));
         // A command whose emission is no pipe element (`: <&3`, exec's `cmd; return`, eval text) reads the descriptor through
         // a stdin scope: after `Read-BashFd 3 |` it was an expression after a pipe, or statements that saw nothing.
         bool scoped = inFd is not null && IsUnpipeableStage(body);
@@ -7235,7 +7249,7 @@ public static partial class PsEmitter
 
     private static string EmitRunTimeFdRedirectCore(Command.Simple cmd, Redirect dyn, string value)
     {
-        string plain = EmitSimple(cmd with { Redirects = cmd.Redirects.Remove(dyn) });
+        string plain = WithExactOutput(dyn.Op == ">&", () => EmitSimple(cmd with { Redirects = cmd.Redirects.Remove(dyn) }));
         if (dyn.Op == ">&")
         {
             string file = EmitSimple(cmd with { Redirects = cmd.Redirects.Replace(dyn, dyn with { Op = "&>" }) });
@@ -8379,7 +8393,12 @@ public static partial class PsEmitter
             for (int i = 1; i < cmd.Words.Length; i++)
                 extra.Append("; $__dyn += @(").Append(OperandValues(cmd.Words[i])).Append(')').Append(StopIfExpansionFailed(cmd.Words[i]));
             string wordsExpr = braceName ? "@(" + EmitArgWord(cmd.Words[0]) + ")" : EmitUnquotedSplitWordArray(cmd.Words[0]);
-            sb.Append("& { $__dyn = " + wordsExpr + extra + "; if ($__dyn.Count -gt 0) { $__dynrest = @($__dyn | Select-Object -Skip 1); & (Resolve-BashProgram (Resolve-BashCommand $__dyn[0]" + RunTimeNameLoopModeArg() + ") $__dynrest) @__dynrest } else { $global:LASTEXITCODE = 0 } }");
+            sb.Append("& { $__dyn = " + wordsExpr + extra + "; if ($__dyn.Count -gt 0) { $__dynrest = @($__dyn | Select-Object -Skip 1); " + (_pipeStageFeedsInput
+                // `printf a | "$@"`: the block's input is the command's. REGRESSION: it was given none.
+                ? PsBuild.ForwardedStageInput + PsBuild.ProgramRunner(WantsExactOutput(cmd), pipedInput: true, records: true) + "(Resolve-BashCommand -Piped $__dyn[0]" + RunTimeNameLoopModeArg() + " -ForRunner)"
+                : WantsExactOutput(cmd)
+                ? PsBuild.ProgramRunner(exactOutput: true, pipedInput: false, records: false) + "(Resolve-BashCommand $__dyn[0]" + RunTimeNameLoopModeArg() + ")"
+                : "& (Resolve-BashProgram (Resolve-BashCommand $__dyn[0]" + RunTimeNameLoopModeArg() + ") $__dynrest)") + " @__dynrest } else { $global:LASTEXITCODE = 0 } }");
             AppendRedirectTail(sb, cmd.Redirects);
             if (!cmd.EnvPairs.IsEmpty)
             {
@@ -8391,14 +8410,24 @@ public static partial class PsEmitter
             }
             return sb.ToString();
         }
+        // `prog > f`, `prog | tee f`, `prog | prog2`: ps-bash starts the program and takes its output byte for byte
+        // (stdio-messaging.md section 5). Whether the word names a program is decided at run time.
+        // `producer | prog`, `prog < f`: ps-bash starts it as well, and feeds it: PowerShell loses a program's output when the
+        // program ends before it read everything (UpstreamStop).
+        bool program = !isScriptCommand && cmd.Words.Length > 0
+            && (needsCallOperator || IsProgramName(cmd) && !IsPowerShellCommandName(GetLiteralValue(cmd.Words[0])!));
+        bool exactOutput = program && WantsExactOutput(cmd);
+        string? runner = program ? PsBuild.ProgramRunner(exactOutput, _pipeStageFeedsInput, records: dynamicName) : null;
+        string callRunTimeName = "& ";
         if (dynamicName)
         {
             // A pipe stage (`echo x | $c`): -Piped makes the run-time command take its input only when it reads stdin
             // (StdinReaders.ShouldFeed); piped a record, a cmdlet with no pipeline-input parameter failed to bind it.
-            leading = _pipeStageFeedsInput ? "& (Resolve-BashCommand -Piped " : "& (Resolve-BashCommand ";
+            callRunTimeName = runner ?? "& ";
+            leading = callRunTimeName + (_pipeStageFeedsInput ? "(Resolve-BashCommand -Piped " : "(Resolve-BashCommand ");
             // `$SUDO rm f` / `CC='gcc -O2'; $CC -c x.c`: an unquoted name splits first. No word leaves the next one the
             // command (none at all: nothing runs, status 0); more than one makes the rest leading operands.
-            string loopArg = RunTimeNameLoopModeArg();
+            string loopArg = RunTimeNameLoopModeArg() + (runner is not null ? " -ForRunner" : "");
             commandWordText = cmdSubName
                 ? "-Words " + EmitUnquotedSplitWordArray(cmd.Words[0]) + " -KeepStatus" + loopArg + ")"
                 : affixName
@@ -8434,10 +8463,16 @@ public static partial class PsEmitter
         bool mergeRunner = !dynamicName && !needsCallOperator && !isScriptCommand && leading.Length == 0 && cmd.Words.Length > 0
             && (NativeMergeRunner(cmd) || PassesStopParsing(cmd));
         if (mergeRunner) leading = "Invoke-BashNative -- ";
+        if (runner is not null && !dynamicName && !NativeMergeRunner(cmd) && (mergeRunner || leading is "" or "& "))
+        {
+            leading = runner;
+            mergeRunner = true;
+        }
 
         // A program's operands: PowerShell expands `*` and a leading `~` in every one that is not written in quotes.
         bool programCall = !mergeRunner && !isScriptCommand && commandWordText.Length > 0
             && (dynamicName || needsCallOperator || MayBeProgram(cmd) && !IsPowerShellCommandName(GetLiteralValue(cmd.Words[0])!));
+
 
         // An operand PowerShell's binder would rewrite: every dash word for a run-time name or a merged-stderr run, else
         // the words no PowerShell callee receives intact (QuotedDashOperand). A Verb-Noun command keeps its syntax.
@@ -8456,14 +8491,14 @@ public static partial class PsEmitter
             // A run-time command name is resolved first, as bash expands words left to right: `$(exit 42) $(exit 43)`
             // leaves 43, and `$empty $(exit 3)` leaves 3 (the hoisted operands ran before the name).
             sb.Append(EmitCommandWithSplatArgs(
-                dynamicName ? "& $__bashhead" : leading + commandWordText,
+                dynamicName ? callRunTimeName + "$__bashhead" : leading + commandWordText,
                 commandArgs,
                 argIndex => DashOperand(commandArgs[argIndex]) is { } dynDash
                     ? PsBuild.SingleQuote(dynDash)
                     : programCall ? KeepFromExpansion(commandArgs[argIndex], EmitArgWord(commandArgs[argIndex]))
                     : EmitArgWord(commandArgs[argIndex]),
-                headPrelude: dynamicName ? "$__bashhead = " + leading[2..] + commandWordText + "; " : "",
-                programHead: !programCall ? null : dynamicName ? "$__bashhead" : commandWordText));
+                headPrelude: dynamicName ? "$__bashhead = " + leading[leading.IndexOf('(')..] + commandWordText + "; " : "",
+                programHead: !programCall || runner is not null ? null : dynamicName ? "$__bashhead" : commandWordText));
         }
         else
         {
@@ -10614,9 +10649,28 @@ public static partial class PsEmitter
     private static string EmitProcessSub(WordPart.ProcessSub ps)
     {
         var body = (Command)ps.Body;
-        string inner = EmitCaptured(body, scoped: true);
-        return $"(Invoke-ProcessSub {{ {PipelineHead(body, inner)} }})";
+        bool asText = _processSubAsText;
+        string inner = WithProcessSubAsText(false, () => EmitCaptured(body, scoped: true));
+        return $"(Invoke-ProcessSub {(asText ? "-AsText " : "")}{{ {PipelineHead(body, inner)} }})";
     }
+
+    /// <summary>The process substitution being emitted is the stdin of a command that reads text (<see cref="ReadsStdinAsText"/>).</summary>
+    [ThreadStatic]
+    private static bool _processSubAsText;
+
+    private static string WithProcessSubAsText(bool asText, Func<string> emit)
+    {
+        bool saved = _processSubAsText;
+        _processSubAsText = asText;
+        try { return emit(); }
+        finally { _processSubAsText = saved; }
+    }
+
+    /// <summary>True for a ps-bash command that looks at lines (<c>grep</c>, <c>read</c>, <c>sort</c>). A program, a name known only at
+    /// run time and a command that passes bytes on get every byte, as in bash.</summary>
+    private static bool ReadsStdinAsText(Command.Simple cmd)
+        => !cmd.Words.IsDefaultOrEmpty && GetLiteralValue(cmd.Words[0]) is { } name
+            && !ByteReaders.Contains(name) && StdinReaders.Classify(name) != StdinReaders.Kind.Native;
 
     private static string EmitProcessSubPipeline(WordPart.ProcessSub ps)
     {
@@ -13776,6 +13830,8 @@ public static partial class PsEmitter
             // program in it runs through Invoke-BashNative (NativeMergeRunner). Transpile resets the depth after a throw.
             bool mergeStage = i < pipeline.Ops.Length && pipeline.Ops[i] == "|&";
             if (mergeStage) _stderrMergeDepth++;
+            bool exactStage = i < pipeline.Ops.Length && TakesOutputAsBytes(pipeline.Commands[i + 1]);
+            if (exactStage) _exactOutputDepth++;
 
             var cmd = pipeline.Commands[i];
             // `tail -f log | exec grep x`, `cat /dev/zero | exec head -c 5`: a stage is a subshell, so exec's command is the
@@ -13823,6 +13879,7 @@ public static partial class PsEmitter
                     return 0;
                 });
             if (mergeStage) _stderrMergeDepth--;
+            if (exactStage) _exactOutputDepth--;
             // A read loop that ran its lazily read producer itself is the whole pipeline (set inside EmitStage).
             if (wholePipelineText is not null) return wholePipelineText;
             void EmitStage()
@@ -14078,7 +14135,7 @@ public static partial class PsEmitter
             var emitted = Emit(simple);
             return IsUnpipeableStage(emitted)
                 ? "& { " + PsBuild.StdinScope(WithStdinScope(true, () => WithPipeStageFeed(false, () => EmitSimpleFed(simple)))) + " }"
-                : NativeStdinFeedStage(simple) + emitted;
+                : NativeStdinFeedStage(simple, emitted) + emitted;
         }
         finally { _pipeStageFeedsInput = savedFeed; }
     }
@@ -14091,8 +14148,10 @@ public static partial class PsEmitter
     /// Anything else (a builtin, a computed command word) keeps the plain text conversion.
     /// The result ends in <c>| </c>, ready to be followed by the command.
     /// </summary>
-    private static string NativeStdinFeedStage(Command.Simple simple) =>
-        NativeStdinFeedOrNull(simple) ?? "ForEach-Object { Get-BashText $_ } | ";
+    /// <remarks>None when <paramref name="emitted"/> takes the records themselves (<see cref="PsBuild.ProgramRunner"/>).</remarks>
+    private static string NativeStdinFeedStage(Command.Simple simple, string emitted) =>
+        NativeStdinFeedOrNull(simple)
+        ?? (emitted.Contains(PsBuild.RunnerTakesRecords, StringComparison.Ordinal) ? "" : "ForEach-Object { Get-BashText $_ } | ");
 
     /// <summary><see cref="NativeStdinFeedStage"/>'s converter stage, or null when the command is not a native candidate.</summary>
     private static string? NativeStdinFeedOrNull(Command.Simple simple) =>
@@ -14893,6 +14952,38 @@ public static partial class PsEmitter
         if (_stderrMergeDepth == 0 && !RedirectsMergeStderr(cmd.Redirects)) return false;
         return IsProgramName(cmd);
     }
+
+    /// <summary>
+    /// True when <paramref name="cmd"/>'s output is written as bytes with nothing in between that reads it as text: a redirect to
+    /// a file, its own or an enclosing compound's, or a next stage that takes bytes (<see cref="TakesOutputAsBytes"/>).
+    /// PowerShell cuts a program's output into lines and drops the CR before each LF and whether the last line ended, so
+    /// ps-bash starts such a program itself. Whether the word is a program at all is decided at run time.
+    /// </summary>
+    private static bool WantsExactOutput(Command.Simple cmd) => _exactOutputDepth > 0 || RedirectsOutputToFile(cmd.Redirects);
+
+    private static string WithExactOutput(bool exact, Func<string> emit)
+    {
+        if (!exact) return emit();
+        _exactOutputDepth++;
+        try { return emit(); }
+        finally { _exactOutputDepth--; }
+    }
+
+    /// <summary>A redirect that sends stdout or stderr to a file or to a descriptor above 2; <c>/dev/null</c> reads nothing.</summary>
+    private static bool RedirectsOutputToFile(ImmutableArray<Redirect> redirects)
+        => !redirects.IsDefaultOrEmpty && redirects.Any(r => GetLiteralValue(r.Target) is var target && target != DevicePath.Null
+            && (r.Op is ">" or ">>" or ">|" or "&>" or "&>>" || r.Op == ">&" && target is not ("-" or "0" or "1" or "2")));
+
+    /// <summary>A pipe stage that passes on or computes with the bytes it is given: another program, or a ps-bash command
+    /// that does not look at lines.</summary>
+    private static bool TakesOutputAsBytes(Command next)
+        => next is Command.Simple { Words.IsDefaultOrEmpty: false } simple
+            && (GetLiteralValue(simple.Words[0]) is { } name ? ByteReaders.Contains(name) || IsProgramName(simple) : IsBareVariableCommandWord(simple.Words[0]));
+
+    private static readonly HashSet<string> ByteReaders = new(StringComparer.Ordinal)
+    {
+        "cat", "tee", "od", "xxd", "base64", "gzip", "gunzip", "zcat", "md5sum", "sha1sum", "sha256sum", "wc", "cmp", "split",
+    };
 
     /// <summary>True when the command word is a literal name that only a program (or a function or command defined elsewhere)
     /// answers to: not a ps-bash command, builtin, keyword or function of this script.</summary>

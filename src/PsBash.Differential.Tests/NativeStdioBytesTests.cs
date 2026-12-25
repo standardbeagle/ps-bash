@@ -46,12 +46,10 @@ public class NativeStdioBytesTests
     private static readonly string R = $"pwsh -NoProfile -File '{DumperPath}'";
     private static readonly string W = $"pwsh -NoProfile -File '{WriterPath}'";
 
-    // The OUTPUT side. PowerShell decodes a native program's stdout into text lines before ps-bash sees it, so a
-    // CR before an LF is dropped and a missing final newline is added, in every pipe / `>` / `$(…)`. Byte-exact
-    // output needs ps-bash to run the program itself (raw stdout) — a separate, larger change than the stdin feed.
-    // Each skipped case below is the exact bash behaviour; remove Skip when that lands. Cases that already hold
-    // (invalid UTF-8, UTF-8, NUL, LF-only data with a final newline) stay live.
-    private const string KnownGap = "known gap: PowerShell line-decodes a native program's stdout (drops CR, adds a final newline)";
+    // The OUTPUT side. Into a file, tee, cat or another program the bytes are exact: ps-bash starts the program itself
+    // (stdio-messaging.md section 5). What reads the output as TEXT, `$(…)` and `read`, does not see a line's CR
+    // (intentional-differences.md): the skipped cases below are bash's answer to those.
+    private const string KnownGap = "by design: a command that reads a program's output as text does not see a line's CR (intentional-differences.md)";
 
     private static string F(string name) => $"/tmp/psb_nsb_{Environment.ProcessId}_{name}";
 
@@ -164,15 +162,14 @@ public class NativeStdioBytesTests
     [SkippableFact]
     public async Task NativeStdin_ProgramThatIgnoresStdin_DoesNotWaitForAnEndlessProducer()
     {
-        // Intermittent on the Ubuntu CI runner only (empty stdout after ~1 s; never reproduced locally or in WSL
-        // under a 4-core pin), so a failure must carry what the plain stdout comparison hides.
-        Skip.IfNot(OperatingSystem.IsWindows(), "known gap: PowerShell reports Broken pipe and drops the child output on Unix; docs/bugs/native-stdin-endless-producer-broken-pipe.md");
+        // REGRESSION: PowerShell wrote the program's stdin, reported "Broken pipe" and on Unix dropped the output
+        // (stdio-messaging.md section 6). A failure shows what the plain stdout comparison hides.
         var runner = PsBashRunner.Create().WithTimeout(20);
         Skip.If(runner.TryResolveBinary() is null, "ps-bash binary not found -- build PsBash.Shell first");
         Skip.IfNot(PwshOnPath(), "pwsh not on PATH");
         var r = await runner.RunScriptAsync("yes | pwsh -NoProfile -c 'Write-Output ok'");
         var stdout = r.Stdout.ReplaceLineEndings("\n").TrimEnd('\n');
-        Assert.True(stdout == "ok",
+        Assert.True(stdout == "ok" && r.Stderr.Length == 0,
             $"stdout='{stdout}' exit={r.ExitCode} wallMs={r.WallMs}\n--- stderr ---\n{r.Stderr}");
     }
 
@@ -231,7 +228,7 @@ public class NativeStdioBytesTests
     public Task NativeStdout_ToPipeFileTeeAndRedirect_IsExactBytes(string hex, string expectedLatin1) =>
         AssertStdoutExactAsync(hex, expectedLatin1);
 
-    [SkippableTheory(Skip = KnownGap)]
+    [SkippableTheory]
     [InlineData("610a62", "a\nb")]                       // no final newline: none added
     [InlineData("610d0a62", "a\r\nb")]                   // CR survives
     [InlineData("610d0a", "a\r\n")]
@@ -262,7 +259,7 @@ public class NativeStdioBytesTests
     public async Task NativeStdout_IntoAnotherNative_NonUtf8_IsExactBytes(string hex, string expectedLatin1) =>
         Assert.Equal(Dump(expectedLatin1), await RunAsync($"{W} {hex} | {R}"));
 
-    [SkippableTheory(Skip = KnownGap)]
+    [SkippableTheory]
     [InlineData("610a62", "a\nb")]
     [InlineData("610d0a62", "a\r\nb")]
     [InlineData("6162", "ab")]

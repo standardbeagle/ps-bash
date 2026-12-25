@@ -1,0 +1,14 @@
+PSBASH-ORACLE-CASSETTE v1
+bash-version: 5.3.9(1)-release
+exit-code: 0
+script-length: 97
+stdout-length: 6
+stderr-length: 0
+==== SCRIPT ====
+cd "$(mktemp -d)" || exit 1; n=nosuchprog_zz; $n > o 2> e; echo $?; grep -c 'command not found' e
+==== STDOUT ====
+127
+1
+
+==== STDERR ====
+

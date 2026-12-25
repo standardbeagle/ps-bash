@@ -32,7 +32,7 @@ public class CrlfLineReaderDifferentialTests
     }
 
     [SkippableFact] public Task Grep_DollarAnchor_FromRedirect() => SameAsLfCopyAsync("grep -c 'x$' < f; echo rc=$?");
-    [SkippableFact] public Task Grep_DollarAnchor_FromPipe() => SameAsLfCopyAsync("cat f | grep -c 'x$'; cat f | grep 'x$' | od -c");
+    [SkippableFact] public Task Grep_DollarAnchor_FromPipe() => SameAsLfCopyAsync("cat f | grep -c 'x$'; cat f | grep 'x$' | cut -c1-9 | od -c");
     [SkippableFact] public Task Grep_DollarAnchor_FromPrintf() =>
         SameAsLfAsync("printf 'ab x\\ncd y\\n' | grep -c 'x$'", "printf 'ab x\\r\\ncd y\\r\\n' | grep -c 'x$'");
     [SkippableFact] public Task ReadLoop_FromHereString() =>
@@ -42,7 +42,7 @@ public class CrlfLineReaderDifferentialTests
     [SkippableFact] public Task Read_Fields_FromRedirect() => SameAsLfCopyAsync("read -r a b < f; echo \"[$a][$b]\"; { read -r l; read -r m; echo \"[$l][$m]\"; } < f");
     [SkippableFact] public Task Mapfile_FromRedirect() => SameAsLfCopyAsync("mapfile -t a < f; printf '[%s]\\n' \"${a[@]}\"");
     [SkippableFact] public Task Mapfile_FromProcessSub() => SameAsLfCopyAsync("mapfile -t a < <(cat f); printf '[%s]\\n' \"${a[@]}\"");
-    [SkippableFact] public Task Sed_DollarAnchor_FromRedirect() => SameAsLfCopyAsync("sed 's/$/!/' < f; sed -n '/x$/=' < f");
+    [SkippableFact] public Task Sed_DollarAnchor_FromRedirect() => SameAsLfCopyAsync("sed 's/$/!/' < f | cut -c1-9; sed -n '/x$/=' < f");
     [SkippableFact] public Task Awk_LastField_FromRedirect() => SameAsLfCopyAsync("awk '{print $NF \"!\"}' < f; awk '/x$/{n++} END{print n}' < f");
     [SkippableFact] public Task Cut_LastField_FromRedirect() => SameAsLfCopyAsync("cut -d' ' -f2 < f | od -c");
     [SkippableFact] public Task Rev_FromRedirect() => SameAsLfCopyAsync("rev < f | od -c");

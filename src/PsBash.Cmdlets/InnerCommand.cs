@@ -113,9 +113,10 @@ internal static class InnerCommand
         // background job or a session holding secrets always through RunMerged: `& $c` would give it the process
         // environment, not the job's scalars or the session's granted secrets (no lookup hook sees a CommandInfo run
         // directly). A batch file always: PowerShell's launcher passes its arguments to cmd.exe unescaped (BatchFile). And when
-        // PowerShell would expand an argument again (`env prog '*'`, ProgramArguments).
+        // its output is written as bytes (`env prog > f`, ChildOutputForm), or PowerShell would expand an argument again (`env prog '*'`, ProgramArguments).
         if (program is not null
-            && (own is not null || StderrMerge.JoinsStdout(cmdlet) || InvokeBashNativeCommand.OwnsLaunch(cmdlet.SessionState)
+            && (own is not null || StderrMerge.JoinsStdout(cmdlet) || ChildOutputForm.WrittenAsBytes(cmdlet)
+                || InvokeBashNativeCommand.OwnsLaunch(cmdlet.SessionState)
                 || InvokeBashNativeCommand.IsBatchFile(program) || ProgramArguments.Rewritten(cmdlet, argv.Skip(1))))
         {
             try

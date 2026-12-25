@@ -51,9 +51,16 @@ internal sealed class RecordByteEncoder
     private readonly Encoder _encoder = RawBytes.Encoding.GetEncoder();
     private byte[] _buffer = new byte[1024];
 
-    /// <summary>Encodes one record's bytes (text + boundary newline) into <paramref name="sink"/>.</summary>
-    public void Encode(object? item, ByteSink sink)
+    /// <summary>Encodes one record's bytes (text + boundary newline, and what a named file's line had beside its text) into
+    /// <paramref name="sink"/>. Without <paramref name="mark"/> a file's byte-order mark is left out.</summary>
+    public void Encode(object? item, ByteSink sink, bool mark = true)
     {
+        if (BashRuntime.Beside(item) is not 0 and int beside)
+        {
+            if (!mark) beside &= ~StdoutRecord.Mark;
+            Emit(StdoutRecord.Written(BashRuntime.GetBashText(item), BashRuntime.IsExactBytes(item), beside), flush: false, sink);
+            return;
+        }
         // BashRuntime.RecordBytes, without the per-record copy: the text, plus the boundary unless exact bytes.
         Emit(BashRuntime.GetBashText(item), flush: false, sink);
         if (!BashRuntime.IsExactBytes(item)) Emit("\n", flush: false, sink);

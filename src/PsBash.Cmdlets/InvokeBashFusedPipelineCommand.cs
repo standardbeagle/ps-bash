@@ -338,6 +338,6 @@ public sealed class InvokeBashFusedPipelineCommand : BashCmdlet
     private static void RenderItem(PSObject? item, StringBuilder sb)
     {
         if (item is null) return;
-        sb.Append(BashRuntime.RecordBytes(item));
+        sb.Append(BashRuntime.WrittenBytes(item));
     }
 }

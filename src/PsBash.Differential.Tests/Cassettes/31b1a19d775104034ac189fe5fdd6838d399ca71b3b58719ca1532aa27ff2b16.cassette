@@ -1,0 +1,20 @@
+PSBASH-ORACLE-CASSETTE v1
+bash-version: 5.3.9(1)-release
+exit-code: 0
+script-length: 226
+stdout-length: 287
+stderr-length: 0
+==== SCRIPT ====
+cd "$(mktemp -d)" || exit 1; printf 'b x\r\na\r\n' > crlf; printf 'b x\r\na' > nofinal; printf 'c\r\nb x\n\r\na\r\n' > mixed; printf 'b\ra\n' > lone; for f in crlf nofinal mixed lone; do { cat -n $f; } > g; od -An -tx1 g; done
+==== STDOUT ====
+ 20 20 20 20 20 31 09 62 20 78 0d 0a 20 20 20 20
+ 20 32 09 61 0d 0a
+ 20 20 20 20 20 31 09 62 20 78 0d 0a 20 20 20 20
+ 20 32 09 61
+ 20 20 20 20 20 31 09 63 0d 0a 20 20 20 20 20 32
+ 09 62 20 78 0a 20 20 20 20 20 33 09 0d 0a 20 20
+ 20 20 20 34 09 61 0d 0a
+ 20 20 20 20 20 31 09 62 0d 61 0a
+
+==== STDERR ====
+

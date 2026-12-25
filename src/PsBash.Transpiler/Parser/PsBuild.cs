@@ -2202,6 +2202,22 @@ public static class PsBuild
     /// </summary>
     public const string ArgvLiterals = "$__psbash_argv = [string[]]$args";
 
+    /// <summary>
+    /// What stands in front of a command ps-bash starts itself when it turns out to be a program; anything else runs as it would
+    /// without it. Null: nothing asks for it.
+    /// </summary>
+    /// <param name="exactOutput">Its output is written as bytes (stdio-messaging.md section 5).</param>
+    /// <param name="pipedInput">It is a pipe stage or has a <c>&lt; f</c>: ps-bash feeds it (stdio-messaging.md section 6).</param>
+    /// <param name="records">The name is known only at run time: with piped input the stage is given the records as they are, and
+    /// feeds a program their bytes, anything else their text.</param>
+    public static string? ProgramRunner(bool exactOutput, bool pipedInput, bool records)
+        => !exactOutput && !pipedInput ? null
+            : "Invoke-BashNative " + (exactOutput ? "-ExactOutput " : "") + (pipedInput && !exactOutput ? "-PipedInput " : "")
+                + (pipedInput && records ? RunnerTakesRecords : "") + "-- ";
+
+    /// <summary>In a <see cref="ProgramRunner"/> that takes the records themselves.</summary>
+    public const string RunnerTakesRecords = "-Records ";
+
     /// <summary>The splat of <see cref="ArgvLiterals"/>.</summary>
     public const string ArgvSplat = "@__psbash_argv";
 
