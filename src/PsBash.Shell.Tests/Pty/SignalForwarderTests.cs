@@ -1,4 +1,4 @@
-// CA1416: the POSIX paths exercised here (killpg / ioctl probes, the POSIX
+// CA1416: the POSIX paths exercised here (raise / ioctl probes, the POSIX
 // branch of SignalForwarder.Install) are guarded by Skip.If(IsWindows) at every
 // call site. The analyzer cannot see through Skippable gating, so the file-level
 // suppression keeps the POSIX-only tests warning-free.
@@ -17,11 +17,10 @@ namespace PsBash.Shell.Tests.Pty;
 /// (<see cref="SignalForwarder"/>).
 ///
 /// <para><b>POSIX</b> is the primary deliverable and is fully verifiable on
-/// Linux/WSL2: the tests spawn a real child process group, install a forwarder
-/// targeting that pgid, raise the signal in-process, and assert the child
-/// group received it. The SIGINT handler sets <c>ctx.Cancel=true</c> so raising
-/// SIGINT does not kill the test host — it only re-delivers to the target
-/// group, which is exactly the production behaviour.</para>
+/// Linux/WSL2: the tests spawn a real host under a PTY, install a forwarder
+/// that signals it as the launcher does, raise the signal in-process, and
+/// assert the host received it. The handlers set <c>ctx.Cancel=true</c>, so the
+/// raised signal neither ends nor stops the test host.</para>
 ///
 /// <para><b>Windows</b> Ctrl-C / resize verification is CI-gated: ConPTY's
 /// <c>CTRL_C_EVENT</c> translation and <c>ResizePseudoConsole</c> need a real
@@ -47,7 +46,7 @@ public partial class SignalForwarderTests
         await using var pty = await PtyAllocator.AllocateAsync(cols: 80, rows: 24);
 
         using var fwd = SignalForwarder.Install(
-            hostPid: 99999,
+            signalHost: NoHost,
             pty: pty,
             isLauncherStdinTty: false);
 
@@ -67,7 +66,26 @@ public partial class SignalForwarderTests
     public void Install_WithNullPty_Throws()
     {
         Assert.Throws<ArgumentNullException>(() =>
-            SignalForwarder.Install(hostPid: 1, pty: null!, isLauncherStdinTty: true));
+            SignalForwarder.Install(NoHost, pty: null!, isLauncherStdinTty: true));
+    }
+
+    /// <summary>
+    /// REGRESSION: the launcher kept signalling the host's pid after it had waited for the host, when the pid may already
+    /// be anyone's. An ended host is waited for by the attempt itself, and its exit code is not lost by that.
+    /// </summary>
+    [SkippableFact]
+    [Trait("Platform", "Posix")]
+    public async Task Posix_SignalGroup_SendsNothingOnceTheHostHasEnded()
+    {
+        Skip.If(RuntimeInformation.IsOSPlatform(OSPlatform.Windows), "POSIX-only");
+
+        await using var pty = await PtyAllocator.AllocateAsync(cols: 80, rows: 24);
+        await using var host = PtySpawner.Spawn("/bin/sh", ["-c", "exit 7"], pty);
+        await WaitUntilEndedAsync(host.Pid);
+
+        Assert.False(host.SignalGroup(SIGTSTP));
+        Assert.Equal(7, await host.WaitForExitAsync(CancellationToken.None).WaitAsync(HangGuard.Limit));
+        Assert.False(host.SignalGroup(SIGTSTP));
     }
 
     /// <summary>
@@ -83,10 +101,8 @@ public partial class SignalForwarderTests
 
         await using var pty = await PtyAllocator.AllocateAsync(cols: 80, rows: 24);
 
-        // Target our own process group as a harmless pgid — no signal is raised
-        // in this test so nothing is actually delivered.
         var fwd = SignalForwarder.Install(
-            hostPid: Environment.ProcessId,
+            signalHost: NoHost,
             pty: pty,
             isLauncherStdinTty: true);
 
@@ -101,16 +117,11 @@ public partial class SignalForwarderTests
 
     /// <summary>
     /// The core PTY-5 POSIX deliverable: raising <c>SIGINT</c> in the launcher
-    /// process must be re-delivered via <c>killpg</c> to the host's foreground
+    /// process must be re-delivered to the host's
     /// process group, and must NOT terminate the launcher itself.
     ///
-    /// <para>Test shape: spawn a <c>sleep 30</c> child in its own process
-    /// group, install a forwarder targeting that pgid, raise <c>SIGINT</c> on
-    /// the launcher (this test process). The forwarder's handler sets
-    /// <c>ctx.Cancel=true</c> (test process survives) and <c>killpg</c>s the
-    /// child group — the sleep dies with signal 2 (exit code 130). We assert
-    /// the child exited promptly and <see cref="SignalForwarder.SigintDeliveredCount"/>
-    /// incremented.</para>
+    /// <para>The host is a <c>sleep</c>; its exit code 130 says that the signal
+    /// ended it.</para>
     /// </summary>
     [SkippableFact]
     [Trait("Platform", "Posix")]
@@ -119,48 +130,25 @@ public partial class SignalForwarderTests
         Skip.If(RuntimeInformation.IsOSPlatform(OSPlatform.Windows), "POSIX-only");
 
         await using var pty = await PtyAllocator.AllocateAsync(cols: 80, rows: 24);
-
-        // Spawn `sleep 30` as its own session/process-group leader via setsid
-        // so killpg(childPid, SIGINT) targets exactly that group — mirroring
-        // PTY-2's POSIX_SPAWN_SETSID host. setsid runs the program detached
-        // into a new session; we capture the new leader's pid.
-        using var child = StartSessionLeaderChild("sleep", "30");
+        await using var host = PtySpawner.Spawn("/bin/sh", ["-c", "echo ready; exec sleep 600"], pty);
         try
         {
-            int childPgid = child.LeaderPid; // session leader: pgid == pid
-
-            using var fwd = SignalForwarder.Install(
-                hostPid: childPgid,
-                pty: pty,
-                isLauncherStdinTty: true);
+            using var output = new StreamReader(pty.Output);
+            Assert.Equal("ready", await output.ReadLineAsync().WaitAsync(HangGuard.Limit));
+            using var fwd = SignalForwarder.Install(host.SignalGroup, pty, isLauncherStdinTty: true);
             Assert.True(fwd.IsActive);
 
-            // Raise SIGINT in THIS process. PosixSignalRegistration delivers it
-            // to the forwarder, which sets Cancel=true and killpg's the child.
-            int rc = Raise(SIGINT);
-            Assert.Equal(0, rc);
+            Assert.Equal(0, Raise(SIGINT));
 
-            // The child must die promptly from the forwarded SIGINT. Poll its
-            // liveness rather than Thread.Sleep; the bound is only the hang guard.
-            bool exited = await WaitProcessExitAsync(child.LeaderPid, HangGuard.Limit);
-            Assert.True(exited,
-                "sleep child must exit after SIGINT was forwarded to its process group");
-
-            // The launcher (this test process) survived — if Cancel had not
-            // been set, the runtime would have aborted us and the test would
-            // never reach this assert.
-            Assert.True(fwd.SigintDeliveredCount >= 1,
-                $"expected >=1 forwarded SIGINT, got {fwd.SigintDeliveredCount}");
+            Assert.Equal(130, await host.WaitForExitAsync(CancellationToken.None).WaitAsync(HangGuard.Limit));
+            Assert.True(await PollAsync(() => fwd.SigintDeliveredCount == 1, HangGuard.Limit), $"forwarded {fwd.SigintDeliveredCount} times");
         }
-        finally
-        {
-            child.Dispose();
-        }
+        finally { host.SignalGroup(SIGKILL); }
     }
 
     /// <summary>
     /// <c>SIGTSTP</c> (Ctrl-Z) forwarding: raising <c>SIGTSTP</c> in the
-    /// launcher must <c>killpg</c> the host's process group so the foreground
+    /// launcher must reach the host's process group so the foreground
     /// job receives it — and must NOT stop the launcher (a stopped launcher
     /// freezes byte pumping forever).
     ///
@@ -176,8 +164,7 @@ public partial class SignalForwarderTests
     /// discard) is the host's concern. The test child therefore installs a
     /// <c>trap ... TSTP</c> handler — which makes the signal <i>deliverable</i>
     /// (no discard, because the action is no longer the default stop) — and
-    /// exits on receipt. We assert the child exited (signal delivered to the
-    /// group) and the launcher survived.</para>
+    /// exits with a code of its own on receipt.</para>
     /// </summary>
     [SkippableFact]
     [Trait("Platform", "Posix")]
@@ -186,42 +173,21 @@ public partial class SignalForwarderTests
         Skip.If(RuntimeInformation.IsOSPlatform(OSPlatform.Windows), "POSIX-only");
 
         await using var pty = await PtyAllocator.AllocateAsync(cols: 80, rows: 24);
-
-        // Child traps SIGTSTP and exits on receipt. The trap makes SIGTSTP
-        // deliverable to this orphaned process group (a default-disposition
-        // stop would be discarded); exiting gives the test an observable
-        // "signal arrived" signal without depending on the stopped (T) state.
-        using var child = StartSessionLeaderShellLoop(
-            "trap 'exit 0' TSTP");
+        await using var host = PtySpawner.Spawn("/bin/sh", ["-c", "trap 'exit 7' TSTP; " + ReadyAndWait], pty);
         try
         {
-            int childPgid = child.LeaderPid;
-
-            using var fwd = SignalForwarder.Install(
-                hostPid: childPgid,
-                pty: pty,
-                isLauncherStdinTty: true);
+            using var output = new StreamReader(pty.Output);
+            Assert.Equal("ready", await output.ReadLineAsync().WaitAsync(HangGuard.Limit)); // before the trap was set a signal is lost
+            using var fwd = SignalForwarder.Install(host.SignalGroup, pty, isLauncherStdinTty: true);
             Assert.True(fwd.IsActive);
 
-            int rc = Raise(SIGTSTP);
-            Assert.Equal(0, rc);
+            Assert.Equal(0, Raise(SIGTSTP));
 
-            // The child must exit promptly once SIGTSTP reaches its group and
-            // fires the trap. Poll rather than sleep; the bound is only the hang guard.
-            bool exited = await WaitProcessExitAsync(child.LeaderPid, HangGuard.Limit);
-            Assert.True(exited,
-                "trap-handling child must exit after SIGTSTP was forwarded to its process group");
-
-            // The launcher (this test process) survived — if the forwarder's
-            // raw handler had let SIGTSTP stop the launcher, the test process
-            // would be frozen here and the run would time out instead.
-            Assert.True(fwd.SigtstpDeliveredCount >= 1,
-                $"expected >=1 forwarded SIGTSTP, got {fwd.SigtstpDeliveredCount}");
+            // 7 comes from the trap alone; the wait loop ends with 0.
+            Assert.Equal(7, await host.WaitForExitAsync(CancellationToken.None).WaitAsync(HangGuard.Limit));
+            Assert.True(await PollAsync(() => fwd.SigtstpDeliveredCount == 1, HangGuard.Limit), $"forwarded {fwd.SigtstpDeliveredCount} times");
         }
-        finally
-        {
-            child.Dispose();
-        }
+        finally { host.SignalGroup(SIGKILL); }
     }
 
     // ------------------------------------------------------------------
@@ -252,7 +218,7 @@ public partial class SignalForwarderTests
         await using var pty = await PtyAllocator.AllocateAsync(cols: 80, rows: 24);
 
         using var fwd = SignalForwarder.Install(
-            hostPid: Environment.ProcessId,
+            signalHost: NoHost,
             pty: pty,
             isLauncherStdinTty: true);
         Assert.True(fwd.IsActive);
@@ -299,7 +265,7 @@ public partial class SignalForwarderTests
 
         var pty = await PtyAllocator.AllocateAsync(cols: 80, rows: 24);
         using var fwd = SignalForwarder.Install(
-            hostPid: Environment.ProcessId,
+            signalHost: NoHost,
             pty: pty,
             isLauncherStdinTty: true);
 
@@ -339,7 +305,7 @@ public partial class SignalForwarderTests
         await using var pty = await PtyAllocator.AllocateAsync(cols: 80, rows: 24);
 
         var fwd = SignalForwarder.Install(
-            hostPid: Environment.ProcessId,
+            signalHost: NoHost,
             pty: pty,
             isLauncherStdinTty: true);
 
@@ -358,101 +324,32 @@ public partial class SignalForwarderTests
     private static readonly int SIGTSTP = PsBash.Core.Platform.OsSignals.ToNative(PsBash.Core.Platform.OsSignals.SIGTSTP);
     private static readonly int SIGWINCH = PsBash.Core.Platform.OsSignals.ToNative(PsBash.Core.Platform.OsSignals.SIGWINCH);
 
-    /// <summary>
-    /// A signal-forwarding test target: a child that is its own session /
-    /// process-group leader (so <c>killpg(LeaderPid, sig)</c> targets exactly
-    /// that group), mirroring PTY-2's host spawned with
-    /// <c>POSIX_SPAWN_SETSID</c>.
-    /// </summary>
-    private sealed class SessionLeaderChild : IDisposable
+    private const int SIGKILL = 9;
+
+    /// <summary>For a test that sends no signal to a host.</summary>
+    private static bool NoHost(int signal) => false;
+
+    /// <summary>The end of a host script: says that its traps are set, then waits up to a minute, so nothing outlives the tests for long.</summary>
+    private const string ReadyAndWait = "echo ready; i=0; while [ $i -lt 600 ]; do sleep 0.1; i=$((i+1)); done";
+
+    /// <summary>Wait until the process has ended, without waiting for it in the POSIX sense: it stays a zombie.</summary>
+    private static async Task WaitUntilEndedAsync(int pid)
     {
-        public required Process Wrapper { get; init; }
-        /// <summary>
-        /// PID == PGID == SID of the leader process running the workload. This
-        /// is the value passed to <c>SignalForwarder.Install(hostPid:)</c>.
-        /// </summary>
-        public required int LeaderPid { get; init; }
-
-        public void Dispose()
+        var clock = Stopwatch.StartNew();
+        while (true)
         {
-            // Kill the leader's process group, then the wrapper, best-effort.
-            try { NativeRaise.killpg(LeaderPid, 9 /* SIGKILL */); } catch { }
-            try { if (!Wrapper.HasExited) Wrapper.Kill(entireProcessTree: true); }
-            catch { }
-            Wrapper.Dispose();
+            var psi = new ProcessStartInfo("ps") { RedirectStandardOutput = true, StandardOutputEncoding = System.Text.Encoding.UTF8, UseShellExecute = false };
+            foreach (var word in new[] { "-o", "stat=", "-p", $"{pid}" }) psi.ArgumentList.Add(word);
+            using var ps = Process.Start(psi)!;
+            string state = (await ps.StandardOutput.ReadToEndAsync().WaitAsync(HangGuard.Limit)).Trim();
+            if (state.StartsWith('Z')) return;
+            Assert.True(clock.Elapsed < HangGuard.Limit, $"the host did not end (state '{state}')");
+            await Task.Delay(25);
         }
-    }
-
-    /// <summary>
-    /// Start <paramref name="program"/> as a session/process-group leader (<c>exec</c>ed, same pid).
-    /// </summary>
-    private static SessionLeaderChild StartSessionLeaderChild(string program, string args)
-        => StartSessionLeader($"exec {program} {args}");
-
-    /// <summary>
-    /// Start a session-leader child running <paramref name="prelude"/> followed by a bounded wait loop. It stays in
-    /// <c>sh</c> so a <c>trap</c> installed by <paramref name="prelude"/> remains in effect — used by the SIGTSTP
-    /// test, which needs the child to have a non-default signal disposition.
-    /// </summary>
-    private static SessionLeaderChild StartSessionLeaderShellLoop(string prelude)
-        => StartSessionLeader($"{prelude}; i=0; while [ $i -lt 600 ]; do sleep 0.1; i=$((i+1)); done");
-
-    /// <summary>
-    /// The one way these tests make a session leader: <c>perl -MPOSIX -e 'setsid; print $$; exec @ARGV' sh -c
-    /// SCRIPT</c>. perl's <c>setsid()</c> makes it a brand-new session leader (pid == pgid == sid) and prints its own
-    /// pid as the first stdout line; <c>exec</c> keeps that pid for <c>sh</c> (and for whatever <c>sh</c> execs), so
-    /// the first line is the leader pid with no <c>setpgid</c>-after-exec race. perl, not the <c>setsid</c> command:
-    /// macOS has no <c>setsid</c> binary (REGRESSION: every POSIX forwarder test failed to start there).
-    /// </summary>
-    private static SessionLeaderChild StartSessionLeader(string shScript)
-    {
-        // ArgumentList (not Arguments): each element reaches argv verbatim.
-        var psi = new ProcessStartInfo
-        {
-            FileName = "perl",
-            RedirectStandardOutput = true, StandardOutputEncoding = System.Text.Encoding.UTF8,
-            RedirectStandardError = true, StandardErrorEncoding = System.Text.Encoding.UTF8,
-            UseShellExecute = false,
-        };
-        psi.ArgumentList.Add("-MPOSIX");
-        psi.ArgumentList.Add("-e");
-        psi.ArgumentList.Add("setsid() or die \"setsid: $!\\n\"; $| = 1; print \"$$\\n\"; exec { $ARGV[0] } @ARGV or die \"exec: $!\\n\";");
-        psi.ArgumentList.Add("sh");
-        psi.ArgumentList.Add("-c");
-        psi.ArgumentList.Add(shScript);
-        var wrapper = Process.Start(psi)
-            ?? throw new InvalidOperationException("failed to start the perl setsid wrapper");
-
-        string? firstLine = wrapper.StandardOutput.ReadLine();
-        if (!int.TryParse(firstLine?.Trim(), out int leaderPid) || leaderPid <= 0)
-        {
-            try { wrapper.Kill(entireProcessTree: true); } catch { }
-            string stderr = "";
-            try { stderr = wrapper.StandardError.ReadToEnd(); } catch (InvalidOperationException) { }
-            wrapper.Dispose();
-            throw new InvalidOperationException(
-                $"setsid wrapper did not report a leader pid (got '{firstLine}'; stderr '{stderr}')");
-        }
-
-        return new SessionLeaderChild { Wrapper = wrapper, LeaderPid = leaderPid };
     }
 
     /// <summary>Raise <paramref name="sig"/> in the current process.</summary>
     private static int Raise(int sig) => NativeRaise.raise(sig);
-
-    private static async Task<bool> WaitProcessExitAsync(int pid, TimeSpan timeout)
-        => await PollAsync(() => !ProcessAlive(pid), timeout);
-
-    private static bool ProcessAlive(int pid)
-    {
-        try
-        {
-            using var p = Process.GetProcessById(pid);
-            return !p.HasExited;
-        }
-        catch (ArgumentException) { return false; } // no such process
-        catch (InvalidOperationException) { return false; }
-    }
 
     private static bool StdinIsTty()
         => !Console.IsInputRedirected;
@@ -472,8 +369,5 @@ public partial class SignalForwarderTests
     {
         [System.Runtime.InteropServices.LibraryImport("libc", SetLastError = true)]
         public static partial int raise(int sig);
-
-        [System.Runtime.InteropServices.LibraryImport("libc", SetLastError = true)]
-        public static partial int killpg(int pgrp, int sig);
     }
 }

@@ -19,6 +19,12 @@ On Windows, which keeps the `:` for hidden streams, a command that would create 
 
 **A file named like an option can be read with `<`.** `cat < -n` and `x=$(< -n)` failed. A name that begins with `-` is only a name there.
 
+**With `PSBASH_PTY=1` on Linux and macOS, a signal sent to ps-bash is passed on to its own shell only.** This concerns the opt-in
+terminal mode and a `SIGINT` or `SIGTSTP` sent to the ps-bash process, for example with `kill`; a typed Ctrl-C or Ctrl-Z takes another
+way there. In the instant in which ps-bash was starting, a `SIGTSTP` went to ps-bash's own process group instead, which could include
+the program that had started it. After the shell had ended, the signal went to its old process number, which may already belong to
+another program. Both were found by reading the code; earlier versions have them too.
+
 ## v0.15.14
 
 **On Windows, `/tmp` can no longer be the root of the drive.** `/tmp` was put together from `TEMP` each time it was used. With `TEMP`
