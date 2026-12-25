@@ -473,9 +473,9 @@ words (`$x`, `"a$y"`, `(…)`, `@(…)`) keep their emitted PowerShell value.
 An UNQUOTED `$(cmd)` / `` `cmd` `` word is word-split like an unquoted `$x`: bash expands it to TEXT,
 splits that text on `$IFS`, then glob-expands each word. The capture array only splits on LINES, so
 `for f in $(echo a b c)` used to iterate once over `a b c`. Such a word emits
-`@(ConvertTo-BashWords <the substitution's text>)` (`IsPureUnquotedCommandSubWord`; a quoted
-`"$(cmd)"` or a substitution glued into a longer word `x$(cmd)y` stays one word). The cmdlet
-(`ConvertToBashWordsCommand`, splitter = `BashWordSplitter`) follows bash's IFS rules (unset IFS =
+`@(ConvertTo-BashWords <the substitution's text>)` (a quoted `"$(cmd)"` stays one word; a substitution glued
+into a longer word `x$(cmd)y` is one word of segments, see "Word expansion: one primitive"). The cmdlet
+(`ConvertToBashWordsCommand`, engine = `BashWordFields`) follows bash's IFS rules (unset IFS =
 space/tab/newline; IFS whitespace folds and trims; every non-whitespace IFS character delimits and keeps
 empty fields, a single trailing delimiter adds none; empty IFS splits nothing), yields NO word for an
 empty / blank result (zero iterations), and expands each word containing `* ? [` against the filesystem
@@ -1101,7 +1101,74 @@ hoist wraps the stage in a script block, which used to swallow the pipe, so
 assigning a bare empty result collapses to `$null`, and
 splatting `$null` injects one spurious empty argument. This applies to both the
 general fallback path (`EmitSimple`) and the mapped passthrough path
-(`EmitPassthrough`), via `IsPureUnquotedVarWord` / `EmitCommandWithSplatArgs`.
+(`EmitPassthrough`), via `IsUnquotedSplitWord` / `EmitCommandWithSplatArgs`.
+
+### Word expansion: one primitive
+
+bash §3.5 expands a word in one pass over ALL its parts: every unquoted expansion's result is IFS-split, a
+quoted list (`"$@"`, `"${a[@]}"`, `"${@/a/X}"`, `"${a[@]@Q}"`) gives one field per element with its first
+and last element glued to the text beside it, quoted characters never glob, and a field made only of
+split text that came out empty is removed. Each word SHAPE used to have a predicate and an emission of its
+own (`IsUnquotedVarAffixWord`, `IsUnquotedDefaultAltWord`, `IsQuotedArrayAffixWord`, …), so every shape
+nobody had listed kept one field: with x='a b', `$x$x`, `~/$x`, `$x*`, `"$@"$x`, `{1,2}$x` and
+`${x/a/c d}${e}` did not split, `"${@^^}"` was one string.
+
+**Decision: one predicate, one emission, one run-time primitive.**
+
+- `PsEmitter.IsUnquotedSplitWord` (in `Parser/PsEmitter.Fields.cs`) is the ONLY "is this word split /
+  globbed?" decision, made from the AST parts: an unquoted expansion that splits (`ExpansionSplits`: not
+  a loop variable or a `$?`-style special), a quoted list part (`HasQuotedListPart`), or a glob / brace
+  word. A word it rejects is one field, emitted as before (the fast path).
+- `EmitUnquotedSplitWordArray` builds the word's SEGMENTS from its parts (never raw text) and emits them
+  through `PsBuild.WordFieldsArray` / `WordSegment`: first the static `[BashWordFields]::Words(@(kind, value,
+  …))` (~5 µs), which gives the fields unless one must be pathname-expanded (it returns null); only then the
+  `ConvertTo-BashWords -Parts` cmdlet (~90 µs) globs, on the segments already evaluated (a substitution never
+  runs twice). A lone expansion uses the same call with one segment (`WordSplitArray` for `$x`,
+  `ListFieldsArray` for `$@`); a lone `$((…))` is `NumberFieldsArray` (`BashWordFields.SplitNumber`, no glob).
+  `PsBuild.ExpandsWords` / `MayFailGlob` recognise the emitted text.
+- `IFS=: cmd $x` expands its words BEFORE the binding applies, so they read the IFS parked from before it
+  (`PsBuild.ParkShellVariable` = `BashVariableStore.Copy`, one store call: unset stays unset, empty stays
+  empty) under `__psbash_ea_IFS`, the name passed to `Words` / `SplitNumber`. A substitution in that command
+  (`$( )`, `<( )`) is a subshell of the shell from before the binding: `PsEmitter.SubstitutionBody` (the only
+  emitter of a substitution body, guard `WordFieldsGuardTests`) starts it by copying each parked value back
+  (`PsBuild.UnparkShellVariable`), emits it with no shadow, and scopes it, so `$(IFS=,; … $x)` splits on its
+  own comma and an inner `IFS=, cmd` parks its own value.
+- The kinds (`PsBash.Cmdlets.BashWordFields`): 1 quoted text, 2 pattern text (unquoted literals and glob
+  parts, never split), 3 a split value, 4 an unquoted list (values joined with IFS[0], then split), 5 a
+  quoted list, 6 a field break (between the words of a dynamic brace expansion; the next word's leading IFS
+  whitespace makes no field), 7 quoted text with no literal character (`"$@$e"`: no field when the list and
+  the value are empty, bash 5.2). Quoted extglob operators are escaped like any quoted glob character
+  (`$d/"+(a)"*` is literal `+(a)`); a Windows drive path is mapped to `C:/` before the quoted characters are
+  escaped. IFS characters are code points (a surrogate pair is never cut). In place of a kind a
+  nested group may stand: `${v:-word}` / `${v:+word}` emit `PsBuild.WordSegmentGroup`, which picks at run
+  time between the value's segments and the WORD's own segments (`${e:-'a b'}` is one field, `${e:-a b}` two,
+  `${u:-"a b"$x}` splits only `$x`). `${v:=w}` / `${v:?m}` are one split value (bash splits the assigned
+  result whole: `${e:='v w'}` is two fields).
+- `BashWordFields.Expand` tags every character (split / quoted / pattern, plus zero-width anchors for a
+  quoted null and breaks between list values), splits on IFS, and gives each field a glob pattern only
+  when it holds an active glob character (quoted `* ? [ ] \` escaped). `ConvertTo-BashWords` globs those
+  fields with the `ConvertTo-BashGlob` engine (`set -f`, nullglob, failglob honoured).
+
+The same emission serves command arguments (the RC-7 splat hoist), `for` lists, `a=( … )`, `set --`, a
+command name glued to text (`IsAffixedSplitName`) and a redirect target (one field or "ambiguous
+redirect"). Guard: `Core.Tests/WordFieldsGuardTests` (the retired shape predicates stay gone; the predicate
+and emission are defined only in `PsEmitter.Fields.cs`; that file scans no raw quote text; only `PsBuild`
+spells the segments call). Behavior: `Differential.Tests/WordFieldsDifferentialTests`, engine rules
+`Cmdlets.Tests/BashWordFieldsTests`.
+
+Quoted `*` forms (`"$*"`, `"${a[*]}"`, `"${!a[*]}"`, `"${!p*}"`) join with the first IFS character
+(`PsBuild.IfsJoinSeparator`); the parser keeps `![*]` and `!names*` apart from `![@]` / `!names`.
+
+failglob: `ConvertTo-BashGlob` throws `BashNoMatchException` and sets the line mark `$global:__BashFailGlob`.
+A subshell or `$( )` is one command to bash, so the error ends only it: the subshell scope
+(`PsBuild.ShellStateGuard`) catches it (reported to the subshell's stderr, so `( … ) 2>/dev/null` silences
+it) and restores the mark; a substitution that skips that scope but can glob gets `PsBuild.FailGlobScope`
+(catch + mark only). Without it the mark dropped the rest of the parent's line (`echo "c=$(echo zz*)"; echo $?`).
+
+Known gaps: loop variables and `$? $# $$ $!` are never split (a word with one of them beside another
+expansion splits only the other); failglob in a pipeline stage (`echo zz* | cat; echo $?`) still drops the
+rest of the line (bash runs the stage in a subshell); top-level `echo zz* 2>/dev/null` silences the message
+(bash reports it before the redirect applies).
 
 ---
 
@@ -1290,6 +1357,39 @@ operand: the callers test `IsGlobWord` / `IsBraceGlobWord` first and emit the pa
 `EmitGlobPatternExpr` instead (§4 "Pathname expansion"); `EmitWord` still renders such a word bare for the
 positions that do not expand (assignment values, `case`, `[[ ]]`, redirect targets).
 
+### Bash data never becomes PowerShell code
+
+**Invariant: bash data never becomes PowerShell code.** A word, a `~user`, an expansion's operand, a run-time
+command word, a variable's value: whatever the script holds as data reaches PowerShell only as a literal, so no
+value can end a string, a word or a statement, and no value can name a PowerShell variable. Three rules carry it:
+
+1. **All emitted text goes through `PsBuild`** (`Parser/PsBuild.cs`): the quoting primitives above, which know
+   PowerShell's whole grammar for their context (every quote mark, every word break, `$`, `{}`, line
+   continuation), and the number rule (`PsNumberLiteral`, including `MayStartStatementAsNumber` for a command
+   name such as `1e5=1`). The emitter never interpolates raw AST text (`.Value`, `.User`, `.Suffix`,
+   `.Pattern`) into PowerShell with C# `$"…{x}…"` or `+`.
+2. **The psm1 never builds code from values.** A run-time value (`Resolve-BashCommand -Words`, a background
+   job's variables) is passed as an argument (`$args`) or written as a `PsBuild.SingleQuote` literal
+   (`[PsBash.Core.Parser.PsBuild, PsBash.Transpiler]::SingleQuote(...)`); never `-replace "'", "''"`, which
+   left U+2018-U+201B live. Every `[scriptblock]::Create` / `Invoke-Expression` site is reviewed.
+3. **Text the bash parser rejects runs as PowerShell only through `PowerShellFallback.Allows`**
+   (`Transpiler/PowerShellFallback.cs`): the launcher's `-c` / script text and `flock -c`, when the text looks
+   unambiguously like PowerShell and `PSBASH_NO_PS_FALLBACK` is unset. Anything else is the bash parse error.
+
+PowerShell's word breaks are not bash's: besides space and tab it splits at VT, FF, NEL (U+0085), NBSP
+(U+00A0) and every Unicode separator (U+1680, U+2000-U+200A, U+2028, U+2029, U+202F, U+205F, U+3000), and a
+backtick before a raw CR is a line continuation. `PsBuild.IsPsWordBreak` is that set exactly, checked against
+the tokenizer over the whole BMP. A `$` before a character that cannot start a bash name (`$^`, `$:`, `$é`) is a
+literal `$` and is escaped (`$^` is a PowerShell automatic variable). Inside a string's `"$( )"` PowerShell
+counts parens without honouring quotes, so a `${…}` operand or subscript holding `(`, `)`, a backtick or a
+quote mark (`PsBuild.HostileInStringSubexpression`) leaves the string (`BracedVarLeavesString`).
+
+Guard: `Host.Tests/Transpiler/BashDataNeverCodeGuardTests` (the primitives against PowerShell's tokenizer for
+every BMP character; a corpus of ~90 syntactic positions × every hostile class, asserting the emission parses
+and a `Write-Output SENTINEL` payload never becomes a `CommandAst`; source scans of the psm1 / .ps1 resources,
+the emitter's interpolations and the C# script builders; one fallback policy). Oracle:
+`Differential.Tests/BashDataNeverCodeDifferentialTests`.
+
 ### Number-shaped words
 
 A bash word is text. PowerShell's tokenizer reads a whole unquoted `1e5`, `33441e77`, `0x10`, `0b101`, `1kb`,
@@ -1316,7 +1416,8 @@ PowerShell literal therefore goes through ONE `PsBuild` primitive that knows the
 | `'…'` | `SingleQuote` / `EscapeForSingleQuote` | every single-quote mark doubled |
 | `"…"` (no live `$`) | `DoubleQuote` / `EscapeForDoubleQuote` | backtick before `` ` ``, `$`, every double-quote mark |
 | `"…"` with live `$` (a heredoc body) | `EscapeDoubleQuoteMarks` | backtick before every double-quote mark |
-| unquoted argument text | `BarewordNeedsEscape` / `EscapeBareword` | `{` `}`, quote marks, a leading dash mark; a whole word becomes one `"…"` |
+| unquoted argument text | `BarewordNeedsEscape` / `EscapeBareword` | `{` `}`, `$`, quote marks, every PowerShell word break (`IsPsWordBreak`), a leading dash mark or `--%`; a whole word becomes one `"…"` |
+| one escaped bash character (`\x`) | `EscapeBarewordLiteral` / `EscapeBarewordChar` | `` `r `` `` `n `` `` `t `` `` `v `` `` `f ``, `` `u{XXXX} `` for non-ASCII whitespace, else a backtick before any non-alphanumeric |
 
 A pasted apostrophe (`echo it’s`) was a parse error that failed the whole script, `echo 'a‘’b'` silently
 printed `a’b`, and `echo –n x` ran `echo -n`. An ad-hoc `.Replace("'", "''")` is forbidden outside `PsBuild`
@@ -1563,6 +1664,21 @@ temp-binding "Temp bindings with unset"). The one exception is a declaration nam
 `Core.Tests/PersistentPrefixGuardTests` (every name of `s_posixSpecialBuiltins` emits the persisting frame, and
 `PsBuild.PersistSameScope` has one caller) and `Differential.Tests/TempBindingDifferentialTests` (each form, at
 top level, in a function called twice, over a `local`, with and without POSIX mode).
+
+## 7a0. A command word is never an expression
+
+PowerShell reads the first element of a statement as an EXPRESSION when it is a quoted string, a variable or a
+parenthesized expression, and prints its value. A bash command word emitted in that form ran as "print this
+text": `$'\nWrite-Output X'` printed itself with status 0 (bash: `$'\nWrite-Output X': command not found`, 127),
+because `IsExpandedCommandWord` knew every quoted part but `$'…'`. `EmitGeneralCommand` therefore checks the
+EMITTED word with `PsBuild.CommandWordReadsAsExpression` whatever spelling produced it, and puts `& ` in front
+(multi-part words flattened to one string); after `& ` the word is a name, and a missing one reaches the host's
+not-found handler. The not-found message shows a name that does not print in bash's `$'…'` form
+(`CommandNotFoundReport.NotFoundMessage`). Guard: `CommandWordExpressionGuardTests` (PowerShell's parser reads
+the transpiled text of many spellings; none may stand as an expression statement).
+
+A `${v/p/r}` operand in double quotes gets double-quote quote removal (`\" \\ \$ \``) in
+`TryEmitSubstitutionOperand`: `${v/b/"a\"b"}` replaces with `a"b`, not `"a\"b"`.
 
 ## 7a. PowerShell statement keywords are not commands
 

@@ -2295,7 +2295,7 @@ public static partial class PsEmitter
             sb.Append(" }");
             string body = sb.ToString();
             // A list that globs can fail (failglob): then the loop's status is 1, not the zero-iteration 0.
-            bool globs = (listPrelude + body).Contains("ConvertTo-BashGlob", StringComparison.Ordinal) || (listPrelude + body).Contains("ConvertTo-BashWords", StringComparison.Ordinal);
+            bool globs = (listPrelude + body).Contains("ConvertTo-BashGlob", StringComparison.Ordinal) || PsBuild.ExpandsWords(listPrelude + body);
             body = body + "; " + (globs ? PsBuild.ZeroIterationStatusAfterGlob(IterVar(depth)) : PsBuild.ZeroIterationStatus(IterVar(depth)));
             // A list expanded ahead of the loop (it can fail) runs the loop only when it did not.
             if (listPrelude.Length > 0) body = listPrelude + PsBuild.UnlessExpansionFailed(body);
@@ -2375,7 +2375,7 @@ public static partial class PsEmitter
             if (list[0].Parts is [WordPart.DoubleQuoted { Parts: [WordPart.BracedVarSub { Suffix: { } opSuffix } opVar] }]
                 && (IsArrayElementOperator(opSuffix) || IsArraySliceSuffix(opSuffix) || (opVar.Name == "@" && IsPositionalSliceSuffix(opSuffix))))
                 return EmitBracedVar(opVar);
-            if (IsArrayAllWord(list[0], out var arrName))
+            if (IsArrayAllWord(list[0], out var arrName) && list[0].Parts[0] is WordPart.DoubleQuoted)
                 return $"$(if (${arrName} -is [System.Collections.IDictionary]) {{ ${arrName}.Values }} else {{ ${arrName} }})";
             // `for k in "${!m[@]}"`: the KEYS (or indices), one iteration each.
             var keysWord = list[0].Parts switch
@@ -2392,24 +2392,8 @@ public static partial class PsEmitter
             // to command arguments but not to a for-in list, so the loop ran ONCE
             // over the whole string — a silent wrong result, not a parse error.
             // (The quoted form `for w in "$x"` correctly stays one iteration.)
-            if (IsPureUnquotedVarWord(list[0]))
-                return EmitUnquotedVarSplitArray(list[0]);
-
-            // `for f in $(cmd)` / `` `cmd` ``: the substitution's TEXT is word-split on IFS and each
-            // word glob-expanded (the capture array only splits on lines, so `$(echo a b c)` ran once).
-            if (IsPureUnquotedCommandSubWord(list[0]))
-                return EmitUnquotedSplitWordArray(list[0]);
-
-            // `for f in *.txt`: pathname expansion by the shell (relative names, no hidden files, sorted;
-            // an unmatched pattern is the one literal item, nullglob off) -- see EmitGlobPatternExpr.
-            if (IsGlobWord(list[0]) || IsBraceGlobWord(list[0]) || IsUnquotedDefaultAltWord(list[0]) || IsUnquotedPositionalListWord(list[0]) || IsUnquotedQuotedAltWord(list[0]))
-                return EmitUnquotedSplitWordArray(list[0]);
-
-            // `for i in a$x` / `=$*=`: split like bash; it used to iterate once over the literal text `a$env:x`.
-            if (UnquotedAffixExpansionIndex(list[0], ordinaryVar: true) is var affixAt and >= 0)
-                return EmitAffixWordArray(list[0], affixAt);
-            // `for w in -"${a[@]}"`: one item per element, the text glued to the first and last.
-            if (IsQuotedArrayAffixWord(list[0]))
+            // Every expansion, glob or brace word: its fields (IsUnquotedSplitWord, the one predicate).
+            if (IsUnquotedSplitWord(list[0]))
                 return EmitUnquotedSplitWordArray(list[0]);
 
             var single = EmitWord(list[0]);
@@ -2429,18 +2413,13 @@ public static partial class PsEmitter
         // into one flat array.
         bool anySplit = false;
         foreach (var word in list)
-            anySplit |= IsUnquotedSplitWord(word) || UnquotedAffixExpansionIndex(word, ordinaryVar: true) >= 0;
+            anySplit |= IsUnquotedSplitWord(word);
 
         if (anySplit)
         {
             var flat = new List<string>();
             foreach (var word in list)
             {
-                if (UnquotedAffixExpansionIndex(word, ordinaryVar: true) is var wordAffixAt and >= 0)
-                {
-                    flat.Add(EmitAffixWordArray(word, wordAffixAt));
-                    continue;
-                }
                 if (IsUnquotedSplitWord(word))
                 {
                     flat.Add(EmitUnquotedSplitWordArray(word));
@@ -5540,7 +5519,7 @@ public static partial class PsEmitter
             }
             // Behind `builtin`/`command` every operand expands like a command argument (split, globbed). A quoted array
             // (`typeset -"${a[@]}"`, a=(x foo=F)) is one operand per element: `typeset -x foo=F`.
-            if (w.Parts.All(IsExpansion) || operandsAreOrdinaryWords || IsQuotedArrayAllWord(w) || IsQuotedArrayAffixWord(w))
+            if (w.Parts.All(IsExpansion) || operandsAreOrdinaryWords || IsQuotedArrayAllWord(w) || IsQuotedListWord(w))
             {
                 // The FIELDS of `$names` are names, never code: eval gets each one single-quoted
                 // ("$(for w in $names; do printf '%s ' "${w@Q}"; done)"), so `a;echo x` stays one word.
@@ -5771,12 +5750,7 @@ public static partial class PsEmitter
         int i = 0;
         while (i < s.Length && (char.IsAsciiLetterOrDigit(s[i]) || s[i] == '_')) i++;
         if (i == 0 || char.IsAsciiDigit(s[0]) || i >= s.Length || s[i] != '[') return false;
-        int depth = 0, close = -1;
-        for (int j = i; j < s.Length; j++)
-        {
-            if (s[j] == '[') depth++;
-            else if (s[j] == ']' && --depth == 0) { close = j; break; }
-        }
+        int close = BashLexer.SubscriptClose(s, i);
         if (close < 0 || close == i + 1) return false;
         int eq = close + 1;
         if (eq + 1 < s.Length && s[eq] == '+' && s[eq + 1] == '=') { op = AssignOp.PlusEqual; eq += 2; }
@@ -8173,7 +8147,7 @@ public static partial class PsEmitter
         // nothing no command runs and the status is the substitution's (+""+"true"+""+, $(false), $(exit 42)).
         if (cmd.EnvPairs.IsEmpty && cmd.Words.Length == 1 && cmd.Words[0].Parts.Length == 1
             && cmd.Words[0].Parts[0] is WordPart.CommandSub)
-            return "$__psbash_cs = " + EmitAssignmentValue(cmd.Words[0]) + "; if ($__psbash_cs) { $__psbash_cw = @(ConvertTo-BashWords $__psbash_cs); $__psbash_cr = @($__psbash_cw | Select-Object -Skip 1); & (Resolve-BashProgram (Resolve-BashCommand $__psbash_cw[0]" + RunTimeNameLoopModeArg() + ") $__psbash_cr) @__psbash_cr }";
+            return "$__psbash_cs = " + EmitAssignmentValue(cmd.Words[0]) + "; if ($__psbash_cs) { $__psbash_cw = " + PsBuild.WordSplitArray("$__psbash_cs", WordIfs) + "; $__psbash_cr = @($__psbash_cw | Select-Object -Skip 1); & (Resolve-BashProgram (Resolve-BashCommand $__psbash_cw[0]" + RunTimeNameLoopModeArg() + ") $__psbash_cr) @__psbash_cr }";
 
         // Env-var prefix: VAR=value cmd — set VAR only for the duration of cmd,
         // then restore to its previous value to prevent leaking into the shell.
@@ -8222,7 +8196,8 @@ public static partial class PsEmitter
         if (dashName is null && cmd.Words.Length > 0)
         {
             string? numName = GetLiteralValue(cmd.Words[0]);
-            if (numName is not null && System.Text.RegularExpressions.Regex.IsMatch(numName, @"^[0-9][0-9A-Za-z_.]*$")) dashName = numName;
+            // Any name with a number prefix (`1e5=1`, `08=x` parsed as an assignment to a number): PsNumberLiteral owns the rule.
+            if (numName is not null && PsNumberLiteral.MayStartStatementAsNumber(numName)) dashName = numName;
         }
         // A command word that is a PowerShell keyword (`var`, `try`, `class`, `parallel`) would start a PowerShell statement.
         // A bash reserved word or `[[` that the parser left as a command word (after an environment prefix: `FOO=bar for`) is a name too.
@@ -8248,7 +8223,7 @@ public static partial class PsEmitter
             && (IsBareVariableCommandWord(cmd.Words[0]) || cmd.Words[0].Parts is [WordPart.DoubleQuoted { Parts: [WordPart.CommandSub] }]);
         // `${b}uiltin declare x`, `${z}ommand readonly y`: a name glued to text is split and looked up the same way. A word
         // with a path separator (`$dir/bin/tool`) keeps its path emission.
-        bool affixName = needsCallOperator && dashName is null && !dynamicName && IsUnquotedVarAffixWord(cmd.Words[0])
+        bool affixName = needsCallOperator && dashName is null && !dynamicName && IsAffixedSplitName(cmd.Words[0])
             && cmd.Words[0].Parts.All(p => p is not WordPart.Literal { Value: var lv } || lv.IndexOfAny(['/', '\\']) < 0);
         dynamicName |= affixName;
         // `$(cmd) args`, `` `true` X ``: the substitution's words split, the first is the command; none leaves the next
@@ -8256,6 +8231,18 @@ public static partial class PsEmitter
         bool cmdSubName = needsCallOperator && dashName is null && !dynamicName && cmd.Words.Length > 1
             && cmd.Words[0].Parts is [WordPart.CommandSub] && IsUnquotedSplitWord(cmd.Words[0]);
         dynamicName |= cmdSubName;
+        // A quoted or escaped command name with a static value that UnquoteBuiltinName left quoted (`"h"`, `\greet`,
+        // `$'tool'`: not a builtin, ps-bash command or function of this script) is looked up at run time as bash looks up
+        // the bare name, skipping only alias expansion: function, builtin, program (Resolve-BashCommand). Emitted
+        // `& "h"`, PowerShell took an alias of the name before a function defined at run time, and a bash alias (a global
+        // function) answered the quoted name.
+        string? quotedName = !isScriptCommand && dashName is null && !dynamicName && cmd.Words.Length > 0
+            ? QuotedCommandName(cmd.Words[0]) : null;
+        if (quotedName is not null)
+        {
+            needsCallOperator = true;
+            dynamicName = true;
+        }
         bool arrayName = dynamicName && (IsQuotedArrayAllWord(cmd.Words[0]) || IsUnquotedArrayAllWord(cmd.Words[0]));
         // `{1..10}` / `{a,b} x`: brace expansion makes several words, the first is the command (bash: `1: command not
         // found`). Emitted bare, PowerShell printed the numbers.
@@ -8278,6 +8265,17 @@ public static partial class PsEmitter
                 ? TransformWordPath(
                     FlattenPartsToDoubleQuotedString(cmd.Words[0].Parts))
                 : EmitWord(cmd.Words[0]);
+        // The one rule for every spelling: a command word PowerShell would read as an expression (a string, a
+        // variable, a number) printed itself instead of naming a command; after `& ` it is a name, and one that is
+        // not found is bash's "command not found" (127). `$'\nWrite-Output x'` once ran as a string statement.
+        if (!isScriptCommand && !needsCallOperator && !arrayName && !braceName && PsBuild.CommandWordReadsAsExpression(commandWordText))
+        {
+            needsCallOperator = true;
+            leading = "& ";
+            if (cmd.Words[0].Parts.Length > 1)
+                commandWordText = TransformWordPath(FlattenPartsToDoubleQuotedString(cmd.Words[0].Parts));
+        }
+        if (quotedName is not null) commandWordText = PsBuild.SingleQuote(quotedName);
 
         if (arrayName || braceName)
         {
@@ -8460,7 +8458,8 @@ public static partial class PsEmitter
             if (!inner.Contains(shadow, StringComparison.Ordinal)
                 && !values.Any(v => v.Contains(shadow, StringComparison.Ordinal)))
                 continue;
-            sb.Append($"$env:{shadow} = $env:{p.Name}; ");
+            // IFS through the store: an empty IFS is set, not unset (a `$env:` write of '' removes the variable).
+            sb.Append(p.Name == "IFS" ? PsBuild.ParkShellVariable(shadow, p.Name) : $"$env:{shadow} = $env:{p.Name}").Append("; ");
             parked.Add(shadow);
         }
         // The binding is exported for the command, whatever the name's attribute was.
@@ -8574,7 +8573,7 @@ public static partial class PsEmitter
     {
         // `> "$@"`, `> "${a[@]}"`: one word per element, so anything but exactly one is ambiguous too.
         // `> two-$star`: a variable glued to text is split and pathname-expanded too (star='*' writes two-bar).
-        if (IsGlobWord(word) || IsPureUnquotedVarWord(word) || IsQuotedArrayAllWord(word) || IsUnquotedVarAffixWord(word))
+        if (IsUnquotedSplitWord(word) && !HasBraceExpansion(word.Parts))
             return OneWordOrAmbiguous(EmitUnquotedSplitWordArray(word), word);
         // `> a-{one,two}`: brace expansion gives several words, also an ambiguous redirect (the array reached -Path).
         if (!word.Parts.IsDefaultOrEmpty && word.Parts.Any(p => p is WordPart.BracedTuple or WordPart.BracedRange))
@@ -8878,25 +8877,8 @@ public static partial class PsEmitter
                 entries.Add("(" + EmitAssignmentValue(new CompoundWord(keyParts)) + ")");
                 continue;
             }
-            string? first = elem.Parts.IsDefaultOrEmpty ? null : elem.Parts[0] switch
-            {
-                WordPart.Literal l => l.Value,
-                WordPart.GlobPart g => g.Pattern,
-                _ => null,
-            };
-            if (first is not { Length: > 2 } || first[0] != '[') return false;
-            string key, head;
-            ImmutableArray<WordPart> parts;
-            if (first[^1] == ']' && elem.Parts.Length > 1 && elem.Parts[1] is WordPart.Literal { Value: var eqTail } && eqTail.StartsWith('='))
-            {
-                key = first[1..^1]; head = eqTail[1..]; parts = elem.Parts.RemoveRange(0, 2);
-            }
-            else
-            {
-                int close = first.IndexOf("]=", StringComparison.Ordinal);
-                if (close < 2) return false;
-                key = first[1..close]; head = first[(close + 2)..]; parts = elem.Parts.RemoveAt(0);
-            }
+            if (!ArraySubscript.TrySplit(elem, out var subscript, out var head, out var parts)
+                || ArraySubscript.PlainText(subscript) is not { } key) return false;
             if (key.Length == 0 || key.Length > 9 || !key.All(char.IsDigit)) return false;
             if (head.Length > 0) parts = parts.Insert(0, new WordPart.Literal(head));
             entries.Add(PsBuild.SingleQuote(key));
@@ -8924,16 +8906,10 @@ public static partial class PsEmitter
         var elems = ImmutableArray.CreateBuilder<CompoundWord>(array.Elements.Length);
         foreach (var elem in array.Elements)
         {
-            string? first = elem.Parts.IsDefaultOrEmpty ? null : elem.Parts[0] switch
-            {
-                WordPart.Literal l => l.Value,
-                WordPart.GlobPart g => g.Pattern,
-                _ => null,
-            };
-            bool keyed = first is { Length: > 2 } && first[0] == '['
-                && (first.Contains("]=", StringComparison.Ordinal)
-                    || first[^1] == ']' && elem.Parts.Length > 1 && elem.Parts[1] is WordPart.Literal { Value: var eq } && eq.StartsWith('='));
+            // Keyed when the subscript (as ArraySubscript reads it) closes in the first part: `[k]=-{a,b}-`.
+            bool keyed = ArraySubscript.TrySplit(elem, out _, out _, out _, out int closePart) && closePart == 0;
             if (!keyed) { elems.Add(elem); continue; }
+            string first = ArraySubscript.TextOf(elem.Parts[0])!;
             if (!elem.Parts.Any(p => p is WordPart.BracedTuple or WordPart.BracedRange)) return null;
             any = true;
             elems.Add(new CompoundWord(elem.Parts.SetItem(0, new WordPart.SingleQuoted(first!))));
@@ -8946,16 +8922,9 @@ public static partial class PsEmitter
     {
         foreach (var elem in array.Elements)
         {
-            string? first = elem.Parts.IsDefaultOrEmpty ? null : elem.Parts[0] switch
-            {
-                WordPart.Literal l => l.Value,
-                WordPart.GlobPart g => g.Pattern,
-                _ => null,
-            };
-            if (first is not { Length: > 2 } || first[0] != '[') continue;
-            int close = first.IndexOf(']');
-            if (close > 1 && !first.AsSpan(1, close - 1).ContainsAnyExceptInRange('0', '9')) continue;
-            if (close > 1) return true;
+            if (ArraySubscript.TrySplit(elem, out var key, out _, out _) && ArraySubscript.PlainText(key) is { } text
+                && text.AsSpan().ContainsAnyExceptInRange('0', '9'))
+                return true;
         }
         return false;
     }
@@ -9002,42 +8971,24 @@ public static partial class PsEmitter
     {
         key = head = "";
         parts = default;
-        // The lexer reads the subscript `[k1]` as a glob part, then `=v1` as a literal; a single-quoted key
-        // (`['$k']=v`) arrives as `[`, the quoted part, then `]=v`: join the run up to the `]=`.
-        var firstText = new StringBuilder();
-        int used = 0;
-        while (used < elem.Parts.Length)
+        // The subscript's parts as ArraySubscript reads them (`[k1]`, `['a]=b']`, `[` 'k' `]`): its raw text, a
+        // single-quoted part quoted again as one bash word (PsBuild.BashSingleQuote), for the quote removal below. An
+        // expansion makes it no static key. The key reaches PowerShell only through PsBuild.SingleQuote.
+        if (!ArraySubscript.TrySplit(elem, out var keyParts, out head, out parts)) return false;
+        var keyText = new StringBuilder();
+        foreach (var part in keyParts)
         {
-            string? piece = elem.Parts[used] switch
+            string? piece = part switch
             {
                 WordPart.Literal l => l.Value,
                 WordPart.GlobPart g => g.Pattern,
-                WordPart.SingleQuoted sq when used > 0 => "'" + sq.Value + "'",
+                WordPart.SingleQuoted sq => PsBuild.BashSingleQuote(sq.Value),
                 _ => null,
             };
-            if (piece is null) break;
-            firstText.Append(piece);
-            used++;
-            if (piece.Contains("]=", StringComparison.Ordinal)
-                || (piece.EndsWith(']') && used < elem.Parts.Length && elem.Parts[used] is WordPart.Literal { Value: var nx } && nx.StartsWith('=')))
-                break;
+            if (piece is null) return false;
+            keyText.Append(piece);
         }
-        string first = firstText.ToString();
-        if (used == 0 || first.Length <= 2 || first[0] != '[') return false;
-        if (first[^1] == ']' && elem.Parts.Length > used && elem.Parts[used] is WordPart.Literal { Value: var eqTail } && eqTail.StartsWith('='))
-        {
-            key = first[1..^1];
-            head = eqTail[1..];
-            parts = elem.Parts.RemoveRange(0, used + 1);
-        }
-        else
-        {
-            int close = first.IndexOf("]=", StringComparison.Ordinal);
-            if (close < 2) return false;
-            key = first[1..close];
-            head = first[(close + 2)..];
-            parts = elem.Parts.RemoveRange(0, used);
-        }
+        key = keyText.ToString();
         // `['a+1']=c` / `["q r"]=2` / `["k\"j"]=v`: the subscript is raw text, so it gets bash's quote removal
         // (BashQuoting); stripping only the outer quotes kept `k\"j` as the key.
         if (key.Length == 0 || (!numericKeysAllowed && key.All(char.IsDigit))) return false;
@@ -9055,46 +9006,18 @@ public static partial class PsEmitter
     {
         keyExpr = head = "";
         parts = default;
-        var keyParts = ImmutableArray.CreateBuilder<WordPart>();
+        if (!ArraySubscript.TrySplit(elem, out var subscript, out head, out parts)) return false;
         bool expands = false;
-        for (int used = 0; used < elem.Parts.Length; used++)
+        var keyParts = ImmutableArray.CreateBuilder<WordPart>(subscript.Length);
+        foreach (var p in subscript)
         {
-            var p = elem.Parts[used];
-            string? text = p switch { WordPart.Literal l => l.Value, WordPart.GlobPart g => g.Pattern, _ => null };
-            if (used == 0)
-            {
-                if (text is not { Length: > 0 } || text[0] != '[') return false;
-                text = text[1..];
-            }
-            if (text is null)
-            {
-                if (p is not (WordPart.SingleQuoted or WordPart.EscapedLiteral)) expands = true;
-                keyParts.Add(p);
-                continue;
-            }
-            int close = text.IndexOf("]=", StringComparison.Ordinal);
-            if (close >= 0)
-            {
-                if (close > 0) keyParts.Add(new WordPart.Literal(text[..close]));
-                head = text[(close + 2)..];
-                parts = elem.Parts.RemoveRange(0, used + 1);
-            }
-            else if (text.EndsWith(']') && used + 1 < elem.Parts.Length && elem.Parts[used + 1] is WordPart.Literal { Value: var eq } && eq.StartsWith('='))
-            {
-                if (text.Length > 1) keyParts.Add(new WordPart.Literal(text[..^1]));
-                head = eq[1..];
-                parts = elem.Parts.RemoveRange(0, used + 2);
-            }
-            else
-            {
-                if (text.Length > 0) keyParts.Add(new WordPart.Literal(text));
-                continue;
-            }
-            if (!expands || keyParts.Count == 0) return false;
-            keyExpr = "([string](" + FlattenPartsToDoubleQuotedString(keyParts.ToImmutable()) + "))";
-            return true;
+            if (p is not (WordPart.Literal or WordPart.GlobPart or WordPart.SingleQuoted or WordPart.EscapedLiteral)) expands = true;
+            // A glob part's text is plain here: the subscript expands like a double-quoted word.
+            keyParts.Add(p is WordPart.GlobPart g ? new WordPart.Literal(g.Pattern) : p);
         }
-        return false;
+        if (!expands || keyParts.Count == 0) return false;
+        keyExpr = "([string](" + FlattenPartsToDoubleQuotedString(keyParts.ToImmutable()) + "))";
+        return true;
     }
     private static string EmitAssignmentValue(CompoundWord? value)
     {
@@ -9539,13 +9462,16 @@ public static partial class PsEmitter
 
     /// <summary>
     /// A <c>${.}</c> that must not be emitted inside a PS string's <c>$( )</c>: its argument word holds a command
-    /// substitution, or its operator argument or subscript holds a double-quote mark (<c>"</c>, U+201C-U+201E).
+    /// substitution, or its operator argument or subscript holds a character PowerShell's scan of an in-string
+    /// <c>$( )</c> misreads (<see cref="PsBuild.HostileInStringSubexpression"/>): a paren (<c>"${u:-x)}"</c> nested
+    /// <c>'x)'</c> there; a <c>)</c> or a single-quote mark in it ended the <c>$( )</c> early or left a string open, and
+    /// the whole script failed to parse), a backtick, or a double-quote mark (<c>"</c>, U+201C-U+201E).
     /// PowerShell rewrites those marks even inside a literal nested in the <c>$( )</c> of an expandable string:
     /// <c>"$('a""b')"</c> is <c>a"b</c> (a pair becomes one, a backtick before one is consumed), so
     /// <c>echo "${u:-a\"\"b}"</c> printed <c>a"b</c> and <c>"${m[kU+201C U+201D]}"</c> read another key. Such a word is a join.
     /// </summary>
     private static bool BracedVarLeavesString(WordPart.BracedVarSub b)
-        => (b.ArgWord is { } arg && ContainsCommandSub(arg)) || HasDoubleQuoteMark(b.Suffix) || HasDoubleQuoteMark(b.Name);
+        => (b.ArgWord is { } arg && ContainsCommandSub(arg)) || PsBuild.HostileInStringSubexpression(b.Suffix) || PsBuild.HostileInStringSubexpression(b.Name);
 
     // A ${...} anywhere in the word (also inside "...") that BracedVarLeavesString.
     private static bool HasStringHostileVar(ImmutableArray<WordPart> parts)
@@ -9555,13 +9481,6 @@ public static partial class PsEmitter
             if (p is WordPart.BracedVarSub b && BracedVarLeavesString(b)) return true;
             if (p is WordPart.DoubleQuoted dq && HasStringHostileVar(dq.Parts)) return true;
         }
-        return false;
-    }
-    private static bool HasDoubleQuoteMark(string? text)
-    {
-        if (text is null) return false;
-        foreach (char c in text)
-            if (PsBuild.IsDoubleQuoteMark(c)) return true;
         return false;
     }
 
@@ -9696,6 +9615,11 @@ public static partial class PsEmitter
             // double-quoted string for every x (`` `n `` is a newline, `` `' `` a quote pair).
             else if (part is WordPart.EscapedLiteral esc)
                 sb.Append(EscapeForDoubleQuoteNested(esc.Value));
+            // A glob fragment in a string value is its text (no pathname expansion in a string or an assignment), escaped
+            // like any literal. REGRESSION: its raw pattern went into the "..." (`"${u:-+(<U+201C>) + (cmd) + (<U+201C>)}"`
+            // closed the PowerShell string and ran cmd). Guard BashDataNeverCodeGuardTests.
+            else if (part is WordPart.GlobPart globText)
+                sb.Append(EscapeForDoubleQuoteNested(globText.Pattern));
             // A NESTED expansion (e.g. ${x:-${y:-z}}) must be emitted in double-quote
             // context: its bare form `($env:y ?? "z")` carries raw `"`, which would
             // break out of this surrounding "...". The inDoubleQuote form uses `$(...)`
@@ -9927,34 +9851,24 @@ public static partial class PsEmitter
         // With 2+ brace parts, compute the full Cartesian product across all segments
         // (each brace contributes its item list; every other part is one literal segment).
         int braceCount = 0;
-        bool dynamicPart = false;
         foreach (var p in parts)
-        {
-            if (p is WordPart.BracedTuple or WordPart.BracedRange)
-            {
-                braceCount++;
-                // `{$a,b}`: an item with an expansion is text that must be expanded, not printed.
-                if (p is WordPart.BracedTuple t && t.Items.Any(i => i.Contains('$') || i.Contains('`')))
-                    dynamicPart = true;
-                else if (braceCount == 1 && ReferenceEquals(p, parts[0]) && p is WordPart.BracedTuple lead && lead.Items.Any(i => i.StartsWith('~')))
-                    dynamicPart = true;
-            }
-            else if (p is not (WordPart.Literal or WordPart.EscapedLiteral or WordPart.SingleQuoted or WordPart.GlobPart))
-                dynamicPart = true;
-        }
-        if (HasTildeBeforeBrace(parts)) dynamicPart = true;
+            if (p is WordPart.BracedTuple or WordPart.BracedRange) braceCount++;
         // `{a,b}$x`, `{1..3}"$y"`, `{a,b}$(cmd)`: a non-literal part cannot be spliced into a single-quoted
-        // item (it emitted `a$env:x`). Build each combination as a part list and emit it as one expansion-aware word.
-        if (dynamicPart)
+        // item (it emitted `a$env:x`). Each combination is a part list, emitted as one expansion-aware word.
+        if (DynamicBraceCombos(parts) is { } dynCombos)
         {
-            var combos = BraceWords(parts, BraceAlternatives);
             // A word with no quoted part that comes out empty is dropped (DropsEmptyBraceWord): known now when its text
             // is literal (`{a,}`), at run time when it holds an expansion (`{$a,b}_c` with `$a_c` unset). A quoted one
             // stays (`{"$a",b}`). A run-time drop needs the `;` form: in a comma list an empty pipeline is a $null item.
-            var elements = new List<string>(combos.Count);
+            var elements = new List<string>(dynCombos.Count);
             bool runtimeDrop = false;
-            foreach (var combo in combos)
-                runtimeDrop |= AddBraceElement(elements, combo);
+            foreach (var combo in dynCombos)
+            {
+                string word = FlattenPartsToDoubleQuotedString(combo);
+                if (!DropsEmptyBraceWord(combo)) elements.Add(word);
+                else if (TryGetPureLiteralText(combo, out var text)) { if (text.Length > 0) elements.Add(word); }
+                else { elements.Add($"({word} | Where-Object {{ $_ -ne '' }})"); runtimeDrop = true; }
+            }
             return $"@({string.Join(runtimeDrop ? "; " : ",", elements)})";
         }
         if (braceCount >= 2)
@@ -10152,7 +10066,8 @@ public static partial class PsEmitter
     {
         WordPart.Literal lit => lit.Value,
         // `\b`, `\e`, `\n`... are plain letters in bash; a backtick before one would be a PowerShell escape (bell, ESC, LF).
-        WordPart.EscapedLiteral el => el.Value.Length == 1 && char.IsAsciiLetterOrDigit(el.Value[0]) ? el.Value : $"`{el.Value}",
+        // An escaped CR is `r: a backtick before a raw CR is PowerShell's line continuation (PsBuild.EscapeBarewordChar).
+        WordPart.EscapedLiteral el => PsBuild.EscapeBarewordLiteral(el.Value),
         WordPart.SingleQuoted sq => PsBuild.SingleQuote(sq.Value),
         WordPart.AnsiCQuoted aq => EmitAnsiCQuoted(aq),
         WordPart.DoubleQuoted dq => EmitDoubleQuoted(dq),
@@ -10176,8 +10091,9 @@ public static partial class PsEmitter
             "+" => "$($env:PWD ?? '~+')",      // ~+  -> $PWD (the shell form, docs/specs/paths.md)
             "-" => "$($env:OLDPWD ?? '~-')",   // ~-  -> $OLDPWD
             // ~user / ~N (dirstack) have no faithful PowerShell equivalent; keep
-            // the literal `~user` (degrade) rather than emitting a bogus var.
-            _ => $"~{ts.User}",
+            // the literal `~user` (degrade) rather than emitting a bogus var. Bash text: escaped
+            // through PsBuild like any literal (a U+2019 in `~x` + U+2019 opened a PowerShell string).
+            _ => PsBuild.EscapeBareword("~" + ts.User, atWordStart: false),
         },
         WordPart.GlobPart gp => NormalizePosixGlobClasses(gp.Pattern),
         WordPart.BracedTuple bt => FormatBraceArray(new List<string>(bt.Items)),
@@ -10420,7 +10336,9 @@ public static partial class PsEmitter
             && !inner.Contains(PsBuild.BashPidRead, StringComparison.Ordinal)
             // ... and so does `$(echo $BASH_SUBSHELL)`, whose depth the scope raises.
             && !inner.Contains(PsBuild.SubshellDepthRead, StringComparison.Ordinal)
-            ? inner : PsBuild.ShellStateScope(WithSubshellExitTrap(inner));
+            // A glob or split word can fail (failglob): that ends only the substitution, never the parent's line.
+            ? (PsBuild.MayFailGlob(inner) ? PsBuild.FailGlobScope(inner) : inner)
+            : PsBuild.ShellStateScope(WithSubshellExitTrap(inner));
     }
 
     /// <summary><c>command [--] exec cmd ...</c> / <c>eval</c> / <c>source</c> / <c>.</c>, with no option: a builtin that runs
@@ -10482,10 +10400,34 @@ public static partial class PsEmitter
     }
 
     private static string EmitCommandSub(WordPart.CommandSub cs)
+        => $"$({SubstitutionBody((Command)cs.Body)} | ConvertTo-BashCapture)";
+
+    /// <summary>
+    /// THE body of a substitution (<c>$( )</c>, <c>&lt;( )</c>, a <c>$( )</c> inside <c>$(( ))</c>): the captured body at
+    /// the head of its pipeline (<see cref="PipelineHead"/>, the subshell scope when it needs one).
+    /// <para>A substitution is a subshell of the shell as it was BEFORE the enclosing command's own <c>VAR=v</c> bindings:
+    /// bash expands a command's words, substitutions included, before it binds them. Inside an env-prefix command
+    /// (<see cref="WithEnvShadow"/>) the body therefore starts by putting each parked value back into its variable, is
+    /// emitted with no shadow of its own, and runs in the subshell scope, which undoes that when it ends. So the body's
+    /// reads, its own assignments and the programs it runs all see one variable: <c>IFS=: printf '&lt;%s&gt;' $(IFS=,;
+    /// printf '[%s]' $x)</c> with x='a,b c' splits the inner <c>$x</c> on the comma the body set (it split on the parked
+    /// IFS, and an inner binding reused and then cleared the outer's parked name). Guard: <c>WordFieldsGuardTests</c>.</para>
+    /// </summary>
+    /// <param name="body">The substitution's command.</param>
+    /// <param name="dqNested">The substitution is emitted INTO a double-quoted string (<see cref="_dqNestDepth"/>).</param>
+    private static string SubstitutionBody(Command body, bool dqNested = false)
     {
-        var body = (Command)cs.Body;
-        string inner = EmitCaptured(body, scoped: true);
-        return $"$({PipelineHead(body, inner)} | ConvertTo-BashCapture)";
+        var shadow = _envPrefixShadow;
+        _envPrefixShadow = null;
+        if (dqNested) _dqNestDepth++;
+        string inner;
+        try { inner = EmitCaptured(body, scoped: true); }
+        finally { _envPrefixShadow = shadow; if (dqNested) _dqNestDepth--; }
+        if (shadow is null || shadow.Count == 0) return PipelineHead(body, inner);
+        var unpark = new StringBuilder();
+        foreach (var name in shadow.Order(StringComparer.Ordinal))
+            unpark.Append(PsBuild.UnparkShellVariable(name, EnvShadowPrefix + name)).Append("; ");
+        return PsBuild.ShellStateScope(WithSubshellExitTrap(unpark + inner));
     }
 
     /// <summary>
@@ -10504,34 +10446,23 @@ public static partial class PsEmitter
         // This `$( … )` is emitted INTO a double-quoted string, so everything inside
         // it sits one string level deeper (see _dqNestDepth). `nested: false` is the
         // same value used as a bare argument expression (no enclosing string).
-        if (nested) _dqNestDepth++;
-        string inner;
-        try { inner = EmitCaptured(body, scoped: true); }
-        finally { if (nested) _dqNestDepth--; }
+        string head = SubstitutionBody(body, dqNested: nested);
         // The newline join uses [char]10, NOT a "`n" literal — the SAME reason
         // EmitArithCommandSubValue does. This fragment can land inside an
         // arbitrarily nested "$( … )", where the OUTER string scanner consumes
         // the backtick escape and the inner string ends early ("The string is
         // missing the terminator"). Hit git-completion.bash, where a command sub
         // nested two double-quote levels deep broke the whole file's parse.
-        return $"{CommandSubStringPrefix}{PipelineHead(body, inner)} | ConvertTo-BashCapture -Join)))";
+        return $"{CommandSubStringPrefix}{head} | ConvertTo-BashCapture -Join)))";
     }
 
     // `<( ... )` is a subshell as `$( ... )` is: the same scope (PipelineHead), so `cat <(f)` with f calling exit, or
     // turning -e on and failing, ends only the substitution. Without it the run-time exit ended the whole script.
     private static string EmitProcessSub(WordPart.ProcessSub ps)
-    {
-        var body = (Command)ps.Body;
-        string inner = EmitCaptured(body, scoped: true);
-        return $"(Invoke-ProcessSub {{ {PipelineHead(body, inner)} }})";
-    }
+        => $"(Invoke-ProcessSub {{ {SubstitutionBody((Command)ps.Body)} }})";
 
     private static string EmitProcessSubPipeline(WordPart.ProcessSub ps)
-    {
-        var body = (Command)ps.Body;
-        string inner = EmitCaptured(body, scoped: true);
-        return $"(Invoke-ProcessSubPipeline {{ {PipelineHead(body, inner)} }})";
-    }
+        => $"(Invoke-ProcessSubPipeline {{ {SubstitutionBody((Command)ps.Body)} }})";
 
     private static string EmitArithSub(WordPart.ArithSub arith)
         => $"$({EmitArithmeticInvocation(arith.Expr)})";
@@ -10731,8 +10662,7 @@ public static partial class PsEmitter
         // An empty substitution (`$(( $() + 1 ))`) expands to nothing, which bash then
         // evaluates as the empty operand of a unary `+` — i.e. zero.
         if (body is null) return "'0'";
-        string inner = EmitCaptured(body, scoped: true);
-        return $"$((@({PipelineHead(body, inner)} | ConvertTo-BashCapture) -join [string][char]10).Trim())";
+        return $"$((@({SubstitutionBody(body)} | ConvertTo-BashCapture) -join [string][char]10).Trim())";
     }
 
     /// <summary>
@@ -10962,191 +10892,13 @@ public static partial class PsEmitter
                 "word; guard with IsPureUnquotedVarWord."),
         };
 
-        return PsBuild.WordSplitArray(varRef);
+        return PsBuild.WordSplitArray(varRef, WordIfs);
     }
 
-    /// <summary>
-    /// True when <paramref name="word"/> is a single bare (unquoted) command substitution
-    /// (<c>$(cmd)</c> or <c>`cmd`</c>): bash word-splits its output on IFS and glob-expands each word.
-    /// A substitution mixed into a longer word (<c>x$(cmd)y</c>) or inside quotes is not "pure" here.
-    /// </summary>
-    private static bool IsPureUnquotedCommandSubWord(CompoundWord word)
-        => word.Parts.Length == 1 && word.Parts[0] is WordPart.CommandSub;
-
-    /// <summary>A word whose expansion is word-split (and elided when empty): see RC-7 and
-    /// <see cref="IsPureUnquotedCommandSubWord"/>.</summary>
-    private static bool IsUnquotedSplitWord(CompoundWord word)
-        => IsPureUnquotedVarWord(word) || IsUnquotedPositionalListWord(word) || IsPureUnquotedCommandSubWord(word) || IsGlobWord(word)
-           || IsBraceGlobWord(word) || IsArrayValuedWord(word) || IsUnquotedDefaultAltWord(word) || IsUnquotedElementWord(word) || IsUnquotedPositionalOpWord(word)
-           || IsUnquotedPositionalAffixWord(word) || IsUnquotedVarAffixWord(word) || IsQuotedArrayAffixWord(word) || IsUnquotedQuotedAltWord(word)
-           || IsUnquotedPositionalSliceWord(word);
-
-    /// <summary>
-    /// Bare <c>${@:2:2}</c> / <c>${*: -1}</c>: the slice is a list of parameters, each split again like bare <c>$@</c>.
-    /// Emitted as one argument it was an array beside the other words (<c>echo ${@:2:2} ${*: -1}</c>: "Cannot convert
-    /// System.Object[] to System.String").
-    /// </summary>
-    private static bool IsUnquotedPositionalSliceWord(CompoundWord word)
-        => word.Parts is [WordPart.BracedVarSub { Name: "@" or "*", Suffix: { } s }] && IsPositionalSliceSuffix(s);
-
-    /// <summary>
-    /// Bare <c>${x+"$x"}</c> / <c>${x:+"--opt=$x"}</c> / <c>${a[@]+"${a[@]}"}</c>: the quoted alternative is its words when it is
-    /// chosen and NO word when it is not (x unset: <c>for e in ${x+"$x"}</c> runs zero times). It was one empty argument.
-    /// </summary>
-    private static bool IsUnquotedQuotedAltWord(CompoundWord word)
-        => word.Parts is [WordPart.BracedVarSub { Suffix: { } s, Name: var n, ArgWord: { } aw }]
-           && aw is [WordPart.DoubleQuoted] && n is not ("@" or "*") && QuotedAltOp(s) is not null;
-
-    /// <summary>`:+` / `+` for an alternative suffix, read past the `!indirect` mark of <c>${!r+word}</c>; null otherwise.</summary>
-    private static string? QuotedAltOp(string suffix)
-    {
-        string s = suffix.StartsWith("!indirect", StringComparison.Ordinal) ? suffix["!indirect".Length..] : suffix;
-        return s.StartsWith(":+", StringComparison.Ordinal) ? ":+" : s.StartsWith('+') ? "+" : null;
-    }
-
-    /// <summary>The words of an <see cref="IsUnquotedQuotedAltWord"/> word: the same expansion with the alternative <c>x</c>
-    /// tells whether the alternative is chosen (every name form goes through the one operator path), then the quoted word.</summary>
-    private static string EmitQuotedAltWordArray(CompoundWord word)
-    {
-        var bvs = (WordPart.BracedVarSub)word.Parts[0];
-        string op = (bvs.Suffix!.StartsWith("!indirect", StringComparison.Ordinal) ? "!indirect" : "") + QuotedAltOp(bvs.Suffix)!;
-        string probe = EmitBracedVar(new WordPart.BracedVarSub(bvs.Name, op + "x", ImmutableArray.Create<WordPart>(new WordPart.Literal("x"))));
-        var alt = new CompoundWord(bvs.ArgWord!.Value);
-        string words = IsUnquotedSplitWord(alt) ? EmitUnquotedSplitWordArray(alt) : EmitArgWord(alt);
-        return "@(if ([string](" + probe + ") -ceq 'x') { " + words + " })";
-    }
-
-    /// <summary>Bare <c>${@#a}</c> / <c>${*/x/y}</c> / <c>${@%d}</c>: the operator applies to each parameter, so the result is a list of words.</summary>
-    private static bool IsUnquotedPositionalOpWord(CompoundWord word)
-        => word.Parts is [WordPart.BracedVarSub { Name: "@" or "*", Suffix: { Length: > 0 } s }] && (s[0] is '^' or ',' || s.Length > 1 && s[0] is '/' or '%' or '#'
-           || s == "@a"); // bare `${@@a}`: every result is empty, so no word at all (it printed one space per parameter)
-
-    /// <summary>Bare <c>$@</c> / <c>$*</c> (also <c>${@}</c>): every parameter, each split again on IFS and globbed.</summary>
+    /// <summary>Bare <c>$@</c> / <c>$*</c> (also <c>${@}</c>): every parameter (<c>set $@ x</c> starts the parameters).</summary>
     private static bool IsUnquotedPositionalListWord(CompoundWord word)
         => word.Parts is [WordPart.SimpleVarSub { Name: "@" or "*" }]
            or [WordPart.BracedVarSub { Name: "@" or "*", Suffix: null }];
-
-    /// <summary>
-    /// The index of the one unquoted expansion in a word that glues literal or quoted text to it: <c>=$*=</c>, <c>a$@</c>,
-    /// and with <paramref name="ordinaryVar"/> also <c>a$x</c> / <c>$x.bak</c>. -1 when the word is not that shape (no text,
-    /// two expansions, a glob, a substitution, an operator). bash splits such a word: see BashWordSplitter.AffixFields.
-    /// </summary>
-    private static int UnquotedAffixExpansionIndex(CompoundWord word, bool ordinaryVar)
-    {
-        if (word.Parts.Length < 2) return -1;
-        int found = -1;
-        for (int i = 0; i < word.Parts.Length; i++)
-        {
-            var p = word.Parts[i];
-            string? name = p switch { WordPart.SimpleVarSub s => s.Name, WordPart.BracedVarSub { Suffix: null } b => b.Name, _ => null };
-            // `[$(echo " ")]`, `x$(cmd)y`: an unquoted command substitution glued to text splits the same way (it was
-            // one argument, so `$(echo " ")]` kept the space).
-            // `${v:-AxBxC}x`, `${f%.c}.o`: an operator result glued to text is split like the bare `${v:-.}` word.
-            if ((name is not null && (name is "@" or "*" || ordinaryVar && (IsOrdinaryVarName(name) || name.Length > 0 && name.All(char.IsAsciiDigit))))
-                || (ordinaryVar && p is WordPart.CommandSub)
-                || (ordinaryVar && p is WordPart.BracedVarSub { Suffix: not null, Name: var opName } && opName is not ("@" or "*")
-                    && IsUnquotedDefaultAltWord(new CompoundWord(ImmutableArray.Create(p)))))
-            {
-                if (found >= 0) return -1;
-                found = i;
-                continue;
-            }
-            if (p is not (WordPart.Literal or WordPart.EscapedLiteral or WordPart.SingleQuoted or WordPart.DoubleQuoted)) return -1;
-        }
-        return found;
-    }
-
-    /// <summary>
-    /// The PATTERN text (<see cref="EmitGlobPatternExpr"/>) of what is glued to an unquoted expansion: its quoted parts are
-    /// escaped, so <c>"$x"$e</c> with x='a[b]' names <c>a[b]</c>, never <c>ab</c>. The start is mapped like a path word's, in
-    /// the spelling <see cref="AffixPrefixExpr"/> gives it.
-    /// </summary>
-    private static string AffixPatternExpr(ImmutableArray<WordPart> parts, bool atWordStart)
-    {
-        if (atWordStart && !_operandsAreText)
-        {
-            if (TryStripTmpPrefix(parts, out var rest))
-                return "([PsBash.Cmdlets.BashGlobText]::Escape(" + PsBuild.TempDirExpr + ") + '/'"
-                    + (rest.IsDefaultOrEmpty ? "" : " + " + EmitGlobPatternExpr(new CompoundWord(rest), mapPaths: false)) + ")";
-            if (parts[0] is WordPart.Literal { Value: var first } && TryTranslateMsysDrivePath(first, out var drive))
-                parts = parts.SetItem(0, new WordPart.EscapedLiteral(drive));
-        }
-        return EmitGlobPatternExpr(new CompoundWord(parts), mapPaths: false);
-    }
-
-    /// <summary>The text before an affixed expansion, mapped like a path word's start: <c>/tmp/a$x</c> names the temp directory
-    /// and <c>/c/Users/$x</c> the drive, as <see cref="TransformWordPath"/> does for the unsplit word.</summary>
-    private static string AffixPrefixExpr(ImmutableArray<WordPart> prefix)
-    {
-        if (!_operandsAreText && TryStripTmpPrefix(prefix, out var rest))
-            return "(" + PsBuild.TempDirExpr + " + '/'" + (rest.IsDefaultOrEmpty ? "" : " + " + FlattenPartsToDoubleQuotedString(rest)) + ")";
-        if (!_operandsAreText && prefix[0] is WordPart.Literal { Value: var first } && TryTranslateMsysDrivePath(first, out var drive))
-            return FlattenPartsToDoubleQuotedString(prefix.SetItem(0, new WordPart.Literal(drive)));
-        return FlattenPartsToDoubleQuotedString(prefix);
-    }
-
-    /// <summary><c>=$*=</c> / <c>a$@</c> unquoted: one field per parameter (each split on IFS), the text glued to the first and last.</summary>
-    private static bool IsUnquotedPositionalAffixWord(CompoundWord word) => UnquotedAffixExpansionIndex(word, ordinaryVar: false) >= 0;
-
-    /// <summary><c>a$x</c> / <c>$x.c</c> / <c>"q"$x</c> / <c>f=$x</c> unquoted: the variable's value is split on IFS, the text glued to the
-    /// first and last field (x='a b': <c>a$x</c> is <c>aa</c> <c>b</c>). A word with a glob keeps its glob form.</summary>
-    private static bool IsUnquotedVarAffixWord(CompoundWord word)
-        => UnquotedAffixExpansionIndex(word, ordinaryVar: true) >= 0 && !IsGlobWord(word) && !IsBraceGlobWord(word);
-
-    /// <summary>The fields of an affixed expansion word (see <see cref="UnquotedAffixExpansionIndex"/>), as an array expression.
-    /// The prefix and suffix are pattern text (<see cref="AffixPatternExpr"/>), the value is what it is.</summary>
-    private static string EmitAffixWordArray(CompoundWord word, int idx)
-    {
-        var parts = word.Parts;
-        string pre = idx == 0 ? "''" : AffixPatternExpr(ImmutableArray.Create(parts, 0, idx), atWordStart: true);
-        string suf = idx == parts.Length - 1 ? "''" : AffixPatternExpr(ImmutableArray.Create(parts, idx + 1, parts.Length - idx - 1), atWordStart: false);
-        string values = parts[idx] is WordPart.SimpleVarSub { Name: "@" or "*" } or WordPart.BracedVarSub { Name: "@" or "*" }
-            ? "@(" + PsBuild.BuildPositionalExpansion("@") + ")"
-            : "@(" + EmitWord(new CompoundWord(ImmutableArray.Create(parts[idx]))) + ")";
-        // `""$A` / `$A""`: a quoted affix is a field of its own when the value starts / ends with IFS whitespace, even empty.
-        string quoted = (HasQuotedPart(parts, 0, idx) ? " -PrefixQuoted" : "") + (HasQuotedPart(parts, idx + 1, parts.Length) ? " -SuffixQuoted" : "");
-        return "@(ConvertTo-BashWords -Prefix " + pre + " -Suffix " + suf + " -Fields " + values + quoted + ")";
-    }
-
-    private static bool HasQuotedPart(ImmutableArray<WordPart> parts, int from, int to)
-    {
-        for (int i = from; i < to; i++)
-            if (parts[i] is WordPart.SingleQuoted or WordPart.DoubleQuoted) return true;
-        return false;
-    }
-
-    /// <summary>
-    /// Bare <c>${a[i]}</c> (one subscript, not <c>@</c>/<c>*</c>): the element is word-split like any unquoted expansion, so an
-    /// unset or empty element is no argument at all (<c>echo x ${a[7]} y</c> prints <c>x y</c>).
-    /// </summary>
-    private static bool IsUnquotedElementWord(CompoundWord word)
-        => word.Parts is [WordPart.BracedVarSub { Name: var n, Suffix: { Length: > 2 } s }]
-           && IsOrdinaryVarName(n) && s[0] == '[' && s[^1] == ']' && BashParser.FindSubscriptClose(s, 0) == s.Length - 1
-           && s is not ("[@]" or "[*]") && s[1] != '@' && s[1] != '*';
-
-    /// <summary>
-    /// Bare <c>${v:-x}</c> / <c>${v+x}</c> / <c>${v#p}</c> / <c>${v/a/b}</c> / <c>${v:1}</c> / <c>${v^^}</c>: the result is word-split like any unquoted
-    /// expansion, so an empty result is no argument at all (<c>echo ${empty:+x} y</c> prints <c>y</c>, not <c> y</c>).
-    /// Positional-parameter names (<c>$@</c>, <c>$*</c>) are arrays with their own rules and are left alone.
-    /// </summary>
-    private static bool IsUnquotedDefaultAltWord(CompoundWord word)
-        => word.Parts is [WordPart.BracedVarSub { Suffix: { } s, Name: var n }]
-           && (IsOrdinaryVarName(n) && n is not ("@" or "*") || IsPositionalListDefaultAlt(n, s))
-           // `${v:-"A B"}`: the quoted default is one word and is not split again.
-           && !(s.Length > 1 && s[0] is ':' or '-' or '+' && s.IndexOf('"') > 0)
-           && (s.StartsWith(":-") || s.StartsWith(":+") || (s.Length > 0 && s[0] is '-' or '+')
-               // Trim / replace / slice / case-change results are split like any other unquoted expansion:
-               // `${s#*o}` of "Hello World" is the two words " World" -> World, not one argument with its space.
-               // A length `${#v}` is split too: with IFS=5, the 5 of a five-character value is no word at all.
-               || (s.Length > 0 && s[0] is '#' or '%' or '/' or '^' or ',')
-               // `echo ${A@P} - x` of an assoc A with no key 0: the empty result is no argument (it printed ` - x`).
-               || (s.Length == 2 && s[0] == '@' && s[1] is 'Q' or 'K' or 'k' or 'A' or 'a' or 'P' or 'E')
-               || (s.Length > 1 && s[0] == ':' && s[1] is not ('-' or '+' or '=' or '?')));
-
-    /// <summary>`${@-w}` `${*:+w}`: the default / alternative operators on the positional LIST (see <see cref="EmitPositionalWordOp"/>).</summary>
-    private static bool IsPositionalListDefaultAlt(string name, string suffix)
-        => name is "@" or "*" && (suffix.StartsWith(":-") || suffix.StartsWith(":+") || suffix.StartsWith('-') || suffix.StartsWith('+'));
-
     /// <summary>
     /// Bare <c>${a[@]}</c> / <c>${a[*]}</c>: every element, each split again on IFS. Left as a bare array it is
     /// ONE argument, and an array beside any other argument cannot bind (<c>echo ${a[@]} x</c> failed with
@@ -11163,7 +10915,7 @@ public static partial class PsEmitter
         => word.Parts is [WordPart.DoubleQuoted { Parts: [var only] }]
            && (only is WordPart.SimpleVarSub { Name: "@" }
                or WordPart.BracedVarSub { Name: "@", Suffix: null }
-               or WordPart.BracedVarSub { Suffix: "[@]" or "![@]" }
+               or WordPart.BracedVarSub { Suffix: "[@]" or "![@]" or "!names" }
                || only is WordPart.BracedVarSub { Suffix: { } opSfx } && (IsArrayElementOperator(opSfx) || IsArraySliceSuffix(opSfx))
                || only is WordPart.BracedVarSub { Name: "@", Suffix: { } posSlice } && IsPositionalSliceSuffix(posSlice));
 
@@ -11307,55 +11059,6 @@ public static partial class PsEmitter
     };
 
     /// <summary>
-    /// The one quoted all-elements expansion (<c>"${a[@]}"</c>, <c>"$@"</c>) of a word that glues text to it: <c>-"${a[@]}"</c>,
-    /// <c>"p${a[@]}q"</c>, <c>k"$@"</c>. <paramref name="outer"/> is its double-quoted part, <paramref name="inner"/> its place
-    /// inside. Every other part is literal or quoted text (an unquoted expansion or a glob keeps the old form).
-    /// </summary>
-    private static bool TryQuotedArrayAffix(CompoundWord word, out int outer, out int inner)
-    {
-        outer = inner = -1;
-        if (word.Parts.IsDefaultOrEmpty || IsQuotedArrayAllWord(word)) return false;
-        for (int i = 0; i < word.Parts.Length; i++)
-        {
-            switch (word.Parts[i])
-            {
-                case WordPart.Literal or WordPart.EscapedLiteral or WordPart.SingleQuoted:
-                    break;
-                case WordPart.DoubleQuoted dq:
-                    for (int j = 0; j < dq.Parts.Length; j++)
-                    {
-                        if (!IsQuotedArrayAllWord(new CompoundWord([new WordPart.DoubleQuoted([dq.Parts[j]])]))) continue;
-                        if (outer >= 0) return false;
-                        outer = i;
-                        inner = j;
-                    }
-                    break;
-                default:
-                    return false;
-            }
-        }
-        return outer >= 0 && !IsGlobWord(word);
-    }
-
-    private static bool IsQuotedArrayAffixWord(CompoundWord word) => TryQuotedArrayAffix(word, out _, out _);
-
-    /// <summary>The fields of a <see cref="TryQuotedArrayAffix"/> word: each element whole, the text glued to the first and last.</summary>
-    private static string EmitQuotedArrayAffixArray(CompoundWord word, int outer, int inner)
-    {
-        var dq = (WordPart.DoubleQuoted)word.Parts[outer];
-        var pre = new List<WordPart>();
-        for (int i = 0; i < outer; i++) pre.Add(word.Parts[i]);
-        if (inner > 0) pre.Add(new WordPart.DoubleQuoted(ImmutableArray.Create(dq.Parts, 0, inner)));
-        var suf = new List<WordPart>();
-        if (inner < dq.Parts.Length - 1) suf.Add(new WordPart.DoubleQuoted(ImmutableArray.Create(dq.Parts, inner + 1, dq.Parts.Length - inner - 1)));
-        for (int i = outer + 1; i < word.Parts.Length; i++) suf.Add(word.Parts[i]);
-        return PsBuild.QuotedAffixArray(
-            pre.Count == 0 ? "''" : AffixPrefixExpr([.. pre]),
-            suf.Count == 0 ? "''" : FlattenPartsToDoubleQuotedString([.. suf]),
-            EmitQuotedArrayElements(dq.Parts[inner]));
-    }
-
-    /// <summary>
     /// <c>ab+($ABC)</c> / <c>+($v)</c>: an extglob whose one expansion is a bare unquoted variable arm is split like
     /// <c>ab$ABC</c>, because bash expands and IFS-splits the word before it is a pattern (IFS=c ABC='c?d' gives the
     /// fields <c>ab+(</c> and <c>?d)</c>, each then globbed). <paramref name="flat"/> is the word with the extglob's
@@ -11410,42 +11113,6 @@ public static partial class PsEmitter
         flat = new CompoundWord(parts.ToImmutable());
         return true;
     }
-
-    private static string EmitUnquotedSplitWordArray(CompoundWord word)
-        => TryFlattenSplitExtglob(word, out var flatExtglob, out int flatAt)
-            ? EmitAffixWordArray(flatExtglob, flatAt)
-            : IsUnquotedQuotedAltWord(word)
-            ? EmitQuotedAltWordArray(word)
-            : TryQuotedArrayAffix(word, out var qaOuter, out var qaInner)
-            ? EmitQuotedArrayAffixArray(word, qaOuter, qaInner)
-            : IsUnquotedPositionalAffixWord(word) || IsUnquotedVarAffixWord(word)
-            ? EmitAffixWordArray(word, UnquotedAffixExpansionIndex(word, ordinaryVar: true))
-            : IsUnquotedPositionalOpWord(word)
-            ? "@(" + EmitBracedVar((WordPart.BracedVarSub)word.Parts[0]) + " | ConvertTo-BashWords)"
-            : IsQuotedArrayAllWord(word)
-            ? EmitQuotedArrayElements(((WordPart.DoubleQuoted)word.Parts[0]).Parts[0])
-            : IsPlainBraceWord(word)
-            ? "@(" + EmitBraceExpandedWord(word.Parts) + ")"
-            : IsUnquotedArrayAllWord(word)
-            // ConvertTo-BashWords takes ONE string: the elements joined by a space split back apart on IFS.
-            ? PsBuild.WordSplitArray("(@(" + EmitBracedVar((WordPart.BracedVarSub)word.Parts[0]) + ") -join ' ')")
-            : IsUnquotedPositionalSliceWord(word)
-            ? "@(ConvertTo-BashWords -Prefix '' -Suffix '' -Fields @(" + EmitBracedVar((WordPart.BracedVarSub)word.Parts[0]) + "))"
-            : IsUnquotedPositionalListWord(word)
-            // Joined with IFS[0] and split again (IFS=x, `"" ""` is one empty field); IFS='' keeps each parameter whole.
-            ? "@(ConvertTo-BashWords -Prefix '' -Suffix '' -Fields @(" + PsBuild.BuildPositionalExpansion("@") + "))"
-            : IsBraceGlobWord(word)
-            // `*.{c,h}` / `sub/{a,b}*`: brace expansion comes FIRST, then every resulting word globs.
-            ? EmitBraceGlobArray(word)
-            : IsGlobWord(word)
-            ? PsBuild.GlobWordArray(EmitGlobPatternExpr(word))
-            : IsUnquotedDefaultAltWord(word) && word.Parts[0] is WordPart.BracedVarSub { Name: "@" or "*" }
-                ? "@(" + EmitBracedVar((WordPart.BracedVarSub)word.Parts[0]) + ")"
-            : IsUnquotedDefaultAltWord(word) || IsUnquotedElementWord(word)
-                ? PsBuild.WordSplitArray("(" + EmitBracedVar((WordPart.BracedVarSub)word.Parts[0]) + ")")
-            : word.Parts[0] is WordPart.CommandSub cs
-                ? "@(ConvertTo-BashWords " + EmitCommandSubString(cs, nested: false) + ")"
-                : EmitUnquotedVarSplitArray(word);
 
     // ───────────────────────────── Pathname expansion (globbing) ─────────────────────────────
     //
@@ -11944,7 +11611,7 @@ public static partial class PsEmitter
         if (runtimeNameref && bvs.Suffix == "!indirect")
             return PsBuild.IndirectThroughNameref(bvs.Name);
         if (bvs.Suffix is null)
-            return EmitSimpleVar(bvs.Name, strict: true);
+            return EmitSimpleVar(bvs.Name, inDoubleQuote: inDoubleQuote && bvs.Name == "*", strict: true); // "${*}" joins with IFS[0], as "$*" does
 
         // A bad substitution fails the expansion: the command is abandoned with status 1 and a script goes on
         // (`x=${ echo hi;}` is bash 5.3 syntax); under `bash -c` the rest of the command string is discarded.
@@ -11959,7 +11626,8 @@ public static partial class PsEmitter
         if (bvs.Name is "@" or "*" && bvs.Suffix.StartsWith(':')
             && EmitPositionalSlice(bvs.Suffix, inDoubleQuote) is { } posSlice)
         {
-            return posSlice;
+            // `"${*:2}"`: the parameters joined with IFS[0], as `"$*"` is (the slice is an array, a string joins it with a space).
+            return inDoubleQuote && bvs.Name == "*" ? "$(@(" + posSlice + ") -join " + PsBuild.IfsJoinSeparator + ")" : posSlice;
         }
 
         // `${v@a}` / `${a[0]@a}`: the attribute letters of the variable (array kind, then i/r/x).
@@ -11996,10 +11664,11 @@ public static partial class PsEmitter
                     // ${arr[@]} -> $arr (whole array); an associative array (hashtable) yields its VALUES.
                     // "${a[*]}" joins with the first character of IFS ("${a[@]}" with a space).
                     // A SCALAR (`s=abc`) lives in the environment, not in a PowerShell variable: `${s[@]}` / `${s[0]}` are
-                    // the scalar itself (bash treats it as a one-element array).
+                    // the scalar itself (bash treats it as a one-element array). An unset name is no element at all:
+                    // `unset z; f "${z[@]}"` passes no argument (`-ne $null` drops the unset scalar, keeps an empty one).
                     string whole = bvs.Name.All(c => char.IsAsciiLetterOrDigit(c) || c == '_') && !char.IsAsciiDigit(bvs.Name[0])
                         && PsBuild.ShellArrayExpr(bvs.Name) is null
-                        ? $"$(if ($null -ne {arrayVar}) {{ {arrayVar} }} else {{ {EmitSimpleVar(bvs.Name)} }})"
+                        ? $"$(if ($null -ne {arrayVar}) {{ {arrayVar} }} else {{ @({EmitSimpleVar(bvs.Name)}) -ne $null }})"
                         : arrayVar;
                     if (subscript == "0" && !ReferenceEquals(whole, arrayVar))
                     {
@@ -12030,7 +11699,8 @@ public static partial class PsEmitter
                 // a PowerShell range index; other ops degrade to the whole array.
                 if (subscript is "@" or "*")
                 {
-                    if (EmitArraySlice(arrayVar, subOp, inDoubleQuote) is { } slice) return slice;
+                    if (EmitArraySlice(arrayVar, subOp, inDoubleQuote) is { } slice)
+                        return inDoubleQuote && subscript == "*" ? "$(@(" + slice + ") -join " + PsBuild.IfsJoinSeparator + ")" : slice;
                     // `${a[@]@Q}` / `${a[@]@a}` / `${A[@]@P}` / `${a[@]@E}`: the transform applies to EACH element (the values
                     // of an associative array).
                     if (subOp is "@Q" or "@a" or "@P" or "@E")
@@ -12079,7 +11749,7 @@ public static partial class PsEmitter
                             : $"{src}.Count -gt 0";
                         return alt
                             ? $"$(if ({has}) {{ {arm} }} else {{ '' }})"
-                            : $"$(if ({has}) {{ {src} }} else {{ {arm} }})";
+                            : $"$(if ({has}) {{ {(subscript == "*" && inDoubleQuote ? "(" + src + " -join " + PsBuild.IfsJoinSeparator + ")" : src)} }} else {{ {arm} }})";
                     }
                     return arrayVar;
                 }
@@ -12194,13 +11864,15 @@ public static partial class PsEmitter
             return $"$({lookup})";
         }
 
-        if (bvs.Suffix == "!names")
+        if (bvs.Suffix is "!names" or "!names*")
         {
             // Listed and matched under the BASH name: a diverted `path` (stored __psbash_cv_0_PATH, BashNameCase) matches
             // ${!pa*} and prints as path.
             string prefix = BashNameCase.ToBash(bvs.Name);
             string expr = $"@(@(Get-ChildItem env: | ForEach-Object {{ [PsBash.Core.BashNameCase]::ToListed($_.Name) }} | Where-Object {{ $_ -clike '{prefix}*' }}) + @(Get-Variable -Name '{prefix}*', '{BashNameCase.Prefix}*' -ErrorAction SilentlyContinue | Where-Object {{ $_.Options -eq 'None' -and ($_.Value -is [array] -or $_.Value -is [System.Collections.IDictionary]) -and $_.Name -cnotin 'args','input','Error','Matches','PSBoundParameters' }} | ForEach-Object {{ [PsBash.Core.BashNameCase]::ToBash($_.Name) }} | Where-Object {{ $_ -clike '{prefix}*' }}) | Sort-Object -Unique -CaseSensitive)";
-            return inDoubleQuote ? $"$({expr})" : expr;
+            // Quoted, ${!p*} is one word joined with the first IFS character; ${!p@} in a string joins with spaces.
+            if (inDoubleQuote) return bvs.Suffix == "!names*" ? $"$(@({expr}) -join {PsBuild.IfsJoinSeparator})" : $"$({expr})";
+            return expr;
         }
 
         // Array keys/indices: ${!arr[@]}. bash gives the KEYS of an associative
@@ -12221,7 +11893,9 @@ public static partial class PsEmitter
             string idxBody = $"if (${bvs.Name} -is [System.Collections.IDictionary]) "
                 + $"{{ ${bvs.Name}.Keys }} elseif (${bvs.Name}.Count -gt 0) "
                 + $"{{ 0..(${bvs.Name}.Count - 1) }} else {{ @() }}";
-            return inDoubleQuote ? $"$({idxBody})" : $"@({idxBody})";
+            if (inDoubleQuote)
+                return bvs.Suffix == "![*]" ? $"$(@({idxBody}) -join {PsBuild.IfsJoinSeparator})" : $"$({idxBody})";
+            return $"@({idxBody})";
         }
 
         // Scalar suffix operators (default/assign/alt/error, removal, replace, slice,
@@ -12681,6 +12355,8 @@ public static partial class PsEmitter
                 // load-bearing order (backtick first). Mirrors FlattenPartsToDoubleQuotedString.
                 sb.Append(EscapeForDoubleQuoteNested(lit.Value));
             }
+            else if (part is WordPart.GlobPart globText)
+                sb.Append(EscapeForDoubleQuoteNested(globText.Pattern)); // literal text in quotes (AppendFlattenedParts)
             else
                 sb.Append(EmitWordPart(part));
         }
@@ -13675,6 +13351,9 @@ public static partial class PsEmitter
         _pipeStageFeedsInput = true;
         try
         {
+            // A quoted spelling of a builtin, ps-bash command or function (`| 'cat'`) is the bare stage, as in EmitSimple:
+            // `printf x | 'cat'` took the native-program feed in front of Invoke-BashCat.
+            simple = UnquoteBuiltinName(simple);
             // true/false as pipe targets need a cmdlet form, not a subexpression.
             // $($global:LASTEXITCODE = 0; [void]$true) cannot be a pipeline segment.
             var word0 = simple.Words.Length >= 1 ? GetLiteralValue(simple.Words[0]) : null;
@@ -14353,13 +14032,15 @@ public static partial class PsEmitter
                 targetExpr = PsBuild.Home + " + " + QuotePsString(emitted[PsBuild.Home.Length..]);
             else if (emitted.StartsWith('~'))
                 // Unresolved ~user / ~N (dirstack) has no PowerShell equivalent and degrades
-                // to the literal bareword text (WordPart.TildeSub's `_ => $"~{ts.User}"`
-                // branch) — quote it through PsBuild so the assignment is a valid PS string
-                // literal, not an invalid bareword (`$__psbash_cd_target = ~user`).
-                targetExpr = QuotePsString(emitted);
-            else if (args[0].Parts is [WordPart.SimpleVarSub or WordPart.BracedVarSub or WordPart.CommandSub or WordPart.ArithSub
-                     or WordPart.DoubleQuoted or WordPart.TildeSub])
-                targetExpr = emitted;   // one part of these kinds is a value (`$HOME`, `$env:x`, `"…"`)
+                // to the literal bareword text (WordPart.TildeSub's PsBuild.EscapeBareword
+                // branch) — evaluate that escaped bareword as an argument (its backticks are escapes, so
+                // re-quoting the text as a string kept them), not an invalid bareword (`$__psbash_cd_target = ~user`).
+                targetExpr = "$(& { [string]$args[0] } " + emitted + ")";
+            else if (args[0].Parts.Length > 1 && !TryGetPureLiteralText(args[0].Parts, out _))
+                // A glued multi-part word is ARGUMENT-mode text (`$env:d/sub`): an assignment RHS is
+                // expression mode, where that `/` DIVIDES — `cd $d/sub` failed outright. Evaluate it
+                // as an argument. A single part (`$HOME`, `$env:x`, `"…"`) is already a value.
+                targetExpr = "$(& { [string]$args[0] } " + emitted + ")";
             else
                 // Anything else is ARGUMENT-mode text (`$env:d/sub`, `a*`): an assignment's right side is expression
                 // mode, where a `/` divides and a bare word is a command to run. Evaluate it as an argument.
@@ -15096,12 +14777,42 @@ public static partial class PsEmitter
     }
 
     /// <summary>
+    /// The name a command word spells when it is all static text with at least one quoted or escaped part
+    /// (<c>"ls"</c>, <c>'cd'</c>, <c>\ls</c>, <c>$'cd'</c>, <c>c""d</c>) and bash would look it up as a name (no
+    /// <c>/</c>); else null. bash treats it as the bare name except that alias expansion skips it: the one rule
+    /// <see cref="UnquoteBuiltinName"/> (a builtin, a ps-bash command, a function of the script: the bare word) and
+    /// EmitGeneralCommand (any other name, via Resolve-BashCommand) use.
+    /// </summary>
+    private static string? QuotedCommandName(CompoundWord word)
+    {
+        bool quoted = false;
+        var sb = new StringBuilder();
+        foreach (var part in word.Parts)
+        {
+            switch (part)
+            {
+                case WordPart.Literal l: sb.Append(l.Value); break;
+                case WordPart.EscapedLiteral e: quoted = true; sb.Append(e.Value); break;
+                case WordPart.SingleQuoted q: quoted = true; sb.Append(q.Value); break;
+                case WordPart.AnsiCQuoted a: quoted = true; sb.Append(ExpandAnsiCEscapes(a.Value)); break;
+                case WordPart.DoubleQuoted d when d.Parts.All(p => p is WordPart.Literal or WordPart.EscapedLiteral):
+                    quoted = true;
+                    foreach (var p in d.Parts) sb.Append(p is WordPart.Literal il ? il.Value : ((WordPart.EscapedLiteral)p).Value);
+                    break;
+                default: return null;
+            }
+        }
+        var name = sb.ToString();
+        return quoted && name.Length > 0 && name.IndexOfAny(['/', '\\']) < 0 ? name : null;
+    }
+
+    /// <summary>
     /// A quoted or backslash-escaped command name (<c>'local'</c>, <c>"eval"</c>, <c>\export</c>) only escapes alias
     /// expansion in bash: the builtin of that name still runs. Called after <see cref="ExpandAliases"/> (which looks at
     /// bare words only), it makes the name of a bash builtin (<see cref="BashBuiltins.Names"/>) a plain word for
     /// everything after. REGRESSION: every builtin the emitter implements (<c>local</c>, <c>export</c>, <c>set</c>,
     /// <c>eval</c>, <c>read</c>, <c>declare</c>, <c>return</c>, <c>break</c>) was looked up as a program,
-    /// <c>command not found</c> (127). Other names keep their quotes (a function or program runs either way). The bare
+    /// <c>command not found</c> (127). So is a ps-bash command or a function of the script; any other name is looked up at run time (EmitGeneralCommand). The bare
     /// word is one alias expansion passes over (<see cref="NoAliasWord"/>): EmitSimple re-enters itself (and so
     /// ExpandAliases) for parts of one command, and bash never expands a quoted word (<c>alias eval='echo no';
     /// 'eval' 'echo x'</c> prints x).
@@ -15113,7 +14824,14 @@ public static partial class PsEmitter
     private static Command.Simple UnquoteBuiltinName(Command.Simple cmd)
     {
         if (cmd.Words.IsDefaultOrEmpty || GetLiteralValue(cmd.Words[0]) is not null) return cmd;
-        if (TryGetStaticArgValue(cmd.Words[0]) is not { } name || !BashBuiltins.Names.Contains(name)) return cmd;
+        if (QuotedCommandName(cmd.Words[0]) is not { } name) return cmd;
+        // A command ps-bash implements or a function of this script: exactly the bare word (which picks the function
+        // first). Any other name (a program, a function defined at run time, a bash alias's name) is looked up at run
+        // time by Resolve-BashCommand (EmitGeneralCommand), which skips aliases.
+        if (!BashBuiltins.Names.Contains(name))
+            return IsMappedCommandName(name) || _definedFunctions?.Contains(name) == true || _unitFunctions?.Contains(name) == true
+                ? cmd with { Words = cmd.Words.SetItem(0, NoAliasWord(name)) }
+                : cmd;
         var words = cmd.Words.SetItem(0, NoAliasWord(name));
         return cmd with { Words = name is "declare" or "typeset" or "local" or "export" or "readonly" ? words.Insert(0, NoAliasWord("builtin")) : words };
     }
@@ -15310,7 +15028,7 @@ public static partial class PsEmitter
             if (part is WordPart.SimpleVarSub or WordPart.BracedVarSub
                      or WordPart.CommandSub or WordPart.ArithSub
                      or WordPart.TildeSub
-                     or WordPart.SingleQuoted or WordPart.DoubleQuoted)
+                     or WordPart.SingleQuoted or WordPart.DoubleQuoted or WordPart.AnsiCQuoted)
                 return true;
         }
         return false;

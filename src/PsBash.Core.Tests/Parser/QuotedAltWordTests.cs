@@ -15,14 +15,14 @@ public class QuotedAltWordTests
     [InlineData("printf '[%s]' ${x:+\"--opt=$x\"}")]
     [InlineData("r=x; for e in ${!r+\"${!r}\"}; do echo $e; done")]
     public void Transpile_UnquotedQuotedAlternative_IsNoWordWhenNotChosen(string bash)
-        => Assert.Contains("@(if ([string](", T(bash));
+        => Assert.Contains("} else { ,@() }", T(bash)); // the arm not chosen is an empty group: no field
 
     [Fact]
     public void Transpile_QuotedAlternativeOfAllParameters_KeepsEachParameter()
     {
         var ps = T("command rg ${1+\"$@\"}");
-        Assert.Contains("@(if ([string](", ps);
-        Assert.Contains("BashPositional", ps);
+        Assert.Contains("} else { ,@() }", ps);
+        Assert.Contains("{ ,@(5, (@($(if ($null -ne $global:BashPositional) { $global:BashPositional } else { $args })))) }", ps); // one field per parameter
     }
 
     // bash: `false; for x in $(true); do :; done; echo $?` prints 0 -- a loop whose body never ran has status 0. A failed
@@ -44,5 +44,19 @@ public class QuotedAltWordTests
     [InlineData("echo \"${x+\"$x\"}\"")]
     [InlineData("echo ${x:-\"$y\"}")]
     public void Transpile_QuotedOrDefaultForm_KeepsItsForm(string bash)
-        => Assert.DoesNotContain("@(if ([string](", T(bash));
+        => Assert.DoesNotContain(",@() }", T(bash));
+
+    // bash (extquote, on by default): `$'…'` in the word of a double-quoted `${e:-…}` is still ANSI-C quoting, so
+    // `echo "${e:-$'t\x41'}"` prints tA; a plain `'…'` there is literal text, quotes included ('t\x41').
+    // The parser translates the `$'…'` first, so the first operand is quote-free and stays in the string. A quote
+    // mark in the operand makes the `${…}` leave the string (BracedVarLeavesString): it is a join segment, emitted
+    // in bare context as a double-quoted value that keeps the quotes.
+    [Fact]
+    public void Transpile_AnsiCQuoteInQuotedDefaultWord_IsDecoded()
+    {
+        Assert.Contains(": 'tA')", T("echo \"${e:-$'t\\x41'}\""));
+        var literal = T("echo \"${e:-'t\\x41'}\"");
+        Assert.Contains("(-join @(", literal);
+        Assert.Contains(": \"'t\\x41'\")", literal);
+    }
 }
