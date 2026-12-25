@@ -6653,7 +6653,7 @@ public static partial class PsEmitter
         string? failTail = guarded ? InputFailTail(cmd.Redirects, inputRedirect) : null;
         // The redirect-failure flag is this command's own: lowered after it ran (a `$( )` in its words that failed and was
         // handled is not its failure), unless an output file of its own reports on it after the command (Invoke-BashRedirect).
-        bool clearsNested = !OpensOutputFile(remaining);
+        bool clearsNested = !HasOpenableRedirect(remaining);
         bool noCommand = innerCmd.Words.IsDefaultOrEmpty && innerCmd.EnvPairs.IsDefaultOrEmpty;
         // It reads that pipe, never a stdin scope around it (`builtin eval cat < f` in a script that reads stdin fed its
         // cat from the scope: the file was lost).
