@@ -70,8 +70,12 @@ folder is no longer refused.
 
 - After a rename, relative names fail. bash follows the renamed folder.
 - A program (`git`, `/bin/ls`) started from such a folder can be refused with status 126, `the current folder is gone`. bash starts it.
+  Commands inside awk, sed's `e` command and `bash -l` are always refused there; `sed -i` then leaves the file as it was.
 
 A script that stops for this reason needs a `cd` to a full path before the next command: `cd /; rm -rf "$tmp"; git -C "$repo" status`.
+
+**`sed -i.bak` makes its backup when the edit is done**, as GNU sed does. An edit that stopped with an error left a backup, or replaced
+an earlier one.
 
 **A name with a colon (`a:b`) is a file in the current folder (Linux, macOS).** Some commands looked it up in the folder of the shared
 host's process, which another shell may have moved.
