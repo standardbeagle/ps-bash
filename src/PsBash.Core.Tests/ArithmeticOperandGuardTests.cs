@@ -60,6 +60,8 @@ public class ArithmeticOperandGuardTests
         new("PsEmitter.cs", "int.TryParse(t, out int n) && n >= 3", "a redirection's fd number"),
         new("PsEmitter.cs", "int.TryParse(target, out var n) && n >= 3", "a duplicated fd number (>&N)"),
         new("PsEmitter.cs", "int.TryParse(t.AsSpan(0, t.Length - 1)", "a moved fd number (>&M-), digits only"),
+        new("PsEmitter.cs", "if (word is not null && IsAllDigits(word) && int.TryParse(word, out int n))", "a redirection's fd number"),
+        new("PsEmitter.cs", "&& int.TryParse(t, out int n) && n == r.Fd;", "a self-dup redirection check (N>&N)"),
         new("PsEmitter.cs", "int.TryParse(countText,","break / continue N (a loop count, not arithmetic in bash)"),
         new("PsEmitter.cs", "long.TryParse(retLiteral,", "return N (a status)"),
         new("PsEmitter.cs", "long.TryParse(exitLiteral,", "exit N (a status)"),
@@ -97,6 +99,8 @@ public class ArithmeticOperandGuardTests
         new("PsBuild.cs", "[int]((([decimal]$__psb_es", "an exit status wrapped to 0-255"),
         new("PsBuild.cs", "$__psbash_eval_depth = [int](Get-Variable", "the eval depth counter"),
         new("PsBuild.cs", "[long][System.Security.Principal.WindowsIdentity]", "UID / EUID"),
+        new("PsBuild.cs", "$global:PIPESTATUS = @([int]$global:LASTEXITCODE)", "RecordStatusAsPipeStatus: PIPESTATUS from a status"),
+        new("PsBuild.cs", "$global:LASTEXITCODE -is [int]", "a type check on the exit status, not a cast of an operand"),
     ];
 
     private static readonly Site[] s_moduleCastInventory =
@@ -110,6 +114,7 @@ public class ArithmeticOperandGuardTests
         new("PsBash.psm1", "(([long]$st % 256) + 256) % 256", "a builtin's return status, after its decimal test"),
         new("PsBash.psm1", "[int]$__psbashIdx", "Set-BashElement's index: PlainDecimal or an Invoke-BashArith value"),
         new("PsBash.psm1", "$mode = [int]$Item.UnixFileMode", "a file mode"),
+        new("PsBash.psm1", "$links = [int][Math]::Min($st.LinkCount, [int]::MaxValue)", "a file's hard-link count"),
         new("PsBash.psm1", "[long]$Item.Length", "a file size"),
         new("PsBash.psm1", "$idx = [int]$inner", "a jq .[N] path index (Resolve-JqDotPath)"),
         new("PsBash.psm1", "$longVal = [long]0", "the yaml scalar reader"),
