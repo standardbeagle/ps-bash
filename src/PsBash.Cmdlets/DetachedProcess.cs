@@ -26,12 +26,12 @@ public static class DetachedProcess
     /// </summary>
     /// <param name="exe">Program to run (already resolved).</param>
     /// <param name="args">Its arguments, unquoted.</param>
-    /// <param name="workingDirectory">Directory the program starts in.</param>
+    /// <param name="workingDirectory">Directory the program starts in; null: this process's.</param>
     /// <param name="outPath">File that receives stdout.</param>
     /// <param name="append">Append to <paramref name="outPath"/> instead of truncating it.</param>
     /// <param name="errPath">File that receives stderr; null shares <paramref name="outPath"/>.</param>
     /// <param name="errAppend">Append to <paramref name="errPath"/> (<c>2&gt;&gt;</c>) instead of truncating it (<c>2&gt;</c>).</param>
-    public static int Spawn(string exe, IReadOnlyList<string> args, string workingDirectory, string outPath, bool append, string? errPath, bool errAppend = false)
+    public static int Spawn(string exe, IReadOnlyList<string> args, string? workingDirectory, string outPath, bool append, string? errPath, bool errAppend = false)
     {
         using var child = SpawnChild(exe, args, workingDirectory, outPath, append, errPath, errAppend);
         return child.Pid;
@@ -39,14 +39,14 @@ public static class DetachedProcess
 
     /// <summary>As <see cref="Spawn"/>, keeping hold of the process so a foreground <c>nohup CMD</c> can wait for its
     /// status (<see cref="DetachedChild.Wait"/>). Disposing the result lets go of it; the process keeps running.</summary>
-    public static DetachedChild SpawnChild(string exe, IReadOnlyList<string> args, string workingDirectory, string outPath, bool append, string? errPath, bool errAppend = false)
+    public static DetachedChild SpawnChild(string exe, IReadOnlyList<string> args, string? workingDirectory, string outPath, bool append, string? errPath, bool errAppend = false)
         => OperatingSystem.IsWindows()
             ? StartWindows(exe, args, workingDirectory, outPath, append, errPath, errAppend)
             : StartUnix(exe, args, workingDirectory, outPath, append, errPath, errAppend);
 
-    private static DetachedChild StartUnix(string exe, IReadOnlyList<string> args, string cwd, string outPath, bool append, string? errPath, bool errAppend)
+    private static DetachedChild StartUnix(string exe, IReadOnlyList<string> args, string? cwd, string outPath, bool append, string? errPath, bool errAppend)
     {
-        var psi = new ProcessStartInfo(PsBash.Core.Platform.SystemTools.PosixShell) { WorkingDirectory = cwd, UseShellExecute = false };
+        var psi = new ProcessStartInfo(PsBash.Core.Platform.SystemTools.PosixShell) { WorkingDirectory = cwd ?? "", UseShellExecute = false };
         var op = append ? ">>" : ">";
         psi.ArgumentList.Add("-c");
         // The file names go in as positional parameters, never the environment: they were OUT / ERR, which a script's
@@ -107,7 +107,7 @@ public static class DetachedProcess
 
     [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
     private static extern bool CreateProcessW(string? app, StringBuilder commandLine, IntPtr pa, IntPtr ta, bool inherit, uint flags,
-        IntPtr env, string cwd, ref StartupInfoEx si, out ProcessInformation pi);
+        IntPtr env, string? cwd, ref StartupInfoEx si, out ProcessInformation pi);
 
     [DllImport("kernel32.dll")]
     private static extern bool CloseHandle(IntPtr h);
@@ -158,7 +158,7 @@ public static class DetachedProcess
             if (_process != IntPtr.Zero) { CloseHandle(_process); _process = IntPtr.Zero; }
         }
     }
-    private static DetachedChild StartWindows(string exe, IReadOnlyList<string> args, string cwd, string outPath, bool append, string? errPath, bool errAppend)
+    private static DetachedChild StartWindows(string exe, IReadOnlyList<string> args, string? cwd, string outPath, bool append, string? errPath, bool errAppend)
     {
         var cmd = new StringBuilder();
         if (PsBash.Core.Runtime.Processes.BatchFile.Is(exe))

@@ -54,8 +54,10 @@ public class BackslashFileNameTests : IClassFixture<SharedPwshFixture>
     }
 
     [SkippableFact]
+    [Trait("Category", ChangesFiles.Category)]
     public void Mutators_ActOnTheNameAsWritten()
     {
+        ChangesFiles.OnlyOnGitHubsMachines();
         var dir = NewDir();
         try
         {

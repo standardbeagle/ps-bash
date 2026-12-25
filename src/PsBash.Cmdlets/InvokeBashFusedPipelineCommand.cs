@@ -223,7 +223,7 @@ public sealed class InvokeBashFusedPipelineCommand : BashCmdlet
         }
         catch (Exception ex) when (ex is not PsBash.Core.NoTempFolderException)
         {
-            return System.IO.Path.GetFullPath(operand);
+            return SessionDirectory.FullPath(SessionState, operand);
         }
     }
 

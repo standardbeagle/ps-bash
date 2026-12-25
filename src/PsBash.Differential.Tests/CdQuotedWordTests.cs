@@ -14,7 +14,8 @@ public class CdQuotedWordTests
         "cd \"$(mktemp -d)\" || exit 1; mkdir -p top/\"my dir\"/sub top/ab \"top/x(1)\" top/\"~\" cdp/\"far dir\"; cd top; top=$PWD; n=\"my dir\"; b=b\n"
         + "r() { s=$?; p=${PWD%/}; case \"$p\" in \"$top\") echo \"$1 $s stayed\";; *) echo \"$1 $s in ${p##*/}\";; esac; cd \"$top\"; }\n";
 
-    private static Task Eq(string script) => AssertOracle.EqualAsync(Setup + script, timeout: TimeSpan.FromSeconds(60));
+    private static Task Eq(string script, string? sinceBash = null)
+        => AssertOracle.EqualAsync(Setup + script, timeout: TimeSpan.FromSeconds(60), sinceBash: sinceBash);
 
     /// <summary>Every way to quote a part. The unquoted beginning made it wrong.</summary>
     [SkippableFact]
@@ -85,5 +86,5 @@ public class CdQuotedWordTests
     /// <summary>bash 5.3: <c>cd: null directory</c>. bash 5.2.21 answers 0 for 1 to 4 and stays.</summary>
     [SkippableFact]
     public Task AnEmptyTarget_IsAnError()
-        => Eq("e=; cd '' 2>/dev/null; r 1; cd \"$e\" 2>/dev/null; r 2; cd \"$(echo)\" 2>/dev/null; r 3; cd \"$nope\" 2>/dev/null && echo went on; cd \"$e$e\" 2>/dev/null; r 4; cd .; r 5; cd ./; r 6; cd ./''; r 7");
+        => Eq("e=; cd '' 2>/dev/null; r 1; cd \"$e\" 2>/dev/null; r 2; cd \"$(echo)\" 2>/dev/null; r 3; cd \"$nope\" 2>/dev/null && echo went on; cd \"$e$e\" 2>/dev/null; r 4; cd .; r 5; cd ./; r 6; cd ./''; r 7", sinceBash: "5.3");
 }

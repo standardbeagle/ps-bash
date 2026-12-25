@@ -42,7 +42,7 @@ public sealed class ConvertToBashGlobCommand : BashCmdlet
             return;
         }
 
-        string cwd = SessionState.Path.CurrentFileSystemLocation.ProviderPath;
+        string cwd = SessionDirectory.StartOf(SessionState);
         var matches = BashGlob.Expand(pattern, cwd, InvokeBashShoptCommand.IsEnabled("dotglob"),
             InvokeBashShoptCommand.IsEnabled("globstar"), InvokeBashShoptCommand.IsEnabled("nocaseglob"),
             skipDots: InvokeBashShoptCommand.IsEnabled("globskipdots"));

@@ -525,7 +525,7 @@ public sealed class InvokeBashLsCommand : BashCmdlet
             string? resolvedPath = null;
             try
             {
-                resolvedPath = Path.GetFullPath(target);
+                resolvedPath = Path.GetFullPath(SessionDirectory.FullPath(SessionState, target)); // a glob that matched nothing is still as typed
             }
             catch
             {
@@ -969,11 +969,11 @@ public sealed class InvokeBashLsCommand : BashCmdlet
     }
 
     /// <summary>A directory operand that came out of a glob: show it relative to the working directory.</summary>
-    private static string RelativeDisplay(string fullPath)
+    private string RelativeDisplay(string fullPath)
     {
         try
         {
-            var rel = Path.GetRelativePath(Environment.CurrentDirectory, fullPath);
+            var rel = Path.GetRelativePath(SessionDirectory.Of(SessionState), fullPath);
             if (!rel.StartsWith("..", StringComparison.Ordinal) && !Path.IsPathRooted(rel))
                 return BashPath.ToShell(rel);
         }

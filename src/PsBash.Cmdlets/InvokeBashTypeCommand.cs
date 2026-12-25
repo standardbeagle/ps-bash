@@ -152,7 +152,7 @@ public sealed class InvokeBashTypeCommand : BashCmdlet
             matches.Add(new Match("file", $"{name} is {name}", name));
 
         int before = matches.Count;
-        foreach (var path in PathFiles(name, pathDirectories))
+        foreach (var path in PathFiles(cmdlet.SessionState, name, pathDirectories))
             matches.Add(new Match("file", $"{name} is {path}", path));
 
         foreach (var cmd in ResolveCommands(cmdlet, name))
@@ -176,18 +176,18 @@ public sealed class InvokeBashTypeCommand : BashCmdlet
     /// (<c>C:\Windows</c> → <c>C:/Windows/x.exe</c>, docs/specs/paths.md); the entry is mapped only to find the file.
     /// A NAME with a slash is that file itself, never a directory.
     /// </summary>
-    private static List<string> PathFiles(string name, IReadOnlyList<string>? pathDirectories = null)
+    private static List<string> PathFiles(SessionState session, string name, IReadOnlyList<string>? pathDirectories = null)
     {
         var found = new List<string>();
         if (name.Length == 0) return found;
         if (name.Contains('/') || name.Contains('\\'))
         {
-            if (ExecutableLookup.IsExecutableFile(BashRuntime.MapPath(name))) found.Add(name);
+            if (ExecutableLookup.IsExecutableFile(SessionDirectory.FullPath(session, BashRuntime.MapPath(name)))) found.Add(name);
             return found;
         }
         foreach (var entry in pathDirectories ?? ExecutableLookup.PathDirectories())
         {
-            string dir = BashRuntime.MapPath(entry);
+            string dir = SessionDirectory.FullPath(session, BashRuntime.MapPath(entry));
             foreach (var hit in ExecutableLookup.FindAll(name, [dir]))
             {
                 string file = Path.GetFileName(hit);

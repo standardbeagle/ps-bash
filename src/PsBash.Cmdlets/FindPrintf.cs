@@ -7,6 +7,7 @@ namespace PsBash.Cmdlets;
 internal sealed class FindPrintItem
 {
     public string Path = "";            // the printed path (%p)
+    public string FullPath = "";        // %F
     public string Start = "";           // the command-line starting point (%H)
     public int Depth;                   // %d
     public Func<FindStat> StatFn = null!;
@@ -159,7 +160,7 @@ internal sealed class FindPrintf
             'M' => FindStat.SymbolicMode(it.Stat.TypeChar, it.Stat.Mode),
             'u' => it.Stat.User,
             'g' => it.Stat.Group,
-            'F' => FsType(it.Path),
+            'F' => FsType(it.FullPath),
             'Z' => "",
             'a' => CTimeFormat(it.Stat.Atime),
             'c' => CTimeFormat(it.Stat.Ctime),

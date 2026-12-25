@@ -37,3 +37,10 @@ bash drops it from the word list (`t a ${HOME%$HOME} b` passes two arguments, ps
 ## set -a (allexport)
 
 set -a / set -o allexport (and the + forms) turn the allexport switch of the export table on and off (`environment-model.md` §3): a variable assigned while it is on is exported. Gap: re-assigning an unexported variable the value it already has, under set -a, does not export it.
+
+## pushd from a folder whose name holds a backslash (Linux, macOS)
+
+bash: `cd 'a\b'; pushd ../c; popd` comes back to `a\b`. ps-bash refuses the `pushd` with status 1 and moves nothing: the
+directory stack is PowerShell's, whose location cannot be that folder, so `popd` would land in the folder before it.
+`pushd 'a\b'` works. Closing the gap needs a directory stack of ps-bash's own. No oils case covers it; the refusal is
+tested in `SessionDirectoryTests`. See `intentional-differences.md` and `paths.md`.

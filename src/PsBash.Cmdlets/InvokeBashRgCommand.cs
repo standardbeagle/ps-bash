@@ -983,8 +983,8 @@ public sealed class InvokeBashRgCommand : BashCmdlet
                 RedirectStandardOutput = true,
                 RedirectStandardError = true,
                 CreateNoWindow = true,
-                WorkingDirectory = SessionState.Path.CurrentLocation.Path,
             };
+            SessionDirectory.StartIn(psi, SessionState);
             // The argv, verbatim and in order (decoy-bound switches of a DIRECT PowerShell call were
             // re-injected in front by EndProcessing; transpiled bash never has any).
             foreach (var arg in nativeArgs)

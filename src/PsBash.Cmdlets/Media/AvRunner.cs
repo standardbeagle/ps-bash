@@ -24,7 +24,8 @@ internal static class AvRunner
     /// <summary>
     /// Spawn a plan with the shared bounded + kill-tree contract. Throws
     /// <see cref="System.ComponentModel.Win32Exception"/> when the tool is not on PATH — callers turn
-    /// that into the install hint.
+    /// that into the install hint - and <see cref="SessionDirectory.FolderGoneException"/> where
+    /// <paramref name="workingDir"/> is gone.
     /// </summary>
     public static BashRuntime.ChildProcessResult RunPlan(AvPlan plan, string? workingDir, CancellationToken stop = default)
     {
@@ -34,10 +35,7 @@ internal static class AvRunner
             psi.ArgumentList.Add(arg);
         }
 
-        if (!string.IsNullOrEmpty(workingDir))
-        {
-            psi.WorkingDirectory = workingDir;
-        }
+        SessionDirectory.StartIn(psi, workingDir);
 
         // A stoppable run (the cmdlet) without its own budget is user work - a transcode may take hours: no time limit.
         // Probes (no stop token) keep the default budget.

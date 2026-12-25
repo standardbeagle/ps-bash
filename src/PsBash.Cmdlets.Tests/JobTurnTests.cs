@@ -7,8 +7,8 @@ using JobTurn = PsBash.Cmdlets.BashJobRunspaces.JobTurn;
 namespace PsBash.Cmdlets.Tests;
 
 /// <summary>
-/// Jobs launched from one runspace begin their bodies, and make their first writes, in launch order (<see cref="JobTurn"/>,
-/// docs/specs/background-jobs.md section 12.5). Oracle note (qa-rubric Directive 1): the ordering primitive is
+/// Jobs launched from one runspace have their turn to begin, and make their first writes, in launch order
+/// (<see cref="JobTurn"/>, docs/specs/background-jobs.md section 12.5). Oracle note (qa-rubric Directive 1): the ordering primitive is
 /// ps-bash plumbing; the bash-visible order is pinned by the oils case "a &amp; b &amp;" (shell-grammar.spec.sh).
 /// <para>Time is a <see cref="StepClock"/> the test moves by hand, and "still waiting" is read from the line's own count
 /// of blocked waiters, so no verdict depends on how fast the machine is: a wait ends because a turn passed or because
@@ -71,6 +71,53 @@ public class JobTurnTests
         UntilBlocked(() => second.BeginLine, w);   // the clock is still, so only the first job's begin can free it
         first.Enter(NotStopping);
         Assert.True(w.Done.Wait(HangGuard.Limit), "the second job did not begin once the first had");
+    }
+
+    // The later a job was launched, the sooner it arrives here, each one before the next: only the wait puts them in order.
+    // Without the wait in Enter the numbers are 4 3 2 1.
+    [Fact]
+    public void JobsThatArriveInReverse_HaveTheirTurnsInLaunchOrder()
+    {
+        using var launcher = RunspaceFactory.CreateRunspace();
+        var clock = new StepClock();
+        var turns = Enumerable.Range(0, 4).Select(_ => JobTurn.Next(launcher, NoGrace, clock.Now)!).ToArray();
+        var waiters = new List<Waiter>();
+        for (int i = turns.Length - 1; i > 0; i--)
+        {
+            var turn = turns[i];
+            var w = new Waiter(() => turn.Enter(NotStopping));
+            waiters.Add(w);
+            Assert.True(HangGuard.SpinUntil(() => w.Done.IsSet || turn.BeginLine.Waiting == waiters.Count), "a job never reached the line");
+        }
+        var before = turns.Select(t => t.BeginOrder).ToArray();
+        turns[0].Enter(NotStopping);
+        foreach (var w in waiters) Assert.True(w.Done.Wait(HangGuard.Limit), "a job never had its turn");
+        Assert.Equal([1L, 2, 3, 4], turns.Select(t => t.BeginOrder));
+        Assert.Equal([0L, 0, 0, 0], before);
+    }
+
+    // REGRESSION (macOS runner): job 4's first statement read the time 0.33 ms before job 3's, and the test that compared
+    // those times called it a wrong order. This is that moment, held still: Enter reads the clock once before its wait and
+    // once after it let the next job go, and the second read does not return until the next job is through its own Enter.
+    // So a body's first statement is not in launch order; the number the turn takes before it lets the next one go is.
+    [Fact]
+    public void TheNextJobMayGoBeforeEnterReturns_AndIsStillTheLaterTurn()
+    {
+        using var launcher = RunspaceFactory.CreateRunspace();
+        JobTurn? first = null, second = null;
+        int here = Environment.CurrentManagedThreadId, reads = 0;
+        bool nextWentThrough = false;
+        long Clock()
+        {
+            if (Environment.CurrentManagedThreadId == here && ++reads == 2)
+                nextWentThrough = new Waiter(() => second!.Enter(NotStopping)).Done.Wait(HangGuard.Limit);
+            return 1;
+        }
+        first = JobTurn.Next(launcher, NoGrace, Clock)!;
+        second = JobTurn.Next(launcher, NoGrace, Clock)!;
+        first.Enter(NotStopping);
+        Assert.True(nextWentThrough, "the next job did not go while the first was still in Enter");
+        Assert.Equal([1L, 2], [first.BeginOrder, second.BeginOrder]);
     }
 
     // REGRESSION (Windows fleet s22e): holding the next body until the earlier job's first write made a run of silent

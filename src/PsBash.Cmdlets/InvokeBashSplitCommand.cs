@@ -394,7 +394,7 @@ public sealed class InvokeBashSplitCommand : BashCmdlet
         }
 
         // Resolve working directory exactly as the oracle did: Join-Path $PWD ...
-        string cwd = SessionState.Path.CurrentLocation.Path;
+        string cwd = SessionDirectory.StartOf(SessionState);
 
         if (plan.Chunk is { } chunkSpec)
         {

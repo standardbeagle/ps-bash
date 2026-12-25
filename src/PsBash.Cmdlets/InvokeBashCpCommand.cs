@@ -214,7 +214,7 @@ public sealed class InvokeBashCpCommand : BashCmdlet
             return StdinLineSource.IsYes(stdin.ReadLine());
         }
 
-        var cwd = SessionState.Path.CurrentFileSystemLocation.ProviderPath;
+        var cwd = SessionDirectory.StartOf(SessionState);
         var engine = new CpEngine(plan, preserve, Confirm,
             say: text => WriteObject(BashRuntime.NewBashObject(text)),
             error: message => FileSystemHelpers.WriteBashError(this, message),

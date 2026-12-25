@@ -30,12 +30,14 @@ namespace PsBash.Cmdlets;
 internal static class ProviderPaths
 {
     /// <summary>
-    /// <c>GetUnresolvedProviderPathFromPSPath</c> that keeps a file name's <c>\</c> off Windows. Throws what the
-    /// provider throws (<see cref="DriveNotFoundException"/> for an unknown drive, ...).
+    /// <c>GetUnresolvedProviderPathFromPSPath</c> that keeps a file name's <c>\</c> off Windows and starts a relative name in
+    /// the session's folder where the location could not follow <c>cd</c> (<see cref="SessionDirectory.Ahead"/>). Throws
+    /// what the provider throws (<see cref="DriveNotFoundException"/> for an unknown drive, ...).
     /// </summary>
     public static string Unresolved(SessionState session, string psPath)
     {
         var paths = session.Path;
+        if (OwnStart(session, psPath, out var rest) is { } start) psPath = rest.Length == 0 ? start : Path.Join(start, rest);
         string misread = Misread(session, psPath);
         if (misread.Length == 0) return paths.GetUnresolvedProviderPathFromPSPath(psPath);
         var tokens = new char[misread.Length];
@@ -49,6 +51,29 @@ internal static class ProviderPaths
         for (int i = 0; i < misread.Length; i++) resolved = resolved.Replace(tokens[i], misread[i]);
         return resolved;
     }
+
+    /// <summary>
+    /// The folder <paramref name="psPath"/> starts in where the provider would start it in another one: a relative name
+    /// while the location is behind the session's folder, and <c>~</c> when the home folder's own name holds a <c>\</c>
+    /// (the provider folds it). <paramref name="rest"/> is the name from there. Null: the provider's answer is right.
+    /// </summary>
+    private static string? OwnStart(SessionState session, string psPath, out string rest)
+    {
+        rest = psPath;
+        if (System.OperatingSystem.IsWindows() || psPath.Length == 0 || psPath[0] == '/') return null;
+        bool home = psPath == "~" || psPath.StartsWith("~/", System.StringComparison.Ordinal);
+        int colon = psPath.IndexOf(':');
+        bool drive = colon >= 0 && !(psPath.IndexOf('/') is >= 0 and var slash && slash < colon);
+        // In transpiled bash `~/x` and `a:b` are relative names as well (NamesHome, NamesDrive).
+        if (!home && !drive || FileSystemHelpers.OperandsShellExpanded(session)) return SessionDirectory.Ahead(session);
+        if (!home || HomeAside(session) is not { } folder) return null;
+        rest = psPath.Length > 2 ? psPath[2..] : "";
+        return folder;
+    }
+
+    /// <summary>The home folder when its own name holds a <c>\</c>, so that <c>Set-Location</c> would go to another one; else null.</summary>
+    internal static string? HomeAside(SessionState session)
+        => session.Provider.GetOne("FileSystem").Home is { } home && HoldsBackslash(home) ? home : null;
 
     /// <summary>The characters of <paramref name="path"/> the provider would take for something other than a character of a
     /// file name.</summary>
@@ -87,13 +112,20 @@ internal static class ProviderPaths
     {
         var paths = session.Path;
         var matches = new List<string>();
-        if (!HoldsBackslash(pattern))
+        // The folder's own name is no pattern: `cd 'a\b[1]'` and `*` list that folder.
+        var folder = OwnStart(session, pattern, out _);
+        if (folder is null && !HoldsBackslash(pattern))
         {
             foreach (var p in paths.GetResolvedProviderPathFromPSPath(pattern, out _)) matches.Add(p);
             return matches;
         }
-        var comps = Unresolved(session, pattern).Split('/', System.StringSplitOptions.RemoveEmptyEntries);
-        var frontier = new List<string> { "/" };
+        string whole = Unresolved(session, pattern);
+        string start = folder ?? "/";
+        // `../*` starts above the folder.
+        while (start != "/" && whole != start && !whole.StartsWith(start + "/", System.StringComparison.Ordinal))
+            start = Path.GetDirectoryName(start) ?? "/";
+        var comps = whole[start.Length..].Split('/', System.StringSplitOptions.RemoveEmptyEntries);
+        var frontier = new List<string> { start };
         for (int i = 0; i < comps.Length && frontier.Count > 0; i++)
         {
             bool last = i == comps.Length - 1;
@@ -130,10 +162,15 @@ internal static class ProviderPaths
 
     /// <summary>
     /// True when PowerShell's provider would misread <paramref name="path"/>: off Windows, a string holding <c>\</c>; in
-    /// transpiled bash, a leading <c>~</c> or a drive name. The module's provider cmdlets (<c>Get-Item</c>,
-    /// <c>Test-Path</c>) take another route for such a name.
+    /// transpiled bash, a leading <c>~</c> or a drive name; or a name it would look up in another folder
+    /// (<see cref="OwnStart"/>). The module's provider cmdlets (<c>Get-Item</c>, <c>Test-Path</c>) take another route for
+    /// such a name.
     /// </summary>
-    public static bool Misreads(SessionState session, object? path) => path is string s && Misread(session, s).Length > 0;
+    public static bool Misreads(SessionState session, object? path)
+        => path is string s && (Misread(session, s).Length > 0 || OwnStart(session, s, out _) is not null);
+
+    /// <summary>True for a path holding a <c>\</c> off Windows: PowerShell's location cannot enter such a folder.</summary>
+    public static bool FoldsBackslash(string? path) => path is not null && HoldsBackslash(path);
 
     /// <summary>
     /// The item <paramref name="path"/> names, as <c>Get-Item -LiteralPath -Force</c> returns it, for a name the

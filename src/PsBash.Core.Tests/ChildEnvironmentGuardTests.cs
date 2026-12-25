@@ -121,6 +121,8 @@ public class ChildEnvironmentGuardTests
         // declare lists every variable; hash and source search the shell's PATH, exported or not, as bash's builtins do;
         // JobEnvironmentProvider is a background job's $env: drive, the store itself (background-jobs.md section 3).
         "InvokeBashDeclareCommand.cs", "InvokeBashHashCommand.cs", "InvokeBashSourceCommand.cs", "JobEnvironmentProvider.cs",
+        // `cd -` goes to the shell's $OLDPWD, exported or not.
+        "InvokeBashCdCommand.cs",
         // ShellArrays computes $DIRSTACK, whose first element is the shell's $PWD (environment-model.md section 9).
         "ShellArrays.cs",
         // The shell's own settings: ShellReader the -c mark, NestedShell PSBASH_NESTED (a nested shell's store is a

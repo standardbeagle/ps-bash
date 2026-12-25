@@ -48,7 +48,7 @@ public sealed class InvokeBashFlockCommand : BashCmdlet
             return;
         }
 
-        string path = FileSystemHelpers.NormalizeOperandPath(o.File);
+        string path = FileSystemHelpers.ProviderPath(this, o.File);
         FileStream? lockFile;
         try
         {

@@ -895,7 +895,7 @@ public class PsEmitterTests
 
     [Theory]
     // `$(<file)` is bash's read-a-file shorthand: an input redirect with NO command,
-    // whose value is the file's contents. The usual `Get-Content f | <cmd>` shape left
+    // whose value is the file's contents. The usual `Invoke-BashCat f | <cmd>` shape left
     // a dangling `|` when <cmd> was empty ("An empty pipe element is not allowed"),
     // failing the parse of the entire file. With no command, the redirect IS the
     // command. Oracle-verified: `x=$(<f)` equals `x=$(cat f)`.
@@ -1981,7 +1981,7 @@ public class PsEmitterTests
 
         Assert.StartsWith("Invoke-BashMkdir dir; $(if (-not $? -or $global:LASTEXITCODE -ne 0) { Write-Error '' -ErrorAction SilentlyContinue }) && $($__psbash_cd_target = 'dir'", result);
         Assert.Contains("$global:__PsBashCwd = $__psbash_cd_resolved", result);
-        Assert.Contains("[PsBash.Cmdlets.BashRuntime]::EnterDirectory($__psbash_cd_resolved)", result);
+        Assert.Contains("[PsBash.Cmdlets.BashRuntime]::EnterDirectory($__psbash_cd_resolved, $ExecutionContext.SessionState)", result);
         Assert.Contains("$env:PWD = [PsBash.Cmdlets.BashRuntime]::ToShellPath([string]($__psbash_cd_resolved))", result);
     }
 

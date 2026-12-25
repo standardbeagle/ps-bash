@@ -691,7 +691,8 @@ function Invoke-ProcessSub {
     }
     catch {
         if ($null -ne $writer) { $writer.Dispose() }
-        Remove-Item -Path $tmp -Force -ErrorAction SilentlyContinue
+        # Not Remove-Item: a `\` or `[` in the temp folder's name leaves the file behind.
+        try { [System.IO.File]::Delete($tmp) } catch { }
         throw
     }
 }
@@ -960,7 +961,8 @@ function Get-BashItem {
         # The runtime path policy (/tmp → the caller's temporary folder, unix drive paths) — as every cmdlet resolver,
         # so `find $d` (d=/tmp) walks the directory `cat $d/f` reads. Errors keep the typed $Path.
         $native = [PsBash.Cmdlets.BashRuntime]::MapPath($Path)
-        # A name Get-Item would read as another one ('\' off Windows; a quoted ~ or drive name in transpiled bash).
+        # A name Get-Item would read as another one ('\' off Windows; a quoted ~ or drive name in transpiled bash) or look
+        # up in the folder before, after a cd the location could not follow.
         if ([PsBash.Cmdlets.BashRuntime]::MisreadsName($ExecutionContext.SessionState, $native)) { [PsBash.Cmdlets.BashRuntime]::LiteralItem($ExecutionContext.SessionState, $native) }
         else { Get-Item -LiteralPath $native -Force -ErrorAction Stop }
     } catch {
@@ -1205,7 +1207,9 @@ function Resolve-BashGlob {
         # *, ?, or a [..] character class → glob. A lone unmatched '[' resolves to
         # nothing and falls through as a literal path (bash treats it literally too).
         if ($p -match '[*?[]') {
-            $expanded = @(Resolve-Path -Path $p -ErrorAction SilentlyContinue | ForEach-Object { $_.Path })
+            $expanded = @(if ([PsBash.Cmdlets.BashRuntime]::MisreadsName($ExecutionContext.SessionState, $p)) {
+                [PsBash.Cmdlets.BashRuntime]::ResolvedProviderPaths($ExecutionContext.SessionState, $p)
+            } else { Resolve-Path -Path $p -ErrorAction SilentlyContinue | ForEach-Object { $_.Path } })
             if ($expanded.Count -eq 0) {
                 # No matches — pass through literally so the caller can emit its own error
                 $resolved.Add($p)
@@ -1679,8 +1683,12 @@ function Get-BashLsProviderEntries {
     }
 
     # Tier 3: PS provider fallback (Registry:, Cert:, custom PSDrives).
+    # Not for a name Get-Item would misread: in bash `Env:` is a file name, and after a cd the location could not follow
+    # a relative name would be looked up in the folder before.
     $psItem = $null
-    try { $psItem = Get-Item -LiteralPath $Target -Force -ErrorAction Stop } catch { }
+    if (-not [PsBash.Cmdlets.BashRuntime]::MisreadsName($ExecutionContext.SessionState, $Target)) {
+        try { $psItem = Get-Item -LiteralPath $Target -Force -ErrorAction Stop } catch { }
+    }
 
     if ($null -ne $psItem) {
         if ($psItem.PSIsContainer -and -not $DirOnly) {
@@ -3386,8 +3394,9 @@ $global:__psbashBgJobTable = [PsBash.Cmdlets.BashBgJobTable]::new($script:BashBg
 # A Windows batch file (npm, npx, yarn) is started by ps-bash in every runspace that imports the module, not only in the
 # ps-bash host: PowerShell's own launcher hands cmd.exe its arguments unescaped, so a bash function sourced with
 # Invoke-BashSource that ran `npm run x "$arg"` would let `a&calc` run calc (CVE-2024-24576; program-files.md
-# §Batch files). The hook chains any lookup action installed before it and leaves every other program to PowerShell.
-if ($IsWindows) { [PsBash.Cmdlets.HostTerminalLookup]::Install($ExecutionContext.InvokeCommand) }
+# §Batch files). And in a folder that is gone, PowerShell would start any program in the process's folder instead, on every
+# system. The hook chains any lookup action installed before it and leaves every other program to PowerShell.
+[PsBash.Cmdlets.HostTerminalLookup]::Install($ExecutionContext.InvokeCommand, $ExecutionContext.SessionState)
 
 function Invoke-BashWait {
     <#
@@ -4146,7 +4155,12 @@ function Initialize-BrowseAdapters {
         param($Current, [object[]]$Items)
         foreach ($item in $Items) {
             $path = Get-BrowseTargetText -InputObject $item
-            Remove-Item -LiteralPath $path -Force
+            if ([PsBash.Cmdlets.BashRuntime]::MisreadsName($ExecutionContext.SessionState, $path)) {
+                # Remove-Item reads `\` as `/` and would delete another file. A folder that isn't empty is refused.
+                try { [PsBash.Cmdlets.BashRuntime]::LiteralItem($ExecutionContext.SessionState, $path).Delete() }
+                catch { Write-Error -ErrorRecord $_ }
+            }
+            else { Remove-Item -LiteralPath $path -Force }
         }
     }
 
@@ -4715,7 +4729,7 @@ function Enable-BashHookPrompt {
 
     # Install the wrapper as the global 'prompt' function.
     Set-Item -Path Function:\global:prompt -Value {
-        $currentPath = (Get-Location).Path
+        $currentPath = [PsBash.Cmdlets.BashRuntime]::ShownFolder($ExecutionContext.SessionState)
         $oldPath = $script:__BashLastCwd
 
         # Delegate to HookRegistry.FirePrompt (fires chpwd + prompt hooks).

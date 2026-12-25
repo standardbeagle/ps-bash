@@ -27,6 +27,33 @@ public class CdPathWalkTests : IDisposable
         Assert.False(BashRuntime.CdPathWalkExists(Path.Combine(_root, "missing", "..", "a"), _root));
     }
 
+    // REGRESSION: off Windows a `\` is part of a name, not a separator: `cd '../a/x\y'` looked for a folder `x`.
+    [SkippableTheory]
+    [InlineData("x\\y/..", true)]
+    [InlineData("x\\y/zin/../..", true)]
+    [InlineData("a/../x\\y", true)]
+    [InlineData("\\/../a", true)]              // a folder named `\`
+    [InlineData("a\\../x\\y", true)]           // `a\..` is one name: no `..`, so the caller's own check decides
+    [InlineData("a\\y/..", false)]
+    public void CdPathWalkExists_ABackslashIsPartOfAName(string rel, bool expected)
+    {
+        Skip.If(OperatingSystem.IsWindows(), "a backslash separates on Windows");
+        Directory.CreateDirectory(Path.Combine(_root, "x\\y", "zin"));
+        Directory.CreateDirectory(Path.Combine(_root, "\\"));
+        Assert.Equal(expected, BashRuntime.CdPathWalkExists(rel, _root));
+        Assert.Equal(expected, BashRuntime.CdPathWalkExists(_root + "/" + rel, "/"));
+    }
+
+    // REGRESSION: `a\` counted as `a`, so a session in `a` with a stale `$PWD` of `a\` resolved relative names in `a\`.
+    [SkippableFact] public void CdBase_AFolderWhoseNameEndsInABackslashIsAnotherFolder()
+    {
+        Skip.If(OperatingSystem.IsWindows(), "a backslash separates on Windows");
+        string a = Path.Combine(_root, "a"), other = a + "\\";
+        Directory.CreateDirectory(other);
+        Assert.Equal(a, BashRuntime.CdBase(other, a));
+        Assert.Equal(other, BashRuntime.CdBase(a, other));
+    }
+
     // REGRESSION (macOS: $TMPDIR is /var/folders/…, /var -> /private/var): `cd sub` resolved against getcwd, so `pwd`
     // after it printed /private/var/…/sub where bash prints the path cd went by. Hand-written: the base decision is
     // ps-bash's own (bash keeps $PWD in the shell); the end-to-end form is Differential `Subshell_EveryForm`.

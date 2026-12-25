@@ -106,7 +106,7 @@ public sealed class InvokeBashPwdCommand : BashCmdlet
                 // round trip.
                 // ProviderPath is the location as cd typed it; -P resolves every link (bash: physical). REGRESSION
                 // (macOS): `pwd -P` under /var/folders printed /var/… where getcwd and readlink -f say /private/var/….
-                location = PhysicalPath.Of(SessionState.Path.CurrentLocation.ProviderPath);
+                location = PhysicalPath.Of(SessionDirectory.Ahead(SessionState) ?? SessionState.Path.CurrentLocation.ProviderPath);
             }
             catch (Exception ex)
             {
@@ -120,7 +120,7 @@ public sealed class InvokeBashPwdCommand : BashCmdlet
         // Set-Location / Push-Location in Pester runners.
         if (string.IsNullOrEmpty(location))
         {
-            location = SessionState.Path.CurrentLocation.Path;
+            location = SessionDirectory.Shown(SessionState);
         }
 
         location = BashPath.ToShell(location);

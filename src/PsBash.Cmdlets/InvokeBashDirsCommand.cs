@@ -77,14 +77,18 @@ public sealed class InvokeBashDirsCommand : BashCmdlet
         if (C.IsPresent)
         {
             // Drain the location stack without moving the current directory (Pop-Location moves it).
-            string? keep = SessionState.Path.CurrentFileSystemLocation?.Path;
-            // Pop until the stack is empty (PopLocation throws once it is), then return to where we were.
+            var here = SessionDirectory.Here(SessionState);
+            // Every entry, then return to where we were. A pop onto a folder that is gone throws, with the entry off the
+            // stack all the same.
             int depth = SessionState.Path.LocationStack(null).Count;
-            for (int i = 0; i < depth; i++)
+            if (depth > 0) SessionDirectory.Unannounced(SessionState, () =>
             {
-                try { SessionState.Path.PopLocation(null); } catch (InvalidOperationException) { break; }
-            }
-            if (keep != null) SessionState.Path.SetLocation(keep);
+                for (int i = 0; i < depth; i++)
+                {
+                    try { SessionState.Path.PopLocation(null); } catch (Exception) { /* the next one */ }
+                }
+                SessionDirectory.GoBack(SessionState, here);
+            });
             return;
         }
 
@@ -116,10 +120,7 @@ public sealed class InvokeBashDirsCommand : BashCmdlet
         // Get-Location -Stack is top-first (most recently pushed-from directory first) @T bash's order,
         // after the current directory.
         var entries = new List<string>();
-        foreach (var item in cmdlet.InvokeCommand.InvokeScript("(Get-Location).Path"))
-        {
-            if (item?.BaseObject is string c) { entries.Add(c); break; }
-        }
+        entries.Add(SessionDirectory.Shown(cmdlet.SessionState));
         foreach (var item in cmdlet.InvokeCommand.InvokeScript(@"@(Get-Location -Stack | ForEach-Object { $_.Path })"))
         {
             if (item?.BaseObject is string s) entries.Add(s);

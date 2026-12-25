@@ -32,7 +32,7 @@ internal static class DeviceStreams
                 if (owner is null) throw NoOwner(display);
                 return new CommandStream(owner, kind == DeviceKind.Stderr);
             case DeviceKind.Fd:
-                if (!BashFdTable.IsOpen(fd)) throw new DeviceStreamException("Bad file descriptor");
+                if (!BashFdTable.Current.IsOpen(fd)) throw new DeviceStreamException("Bad file descriptor");
                 return new FdWriteStream(fd, owner);
             case DeviceKind.Stdin:
                 // bash can write to a terminal's stdin; a pipe or file opened for reading refuses the open.
@@ -64,7 +64,7 @@ internal static class DeviceStreams
             case DeviceKind.Tty:
                 return OpenNative(DevicePath.NativeDevice(kind) ?? "CONIN$", FileAccess.Read);
             case DeviceKind.Fd:
-                return new MemoryStream(RawBytes.GetBytes(BashFdTable.ReadToEnd(fd)), writable: false);
+                return new MemoryStream(RawBytes.GetBytes(BashFdTable.Current.ReadToEnd(fd)), writable: false);
             default:
                 throw NoOwner(display);
         }
@@ -166,6 +166,8 @@ internal static class DeviceStreams
     /// <summary><c>/dev/fd/N</c> opened for writing: descriptor N of the fd table, or the stream it duplicates.</summary>
     private sealed class FdWriteStream(int fd, PSCmdlet? owner) : Stream
     {
+        // Its shell's table: a buffered write can come from the flush timer's thread, which runs no shell.
+        private readonly BashFdTable _table = BashFdTable.Current;
         private CommandStream? _out;
         private CommandStream? _err;
 
@@ -184,7 +186,7 @@ internal static class DeviceStreams
         {
             if (buffer.Length == 0) return;
             int std;
-            try { std = BashFdTable.Write(fd, RawBytes.GetString(buffer)); }
+            try { std = _table.Write(fd, RawBytes.GetString(buffer)); }
             catch (InvalidOperationException ex) { throw new IOException(ex.Message, ex); }
             if (std == 0) return;
             if (owner is null) throw new DeviceStreamException("Bad file descriptor");
@@ -195,7 +197,7 @@ internal static class DeviceStreams
         protected override void Dispose(bool disposing)
         {
             // The command's writes are in the file once it closes the device (BashFdTable.Flush).
-            if (disposing) { BashFdTable.Flush(fd); _out?.Dispose(); _err?.Dispose(); }
+            if (disposing) { _table.Flush(fd); _out?.Dispose(); _err?.Dispose(); }
             base.Dispose(disposing);
         }
     }

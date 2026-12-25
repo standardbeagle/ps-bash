@@ -99,7 +99,7 @@ public sealed class ShowStyledCommand : BashCmdlet
 
     /// <summary>
     /// The stylesheet argument for the viewer: inline CSS and sheet names unchanged; a path (resolved against
-    /// <paramref name="session"/>'s current location) read to its CSS text. A path-looking value that does not exist is
+    /// <paramref name="session"/>'s folder) read to its CSS text. A path-looking value that does not exist is
     /// an error rather than a sheet name.
     /// </summary>
     internal static string StylesheetText(SessionState session, string value)

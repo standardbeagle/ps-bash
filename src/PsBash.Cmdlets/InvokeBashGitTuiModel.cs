@@ -100,6 +100,10 @@ internal static class GitTuiModel
         {
             return new StatusResult(rows, "git is not installed or not on PATH");
         }
+        catch (SessionDirectory.FolderGoneException ex)
+        {
+            return new StatusResult(rows, ex.Message);
+        }
 
         if (r.TimedOut)
         {
@@ -229,6 +233,10 @@ internal static class GitTuiModel
         catch (System.ComponentModel.Win32Exception)
         {
             return (false, "git is not installed or not on PATH");
+        }
+        catch (SessionDirectory.FolderGoneException ex)
+        {
+            return (false, ex.Message);
         }
     }
 

@@ -106,6 +106,10 @@ public sealed class InvokeBashFfmpegCommand : BashCmdlet
                     break;
             }
         }
+        catch (SessionDirectory.FolderGoneException ex)
+        {
+            Fail("psav: " + ex.Message, SessionDirectory.FolderGoneException.Status);
+        }
         catch (Exception ex) when (!FileSystemHelpers.IsPipelineStop(ex))
         {
             Fail("psav: " + (ex.InnerException ?? ex).Message, 1);
@@ -447,14 +451,15 @@ public sealed class InvokeBashFfmpegCommand : BashCmdlet
 
     /// <summary>
     /// Spawn a plan. <paramref name="toolMissing"/> is set (and a bash-shaped error written) when the
-    /// binary is not on PATH — the one failure worth an install hint rather than a raw exception.
+    /// binary is not on PATH — the one failure worth an install hint rather than a raw exception. Throws
+    /// <see cref="SessionDirectory.FolderGoneException"/>, which ends the command.
     /// </summary>
     private BashRuntime.ChildProcessResult Run(AvPlan plan, out bool toolMissing)
     {
         toolMissing = false;
         try
         {
-            return AvRunner.RunPlan(plan, CurrentDirectory(), _stop.Token);
+            return AvRunner.RunPlan(plan, SessionDirectory.ForProgram(SessionState), _stop.Token);
         }
         catch (System.ComponentModel.Win32Exception)
         {
@@ -540,13 +545,6 @@ public sealed class InvokeBashFfmpegCommand : BashCmdlet
         return inputs[0];
     }
 
-    /// <summary>The session's current filesystem location, or null in host states that have none.</summary>
-    private string? CurrentDirectory()
-    {
-        try { return SessionState.Path.CurrentFileSystemLocation.Path; }
-        catch { return null; }
-    }
-
     /// <summary>Resolve a user-supplied path against the session's current directory (not the process cwd).</summary>
     private string? Absolute(string? path)
     {
@@ -562,11 +560,11 @@ public sealed class InvokeBashFfmpegCommand : BashCmdlet
 
         try
         {
-            return Path.GetFullPath(Path.Combine(SessionState.Path.CurrentFileSystemLocation.Path, path));
+            return Path.GetFullPath(Path.Combine(SessionDirectory.StartOf(SessionState), path));
         }
         catch
         {
-            return Path.GetFullPath(path);
+            return SessionDirectory.FullPath(SessionState, path);
         }
     }
 
