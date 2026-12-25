@@ -6,6 +6,14 @@ the most recent releases to stay under the PSGallery ReleaseNotes size cap; this
 file is the complete history. See also the GitHub releases:
 https://github.com/standardbeagle/ps-bash/releases
 
+## Unreleased
+
+**With `PSBASH_PTY=1` on Linux and macOS, a signal sent to ps-bash is passed on to its own shell only.** This concerns the opt-in
+terminal mode and a `SIGINT` or `SIGTSTP` sent to the ps-bash process, for example with `kill`; a typed Ctrl-C or Ctrl-Z takes another
+way there. In the instant in which ps-bash was starting, a `SIGTSTP` went to ps-bash's own process group instead, which could include
+the program that had started it. After the shell had ended, the signal went to its old process number, which may already belong to
+another program. Both were found by reading the code; earlier versions have them too.
+
 ## v0.15.15
 
 **Quoted text beside a variable is text.** `"$x"$e` with `x='a[b]'` was taken for a pattern and gave the file `ab`; `'*'$e` and `{'*',c}`

@@ -954,15 +954,15 @@ static async Task<int> RunHostUnderPtyAsync(string hostBinary, ShellArgs shellAr
 
     // PTY-5: forward terminal signals from the launcher (the process actually
     // attached to the user's tty) to the host's foreground process group.
-    // Without this, in raw passthrough mode Ctrl-C is dead, Ctrl-Z cannot
-    // suspend the running job, and a window resize never reaches vim/htop.
+    // Without this a window resize never reaches vim/htop, and a SIGINT or
+    // SIGTSTP sent to the launcher ends or stops it instead of the running job.
     // Paired with modeScope: installed inside the same raw-mode region and
     // disposed in the outer finally so a crashed pump still restores the
     // user's default signal handlers. modeScope.IsActive doubles as the
     // "launcher stdin is a real tty" probe — a pipe-driven launcher has no
     // terminal signals to forward.
     await using var signalForwarder = SignalForwarder.Install(
-        hostPid: spawner.Pid,
+        signalHost: spawner.SignalGroup,
         pty: pty,
         isLauncherStdinTty: modeScope.IsActive);
 
