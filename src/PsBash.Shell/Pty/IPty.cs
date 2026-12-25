@@ -84,6 +84,14 @@ internal interface IPty : IAsyncDisposable
     /// <param name="cols">Visible columns (width in characters).</param>
     /// <param name="rows">Visible rows (height in characters).</param>
     void Resize(short cols, short rows);
+
+    /// <summary>
+    /// Gives up this process's own handle of the slave side, once the child has ended: while it is open, <see cref="Output"/>
+    /// never ends. What the child wrote can still be read; the read ends once no other program holds the slave either. The
+    /// close may wait until the output was read, so call it beside the reader, not before it. Windows: does nothing, there
+    /// the console holds the pipe until dispose.
+    /// </summary>
+    void CloseSlave() { }
 }
 
 /// <summary>
