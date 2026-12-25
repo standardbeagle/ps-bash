@@ -105,6 +105,7 @@ internal static class ShellSignalTraps
             if (signal != 0) cmdlet.SessionState.PSVariable.Set("global:" + JobSignalVariable, signal);
             cmdlet.InvokeCommand.InvokeScript("exit " + status.ToString(System.Globalization.CultureInfo.InvariantCulture));
         }
+        NestedShell.RecordExit(status);
         cmdlet.Host.SetShouldExit(status);
         throw new PipelineStoppedException();
     }

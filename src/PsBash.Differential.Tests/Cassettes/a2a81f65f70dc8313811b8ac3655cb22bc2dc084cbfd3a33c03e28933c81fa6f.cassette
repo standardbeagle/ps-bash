@@ -1,0 +1,245 @@
+PSBASH-ORACLE-CASSETTE v1
+bash-version: 5.2.21(1)-release
+exit-code: 0
+script-length: 1263
+stdout-length: 5472
+stderr-length: 0
+==== SCRIPT ====
+W="$(mktemp -d)"; cd "$W"
+pre='s=abcdef; a=(p q r); set -- u v w'
+while IFS= read -r body; do
+  printf '%s\n%s\necho "next rc=$?"\n' "$pre" "$body" > c.sh
+  echo "== $body"
+  bash c.sh >o 2>&1; rc=$?; sed 's/^c\.sh: //' o; echo "[script $rc]"
+  bash -c "$(cat c.sh)" >o 2>&1; rc=$?; sed 's/^[^:]*bash: //' o; echo "[-c $rc]"
+done <<'CASES'
+echo "${s:08}"; echo same
+x=${s:08}; echo "same [$x]"
+echo "${s:1:08}"; echo same
+echo "${a[@]:08}"; echo same
+echo "${@:08}"; echo same
+echo "${a[08]}"; echo same
+x=${a[08]}; echo same
+echo $((08)); echo same
+x=$((08)); echo same
+a[08]=x; echo same
+: ${s:08}; echo same
+x=${s:08} true; echo same
+declare x=${s:08}; echo same
+export y=${s:08}; echo same
+f(){ echo ${s:08}; echo in-f; }; f; echo after
+f(){ x=${s:08}; echo in-f; }; f; echo after
+for i in 1; do echo ${s:08}; echo in-loop; done; echo after
+if [[ ${s:08} == a ]]; then echo y; fi; echo same
+case ${s:08} in *) echo c;; esac; echo same
+y=$(echo ${s:08}; echo inner); echo "[$y]"
+( echo ${s:08}; echo inner ); echo outer
+{ echo ${s:08}; echo inner; }; echo outer
+echo ${s:08} || echo alt; echo same
+true && echo ${s:08}; echo same
+echo "${s:$((08))}"; echo same
+echo "${#a[08]}"; echo same
+x=${a[@]:1:08}; echo same
+x=${s:x/0}; echo same
+CASES
+cd /; rm -rf "$W"
+==== STDOUT ====
+== echo "${s:08}"; echo same
+line 2: s: 08: value too great for base (error token is "08")
+next rc=1
+[script 0]
+line 2: s: 08: value too great for base (error token is "08")
+next rc=1
+[-c 0]
+== x=${s:08}; echo "same [$x]"
+line 2: s: 08: value too great for base (error token is "08")
+next rc=1
+[script 0]
+line 2: s: 08: value too great for base (error token is "08")
+next rc=1
+[-c 0]
+== echo "${s:1:08}"; echo same
+line 2: s: 08: value too great for base (error token is "08")
+next rc=1
+[script 0]
+line 2: s: 08: value too great for base (error token is "08")
+next rc=1
+[-c 0]
+== echo "${a[@]:08}"; echo same
+line 2: a[@]: 08: value too great for base (error token is "08")
+next rc=1
+[script 0]
+line 2: a[@]: 08: value too great for base (error token is "08")
+next rc=1
+[-c 0]
+== echo "${@:08}"; echo same
+line 2: @: 08: value too great for base (error token is "08")
+next rc=1
+[script 0]
+line 2: @: 08: value too great for base (error token is "08")
+next rc=1
+[-c 0]
+== echo "${a[08]}"; echo same
+line 2: 08: value too great for base (error token is "08")
+next rc=1
+[script 0]
+line 2: 08: value too great for base (error token is "08")
+[-c 1]
+== x=${a[08]}; echo same
+line 2: 08: value too great for base (error token is "08")
+next rc=1
+[script 0]
+line 2: 08: value too great for base (error token is "08")
+[-c 1]
+== echo $((08)); echo same
+line 2: 08: value too great for base (error token is "08")
+next rc=1
+[script 0]
+line 2: 08: value too great for base (error token is "08")
+next rc=1
+[-c 0]
+== x=$((08)); echo same
+line 2: 08: value too great for base (error token is "08")
+next rc=1
+[script 0]
+line 2: 08: value too great for base (error token is "08")
+next rc=1
+[-c 0]
+== a[08]=x; echo same
+line 2: 08: value too great for base (error token is "08")
+next rc=1
+[script 0]
+line 2: 08: value too great for base (error token is "08")
+[-c 1]
+== : ${s:08}; echo same
+line 2: s: 08: value too great for base (error token is "08")
+next rc=1
+[script 0]
+line 2: s: 08: value too great for base (error token is "08")
+next rc=1
+[-c 0]
+== x=${s:08} true; echo same
+line 2: s: 08: value too great for base (error token is "08")
+next rc=1
+[script 0]
+line 2: s: 08: value too great for base (error token is "08")
+next rc=1
+[-c 0]
+== declare x=${s:08}; echo same
+line 2: s: 08: value too great for base (error token is "08")
+next rc=1
+[script 0]
+line 2: s: 08: value too great for base (error token is "08")
+next rc=1
+[-c 0]
+== export y=${s:08}; echo same
+line 2: s: 08: value too great for base (error token is "08")
+next rc=1
+[script 0]
+line 2: s: 08: value too great for base (error token is "08")
+next rc=1
+[-c 0]
+== f(){ echo ${s:08}; echo in-f; }; f; echo after
+line 2: s: 08: value too great for base (error token is "08")
+next rc=1
+[script 0]
+environment: line 2: s: 08: value too great for base (error token is "08")
+next rc=1
+[-c 0]
+== f(){ x=${s:08}; echo in-f; }; f; echo after
+line 2: s: 08: value too great for base (error token is "08")
+next rc=1
+[script 0]
+environment: line 2: s: 08: value too great for base (error token is "08")
+next rc=1
+[-c 0]
+== for i in 1; do echo ${s:08}; echo in-loop; done; echo after
+line 2: s: 08: value too great for base (error token is "08")
+next rc=1
+[script 0]
+line 2: s: 08: value too great for base (error token is "08")
+next rc=1
+[-c 0]
+== if [[ ${s:08} == a ]]; then echo y; fi; echo same
+line 2: s: 08: value too great for base (error token is "08")
+next rc=1
+[script 0]
+line 2: s: 08: value too great for base (error token is "08")
+next rc=1
+[-c 0]
+== case ${s:08} in *) echo c;; esac; echo same
+line 2: s: 08: value too great for base (error token is "08")
+next rc=1
+[script 0]
+line 2: s: 08: value too great for base (error token is "08")
+next rc=1
+[-c 0]
+== y=$(echo ${s:08}; echo inner); echo "[$y]"
+line 2: s: 08: value too great for base (error token is "08")
+[]
+next rc=0
+[script 0]
+line 2: s: 08: value too great for base (error token is "08")
+[]
+next rc=0
+[-c 0]
+== ( echo ${s:08}; echo inner ); echo outer
+line 2: s: 08: value too great for base (error token is "08")
+outer
+next rc=0
+[script 0]
+line 2: s: 08: value too great for base (error token is "08")
+outer
+next rc=0
+[-c 0]
+== { echo ${s:08}; echo inner; }; echo outer
+line 2: s: 08: value too great for base (error token is "08")
+next rc=1
+[script 0]
+line 2: s: 08: value too great for base (error token is "08")
+next rc=1
+[-c 0]
+== echo ${s:08} || echo alt; echo same
+line 2: s: 08: value too great for base (error token is "08")
+next rc=1
+[script 0]
+line 2: s: 08: value too great for base (error token is "08")
+next rc=1
+[-c 0]
+== true && echo ${s:08}; echo same
+line 2: s: 08: value too great for base (error token is "08")
+next rc=1
+[script 0]
+line 2: s: 08: value too great for base (error token is "08")
+next rc=1
+[-c 0]
+== echo "${s:$((08))}"; echo same
+line 2: 08: value too great for base (error token is "08")
+next rc=1
+[script 0]
+line 2: 08: value too great for base (error token is "08")
+next rc=1
+[-c 0]
+== echo "${#a[08]}"; echo same
+line 2: 08: value too great for base (error token is "08")
+next rc=1
+[script 0]
+line 2: 08: value too great for base (error token is "08")
+[-c 1]
+== x=${a[@]:1:08}; echo same
+line 2: a[@]: 08: value too great for base (error token is "08")
+next rc=1
+[script 0]
+line 2: a[@]: 08: value too great for base (error token is "08")
+next rc=1
+[-c 0]
+== x=${s:x/0}; echo same
+line 2: s: x/0: division by 0 (error token is "0")
+next rc=1
+[script 0]
+line 2: s: x/0: division by 0 (error token is "0")
+next rc=1
+[-c 0]
+
+==== STDERR ====
+

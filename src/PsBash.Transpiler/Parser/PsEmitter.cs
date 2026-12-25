@@ -225,6 +225,99 @@ public static partial class PsEmitter
         if (_functionDepth > 0) (_globalAttrsInFunctions ??= new()).Add((name, letter));
     }
 
+    /// <summary>NAME (through a nameref) has the integer attribute: an element write evaluates its value (<see cref="ElementValues"/>).</summary>
+    private static bool IsIntegerArray(string name) => _intVars?.Contains(ResolveNameref(name)) == true;
+
+    /// <summary>
+    /// The elements an array write stores into NAME (<c>a=(x y)</c>, <c>a+=(x)</c>, <c>a=([k]=v)</c>, <c>read -a</c>,
+    /// <c>mapfile</c>): under the integer attribute each one's text as arithmetic (<see cref="PsBuild.IntegerElements"/>),
+    /// otherwise the list as it is. With <see cref="PsBuild.SetElement"/>'s integer flag (<c>a[i]=v</c>), the one place an
+    /// array write consults the attribute. REGRESSION: <c>declare -ai q=([1]=010); q[2]+=010</c> stored 010 and 010010
+    /// (bash: 8 8). Guard: IntegerArrayWriteGuardTests.
+    /// </summary>
+    private static string ElementValues(string name, string elementsExpr, bool keepStatus = false)
+        => IsIntegerArray(name) ? PsBuild.IntegerElements(elementsExpr, keepStatus) : elementsExpr;
+
+    /// <summary>
+    /// Around a whole <c>read -a NAME</c> / <c>mapfile NAME</c> / <c>readarray NAME</c> statement into an integer array
+    /// (EmitSimpleFed, a lastpipe stage in EmitPipeline): the builtin stores the text, and the statement after it evaluates
+    /// each element (<see cref="PsBuild.IntegerElements"/>), the builtin's status kept. <c>mapfile -O N</c> keeps the
+    /// elements it does not write, so only what it wrote is converted: the array as it was is kept first, and an element
+    /// still equal to its old value is left alone (bash: <c>a=(x y); declare -i a; mapfile -O 2 a &lt;&lt;&lt; 5+5</c> is
+    /// <c>x y 10</c>). After the statement's redirects and its stdin feed, so <c>mapfile -t a &lt; f</c> converts what the
+    /// redirect block stored. REGRESSION: appended to the command's own text, it ran inside
+    /// <c>... | &amp; { Invoke-BashMapfile a; ... }</c> and left the array empty. A pipe stage other than a lastpipe one runs
+    /// as a subshell (its writes are lost), so it needs none.
+    /// </summary>
+    private static string IntegerArrayAround(Command.Simple simple, string statement)
+    {
+        string? builtin = _intVars is { Count: > 0 } && simple.Words.Length > 0 ? GetLiteralValue(simple.Words[0]) : null;
+        if (builtin is not ("read" or "mapfile" or "readarray")
+            || BuiltinArrayOperand(simple.Words.RemoveAt(0), isRead: builtin == "read", out bool origin) is not { } name
+            || !IsValidVarName(name) || !IsIntegerArray(name))
+            return statement;
+        string target = ArrayWriteTarget(name);
+        return origin
+            ? PsBuild.IntegerBefore(target) + statement + "; " + target + " = " + PsBuild.IntegerElements(target, keepStatus: true, sinceBefore: true)
+            : statement + "; " + target + " = " + PsBuild.IntegerElements(target, keepStatus: true);
+    }
+
+    /// <summary>
+    /// The array <c>read</c> stores into (its <c>-a NAME</c>) or <c>mapfile</c> / <c>readarray</c> does (its operand, else
+    /// MAPFILE), read from static words; null when a word is not static or read has no <c>-a</c>. <paramref name="origin"/>:
+    /// mapfile was given <c>-O</c> (it writes from there on and keeps the other elements).
+    /// </summary>
+    private static string? BuiltinArrayOperand(ImmutableArray<CompoundWord> words, bool isRead, out bool origin)
+    {
+        origin = false;
+        string takesArgument = isRead ? "adinNptu" : "dnOsuCc";
+        for (int i = 0; i < words.Length; i++)
+        {
+            if (GetLiteralValue(words[i]) is not { } word) return null;
+            if (word == "--") return isRead ? null : i + 1 < words.Length ? GetLiteralValue(words[i + 1]) : "MAPFILE";
+            if (word.Length < 2 || word[0] != '-') return isRead ? null : word;
+            for (int j = 1; j < word.Length; j++)
+            {
+                if (takesArgument.IndexOf(word[j]) < 0) continue;
+                origin |= !isRead && word[j] == 'O';
+                string? argument = j + 1 < word.Length ? word[(j + 1)..] : ++i < words.Length ? GetLiteralValue(words[i]) : null;
+                if (isRead && word[j] == 'a') return argument;
+                break;
+            }
+        }
+        return isRead ? null : "MAPFILE";
+    }
+
+    /// <summary>
+    /// The list whose commands run one after another, unconditionally, in the function being emitted (its body):
+    /// <see cref="DropIntegerAttribute"/> holds there for the rest of the body.
+    /// </summary>
+    [ThreadStatic] private static Command.CommandList? _functionBodyList;
+
+    /// <summary>
+    /// After an UNCONDITIONAL <c>unset NAME</c> / <c>declare +i NAME</c> (a command of the script's own top-level list or
+    /// of a function body's, which run in turn; EmitCommandList), NAME has lost the integer attribute: later writes store
+    /// the text (bash: <c>declare -ai g=(1); unset g; g=(2+2)</c> is 2+2). One that may not run (an if, a case arm, a
+    /// loop, after <c>&amp;&amp;</c> / <c>||</c>, eval text) leaves the attribute as it is. REGRESSION: any unset dropped it,
+    /// so <c>declare -i n=5; [ -z "$K" ] || unset n; n=n*2</c> stored the text n*2 (bash: 10).
+    /// </summary>
+    private static void DropIntegerAttribute(Command cmd)
+    {
+        if (_intVars is not { Count: > 0 } || cmd is not Command.Simple { Words.Length: > 1 } simple) return;
+        string? builtin = GetLiteralValue(simple.Words[0]);
+        bool unset = builtin == "unset";
+        if (!unset && builtin is not ("declare" or "typeset")) return;
+        var operands = simple.Words.RemoveAt(0);
+        // `unset -f NAME` removes a function; a declaration drops the attribute only with a + word holding i (`+i`, `+ai`).
+        if (unset ? operands.Any(w => GetLiteralValue(w) is { Length: > 1 } f && f[0] == '-' && f.Contains('f'))
+                  : !operands.Any(w => GetLiteralValue(w) is { Length: > 1 } f && f[0] == '+' && f.Contains('i')))
+            return;
+        foreach (var w in operands)
+            if (GetLiteralValue(w) is { Length: > 0 } operand && operand[0] is not ('-' or '+')
+                && (unset ? operand : DeclaredName(operand)) is var name && IsValidVarName(name))
+                _intVars.Remove(name);
+    }
+
     /// <summary>A <c>declare -l/-u</c> variable converts the value it is assigned.</summary>
     private static string CaseAttr(string name, string valueExpr) =>
         _caseVars is not null && _caseVars.TryGetValue(name, out bool upper)
@@ -787,7 +880,10 @@ public static partial class PsEmitter
         _statementLine = (cmd is Command.Simple { Line: > 0 } ls ? SimpleCommandLine(ls) : FirstSimpleLine(cmd)) is > 0 and var line
             ? _lineBase + line
             // `{ ...; } > nodir/f`, `done < missing`: the redirect's open error names a line too.
-            : HasOpenableRedirect(CompoundRedirects(cmd)) && (_redirectLine > 0 ? _redirectLine : CompoundStartLine(cmd)) is > 0 and var start ? _lineBase + start : 0;
+            : HasOpenableRedirect(CompoundRedirects(cmd)) && (_redirectLine > 0 ? _redirectLine : CompoundStartLine(cmd)) is > 0 and var start ? _lineBase + start
+            // `case ${s:08} in`, `for i in ${s:08}`: the words a `case` / `for` expands itself are on its own line, which
+            // an error in them names. REGRESSION: such an error on line 2 reported the line of the statement before.
+            : cmd is Command.Case { Line: > 0 } or Command.ForIn { Line: > 0 } ? _lineBase + CompoundStartLine(cmd) : 0;
         // A loop that reaches past line 1 runs its line-1 statements again after later lines recorded theirs.
         if (statement && _functionDepth == 0 && _loopDepth == 0) _loopReachesPastLine1 = RunsPastLine1(cmd);
         bool lineAlreadyRecorded = _statementLine == 1 && _scriptRoot && _functionDepth == 0 && (_loopDepth == 0 || !_loopReachesPastLine1);
@@ -1819,7 +1915,7 @@ public static partial class PsEmitter
         _pipefailMode = false; _lineAbandonMode = false; _rootCommand = null; _execRestRoot = null; _discardInteractive = false;
         _pipeStatusMode = false; _xtraceMode = false; _trapMode = false; _debugTrapMode = false; _declarePrintMode = false;
         _nounsetMode = false; _loopDepth = 0; _stderrMergeDepth = 0;
-        _intVars = null; _assocVars = null; _arrayVars = null; _caseVars = null; _localAttrNames = null; _globalAttrsInFunctions = null;
+        _intVars = null; _assocVars = null; _arrayVars = null; _caseVars = null; _localAttrNames = null; _globalAttrsInFunctions = null; _functionBodyList = null;
         _readonlyVars = null; _readonlyViolation = false; _runtimeReadonly = false;
         _scriptReadsStatus = false; _scriptReadsLastArg = false; _scriptPosix = false; _posixSplitNode = null;
         _inheritErrexitMode = false; _scriptLastpipe = false;
@@ -3136,6 +3232,14 @@ public static partial class PsEmitter
         var priorCaseVars = _caseVars is null ? null : new Dictionary<string, bool>(_caseVars, VarNameKeys);
         var priorLocalAttrNames = _localAttrNames;
         _localAttrNames = null;
+        var priorBodyList = _functionBodyList;
+        _functionBodyList = func.Body switch
+        {
+            Command.CommandList bodyList => bodyList,
+            Command.BraceGroup { Body: Command.CommandList groupList } => groupList,
+            Command.Subshell { Body: Command.CommandList subshellList } => subshellList,
+            _ => null,
+        };
         var priorNamerefs = _namerefs is null ? null : new Dictionary<string, string>(_namerefs, VarNameKeys);
         var priorPendingNamerefs = _pendingNamerefs is null ? null : new HashSet<string>(_pendingNamerefs, VarNameKeys);
         var priorRuntimeNamerefs = _runtimeNamerefs is null ? null : new HashSet<string>(_runtimeNamerefs, VarNameKeys);
@@ -3177,6 +3281,9 @@ public static partial class PsEmitter
             string EmitFunctionBodyOnce()
             {
                 if (priorFunctionReadonly is not null) _readonlyVars = new HashSet<string>(priorFunctionReadonly, VarNameKeys);
+                // Likewise the integer attributes: an `unset n` in the body dropped n's for the rest of the FIRST emission.
+                if (priorIntVars is not null && _intVars is not null) { _intVars.Clear(); _intVars.UnionWith(priorIntVars); }
+                _localAttrNames = null;
                 return EmitBody(func.Body);
             }
             try
@@ -3252,6 +3359,7 @@ public static partial class PsEmitter
                     if (gLetter == 'i') _intVars?.Add(gName);
                     else if (_caseVars is not null) _caseVars[gName] = gLetter == 'u';
             _localAttrNames = priorLocalAttrNames;
+            _functionBodyList = priorBodyList;
             if (priorNamerefs is not null && _namerefs is not null)
             {
                 _namerefs.Clear();
@@ -3477,7 +3585,9 @@ public static partial class PsEmitter
     /// does not read is put back — so a user function or a program that ignores stdin is never starved
     /// of what it would not have read, nor blocked on a stdin that never ends.
     /// </summary>
-    private static string EmitSimpleFed(Command.Simple simple)
+    private static string EmitSimpleFed(Command.Simple simple) => IntegerArrayAround(simple, EmitSimpleFedCore(simple));
+
+    private static string EmitSimpleFedCore(Command.Simple simple)
     {
         var text = EmitSimple(simple);
         if (_inStdinScope) NoteStdinUse(simple);
@@ -5043,7 +5153,9 @@ public static partial class PsEmitter
 
     /// <summary>
     /// The array name of <c>NAME[SUB]</c> when SUB is static text (no <c>$</c> or backtick) that does not parse as an
-    /// arithmetic expression (<c>'2'</c>, <c>0+</c>); otherwise null.
+    /// arithmetic expression (<c>'2'</c>, <c>0+</c>); otherwise null. A bad integer constant (<c>08</c>) parses: bash
+    /// rejects it when it evaluates the subscript (<c>08: value too great for base</c>, the line dropped), which the
+    /// element write does at run time. REGRESSION: <c>a[08]=x; echo same</c> reported a syntax error and printed same.
     /// </summary>
     private static string? IsNonArithmeticSubscript(string name)
     {
@@ -5052,6 +5164,7 @@ public static partial class PsEmitter
         string sub = name[(open + 1)..^1];
         if (sub.Length == 0 || sub is "@" or "*" || sub.AsSpan().IndexOfAny('$', '`') >= 0) return null;
         try { BashArithmeticParser.Parse(sub); return null; }
+        catch (BashArithmeticParseException ex) when (ex.InConstant) { return null; }
         catch (BashArithmeticParseException ex) when (!ex.Message.Contains(NestingGuard.TooDeepMessage, StringComparison.Ordinal)
                                                       && !ex.Message.Contains(NestingGuard.TooLongMessage, StringComparison.Ordinal))
         {
@@ -5095,8 +5208,17 @@ public static partial class PsEmitter
 
             var pair = cmd.Pairs[i];
             // In eval text at its top too: `eval "local -i n=1+1"` stores 2 (the text's own sets; the run-time mark is emitted below).
-            if (cmd.IsLocal && (_functionDepth > 0 || EvalTextAtTop) && pair.ArrayValue is null && IsValidVarName(pair.Name))
+            // An array declaration too (`local -ai l=(1+2)`): its elements then take the attribute (ElementValues).
+            if (cmd.IsLocal && (_functionDepth > 0 || EvalTextAtTop) && IsValidVarName(pair.Name))
                 ScopeLocalAttributes(pair.Name, cmd.Attrs);
+            // `declare -ai a=(1+1 x*2)`: the integer attribute is the array's from here on (ElementValues). REGRESSION: it
+            // was dropped, so the elements were stored as written.
+            else if (cmd.IsDeclare && cmd.Attrs?.Contains('i') == true && IsValidVarName(pair.Name) && _intVars is not null)
+            {
+                _intVars.Add(pair.Name);
+                NoteGlobalAttr(pair.Name, 'i');
+                if (_declarePrintMode) sb.Append("[PsBash.Cmdlets.BashShellState]::MarkAttribute(").Append(PsBuild.SingleQuote(pair.Name)).Append(", 'i'); ");
+            }
             // `declare -n g=y; f() { local g=9; }`: f's g is a plain variable from here on, not the nameref (EmitFunction puts
             // the outer one back; at run time VarFrameStack.Local takes the nameref aside). REGRESSION: `g=9` wrote y.
             if (cmd.IsLocal && !cmd.IsNameref && _functionDepth > 0 && IsValidVarName(pair.Name) && _namerefs?.ContainsKey(pair.Name) == true)
@@ -5323,7 +5445,7 @@ public static partial class PsEmitter
                     string localAssigned = EmitAssignmentValue(pair.Value);
                     // `local s+=x` appends to the value already there (the caller's, or this function's earlier one).
                     sb.Append(pair.Op == AssignOp.Equal && _intVars?.Contains(pair.Name) == true
-                        ? "[string](Invoke-BashArith ([string](" + localAssigned + ")))"
+                        ? PsBuild.IntegerScalar("([string](" + localAssigned + "))", _nounsetMode)
                         : pair.Op == AssignOp.PlusEqual
                             ? "$__psbashLocBase + (" + localAssigned + ")"
                             : CaseAttr(pair.Name, localAssigned));
@@ -5367,16 +5489,18 @@ public static partial class PsEmitter
                     // `a+=([k]=v)` merges into the existing table (a changed value keeps its place, a new key joins).
                     sb.Append(arrTarget).Append(" = ");
                     sb.Append(pair.Op == AssignOp.PlusEqual
-                        ? "[PsBash.Cmdlets.BashAssoc]::Merge(" + PsBuild.ArrayAppendBase(arrTarget, ScalarValueOf(ResolveNameref(pair.Name), braced: true)) + ", " + assoc + ")"
+                        ? "[PsBash.Cmdlets.BashAssoc]::Merge(" + PsBuild.ArrayAppendBase(arrTarget, ScalarValueOf(ResolveNameref(pair.Name), braced: true)) + ", " + ElementValues(pair.Name, assoc) + ")"
                         // `a=([k1]=v1)` with no `declare -A a` in sight: indexed (arithmetic subscripts) unless a is
                         // associative at run time.
-                        : knownAssoc ? assoc : PsBuild.AssocOrIndexed(arrTarget, assoc, assocAsIndexed));
+                        : ElementValues(pair.Name, knownAssoc ? assoc : PsBuild.AssocOrIndexed(arrTarget, assoc, assocAsIndexed)));
                     continue;
                 }
                 // `a=([2]=p [5]=q)`: explicit numeric subscripts; the gaps stay UNSET (a sparse array), as in bash.
-                if (pair.Op == AssignOp.Equal && !cmd.IsAssoc && _assocVars?.Contains(pair.Name) != true && TryEmitIndexedLiteral(pair.ArrayValue, out var indexed))
+                if (pair.Op == AssignOp.Equal && !cmd.IsAssoc && _assocVars?.Contains(pair.Name) != true && TryEmitIndexedLiteral(pair.ArrayValue, out var indexedEntries))
                 {
-                    sb.Append(arrTarget).Append(" = ").Append(indexed);
+                    // An integer array stores the elements one at a time, in written order (PsBuild.IntegerEntriesStore).
+                    sb.Append(IsIntegerArray(pair.Name) ? PsBuild.IntegerEntriesStore(arrTarget, indexedEntries, _nounsetMode)
+                        : arrTarget + " = " + PsBuild.SparseLiteral(indexedEntries));
                     continue;
                 }
                 // `declare -A m=()` is an EMPTY ASSOCIATIVE array, not an empty indexed one.
@@ -5391,14 +5515,8 @@ public static partial class PsEmitter
                 // eval'd text cannot see the caller's `declare -A a`: the run time picks pairs or list by a's kind.
                 bool kindAtRunTime = pair.Op == AssignOp.Equal && !wordsArePairs && !cmd.IsAssoc && !cmd.IsDeclare
                     && _context == TranspileContext.Eval;
-                sb.Append(arrTarget);
-                // `a+=(x)` calls BashIndexedArray.Append directly (no script function per append): a sparse array appends
-                // after its highest subscript, which PowerShell's own `+=` cannot do on a dictionary, and a dense one
-                // becomes a BashVector, so an append loop is amortized O(1) per append, not an O(n) copy each.
-                sb.Append(pair.Op == AssignOp.PlusEqual ? " = [PsBash.Cmdlets.BashIndexedArray]::Append(" + PsBuild.ArrayAppendBase(arrTarget, ScalarValueOf(ResolveNameref(pair.Name), braced: true)) + ", @("
-                    : wordsArePairs ? " = [PsBash.Cmdlets.BashAssoc]::FromWords(@("
-                    : kindAtRunTime ? " = [PsBash.Cmdlets.BashAssoc]::ListOrPairs(" + arrTarget + ", @("
-                    : " = @(");
+                // The elements as one list (`@(a, b)`), which an integer array's write evaluates (IntegerListStore).
+                var elements = new StringBuilder("@(");
                 // A glob element (`arr=(*.txt)`) expands to ZERO or more elements, which the comma
                 // form cannot splice (`'a',@('b','c')` is two elements). Such a list is emitted as
                 // `@( item; item; ... )`, whose statements each enumerate into one flat array. An unquoted `$x` /
@@ -5407,19 +5525,41 @@ public static partial class PsEmitter
                 for (int j = 0; j < pair.ArrayValue.Elements.Length; j++)
                 {
                     if (j > 0)
-                        sb.Append(anyGlobElement ? "; " : ",");
+                        elements.Append(anyGlobElement ? "; " : ",");
                     var elem = pair.ArrayValue.Elements[j];
                     if (anyGlobElement && IsUnquotedSplitWord(elem))
                     {
-                        sb.Append(EmitUnquotedSplitWordArray(elem));
+                        elements.Append(EmitUnquotedSplitWordArray(elem));
                         continue;
                     }
                     // Emit each element as a properly-quoted PS value expression. Naively
                     // wrapping EmitWord() in single quotes stored the literal string "$env:x"
                     // for a "$x" element and produced unbalanced quotes for $'a\'b' elements.
-                    sb.Append(EmitAssignmentValue(elem));
+                    elements.Append(EmitAssignmentValue(elem));
                 }
-                sb.Append(wordsArePairs || kindAtRunTime || pair.Op == AssignOp.PlusEqual ? "))" : ")");
+                string list = elements.Append(')').ToString();
+                string? appendBase = pair.Op == AssignOp.PlusEqual ? PsBuild.ArrayAppendBase(arrTarget, ScalarValueOf(ResolveNameref(pair.Name), braced: true)) : null;
+                // An integer array evaluates and stores the elements one at a time, in written order, once every word is
+                // expanded: `a=(1 a[0]+1)` is 1 2 (bash). REGRESSION: the whole list was evaluated after it was built.
+                if (!wordsArePairs && !kindAtRunTime && IsIntegerArray(pair.Name))
+                {
+                    sb.Append(PsBuild.IntegerListStore(arrTarget, list, appendBase, _nounsetMode));
+                    continue;
+                }
+                if (appendBase is not null)
+                {
+                    // `a+=(x)` calls BashIndexedArray.Append directly (no script function per append): a sparse array appends
+                    // after its highest subscript, which PowerShell's own `+=` cannot do on a dictionary, and a dense one
+                    // becomes a BashVector, so an append loop is amortized O(1) per append, not an O(n) copy each.
+                    sb.Append(arrTarget).Append(" = [PsBash.Cmdlets.BashIndexedArray]::Append(")
+                        .Append(appendBase).Append(", ").Append(ElementValues(pair.Name, list)).Append(')');
+                }
+                else
+                {
+                    sb.Append(arrTarget).Append(" = ").Append(ElementValues(pair.Name, wordsArePairs ? "[PsBash.Cmdlets.BashAssoc]::FromWords(" + list + ")"
+                        : kindAtRunTime ? "[PsBash.Cmdlets.BashAssoc]::ListOrPairs(" + arrTarget + ", " + list + ")"
+                        : list));
+                }
                 continue;
             }
 
@@ -5457,17 +5597,14 @@ public static partial class PsEmitter
                       .Append(target).Append(" -isnot [PsBash.Cmdlets.BashSparseArray])) { $__psbK = [string](Invoke-BashArith $__psbK) }; ");
                     key = "$__psbK";
                 }
-                sb.Append(target).Append(" = Set-BashElement ").Append(PsBuild.TargetArg(target)).Append(' ').Append(key).Append(' ')
-                  .Append(EmitAssignmentValue(pair.Value));
-                if (pair.Op == AssignOp.PlusEqual) sb.Append(" -Append");
-                sb.Append(" -Written ").Append(PsBuild.SingleQuote(writtenName));
+                sb.Append(PsBuild.SetElement(target, key, EmitAssignmentValue(pair.Value), pair.Op == AssignOp.PlusEqual, IsIntegerArray(baseName), writtenName));
                 continue;
             }
 
             // `a=(x y); a=z` / `a+=z`: a scalar write to an array writes element 0 (`${a[@]}` = z y).
             int scalarStart = sb.Length;
             bool toArray0 = !cmd.IsLocal && !cmd.IsExport && pair.Value is not null && _arrayVars?.Contains(pair.Name) == true
-                            && _intVars?.Contains(pair.Name) != true && IsValidVarName(pair.Name) && ResolveNameref(pair.Name) == pair.Name;
+                            && IsValidVarName(pair.Name) && ResolveNameref(pair.Name) == pair.Name;
             // A unit that runs declarations built at run time (`declare "$1"`, `eval "$c"`, `$d x`): a write whose attributes
             // the emitter does not know consults the run-time table such text fills (PsBuild.AssignAttributed).
             // REGRESSION: `f() { local -i "$1"; n=2*3; }; f n` stored "2*3" (bash: 6).
@@ -5505,9 +5642,9 @@ public static partial class PsEmitter
                 string assigned = EmitAssignmentValue(pair.Value);
                 // A `declare -i` variable evaluates its value as arithmetic: `n=5; n+=2` adds (7), not appends (52).
                 sb.Append(intPlus
-                    ? "[string](Invoke-BashArith (" + PsBuild.SingleQuote(attrName + "+(") + " + [string](" + assigned + ") + ')'))"
+                    ? PsBuild.IntegerScalar("(" + PsBuild.SingleQuote(attrName + "+(") + " + [string](" + assigned + ") + ')')", _nounsetMode)
                     : pair.Op == AssignOp.Equal && _intVars?.Contains(attrName) == true
-                        ? "[string](Invoke-BashArith ([string](" + assigned + ")))"
+                        ? PsBuild.IntegerScalar("([string](" + assigned + "))", _nounsetMode)
                         : pair.Op == AssignOp.Equal ? CaseAttr(attrName, assigned)
                         : casePlus ? CaseAttr(attrName, varPrefix + attrName + " + (" + assigned + ")") : assigned);
                 if (toArray0)
@@ -5515,7 +5652,8 @@ public static partial class PsEmitter
                     string scalarWrite = sb.ToString(scalarStart, sb.Length - scalarStart);
                     sb.Length = scalarStart;
                     string arr = ArrayWriteTarget(pair.Name);
-                    sb.Append(PsBuild.WriteElementZeroOrScalar(arr, pair.Op == AssignOp.Equal ? CaseAttr(pair.Name, assigned) : assigned, pair.Op == AssignOp.PlusEqual, scalarWrite));
+                    // `declare -ai a=(1 2); a=3+3` stores 6 in element 0 (bash).
+                    sb.Append(PsBuild.WriteElementZeroOrScalar(arr, pair.Op == AssignOp.Equal ? CaseAttr(pair.Name, assigned) : assigned, pair.Op == AssignOp.PlusEqual, scalarWrite, IsIntegerArray(pair.Name)));
                 }
             }
         }
@@ -6778,8 +6916,9 @@ public static partial class PsEmitter
                     : IsValidVarName(quotedVal.Split('=')[0])))
                 val = quotedVal;
             // `declare -gA m` (a function declaring a global associative array): the -g changes nothing here, every array
-            // is global. It was a plain `declare m`, so `m[k]=v` wrote an indexed element.
-            if (val == "-A" || val is { Length: > 2 } && val[0] == '-' && val.Contains('A') && val.AsSpan(1).IndexOfAnyExcept("gA") < 0) isAssoc = true;
+            // is global. It was a plain `declare m`, so `m[k]=v` wrote an indexed element. Any other attribute letter
+            // with A is still associative: `declare -Ai c` (REGRESSION: an indexed array, so `c[$w]+=1` summed into c[0]).
+            if (val is { Length: > 1 } && val[0] == '-' && val[1] != '-' && val.Contains('A') && val.AsSpan(1).IndexOfAnyExcept("Agilrtux") < 0) isAssoc = true;
             else if (val == "-n") isNameref = true;
             else if (val == "-i") { /* integer — handled below */ }
             else if (val is { Length: > 1 } && val[0] == '-' && (val.AsSpan(1).IndexOfAnyExcept("pfF") < 0 || (val[1] != '-' && val.Contains('p')))) isPrint = true;
@@ -6834,7 +6973,7 @@ public static partial class PsEmitter
             // `declare -A m; m[0]=x; echo $m`: a bare `$m` reads the element keyed 0.
             if (assocName is not null && IsValidVarName(assocName)) { _assocVars.Add(assocName); _arrayVars?.Add(assocName); }
         }
-        if (!isPrint && !isAssoc && _intVars is not null && HasDeclareFlag(cmd, 'i'))
+        if (!isPrint && _intVars is not null && HasDeclareFlag(cmd, 'i'))
         {
             string? intName = exprName ?? (varName is null ? null : DeclaredName(varName));
             if (intName is not null && IsValidVarName(intName)) { _intVars.Add(intName); NoteGlobalAttr(intName, 'i'); }
@@ -6903,7 +7042,7 @@ public static partial class PsEmitter
             string value = EmitAssignmentValue(exprValue);
             bool intAttr = HasDeclareFlag(cmd, 'i');
             result = "$env:" + exprName + " = "
-                + (intAttr ? "[string](Invoke-BashArith ([string](" + value + ")))" : CaseAttr(exprName, value))
+                + (intAttr ? PsBuild.IntegerScalar("([string](" + value + "))", _nounsetMode) : CaseAttr(exprName, value))
                 + (exprName == "PATH" ? "; " + PsBuild.NormalizePathVariable : "")
                 + (exprName == "SECONDS" ? "; " + PsBuild.SecondsAssigned : "")
                 + "; " + PsBuild.SetStatus(0);
@@ -6935,6 +7074,11 @@ public static partial class PsEmitter
             // emitted `$env:s+ = 'x'`, which failed the parse of the whole script.
             bool appends = declName.EndsWith('+') && IsValidVarName(declName[..^1]);
             if (appends) declName = declName[..^1];
+            // The integer attribute is the VARIABLE's: `declare -i n=5; declare n+=010` adds (13) and `declare n=010` is 8,
+            // as `n+=010` is. REGRESSION: without -i on this declare, the value was appended as text (5010).
+            if (!isInt && _intVars?.Contains(ResolveNameref(declName)) == true
+                && !cmd.Words.Skip(1).Any(w => GetLiteralValue(w) is { Length: > 1 } f && f[0] == '+' && f.Contains('i')))
+                isInt = true;
             if (isAssoc)
             {
                 result = "$global:" + declName + " = [PsBash.Cmdlets.BashAssoc]::new()";
@@ -6946,10 +7090,10 @@ public static partial class PsEmitter
                 // (`declare -i n=2+3` -> 5, `declare -i n=x*2` reads $x). A plain
                 // integer literal is emitted directly; any expression routes through
                 // the shared arithmetic evaluator instead of silently collapsing to 0.
-                string intVal = appends ? $"[string](Invoke-BashArith {PsBuild.SingleQuote(declName + "+(" + rawVal + ")")})"
-                    : long.TryParse(rawVal, out _)
+                string intVal = appends ? PsBuild.IntegerScalar(PsBuild.SingleQuote(declName + "+(" + rawVal + ")"), _nounsetMode)
+                    : BashArithmeticParser.TryPlainDecimal(rawVal, out _)
                     ? PsBuild.SingleQuote(rawVal)
-                    : $"[string](Invoke-BashArith {PsBuild.SingleQuote(rawVal)})";
+                    : PsBuild.IntegerScalar(PsBuild.SingleQuote(rawVal), _nounsetMode);
                 result = "$env:" + declName + " = " + intVal;
                 return true;
             }
@@ -6969,8 +7113,10 @@ public static partial class PsEmitter
         // `declare -i x`: the attribute only (recorded above); x stays unset (it was set to 0) or keeps its value. An empty
         // array would shadow the scalar a later `x=3+4` writes (`${x[@]}`, `declare -p x`).
         // `declare -a e`: e is an array from here on, so `e=y` writes element 0.
-        if (indexedFlag && !isInt && IsValidVarName(varName)) _arrayVars?.Add(varName);
-        result = isInt ? PsBuild.SetStatus(0)
+        // `declare -ai b`: an integer ARRAY, declared as any array is (its writes evaluate: ElementValues).
+        bool intScalar = isInt && !indexedFlag;
+        if (indexedFlag && IsValidVarName(varName)) _arrayVars?.Add(varName);
+        result = intScalar ? PsBuild.SetStatus(0)
             // `declare x` on an existing variable leaves it alone. A name with nothing yet is declared but unset: `declare -a e`
             // makes the empty array; a plain `declare x` only records the mark (declare -p: `declare -- x`). REGRESSION: it
             // made an empty array too, which then hid the scalar a later `x=v` wrote (`declare -p x` lost the value).
@@ -6978,7 +7124,7 @@ public static partial class PsEmitter
               + (indexedFlag ? "$global:" + varName + " = @(); " : "")
               + "[PsBash.Cmdlets.BashShellState]::MarkAttribute(" + PsBuild.SingleQuote(varName) + ", '" + (indexedFlag ? "~" : "-") + "')" + " }";
         // `declare -a m` on an associative m is refused.
-        if (indexedFlag && !isInt && _functionDepth == 0) result = PsBuild.ArrayKindGuard(GetLiteralValue(cmd.Words[0]) ?? "declare", varName, toAssoc: false, result + "; " + PsBuild.SetStatus(0));
+        if (indexedFlag && _functionDepth == 0) result = PsBuild.ArrayKindGuard(GetLiteralValue(cmd.Words[0]) ?? "declare", varName, toAssoc: false, result + "; " + PsBuild.SetStatus(0));
         return true;
     }
 
@@ -8948,6 +9094,7 @@ public static partial class PsEmitter
     /// Mixed or non-numeric forms are not handled here (non-numeric keys are the associative form).</summary>
     private static bool TryEmitIndexedLiteral(ArrayWord array, out string literal)
     {
+        // The subscript/value entries, comma-joined (PsBuild.SparseLiteral, PsBuild.IntegerEntriesStore).
         literal = "";
         if (array.Elements.IsDefaultOrEmpty) return false;
         var entries = new List<string>(array.Elements.Length * 2);
@@ -8982,10 +9129,14 @@ public static partial class PsEmitter
             }
             if (key.Length == 0 || key.Length > 9 || !key.All(char.IsDigit)) return false;
             if (head.Length > 0) parts = parts.Insert(0, new WordPart.Literal(head));
-            entries.Add(PsBuild.SingleQuote(key));
+            // An indexed subscript is arithmetic: `a=([010]=x)` is element 8 and `[08]=x` an error (bash), so only a plain
+            // decimal key is written as its literal. REGRESSION: BashSparseArray.FromEntries read '010' as 10.
+            entries.Add(BashArithmeticParser.TryPlainDecimal(key, out _)
+                ? PsBuild.SingleQuote(key)
+                : PsBuild.ArithValue(EmitArithmeticInvocation(BashArithmeticParser.ParseOrDefer(key))));
             entries.Add("(" + EmitAssignmentValue(new CompoundWord(parts)) + ")");
         }
-        literal = "[PsBash.Cmdlets.BashSparseArray]::FromEntries(" + string.Join(", ", entries) + ")";
+        literal = string.Join(", ", entries);
         return true;
     }
 
@@ -10608,7 +10759,9 @@ public static partial class PsEmitter
     /// <param name="label">The command evaluating it, which bash names in an error (<c>let</c>, <c>((</c>):
     /// <c>s.sh: line 3: let: 1/0: division by 0</c> (Invoke-BashArith -Label). After the expression, so the
     /// invocation still starts <c>Invoke-BashArith 'EXPR'</c>.</param>
-    private static string EmitArithmeticInvocation(ArithmeticSyntax syntax, string? label = null)
+    /// <param name="expansion">The parameter expansion whose slice bound the expression is (<c>s</c> in <c>${s:08}</c>),
+    /// named in an error as a label is (Invoke-BashArith -Expansion), but a WORD: its failure abandons the command.</param>
+    private static string EmitArithmeticInvocation(ArithmeticSyntax syntax, string? label = null, string? expansion = null)
     {
         // Left-trimmed only: bash's error names the expression with its trailing blanks and its error token runs to the
         // end (`$(( 1/0 ))`: `1/0 : division by 0 (error token is "0 ")`).
@@ -10617,8 +10770,10 @@ public static partial class PsEmitter
         string argument = fragments is null
             ? PsBuild.SingleQuote(expr)
             : $"('' + {string.Join(" + ", fragments)})";
-        var invocation = $"Invoke-BashArith {argument}" + (label is null ? "" : " -Label " + PsBuild.SingleQuote(label));
-        return _nounsetMode ? PsBuild.ArithNounsetGuard(invocation) : invocation;
+        var invocation = $"Invoke-BashArith {argument}" + (label is null ? "" : " -Label " + PsBuild.SingleQuote(label))
+            + (expansion is null ? "" : " -Expansion " + PsBuild.SingleQuote(expansion));
+        // The command and condition forms (`((`, `let`) are not words: a failure there sets status 1 and the line goes on.
+        return _nounsetMode ? PsBuild.ArithNounsetGuard(invocation, word: label is not (ArithCommandLabel or "let")) : invocation;
     }
 
     /// <summary>
@@ -10652,6 +10807,17 @@ public static partial class PsEmitter
                 if (close < 0) continue;
                 spanEnd = close + 1;
                 replacement = EmitArithCommandSubValue(expr[(i + 1)..close]);
+            }
+            else if (c == '$' && i + 2 < expr.Length && expr[i + 1] == '(' && expr[i + 2] == '('
+                     && BashArithmeticParser.FindMatchingParen(expr, i + 1) is var outer and > 0
+                     && BashArithmeticParser.FindMatchingParen(expr, i + 2) == outer - 1)
+            {
+                // `$(( 1 + $((08)) ))`, `${s:$((08))}`: the inner expansion is a WORD of its own, expanded to its value's
+                // TEXT before the outer expression is evaluated (bash: `x$((1))` is the name x1). Its failure is its own
+                // (`08: value too great for base`) and drops the line as `$((08))` does. REGRESSION: it was paren grouping
+                // in the outer expression, whose error named `$((08` and, as a slice bound, let the command run.
+                spanEnd = outer + 1;
+                replacement = "$(" + EmitArithmeticInvocation(BashArithmeticParser.ParseOrDefer(expr[(i + 3)..(outer - 1)])) + ")";
             }
             else if (c == '$' && i + 1 < expr.Length && expr[i + 1] == '('
                      && !(i + 2 < expr.Length && expr[i + 2] == '('))
@@ -12165,7 +12331,7 @@ public static partial class PsEmitter
         // which broke the whole file. `${@: -1}` (the last argument) is the common
         // real-world spelling; it is how zoxide's shell hook reads its target dir.
         if (bvs.Name is "@" or "*" && bvs.Suffix.StartsWith(':')
-            && EmitPositionalSlice(bvs.Suffix, inDoubleQuote) is { } posSlice)
+            && EmitPositionalSlice(bvs.Suffix, inDoubleQuote, bvs.Name) is { } posSlice)
         {
             return posSlice;
         }
@@ -12225,7 +12391,7 @@ public static partial class PsEmitter
                         return PsBuild.NullSafeElement(arrayVar, EmitVarSubscript(arrayVar, EmitSimpleVar(sv.Groups[1].Value)));
                     }
                     // An element of an unset array is empty (indexing $null threw "Cannot index into a null array").
-                    if (int.TryParse(subscript, out _))
+                    if (IsPlainIndex(subscript, out _))
                     {
                         // $Matches (BASH_REMATCH) is keyed by int; every other array reads by the string key.
                         string key = bvs.Name == "BASH_REMATCH" ? subscript : $"'{subscript}'";
@@ -12238,7 +12404,7 @@ public static partial class PsEmitter
                 // a PowerShell range index; other ops degrade to the whole array.
                 if (subscript is "@" or "*")
                 {
-                    if (EmitArraySlice(arrayVar, subOp, inDoubleQuote) is { } slice) return slice;
+                    if (EmitArraySlice(arrayVar, subOp, inDoubleQuote, label: bvs.Name + "[" + subscript + "]") is { } slice) return slice;
                     // `${a[@]@Q}` / `${a[@]@a}` / `${A[@]@P}` / `${a[@]@E}`: the transform applies to EACH element (the values
                     // of an associative array).
                     if (subOp is "@Q" or "@a" or "@P" or "@E")
@@ -12294,7 +12460,7 @@ public static partial class PsEmitter
 
                 // Single element: the indexed value is a scalar string — apply the same
                 // scalar suffix operator the plain-variable path uses.
-                string elemRef = int.TryParse(subscript, out _)
+                string elemRef = IsPlainIndex(subscript, out _)
                     ? $"{arrayVar}[{subscript}]"
                     // ${m[$k]:-0}: a variable subscript is the variable's value, as in the operator-less form above.
                     : System.Text.RegularExpressions.Regex.Match(subscript, @"^\$\{?(\w+)\}?$") is { Success: true } subVar
@@ -12304,11 +12470,11 @@ public static partial class PsEmitter
                 // array"). bash treats it as a one-element array: ${s[0]-w} is pq, ${s[1]-w} is w. The assigning forms
                 // keep the plain element reference AssignDefault parses.
                 if (arrayVar == "$" + bvs.Name && subOp.Length > 0 && subOp[0] != '=' && !subOp.StartsWith(":=", StringComparison.Ordinal))
-                    elemRef = int.TryParse(subscript, out int scalarIdx)
+                    elemRef = IsPlainIndex(subscript, out int scalarIdx)
                         ? $"$(if ($null -eq {arrayVar}) {{ {(scalarIdx == 0 ? EmitSimpleVar(bvs.Name) : "$null")} }} else {{ {elemRef} }})"
                         // `${u[i]:-d}` / `${u[$k]-d}` of an unset array: unset, not an indexing error.
                         : $"$(if ($null -eq {arrayVar}) {{ $null }} else {{ {elemRef} }})";
-                return EmitScalarSuffix(elemRef, subOp, inDoubleQuote, bvs.ArgWord)
+                return EmitScalarSuffix(elemRef, subOp, inDoubleQuote, bvs.ArgWord, bvs.Name + "[" + subscript + "]")
                     ?? (inDoubleQuote ? $"$({elemRef})" : elemRef);
             }
         }
@@ -12444,7 +12610,7 @@ public static partial class PsEmitter
             string each = $"@(@({list}) | ForEach-Object {{ $__psbpe = [string]$_; {elem} }})";
             return !inDoubleQuote ? each : bvs.Name == "*" ? $"$((@({list}) | ForEach-Object {{ $__psbpe = [string]$_; {elem} }}) -join {PsBuild.IfsJoinSeparator})" : "$" + each[1..];
         }
-        return EmitScalarSuffix(varRef, bvs.Suffix, inDoubleQuote, bvs.ArgWord) ?? varRef;
+        return EmitScalarSuffix(varRef, bvs.Suffix, inDoubleQuote, bvs.ArgWord, bvs.Name) ?? varRef;
     }
 
     // `${@-w}` `${@:+w}` `${*:-w}` …: the operand is the positional LIST, not a string. `-` / `+` test only whether
@@ -12491,7 +12657,9 @@ public static partial class PsEmitter
         var m = System.Text.RegularExpressions.Regex.Match(varRef, @"^\$([A-Za-z_]\w*)\[(.+)\]$");
         if (!m.Success) return $"({varRef} = {value})";
         string arr = "$" + m.Groups[1].Value;
-        return $"$($__psbV = {value}; {arr} = Set-BashElement {arr} {m.Groups[2].Value} $__psbV; $__psbV)";
+        // An integer array stores, and the expansion yields, the value as arithmetic (`${a[5]:=2+2}` is 4).
+        if (IsIntegerArray(m.Groups[1].Value)) value = PsBuild.IntegerValue(value, _nounsetMode);
+        return $"$($__psbV = {value}; {PsBuild.SetElement(arr, m.Groups[2].Value, "$__psbV", append: false, integer: false)}; $__psbV)";
     }
 
     private static string ParamErrorThrow(string varRef, string argVal)
@@ -12503,7 +12671,7 @@ public static partial class PsEmitter
     }
 
     private static string? EmitScalarSuffix(string varRef, string suffix, bool inDoubleQuote,
-        ImmutableArray<WordPart>? argWord = null)
+        ImmutableArray<WordPart>? argWord = null, string? label = null)
     {
         string open = inDoubleQuote ? "$(" : "(";
 
@@ -12711,26 +12879,22 @@ public static partial class PsEmitter
         if (suffix.StartsWith(":") && suffix.Length > 1)
         {
             var sliceBody = suffix[1..].Trim();
-            bool looksNumeric = sliceBody.Length > 0 && (char.IsDigit(sliceBody[0])
-                || (sliceBody[0] == '-' && sliceBody.Length > 1 && char.IsDigit(sliceBody[1])));
-            if (looksNumeric)
+            var sliceParts = SplitSlice(sliceBody);
+            // Plain decimal bounds (`${s:2}`, `${s: -3:2}`) are a direct, clamped Substring. Any other bound -- `010` (octal
+            // 8), `08` (an error), `i+1`, `$i` -- is an arithmetic expression for the one evaluator, below.
+            int fastLength = -1;
+            if (IsPlainIndex(sliceParts[0].Trim(), out int offset)
+                && (sliceParts.Length == 1 || (IsPlainIndex(sliceParts[1].Trim(), out fastLength) && fastLength >= 0)))
             {
-                var sliceParts = SplitSlice(sliceBody);
-                if (int.TryParse(sliceParts[0].Trim(), out int offset))
-                {
-                    string sv = "([string]" + varRef + ")";   // an unset variable slices as the empty string
-                    string len = $"{sv}.Length";
-                    string start = offset >= 0
-                        ? $"[Math]::Min({offset}, {len})"
-                        : $"[Math]::Max(0, {len} - {-offset})";
-                    string? expr = null;
-                    if (sliceParts.Length == 1)
-                        expr = $"{sv}.Substring({start})";
-                    else if (int.TryParse(sliceParts[1].Trim(), out int length) && length >= 0)
-                        expr = $"{sv}.Substring({start}, [Math]::Min({length}, {len} - ({start})))";
-                    if (expr is not null)
-                        return inDoubleQuote ? $"$({expr})" : expr;
-                }
+                string sv = "([string]" + varRef + ")";   // an unset variable slices as the empty string
+                string len = $"{sv}.Length";
+                string start = offset >= 0
+                    ? $"[Math]::Min({offset}, {len})"
+                    : $"[Math]::Max(0, {len} - {-offset})";
+                string expr = sliceParts.Length == 1
+                    ? $"{sv}.Substring({start})"
+                    : $"{sv}.Substring({start}, [Math]::Min({fastLength}, {len} - ({start})))";
+                return inDoubleQuote ? $"$({expr})" : expr;
             }
 
             // Non-literal offset/length (e.g. ${x:$i}, ${x:$i:$n}, ${x:i+1}). Bash
@@ -12740,19 +12904,17 @@ public static partial class PsEmitter
             // runtime. Without this, ${x:$i} failed the digit test above and silently
             // fell through to the bare variable — dropping the slice entirely.
             {
-                var sliceParts = SplitSlice(sliceBody);
-                string offArith = $"[int](Invoke-BashArith {PsBuild.SingleQuote(sliceParts[0].Trim())})";
                 var sb = new StringBuilder("& { $__psbS = [string](");
                 sb.Append(varRef);
-                sb.Append("); $__psbO = ").Append(offArith).Append("; ");
+                sb.Append("); $__psbO = ").Append(EmitArithOperandValue(sliceParts[0], label)).Append("; ");
                 sb.Append("if ($__psbO -lt 0) { $__psbO = [Math]::Max(0, $__psbS.Length + $__psbO) } ");
                 sb.Append("else { $__psbO = [Math]::Min($__psbO, $__psbS.Length) }; ");
-                if (sliceParts.Length == 2 && sliceParts[1].Trim().Length > 0)
+                if (sliceParts.Length == 2)
                 {
-                    string lenArith = $"[int](Invoke-BashArith {PsBuild.SingleQuote(sliceParts[1].Trim())})";
-                    sb.Append("$__psbL = ").Append(lenArith).Append("; ");
-                    // bash: negative length ends |length| chars from the string end.
-                    sb.Append("$__psbE = if ($__psbL -ge 0) { $__psbO + $__psbL } else { $__psbS.Length + $__psbL }; ");
+                    // An empty length is an empty expression, 0 (`${s:1:}` is empty).
+                    sb.Append("$__psbL = ").Append(EmitArithOperandValue(sliceParts[1], label)).Append("; ");
+                    // bash: negative length ends |length| chars from the string end. A huge one is clamped first.
+                    sb.Append("$__psbE = if ($__psbL -ge 0) { $__psbO + [Math]::Min($__psbL, $__psbS.Length) } else { $__psbS.Length + $__psbL }; ");
                     sb.Append("$__psbC = [Math]::Max(0, [Math]::Min($__psbE, $__psbS.Length) - $__psbO); ");
                     sb.Append("$__psbS.Substring($__psbO, $__psbC) }");
                 }
@@ -12818,15 +12980,51 @@ public static partial class PsEmitter
     /// in front when <c>positional</c> is set; a negative offset counts from the end (<c>${@: -1}</c> = last).
     /// </para>
     /// </summary>
-    private static string? EmitPositionalSlice(string suffix, bool inDoubleQuote)
-        => EmitArraySlice(PsBuild.BuildPositionalExpansion("@"), suffix, inDoubleQuote, positional: true);
+    private static string? EmitPositionalSlice(string suffix, bool inDoubleQuote, string name)
+        => EmitArraySlice(PsBuild.BuildPositionalExpansion("@"), suffix, inDoubleQuote, positional: true, label: name);
 
     // `${a[$i]}`: an associative array uses the value as the key; an indexed array evaluates it as an arithmetic
-    // expression (`code='1+2'; ${a[$code]}` is a[3]). A plain integer skips the evaluator. The evaluator is written as a
+    // expression (`code='1+2'; ${a[$code]}` is a[3], k=010 is a[8], i=08 an error). Only a plain decimal skips the
+    // evaluator (BashArithmeticParser.PlainDecimal; `-match '^-?[0-9]+$'` read 010 as 10). The evaluator is written as a
     // WORD (`$(Invoke-BashArith`): a subscript error discards the rest of the line in bash, as `$((1/0))` does
     // (InvokeBashArithmeticCommand.IsWordExpansion, PsBuild.CanDiscardLine).
     private static string EmitVarSubscript(string arrayVar, string valueRef)
-        => $"$(if ({arrayVar} -is [System.Collections.IDictionary]) {{ {valueRef} }} elseif ([string]{valueRef} -match '^-?[0-9]+$') {{ [long]{valueRef} }} else {{ [long]$(Invoke-BashArith ([string]{valueRef}) -Subscript) }})";
+        => $"$(if ({arrayVar} -is [System.Collections.IDictionary]) {{ {valueRef} }} else {{ {PsBuild.ArithPlainOrValue("[string]" + valueRef, $"Invoke-BashArith ([string]{valueRef}) -Subscript")} }})";
+
+    /// <summary>
+    /// A slice bound that bash evaluates as ARITHMETIC, as a PowerShell number: an empty one is 0, a plain decimal its
+    /// literal (BashArithmeticParser.TryPlainDecimal, the one fast path), anything else the one evaluator's value
+    /// (`010` is 8; `08` is an error that abandons the command; `i+1`; `$j` with j='1+1'). <paramref name="label"/> names
+    /// the expansion in an error: `s: 08: value too great for base (error token is "08")`. It is passed as the
+    /// evaluator's -Expansion, never its -Label: a label names a COMMAND (`((`, `let`), whose failure lets the line go on.
+    /// <para>A bound that is ONE variable (`${a[@]:$i:1}`, `${@:$i}`, `${@:$#}`) is read first and, when its value is a
+    /// plain decimal, used without an evaluator call (PsBuild.ArithPlainOrValue, as EmitVarSubscript does): a loop over
+    /// `${a[@]:$i:1}` ran one Invoke-BashArith per expansion.</para>
+    /// </summary>
+    private static string EmitArithOperandValue(string text, string? label)
+    {
+        string expr = text.TrimStart();
+        if (expr.Trim().Length == 0) return "0";
+        if (BashArithmeticParser.TryPlainDecimal(expr.TrimEnd(), out long n))
+            return n.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        string invocation = EmitArithmeticInvocation(BashArithmeticParser.ParseOrDefer(expr), expansion: label);
+        var one = s_oneVariableBound.Match(expr.TrimEnd());
+        if (one.Success)
+            return PsBuild.ArithPlainOrValue("[string](" + EmitSimpleVar(one.Groups[1].Success ? one.Groups[1].Value : one.Groups[2].Value) + ")", invocation);
+        return PsBuild.ArithValue(invocation);
+    }
+
+    /// <summary>`$name`, `${name}`, `$1`, `${10}`, `$#`: an arithmetic operand that is one variable's value.</summary>
+    private static readonly System.Text.RegularExpressions.Regex s_oneVariableBound =
+        new(@"^\$(?:\{([A-Za-z_]\w*|[0-9]+|#)\}|([A-Za-z_]\w*|[0-9]|#))$", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+    /// <summary>A literal subscript or slice bound that needs no evaluator: BashArithmeticParser.TryPlainDecimal, within int.</summary>
+    private static bool IsPlainIndex(string text, out int value)
+    {
+        bool plain = BashArithmeticParser.TryPlainDecimal(text, out long n) && n is >= int.MinValue and <= int.MaxValue;
+        value = plain ? (int)n : 0;
+        return plain;
+    }
 
     // `${a[i]}` / `${a[i+1]}`: on an indexed array the subscript is an arithmetic expression (bare names are
     // variables); on an associative array it is the literal key. The array kind is known only at run time.
@@ -12874,43 +13072,19 @@ public static partial class PsEmitter
         return new[] { body };
     }
 
-    // Emit a bash array slice ${arr[@]:offset[:length]} as a PowerShell range index.
-    // Returns null when `op` is not a `:`-prefixed numeric slice (caller degrades to the
-    // whole array). bash element indices map directly: offset..(offset+length-1), and
-    // negative offsets index from the end (PowerShell supports negative range bounds).
-    private static string? EmitArraySlice(string arrayVar, string op, bool inDoubleQuote, bool positional = false)
+    // Emit a bash array slice ${arr[@]:offset[:length]} (and ${@:offset[:length]}) as a run-time clamped scriptblock.
+    // Returns null when `op` is not a slice (`${a[@]:-w}` / `:+` / `:=` / `:?` are the caller's). Each bound is an
+    // ARITHMETIC expression of the one evaluator (EmitArithOperandValue): `${a[@]:i}`, `${a[@]:1+1:2}`, `${a[@]:$j}` with
+    // j='1+1', `${a[@]:010}` (from element 8), `${@:08}` (an error). Only a plain decimal is written as a literal.
+    private static string? EmitArraySlice(string arrayVar, string op, bool inDoubleQuote, bool positional = false,
+        string? label = null)
     {
-        if (!op.StartsWith(":"))
+        if (!op.StartsWith(':') || (op.Length > 1 && !IsSliceSuffix(op)))
             return null;
-        // `${a[@]:-w}` / `:+` / `:=` / `:?` are the value operators, not a slice (`${a[@]: -1}` is one: the blank).
-        if (op.Length > 1 && op[1] is '-' or '+' or '=' or '?')
-            return null;
-        var body = op[1..].Trim();
-        var parts = SplitSlice(body);
-        // A bound is an integer or a variable (`${a[@]:$i}`, `${@:$#}`, `${a[@]:$i:$n}`): its value is read at run time.
-        // An empty one is an empty arithmetic expression, 0 (`${a[@]: : }` is the empty slice).
-        static string? Bound(string text)
-        {
-            text = text.Trim();
-            if (text.Length == 0) return "0";
-            if (int.TryParse(text, out int n)) return n.ToString(System.Globalization.CultureInfo.InvariantCulture);
-            var m = System.Text.RegularExpressions.Regex.Match(text, @"^\$(?:\{(\w+|#)\}|(\w+|#))$");
-            if (m.Success) return "[int](" + ZeroDefault(EmitSimpleVar(m.Groups[1].Success ? m.Groups[1].Value : m.Groups[2].Value, strict: true)) + ")";
-            // Any other bound is an arithmetic expression (`${a[@]:i:1}`, `${a[@]:i+1:n-1}`), as for a string slice.
-            // REGRESSION: it returned null, and the caller dropped the slice, giving the whole array.
-            if (text.IndexOfAny(['`', '"', '\'', '\\']) >= 0 || text.Contains("$(")) return null;
-            return "[int](Invoke-BashArith " + PsBuild.SingleQuote(text) + ")";
-        }
-        if (Bound(parts[0]) is not { } offset)
-            return null;
-
-        string? length = null;
-        if (parts.Length == 2)
-        {
-            if (Bound(parts[1]) is not { } len)
-                return null;
-            length = len;
-        }
+        var parts = SplitSlice(op[1..].Trim());
+        // An empty bound is an empty arithmetic expression, 0 (`${a[@]: : }` is the empty slice).
+        string offset = EmitArithOperandValue(parts[0], label);
+        string? length = parts.Length == 2 ? EmitArithOperandValue(parts[1], label) : null;
 
         // ${arr[@]:offset[:length]} with bash clamping, computed at RUNTIME because
         // the element count is not known until execution. The old code emitted a raw
@@ -13245,6 +13419,10 @@ public static partial class PsEmitter
         // The root script reports each input line to the shell's reader as it starts (ReaderCommandFor; "" for most scripts).
         var root = list;
         int inputLine = -1;
+        // The commands of the script's own top-level list, or of a function body's, run one after another: an attribute
+        // one of them takes away is gone for the rest (DropIntegerAttribute).
+        bool straightLine = _transpileNesting == 1 && (ReferenceEquals(root, _rootCommand) || ReferenceEquals(root, _execRestRoot))
+            || ReferenceEquals(root, _functionBodyList);
         list = list with { Commands = ResolveLastArgRefs(list.Commands) };
         var sb = new StringBuilder();
         for (int i = 0; i < list.Commands.Length; i++)
@@ -13307,6 +13485,7 @@ public static partial class PsEmitter
                 && lineOfThis > 0 && FirstSimpleLine(list.Commands[i + 1]) == LastSimpleLine(list.Commands[i]);
             if (lineStarts) sb.Append(PsBuild.FailGlobReset);
             string statement = readerCommand + EmitStatement(list.Commands[i]);
+            if (straightLine) DropIntegerAttribute(list.Commands[i]);
             // In POSIX mode a refused readonly assignment ends a non-interactive shell (bash 5.2: status 127). Whether
             // the mode is on is known only when it runs. REGRESSION: a `set -o posix` anywhere in the script made the
             // emitter drop every command after the assignment, also when the mode was set later or never reached.
@@ -13678,7 +13857,11 @@ public static partial class PsEmitter
         try
         {
             string text = EmitPipelineStages(pipeline, entryScope);
-            return _stageSeedUsed ? PsBuild.WithPipeEntryStatus(text) : text;
+            if (_stageSeedUsed) text = PsBuild.WithPipeEntryStatus(text);
+            // `shopt -s lastpipe; echo 1+1 | read -a r`: the last stage runs in the shell, and its write into an integer
+            // array converts after the pipeline, as after the builtin on its own (IntegerArrayAround).
+            return _scriptLastpipe && pipeline.Commands.Length > 1 && pipeline.Commands[^1] is Command.Simple lastStage
+                ? IntegerArrayAround(lastStage, text) : text;
         }
         finally
         {
