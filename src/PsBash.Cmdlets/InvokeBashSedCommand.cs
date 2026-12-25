@@ -835,7 +835,6 @@ public sealed class InvokeBashSedCommand : BashCmdlet
                 IEnumerable<BashFileSystem.TextLine> lines;
                 try
                 {
-                    if (plan.InPlace && plan.Suffix != null && !BackUp(path!, plan.Suffix)) { readError = true; continue; }
                     lines = open();
                 }
                 catch (Exception ex)
@@ -862,7 +861,7 @@ public sealed class InvokeBashSedCommand : BashCmdlet
                 if (plan.InPlace && path != null)
                 {
                     _debugSink = null;
-                    if (!EditInPlace(path, lines, term, commands, suppressDefault, plan.FollowSymlinks, ref readError)) return;
+                    if (!EditInPlace(path, lines, term, commands, suppressDefault, plan, ref readError)) return;
                     continue;
                 }
 
@@ -889,15 +888,16 @@ public sealed class InvokeBashSedCommand : BashCmdlet
     /// <summary>
     /// <c>-i</c>: stream the edited records into a temp file beside the original and replace it (GNU's own
     /// strategy), keeping the original's mode. A symlink is REPLACED by the edited regular file unless <c>--follow-symlinks</c> asks to edit its target (GNU). False aborts the run
-    /// (the write failed, reported GNU-style); a backup failure is the caller's, before this runs.
+    /// (the write failed, reported GNU-style). The backup is made last, just before the original is replaced (GNU): an edit
+    /// that stops leaves none, and no earlier backup is lost to it.
     /// </summary>
     private bool EditInPlace(string path, IEnumerable<BashFileSystem.TextLine> lines, char term,
-        List<SedCommand> commands, bool suppressDefault, bool followSymlinks, ref bool readError)
+        List<SedCommand> commands, bool suppressDefault, SedArgs plan, ref bool readError)
     {
         string target = path;
         try
         {
-            if (followSymlinks && File.ResolveLinkTarget(path, returnFinalTarget: true) is { } link) target = link.FullName;
+            if (plan.FollowSymlinks && File.ResolveLinkTarget(path, returnFinalTarget: true) is { } link) target = link.FullName;
         }
         catch (Exception ex) when (!FileSystemHelpers.IsPipelineStop(ex)) { target = path; }
 
@@ -942,6 +942,7 @@ public sealed class InvokeBashSedCommand : BashCmdlet
                 sink.Complete();
             }
 
+            if (plan.Suffix != null && !BackUp(path, plan.Suffix)) { TryDelete(tmp); readError = true; return true; }
             CopyFileMode(target, tmp);
             File.Move(tmp, target, overwrite: true);
             WorkspaceCache.NotifyWrite(target);
