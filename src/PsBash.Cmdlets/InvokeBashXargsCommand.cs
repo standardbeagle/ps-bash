@@ -436,27 +436,39 @@ public sealed class InvokeBashXargsCommand : BashCmdlet
         if (!whitespaceSplit && delim.Length == 0) whitespaceSplit = true; // empty -d is meaningless
 
         bool replaceMode = !string.IsNullOrEmpty(replaceStr);
+        bool lineBatchMode = !replaceMode && whitespaceSplit && maxLines > 0 && maxArgs == 0;
+        List<List<string>>? lineBatches = lineBatchMode ? new List<List<string>>() : null;
+        char openQuote = '\0'; // a quote its line never closes: GNU stops reading there and fails
 
-        foreach (var item in _pipelineItems)
+        if (replaceMode && whitespaceSplit)
         {
+            // Whole-line mode (no -0/-d): every logical line is one item and blanks do not
+            // split it. GNU strips LEADING blanks only (trailing ones are data), honors quotes
+            // and backslash escapes (including backslash-newline joining the next line with a
+            // literal newline), and keeps quoted empty items ('' / "").
+            var joined = string.Join("\n", _pipelineItems.Select(BashRuntime.GetBashText));
+            openQuote = ParseReplaceLines(joined, inputLines);
+        }
+        else foreach (var item in _pipelineItems)
+        {
+            if (openQuote != '\0') break;
             var text = BashRuntime.GetBashText(item);
 
-            if (replaceMode && whitespaceSplit)
+            if (lineBatchMode)
             {
-                // Whole-line mode (no -0/-d): every line is one item and blanks do not
-                // split it. GNU strips LEADING blanks only (trailing ones are
-                // data) and still honors quotes and backslash escapes.
                 foreach (var rawLine in text.Split('\n'))
                 {
-                    var line = UnquoteReplaceLine(rawLine.TrimEnd('\r').TrimStart(' ', '\t'));
-                    if (line.Length > 0) inputLines.Add(line);
+                    var lineTokens = new List<string>();
+                    openQuote = TokenizeWhitespace(rawLine, lineTokens);
+                    if (openQuote != '\0') break; // GNU drops the unfinished line
+                    if (lineTokens.Count > 0) lineBatches!.Add(lineTokens);
                 }
                 continue;
             }
 
             if (whitespaceSplit)
             {
-                TokenizeWhitespace(text, inputLines);
+                openQuote = TokenizeWhitespace(text, inputLines);
                 continue;
             }
 
@@ -480,12 +492,14 @@ public sealed class InvokeBashXargsCommand : BashCmdlet
             }
         }
 
-        if (noRunIfEmpty && inputLines.Count == 0)
+        int totalItems = lineBatchMode ? lineBatches!.Count : inputLines.Count;
+
+        if (openQuote == '\0' && noRunIfEmpty && totalItems == 0)
         {
             return;
         }
 
-        if (interactive && inputLines.Count > 0)
+        if (interactive && totalItems > 0)
         {
             FileSystemHelpers.WriteBashError(this, $"xargs: failed to open {PsBash.Core.DevicePath.Tty} for reading: No such device or address");
             FileSystemHelpers.SetLastExitCode(this, 1);
@@ -505,6 +519,17 @@ public sealed class InvokeBashXargsCommand : BashCmdlet
                 if (!InvokeOne(cmd, replaced, traceCmd)) break;
             }
         }
+        else if (lineBatchMode && lineBatches!.Count > 0)
+        {
+            for (int bi = 0; bi < lineBatches!.Count; bi += maxLines)
+            {
+                var end = System.Math.Min(bi + maxLines, lineBatches.Count);
+                if (openQuote != '\0' && end - bi < maxLines) break; // -L: GNU drops the unfinished group
+                var batchArgs = new List<string>(cmdArgs);
+                for (int j = bi; j < end; j++) batchArgs.AddRange(lineBatches[j]);
+                if (!InvokeOne(cmd, batchArgs, traceCmd)) break;
+            }
+        }
         else
         {
             int batchSize = maxArgs > 0 ? maxArgs : (maxLines > 0 ? maxLines : 0);
@@ -513,18 +538,26 @@ public sealed class InvokeBashXargsCommand : BashCmdlet
                 for (int bi = 0; bi < inputLines.Count; bi += batchSize)
                 {
                     var end = System.Math.Min(bi + batchSize, inputLines.Count);
+                    if (openQuote != '\0' && maxArgs == 0 && end - bi < batchSize) break;
                     var batchArgs = new List<string>(cmdArgs);
                     for (int j = bi; j < end; j++) batchArgs.Add(inputLines[j]);
                     if (!InvokeOne(cmd, batchArgs, traceCmd)) break;
                 }
             }
-            else
+            else if (openQuote == '\0' || inputLines.Count > 0) // the items read before the bad quote still run (GNU)
             {
                 // Default: single invocation with all items appended.
                 var allArgs = new List<string>(cmdArgs);
                 allArgs.AddRange(inputLines);
                 InvokeOne(cmd, allArgs, traceCmd);
             }
+        }
+
+        if (openQuote != '\0' && _aggregateExit is not (126 or 127))
+        {
+            FileSystemHelpers.WriteBashError(this, $"xargs: unmatched {(openQuote == '"' ? "double" : "single")} quote; "
+                + "by default quotes are special to xargs unless you use the -0 option");
+            if (_aggregateExit == 0) _aggregateExit = 1; // a failed/aborted command's 123/124 stands
         }
 
         // GNU exit-status aggregation: 1..125 -> 123, 255 -> 124, killed by
@@ -537,10 +570,11 @@ public sealed class InvokeBashXargsCommand : BashCmdlet
     /// Splits <paramref name="text"/> on whitespace, honoring GNU xargs quote
     /// rules: a run of blanks separates items; single quotes, double quotes,
     /// and backslash escapes protect blanks from splitting. Quote characters
-    /// are removed. An unterminated quote ends the current item and the
-    /// remainder is discarded (GNU warns and stops at the malformed token).
+    /// are removed; inside quotes a backslash is itself. A quote must close on its own line: returns the one that does
+    /// not (its item is not added), else <c>'\0'</c>. REGRESSION: the rest of the
+    /// input was dropped and the command ran on a mangled name (<c>it's</c> → <c>its</c>), status 0.
     /// </summary>
-    private static void TokenizeWhitespace(string text, List<string> output)
+    private static char TokenizeWhitespace(string text, List<string> output)
     {
         var current = new System.Text.StringBuilder();
         bool inItem = false;
@@ -559,17 +593,11 @@ public sealed class InvokeBashXargsCommand : BashCmdlet
                 {
                     char c = text[i];
                     if (c == quote) { closed = true; i++; break; }
-                    if (quote == '"' && c == '\\' && i + 1 < text.Length
-                        && (text[i + 1] == '"' || text[i + 1] == '\\'))
-                    {
-                        current.Append(text[i + 1]);
-                        i += 2;
-                        continue;
-                    }
+                    if (c == '\n') break;
                     current.Append(c);
                     i++;
                 }
-                if (!closed) break; // unterminated quote — drop the tail
+                if (!closed) return quote;
                 continue;
             }
 
@@ -600,54 +628,59 @@ public sealed class InvokeBashXargsCommand : BashCmdlet
         }
 
         if (inItem) output.Add(current.ToString());
+        return '\0';
     }
 
     /// <summary>
-    /// Applies GNU's quote rules to one <c>-I</c> line WITHOUT splitting on
-    /// blanks: single/double quotes are removed (their content kept verbatim,
-    /// <c>\"</c> and <c>\\</c> escaped inside double quotes, as in
-    /// <see cref="TokenizeWhitespace"/>) and a backslash escapes the next
-    /// character. An unterminated quote keeps the rest of the line.
+    /// Parses <c>-I</c> replacement input honoring GNU's quote and escape rules WITHOUT
+    /// splitting on blanks: leading blanks per line are skipped, blank lines are ignored,
+    /// quoted empty lines (<c>''</c> / <c>""</c>) produce an empty item, single/double
+    /// quotes keep their content verbatim, and a backslash escapes the next character
+    /// (including backslash-newline, which joins the next line with a literal newline).
+    /// Returns the unclosed quote character on error, else <c>'\0'</c>.
     /// </summary>
-    private static string UnquoteReplaceLine(string line)
+    private static char ParseReplaceLines(string text, List<string> output)
     {
-        if (line.IndexOfAny(QuoteOrEscapeChars) < 0) return line;
-
-        var sb = new System.Text.StringBuilder(line.Length);
+        text = text.Replace("\r\n", "\n");
+        var sb = new System.Text.StringBuilder();
         int i = 0;
-        while (i < line.Length)
+        while (i < text.Length)
         {
-            char ch = line[i];
-            if (ch == '\'' || ch == '"')
+            while (i < text.Length && (text[i] == ' ' || text[i] == '\t')) i++;
+            if (i >= text.Length) break;
+            if (text[i] == '\n') { i++; continue; }
+
+            sb.Clear();
+            while (i < text.Length)
             {
-                char quote = ch;
-                i++;
-                while (i < line.Length && line[i] != quote)
+                char ch = text[i];
+                if (ch == '\n') { i++; break; }
+                if (ch == '\'' || ch == '"')
                 {
-                    if (quote == '"' && line[i] == '\\' && i + 1 < line.Length
-                        && (line[i + 1] == '"' || line[i + 1] == '\\'))
+                    char quote = ch;
+                    i++;
+                    while (i < text.Length && text[i] != quote && text[i] != '\n')
                     {
+                        sb.Append(text[i]);
                         i++;
                     }
-                    sb.Append(line[i]);
+                    if (i >= text.Length || text[i] != quote) return quote;
                     i++;
+                    continue;
                 }
-                i++; // closing quote (or past the end)
-                continue;
+                if (ch == '\\' && i + 1 < text.Length)
+                {
+                    sb.Append(text[i + 1]);
+                    i += 2;
+                    continue;
+                }
+                sb.Append(ch);
+                i++;
             }
-            if (ch == '\\' && i + 1 < line.Length)
-            {
-                sb.Append(line[i + 1]);
-                i += 2;
-                continue;
-            }
-            sb.Append(ch);
-            i++;
+            output.Add(sb.ToString());
         }
-        return sb.ToString();
+        return '\0';
     }
-
-    private static readonly char[] QuoteOrEscapeChars = { '\'', '"', '\\' };
 
     /// <summary>
     /// Invokes <paramref name="cmd"/> with <paramref name="callArgs"/> bound
@@ -741,7 +774,9 @@ public sealed class InvokeBashXargsCommand : BashCmdlet
             _aggregateExit = 127;
             return false;
         }
-        catch (System.Exception ex)
+        // A reader that has what it needs (`xargs … | head -1`) stops xargs by throwing out of WriteObject. Taken for a
+        // command that cannot run, the stop never reached the pipeline and the rest of the script was dropped.
+        catch (System.Exception ex) when (!FileSystemHelpers.IsPipelineStop(ex))
         {
             // A command that exists but cannot be executed is 126.
             FileSystemHelpers.WriteBashError(this, $"xargs: {_displayCmd}: {ex.Message}");

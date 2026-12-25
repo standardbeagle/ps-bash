@@ -552,10 +552,14 @@ public sealed partial class BashParser
                 // The span is raw source, so a folded CRLF line ending arrives as
                 // "\r\n"; bash bodies are LF-only, so normalize before storing.
                 body = _input.Substring(bodyStart, bodyEnd - bodyStart).Replace("\r\n", "\n");
+                // Unquoted delimiter: a backslash at the end of a line joins it to the next, before `<<-` strips tabs.
+                if (expand)
+                    body = BashLexer.JoinHereDocContinuations(body);
                 // A body that runs to end of input with no delimiter line and no
                 // final newline ("here-document delimited by end-of-file") still
-                // ends its last line with "\n" in bash, like every other line.
-                if (!body.EndsWith('\n'))
+                // ends its last line with "\n" in bash, like every other line, unless
+                // continuations reduced the body to empty.
+                if (body.Length > 0 && !body.EndsWith('\n'))
                     body += "\n";
                 if (stripTabs)
                     body = StripHereDocTabs(body);

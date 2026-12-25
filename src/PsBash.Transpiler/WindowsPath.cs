@@ -98,8 +98,8 @@ public static class WindowsPath
         return path;
     }
 
-    /// <summary>A Windows path spelled with backslashes only (<c>\\server/share</c>, <c>/x</c>, which <see cref="Normalize"/> leaves).</summary>
-    internal static string Backslashes(string path) => path.Replace('/', '\\');
+    /// <summary>A Windows path spelled with backslashes only (<c>\\server/share</c>, <c>/x</c>, <c>../f</c>, which <see cref="Normalize"/> leaves).</summary>
+    public static string Backslashes(string path) => path.Replace('/', '\\');
 
     /// <summary>True for <c>/tmp</c>, <c>/tmp/x</c> and <c>/tmp\x</c>; not for <c>/tmpx</c>.</summary>
     public static bool IsTmpRooted(string? path)

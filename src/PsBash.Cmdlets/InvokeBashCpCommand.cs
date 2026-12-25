@@ -235,6 +235,17 @@ public sealed class InvokeBashCpCommand : BashCmdlet
                 continue;
             }
 
+            // `link/.` is the directory the link leads to, never the link (the resolved path lost the dot).
+            if (TransferValidation.IsDotOperand(srcDisplay) && FileSystemHelpers.IsReparsePoint(src))
+            {
+                try
+                {
+                    if (Directory.ResolveLinkTarget(src, returnFinalTarget: true) is { } linked)
+                        src = linked.FullName;
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+            }
+
             string target, targetDisplay;
             if (plan.Parents)
             {
@@ -242,9 +253,12 @@ public sealed class InvokeBashCpCommand : BashCmdlet
             }
             else if (destIsDirectoryMode)
             {
-                target = TransferValidation.ResolveTarget(src, destAbs, destIsDir: true);
-                // Diagnostics name the destination as typed (GNU): `cp f d/` reports 'd/f', not the full path.
-                targetDisplay = FileSystemHelpers.JoinDisplay(destRaw, srcDisplay);
+                target = TransferValidation.ResolveTarget(src, srcDisplay, destAbs, destIsDir: true);
+                // Diagnostics name the destination as typed (GNU): `cp f d/` reports 'd/f', not the full path, and
+                // `cp -r s/. d` and `cp -r s/k/.. d` both 'd/.'.
+                targetDisplay = TransferValidation.IsDotOperand(srcDisplay)
+                    ? FileSystemHelpers.AppendDisplay(destRaw, ".")
+                    : FileSystemHelpers.JoinDisplay(destRaw, srcDisplay);
             }
             else
             {

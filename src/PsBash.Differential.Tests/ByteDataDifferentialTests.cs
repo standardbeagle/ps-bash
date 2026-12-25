@@ -47,4 +47,14 @@ public class ByteDataDifferentialTests
     // UTF-8 byte is lost to the environment store: intentional-differences.md).
     [SkippableFact] public Task PrintfQ_InvalidByte_IsOctalAnsiCQuoted() =>
         AssertOracle.EqualAsync(@"printf '%q\n' $'\xff' $'a\tb\xce' $'\xce\xbc' $'\xcea'");
+
+    // cmp is a program like any other: its `-` is the exact stream. It got a newline after the last byte, so comparing a
+    // stream with the file it came from always said "EOF on".
+    [SkippableFact]
+    public Task CmpStdin_IsTheExactStream()
+    {
+        Skip.If(OperatingSystem.IsWindows(), "no cmp program on Windows");
+        return AssertOracle.EqualAsync("cd \"$(mktemp -d)\" || exit 1; printf 'a\\nb' > f; cat f | cmp - f; echo $?; cmp f - < f; echo $?; "
+            + "printf 'a\\nb' | cmp f -; echo $?; printf 'a\\nb\\n' | cmp f - >/dev/null 2>&1; echo $?; gzip -c f | gunzip | cmp - f; echo $?");
+    }
 }
