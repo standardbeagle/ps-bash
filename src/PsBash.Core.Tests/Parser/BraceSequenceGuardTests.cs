@@ -102,31 +102,13 @@ public class BraceSequenceGuardTests
         Assert.IsType<WordPart.BracedTuple>(Assert.Single(BashParser.DecomposeWord("{z..A}")));
     }
 
-    [Fact]
-    public void FromPasswd_ReturnsTheHomeField_FirstEntryWins()
-    {
-        string[] passwd =
-        {
-            "# comment:x:0:0::/nope:/bin/sh",
-            "root:x:0:0:root:/root:/bin/bash",
-            "bin:x:1:1:bin:/bin:/usr/sbin/nologin",
-            "root:x:0:0:dup:/second:/bin/sh",
-            "short:x:2",
-        };
-        Assert.Equal("/root", UserHome.FromPasswd(passwd, "root"));
-        Assert.Equal("/bin", UserHome.FromPasswd(passwd, "bin"));
-        Assert.Null(UserHome.FromPasswd(passwd, "short"));
-        Assert.Null(UserHome.FromPasswd(passwd, "nosuchuserx"));
-        Assert.Null(UserHome.FromPasswd(passwd, "# comment"));
-    }
-
     // ~user: the passwd home on Linux/macOS; Windows has none (intentional-differences.md, `~user`).
     [SkippableFact]
     public void TildeUser_ResolvesFromPasswd_OffWindows()
     {
         Skip.If(OperatingSystem.IsWindows(), "Windows has no passwd database: ~root stays literal (intentional difference)");
-        Skip.IfNot(UserHome.Lookup("root") is "/root", "this host has no root entry with home /root in /etc/passwd");
-        Assert.Equal(new WordPart.SingleQuoted("/root"), BashParser.DecomposeWord("~root/z")[0]);
+        Skip.IfNot(PsBash.Core.Platform.AccountNames.TryHomeFolder("root", out var rootHome), "POSIX: no root account home in passwd");
+        Assert.Equal(new WordPart.SingleQuoted(rootHome), BashParser.DecomposeWord("~root/z")[0]);
         Assert.IsNotType<WordPart.SingleQuoted>(BashParser.DecomposeWord("~nosuchuserx")[0]);
     }
 

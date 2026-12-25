@@ -373,7 +373,7 @@ for generated operands with braces, escapes and quotes).
 
 `~`, `~/x`, `~+`, `~-` expand at the start of a word and, in an assignment value, after each unquoted `:`
 (`w=a:~+:~-` is `a:$PWD:$OLDPWD`). `~user` is that login's home directory from the passwd database
-(`Platform/UserHome`, `/etc/passwd`), a quoted text (not split or globbed); with no entry it stays `~user`. Windows has
+(`Platform/AccountNames`, `/etc/passwd`), a quoted text (not split or globbed); with no entry it stays `~user`. Windows has
 no passwd database: there only the current user's name resolves, to `$HOME` (docs/specs/intentional-differences.md).
 
 ---
