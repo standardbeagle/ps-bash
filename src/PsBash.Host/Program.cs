@@ -274,12 +274,12 @@ internal sealed class Program
         // claimed the endpoint. Per docs/specs/host-lifecycle-contract.md.
         // Defense in depth: HostMetadata.Write is already best-effort, but the
         // host has bound and is about to serve — nothing about advisory
-        // ownership metadata is worth crashing a live host over.
-        try { HostMetadataFor(scheme, endpoint, stateful, GetSessionAnchor(args)).Write(scheme, endpoint); }
-        catch (Exception ex)
-        {
-            Console.Error.WriteLine($"ps-bash-host: host metadata sidecar write failed (non-fatal): {ex.Message}");
-        }
+        // ownership metadata is worth crashing a live host over. But without the file no launcher, `host list` or
+        // `kill` can name this process, so the log says why it is missing.
+        string? metadataError;
+        try { HostMetadataFor(scheme, endpoint, stateful, GetSessionAnchor(args)).Write(scheme, endpoint, out metadataError); }
+        catch (Exception ex) { metadataError = $"{ex.GetType().Name}: {ex.Message}"; }
+        if (metadataError is not null) HostLog.Write($"host metadata not written, serving without it: {metadataError}");
         try { await serverTask; }
         finally { HostMetadata.Remove(scheme, endpoint); }
 

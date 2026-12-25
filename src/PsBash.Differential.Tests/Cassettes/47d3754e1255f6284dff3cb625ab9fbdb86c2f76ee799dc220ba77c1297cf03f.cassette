@@ -1,0 +1,61 @@
+PSBASH-ORACLE-CASSETTE v1
+bash-version: 5.3.9(1)-release
+exit-code: 0
+script-length: 3624
+stdout-length: 120
+stderr-length: 0
+==== SCRIPT ====
+cd "$(mktemp -d)" || exit 1; mkdir dir; echo old > old; touch -t 200001010000 old; for i in abc "a c" dir/abc; do echo "$i" > "$i"; done; x=b; x0=a; xc=c; n=abc; d=dir; sp=" "
+y() { if [ $? = 0 ]; then printf y; else printf n; fi; }
+test -e a'b'c 2>/dev/null; y; test -f a'b'c 2>/dev/null; y; test a'b'c -nt old 2>/dev/null; y; test a'b'c = 'abc' 2>/dev/null; y; echo
+test -e a"b"c 2>/dev/null; y; test -f a"b"c 2>/dev/null; y; test a"b"c -nt old 2>/dev/null; y; test a"b"c = 'abc' 2>/dev/null; y; echo
+test -e 'a'bc 2>/dev/null; y; test -f 'a'bc 2>/dev/null; y; test 'a'bc -nt old 2>/dev/null; y; test 'a'bc = 'abc' 2>/dev/null; y; echo
+test -e ab'c' 2>/dev/null; y; test -f ab'c' 2>/dev/null; y; test ab'c' -nt old 2>/dev/null; y; test ab'c' = 'abc' 2>/dev/null; y; echo
+test -e a\bc 2>/dev/null; y; test -f a\bc 2>/dev/null; y; test a\bc -nt old 2>/dev/null; y; test a\bc = 'abc' 2>/dev/null; y; echo
+test -e a"$x"c 2>/dev/null; y; test -f a"$x"c 2>/dev/null; y; test a"$x"c -nt old 2>/dev/null; y; test a"$x"c = 'abc' 2>/dev/null; y; echo
+test -e "$x0"bc 2>/dev/null; y; test -f "$x0"bc 2>/dev/null; y; test "$x0"bc -nt old 2>/dev/null; y; test "$x0"bc = 'abc' 2>/dev/null; y; echo
+test -e ab"$xc" 2>/dev/null; y; test -f ab"$xc" 2>/dev/null; y; test ab"$xc" -nt old 2>/dev/null; y; test ab"$xc" = 'abc' 2>/dev/null; y; echo
+test -e ./"$n" 2>/dev/null; y; test -f ./"$n" 2>/dev/null; y; test ./"$n" -nt old 2>/dev/null; y; test ./"$n" = 'abc' 2>/dev/null; y; echo
+test -e ./'abc' 2>/dev/null; y; test -f ./'abc' 2>/dev/null; y; test ./'abc' -nt old 2>/dev/null; y; test ./'abc' = 'abc' 2>/dev/null; y; echo
+test -e $x0"b"c 2>/dev/null; y; test -f $x0"b"c 2>/dev/null; y; test $x0"b"c -nt old 2>/dev/null; y; test $x0"b"c = 'abc' 2>/dev/null; y; echo
+test -e ab$xc 2>/dev/null; y; test -f ab$xc 2>/dev/null; y; test ab$xc -nt old 2>/dev/null; y; test ab$xc = 'abc' 2>/dev/null; y; echo
+test -e "$d"/'abc' 2>/dev/null; y; test -f "$d"/'abc' 2>/dev/null; y; test "$d"/'abc' -nt old 2>/dev/null; y; test "$d"/'abc' = 'abc' 2>/dev/null; y; echo
+test -e $d/"$n" 2>/dev/null; y; test -f $d/"$n" 2>/dev/null; y; test $d/"$n" -nt old 2>/dev/null; y; test $d/"$n" = 'abc' 2>/dev/null; y; echo
+test -e a"$(echo b)"c 2>/dev/null; y; test -f a"$(echo b)"c 2>/dev/null; y; test a"$(echo b)"c -nt old 2>/dev/null; y; test a"$(echo b)"c = 'abc' 2>/dev/null; y; echo
+test -e a$(echo b)'c' 2>/dev/null; y; test -f a$(echo b)'c' 2>/dev/null; y; test a$(echo b)'c' -nt old 2>/dev/null; y; test a$(echo b)'c' = 'abc' 2>/dev/null; y; echo
+test -e a$'b'c 2>/dev/null; y; test -f a$'b'c 2>/dev/null; y; test a$'b'c -nt old 2>/dev/null; y; test a$'b'c = 'abc' 2>/dev/null; y; echo
+test -e abc'' 2>/dev/null; y; test -f abc'' 2>/dev/null; y; test abc'' -nt old 2>/dev/null; y; test abc'' = 'abc' 2>/dev/null; y; echo
+test -e a' 'c 2>/dev/null; y; test -f a' 'c 2>/dev/null; y; test a' 'c -nt old 2>/dev/null; y; test a' 'c = 'a c' 2>/dev/null; y; echo
+test -e a\ c 2>/dev/null; y; test -f a\ c 2>/dev/null; y; test a\ c -nt old 2>/dev/null; y; test a\ c = 'a c' 2>/dev/null; y; echo
+test -e 'a c' 2>/dev/null; y; test -f 'a c' 2>/dev/null; y; test 'a c' -nt old 2>/dev/null; y; test 'a c' = 'a c' 2>/dev/null; y; echo
+test -e ./'a c' 2>/dev/null; y; test -f ./'a c' 2>/dev/null; y; test ./'a c' -nt old 2>/dev/null; y; test ./'a c' = 'a c' 2>/dev/null; y; echo
+test -e a"$sp"c 2>/dev/null; y; test -f a"$sp"c 2>/dev/null; y; test a"$sp"c -nt old 2>/dev/null; y; test a"$sp"c = 'a c' 2>/dev/null; y; echo
+test -e 'a '"c" 2>/dev/null; y; test -f 'a '"c" 2>/dev/null; y; test 'a '"c" -nt old 2>/dev/null; y; test 'a '"c" = 'a c' 2>/dev/null; y; echo
+==== STDOUT ====
+yyyy
+yyyy
+yyyy
+yyyy
+yyyy
+yyyy
+yyyy
+yyyy
+yyyn
+yyyn
+yyyy
+yyyy
+yyyn
+yyyn
+yyyy
+yyyy
+yyyy
+yyyy
+yyyy
+yyyy
+yyyy
+yyyn
+yyyy
+yyyy
+
+==== STDERR ====
+

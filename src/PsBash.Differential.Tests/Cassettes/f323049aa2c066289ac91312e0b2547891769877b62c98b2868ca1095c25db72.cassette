@@ -1,0 +1,61 @@
+PSBASH-ORACLE-CASSETTE v1
+bash-version: 5.3.9(1)-release
+exit-code: 0
+script-length: 4834
+stdout-length: 96
+stderr-length: 0
+==== SCRIPT ====
+cd "$(mktemp -d)" || exit 1; mkdir dir; echo old > old; touch -t 200001010000 old; for i in abc "a c" dir/abc; do echo "$i" > "$i"; done; x=b; x0=a; xc=c; n=abc; d=dir; sp=" "
+y() { if [ $? = 0 ]; then printf y; else printf n; fi; }
+case a'b'c in 'abc') true;; *) false;; esac 2>/dev/null; y; case 'abc' in a'b'c) true;; *) false;; esac 2>/dev/null; y; case 'abc' in x|a'b'c) true;; *) false;; esac 2>/dev/null; y; echo
+case a"b"c in 'abc') true;; *) false;; esac 2>/dev/null; y; case 'abc' in a"b"c) true;; *) false;; esac 2>/dev/null; y; case 'abc' in x|a"b"c) true;; *) false;; esac 2>/dev/null; y; echo
+case 'a'bc in 'abc') true;; *) false;; esac 2>/dev/null; y; case 'abc' in 'a'bc) true;; *) false;; esac 2>/dev/null; y; case 'abc' in x|'a'bc) true;; *) false;; esac 2>/dev/null; y; echo
+case ab'c' in 'abc') true;; *) false;; esac 2>/dev/null; y; case 'abc' in ab'c') true;; *) false;; esac 2>/dev/null; y; case 'abc' in x|ab'c') true;; *) false;; esac 2>/dev/null; y; echo
+case a\bc in 'abc') true;; *) false;; esac 2>/dev/null; y; case 'abc' in a\bc) true;; *) false;; esac 2>/dev/null; y; case 'abc' in x|a\bc) true;; *) false;; esac 2>/dev/null; y; echo
+case a"$x"c in 'abc') true;; *) false;; esac 2>/dev/null; y; case 'abc' in a"$x"c) true;; *) false;; esac 2>/dev/null; y; case 'abc' in x|a"$x"c) true;; *) false;; esac 2>/dev/null; y; echo
+case "$x0"bc in 'abc') true;; *) false;; esac 2>/dev/null; y; case 'abc' in "$x0"bc) true;; *) false;; esac 2>/dev/null; y; case 'abc' in x|"$x0"bc) true;; *) false;; esac 2>/dev/null; y; echo
+case ab"$xc" in 'abc') true;; *) false;; esac 2>/dev/null; y; case 'abc' in ab"$xc") true;; *) false;; esac 2>/dev/null; y; case 'abc' in x|ab"$xc") true;; *) false;; esac 2>/dev/null; y; echo
+case ./"$n" in 'abc') true;; *) false;; esac 2>/dev/null; y; case 'abc' in ./"$n") true;; *) false;; esac 2>/dev/null; y; case 'abc' in x|./"$n") true;; *) false;; esac 2>/dev/null; y; echo
+case ./'abc' in 'abc') true;; *) false;; esac 2>/dev/null; y; case 'abc' in ./'abc') true;; *) false;; esac 2>/dev/null; y; case 'abc' in x|./'abc') true;; *) false;; esac 2>/dev/null; y; echo
+case $x0"b"c in 'abc') true;; *) false;; esac 2>/dev/null; y; case 'abc' in $x0"b"c) true;; *) false;; esac 2>/dev/null; y; case 'abc' in x|$x0"b"c) true;; *) false;; esac 2>/dev/null; y; echo
+case ab$xc in 'abc') true;; *) false;; esac 2>/dev/null; y; case 'abc' in ab$xc) true;; *) false;; esac 2>/dev/null; y; case 'abc' in x|ab$xc) true;; *) false;; esac 2>/dev/null; y; echo
+case "$d"/'abc' in 'abc') true;; *) false;; esac 2>/dev/null; y; case 'abc' in "$d"/'abc') true;; *) false;; esac 2>/dev/null; y; case 'abc' in x|"$d"/'abc') true;; *) false;; esac 2>/dev/null; y; echo
+case $d/"$n" in 'abc') true;; *) false;; esac 2>/dev/null; y; case 'abc' in $d/"$n") true;; *) false;; esac 2>/dev/null; y; case 'abc' in x|$d/"$n") true;; *) false;; esac 2>/dev/null; y; echo
+case a"$(echo b)"c in 'abc') true;; *) false;; esac 2>/dev/null; y; case 'abc' in a"$(echo b)"c) true;; *) false;; esac 2>/dev/null; y; case 'abc' in x|a"$(echo b)"c) true;; *) false;; esac 2>/dev/null; y; echo
+case a$(echo b)'c' in 'abc') true;; *) false;; esac 2>/dev/null; y; case 'abc' in a$(echo b)'c') true;; *) false;; esac 2>/dev/null; y; case 'abc' in x|a$(echo b)'c') true;; *) false;; esac 2>/dev/null; y; echo
+case a$'b'c in 'abc') true;; *) false;; esac 2>/dev/null; y; case 'abc' in a$'b'c) true;; *) false;; esac 2>/dev/null; y; case 'abc' in x|a$'b'c) true;; *) false;; esac 2>/dev/null; y; echo
+case abc'' in 'abc') true;; *) false;; esac 2>/dev/null; y; case 'abc' in abc'') true;; *) false;; esac 2>/dev/null; y; case 'abc' in x|abc'') true;; *) false;; esac 2>/dev/null; y; echo
+case a' 'c in 'a c') true;; *) false;; esac 2>/dev/null; y; case 'a c' in a' 'c) true;; *) false;; esac 2>/dev/null; y; case 'a c' in x|a' 'c) true;; *) false;; esac 2>/dev/null; y; echo
+case a\ c in 'a c') true;; *) false;; esac 2>/dev/null; y; case 'a c' in a\ c) true;; *) false;; esac 2>/dev/null; y; case 'a c' in x|a\ c) true;; *) false;; esac 2>/dev/null; y; echo
+case 'a c' in 'a c') true;; *) false;; esac 2>/dev/null; y; case 'a c' in 'a c') true;; *) false;; esac 2>/dev/null; y; case 'a c' in x|'a c') true;; *) false;; esac 2>/dev/null; y; echo
+case ./'a c' in 'a c') true;; *) false;; esac 2>/dev/null; y; case 'a c' in ./'a c') true;; *) false;; esac 2>/dev/null; y; case 'a c' in x|./'a c') true;; *) false;; esac 2>/dev/null; y; echo
+case a"$sp"c in 'a c') true;; *) false;; esac 2>/dev/null; y; case 'a c' in a"$sp"c) true;; *) false;; esac 2>/dev/null; y; case 'a c' in x|a"$sp"c) true;; *) false;; esac 2>/dev/null; y; echo
+case 'a '"c" in 'a c') true;; *) false;; esac 2>/dev/null; y; case 'a c' in 'a '"c") true;; *) false;; esac 2>/dev/null; y; case 'a c' in x|'a '"c") true;; *) false;; esac 2>/dev/null; y; echo
+==== STDOUT ====
+yyy
+yyy
+yyy
+yyy
+yyy
+yyy
+yyy
+yyy
+nnn
+nnn
+yyy
+yyy
+nnn
+nnn
+yyy
+yyy
+yyy
+yyy
+yyy
+yyy
+yyy
+nnn
+yyy
+yyy
+
+==== STDERR ====
+

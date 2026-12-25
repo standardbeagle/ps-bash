@@ -2470,6 +2470,8 @@ public static partial class PsEmitter
         // backtick (`for c in grep\ x` ran `grep` x`; `e\"f` became e`"f). Oracle: PsQuotingDifferentialTests.
         if (TryGetStaticArgValue(word) is { } value)
             return PsBuild.SingleQuote(value);
+        if (word.Parts.Any(p => p is WordPart.AnsiCQuoted) && TryGetPureLiteralText(word.Parts, out var ansi))
+            return PsBuild.SingleQuote(ansi);   // `a$'b'c`
         if (word.Parts.Length > 1 && word.Parts.All(p => p is WordPart.Literal or WordPart.EscapedLiteral or WordPart.SingleQuoted
                 or WordPart.AnsiCQuoted or WordPart.DoubleQuoted or WordPart.SimpleVarSub or WordPart.BracedVarSub or WordPart.CommandSub)
             && word.Parts.Any(p => p is not (WordPart.Literal or WordPart.EscapedLiteral or WordPart.SingleQuoted or WordPart.AnsiCQuoted)))
@@ -2855,8 +2857,9 @@ public static partial class PsEmitter
         if (raw.IndexOfAny(['$', '`']) >= 0 || raw.StartsWith('~'))
         {
             var word = new CompoundWord(BashParser.DecomposeWord(raw));
-            if (!TryGetStaticPatternText(word, out _))
+            if (!TryGetStaticPatternText(word, out var text))
                 return PsBuild.DynamicPatternTest("$_", EmitGlobPatternExpr(word, mapPaths: false));
+            return PsBuild.PatternTest("$_", BashPattern.ToAnchoredRegex(text));   // `a$'b'c`: the text, not the source
         }
         return PsBuild.PatternTest("$_", BashPattern.ToAnchoredRegex(raw));
     }
@@ -2965,6 +2968,7 @@ public static partial class PsEmitter
     /// </summary>
     private static string EmitCaseExpr(CompoundWord expr)
     {
+        if (TryGluedWordValue(expr, out var glued)) return glued;
         var emitted = EmitWord(expr);
         // Already a PowerShell expression: variable, quoted string, subexpression.
         // An empty `$(cmd)` yields NO value and a `switch` over nothing runs no arm (bash: the word is '' and `*)` matches).
@@ -4362,12 +4366,7 @@ public static partial class PsEmitter
                 // from the device (DevicePath), where Test-Path would stat C:\dev\stdout.
                 if (TryGetPureLiteralText(words[1].Parts, out var deviceOperand) && DevicePath.Classify(deviceOperand, windows: false, out _) != DeviceKind.None)
                     return PsBuild.ExitCodeTest($"Invoke-BashTest {PsBuild.SingleQuote(flag)} {PsBuild.SingleQuote(deviceOperand)}", negate: false);
-                // A pattern gets here from `[[ ]]` only, where it is text. Beside a quoted part or an expansion it must be one
-                // string: `[[ -e "$d"/*.log ]]` gave the test two arguments, and it looked at "$d" alone.
-                var operand = words[1].Parts.Any(p => p is WordPart.GlobPart) && words[1].Parts.All(p => p is not (WordPart.TildeSub or WordPart.ProcessSub))
-                    && words[1].Parts.Any(p => p is not (WordPart.GlobPart or WordPart.Literal))
-                    ? FlattenPartsToDoubleQuotedString(PatternsAsText(words[1].Parts))
-                    : EmitWord(words[1]);
+                var operand = TryGluedWordValue(words[1], out var glued) ? glued : EmitWord(words[1]);
                 var path = operand.Length > 0 && operand[0] is '"' or '\'' or '$' or '('
                     ? operand
                     : $"\"{operand}\"";
@@ -4628,6 +4627,7 @@ public static partial class PsEmitter
     /// </summary>
     private static string EmitTestOperand(CompoundWord word)
     {
+        if (TryGluedWordValue(word, out var glued)) return glued;
         var emitted = EmitTestArg(word);
         // `x\{1,2}`, `[[ x{1,2} == ... ]]`: a literal whose argument form backtick-escapes a brace was then
         // single-quoted backtick and all ('x`{1,2`}'), so it never equalled x{1,2}. Quote the literal text itself.
@@ -4638,6 +4638,25 @@ public static partial class PsEmitter
         return emitted.StartsWith('$') && ExtractSingleQuotedOrLiteralValue(word) is { } literal
             ? PsBuild.SingleQuote(literal)
             : QuoteIfBareLiteral(emitted);
+    }
+
+    /// <summary>
+    /// A word of several parts, one of them quoted, escaped or an expansion (<c>a'b'c</c>, <c>./"$n"</c>), as ONE PowerShell
+    /// string. <see cref="EmitWord"/> gives argument text for it, <c>a'b'c</c>, whose quote marks a test or a <c>case</c>
+    /// then took for part of the name: <c>[ -f ./"$n" ]</c> was false for a file that is there. A pattern is text here: the
+    /// words that are expanded never reach this. False for a word that is
+    /// one part, plain text, or that EmitWord makes one string of (<c>/tmp/…</c>, <c>~/…</c>).
+    /// </summary>
+    private static bool TryGluedWordValue(CompoundWord word, out string value)
+    {
+        value = "";
+        if (word.Parts.IsDefaultOrEmpty) return false;
+        var parts = PatternsAsText(word.Parts);
+        if (parts.Length < 2 || parts.All(p => p is WordPart.Literal)) return false;
+        if (parts.Any(p => p is WordPart.TildeSub or WordPart.ProcessSub or WordPart.BracedTuple or WordPart.BracedRange)) return false;
+        if (!_operandsAreText && TryStripTmpPrefix(parts, out _)) return false;
+        value = TryGetPureLiteralText(parts, out var text) ? PsBuild.SingleQuote(text) : FlattenPartsToDoubleQuotedString(parts);
+        return true;
     }
 
     /// <summary>
@@ -4663,7 +4682,7 @@ public static partial class PsEmitter
                 case WordPart.Literal or WordPart.GlobPart:
                     break;
                 case WordPart.SingleQuoted or WordPart.EscapedLiteral or WordPart.DoubleQuoted or WordPart.AnsiCQuoted
-                    or WordPart.SimpleVarSub or WordPart.BracedVarSub or WordPart.TildeSub:
+                    or WordPart.SimpleVarSub or WordPart.BracedVarSub or WordPart.TildeSub or WordPart.CommandSub:
                     needsBuilder = true;
                     break;
                 default:

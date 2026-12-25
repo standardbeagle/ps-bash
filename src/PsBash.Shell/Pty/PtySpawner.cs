@@ -45,6 +45,12 @@ internal abstract class PtySpawner : IAsyncDisposable
     /// <summary>Wait for the spawned child to exit. Returns the exit code.</summary>
     public abstract Task<int> WaitForExitAsync(CancellationToken ct);
 
+    /// <summary>
+    /// Send a signal (the OS's number) to the child's process group, but only while the child has not been waited for:
+    /// after that its pid may be anyone's. Returns whether it was sent. Windows has no such signals: always false.
+    /// </summary>
+    public virtual bool SignalGroup(int signal) => false;
+
     public abstract ValueTask DisposeAsync();
 
     /// <summary>

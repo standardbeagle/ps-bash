@@ -1,0 +1,26 @@
+PSBASH-ORACLE-CASSETTE v1
+bash-version: 5.3.9(1)-release
+exit-code: 0
+script-length: 512
+stdout-length: 20
+stderr-length: 0
+==== SCRIPT ====
+cd "$(mktemp -d)" || exit 1; mkdir dir; echo old > old; touch -t 200001010000 old; for i in abc "a c" dir/abc; do echo "$i" > "$i"; done; x=b; x0=a; xc=c; n=abc; d=dir; sp=" "
+y() { if [ $? = 0 ]; then printf y; else printf n; fi; }
+{
+[ -f "$d"/* ]; echo $?; [ -f ./"$x0"b* ]; echo $?; [ -f 'a'* ]; echo $?; [ ! -f 'a'* ]; echo $?; [ -f "$d"/*.none ]; echo $?; [ ! -f "$d"/'a'* ]; echo $?; [ -s ./'o'?d ]; echo $?; [ "$d"/a* = dir/abc ]; echo $?; [[ -f "$d"/* ]]; echo $?; [[ -f ./'o'?d ]]; echo $?
+} 2>/dev/null
+==== STDOUT ====
+0
+0
+2
+2
+1
+1
+0
+0
+1
+1
+
+==== STDERR ====
+

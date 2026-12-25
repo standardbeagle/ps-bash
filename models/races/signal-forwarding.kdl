@@ -1,0 +1,99 @@
+// Ctrl-C and Ctrl-Z that reach the ps-bash launcher as signals while its host runs under a PTY (PSBASH_PTY=1, Linux and
+// macOS): they are passed on to the host's process group.
+//
+// The host's pid is its own until the launcher has waited for it; after that it may be anyone's. A signal can arrive, and its
+// handler can be held up, between any two steps, also after the handlers were taken away.
+//
+// The protection (PosixPtySpawner.SignalGroup, src/PsBash.Shell/Pty):
+//   - before it sends, the handler looks whether the host has ended (`look`, `lookAtEnded`, `lookAtReaped`);
+//   - nobody can wait for the host between that look and the sending (`reap` needs the lock the handler holds).
+// The variants in unprotected/ each lack one of these and must break.
+//
+// Not in the model: a host the system itself reaps because SIGCHLD was inherited ignored. Its pid is free at once, so the
+// instant between look and send stays open there. Group 0, the launcher's own, cannot come up: there is no pid to store, the
+// forwarder gets the spawned host. (0.15.14 and before had handlers without a pid for an instant, and killpg(0) in them.)
+// The same steps with the real forwarder and real signals: Shell.Tests/Pty/SignalForwardingModelTests.
+//
+//   statewalk check models/races/signal-forwarding.kdl    exit 0
+//   models/races/expect-violations.sh                     each variant breaks (exit 0 when all do)
+model "signal-forwarding"
+fixture "host-spawned"
+
+actor "launcher" role="launcher"
+actor "user" role="user"
+
+machine "Host" {
+    state "Running" initial=#true observe="the host runs, in a session and group of its own"
+    state "Ended" observe="the host has ended; its pid is still its own"
+    state "Reaped" terminal=#true observe="the host was waited for; its pid may be anyone's"
+    instance "h"
+
+    action "exits" environment=#true description="the host ends" {
+        move from="Running" to="Ended"
+        roles "user"
+    }
+    action "reap" environment=#true description="WaitForExitAsync takes the host's status" {
+        move from="Ended" to="Reaped"
+        roles "launcher"
+        requires "s in (Idle, Queued)" bound=#true
+    }
+}
+
+machine "Forwarder" {
+    state "Off" initial=#true observe="no handler"
+    state "On" observe="the handlers are live"
+    state "Done" terminal=#true observe="the handlers are gone again"
+    instance "f"
+
+    action "hook" environment=#true description="Install sets the handlers, once the host was spawned" {
+        move from="Off" to="On"
+        roles "launcher"
+    }
+    action "unhook" environment=#true description="Dispose takes the handlers away; one that was called already goes on" {
+        move from="On" to="Done"
+        roles "launcher"
+        requires "h is Reaped" bound=#true
+    }
+}
+
+machine "Signal" {
+    state "Idle" initial=#true terminal=#true observe="no signal on its way"
+    state "Queued" observe="the handler was called and has not looked yet"
+    state "Looked" observe="the handler holds the lock and has seen the host run"
+    state "ToStranger" observe="it was sent to a pid that may be anyone's"
+    instance "s"
+
+    action "raise" environment=#true description="SIGINT or SIGTSTP reaches the launcher" {
+        move from="Idle" to="Queued"
+        roles "user"
+        requires "f is On" bound=#true
+    }
+    action "look" environment=#true description="the host runs" {
+        move from="Queued" to="Looked"
+        roles "launcher"
+        requires "h is Running" bound=#true
+    }
+    action "send" environment=#true description="the pid is still the host's" {
+        move from="Looked" to="Idle"
+        roles "launcher"
+        requires "h in (Running, Ended)" bound=#true
+    }
+    action "sendLate" environment=#true description="the host was waited for since the look" {
+        move from="Looked" to="ToStranger"
+        roles "launcher"
+        requires "h is Reaped" bound=#true
+    }
+    action "lookAtEnded" environment=#true description="the look itself waits for the host: nothing is sent" {
+        move from="Queued" to="Idle"
+        roles "launcher"
+        requires "h is Ended" bound=#true
+        effect instance="h" from="Ended" to="Reaped"
+    }
+    action "lookAtReaped" environment=#true description="it was waited for: nothing is sent" {
+        move from="Queued" to="Idle"
+        roles "launcher"
+        requires "h is Reaped" bound=#true
+    }
+}
+
+invariant "never-a-strangers-pid" "count(Signal, ToStranger) == 0"
