@@ -1,0 +1,21 @@
+PSBASH-ORACLE-CASSETTE v1
+bash-version: 5.3.9(1)-release
+exit-code: 0
+script-length: 288
+stdout-length: 60
+stderr-length: 0
+==== SCRIPT ====
+cd "$(mktemp -d)" || exit 1; mkdir -p t/d o; echo x > t/f; echo x > o/g; ln -s ../f t/d/lf; ln -s ../../o t/d/lo; ln -s . t/loop; ln -s nowhere t/dang; ln -s o cl; grep -r x t; echo rc=$?; grep -rc x t; grep -r x cl t/d/lf; echo rc=$?; grep -r x cl/; (cd t && grep -r x); grep -r x t/loop
+==== STDOUT ====
+t/f:x
+rc=0
+t/f:1
+cl/g:x
+t/d/lf:x
+rc=0
+cl/g:x
+f:x
+t/loop/f:x
+
+==== STDERR ====
+

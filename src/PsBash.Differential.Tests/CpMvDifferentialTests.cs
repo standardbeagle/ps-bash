@@ -53,6 +53,20 @@ public class CpMvDifferentialTests
         Eq(InTree("mkdir -p s/x t/s/x && echo new1 > s/x/f1 && echo new2 > s/x/f2 && echo old1 > t/s/x/f1; " +
                   "cp -rn s t 2>/dev/null; echo rc=$?; cat t/s/x/f1 t/s/x/f2"));
 
+    // `dir/.` names the directory's contents: they land in the destination itself. It used to make dest/dir.
+    [SkippableFact] public Task Cp_DirDot_CopiesTheContents() =>
+        Eq("d=$(mktemp -d) && cd \"$d\" && { mkdir -p s/k d e f g && echo 1 > s/f && echo 2 > s/k/g && echo 3 > s/.h && echo old > d/f; "
+            + "cp -r s/. d; echo rc=$?; cp -r ./s/./ e/; echo rc=$?; cp -a s/k/.. f; echo rc=$?; (cd s && cp -r . ../g); echo rc=$?; "
+            + "cp -r s/. new; echo rc=$?; cat d/f; find . | LC_ALL=C sort; }; cd /; rm -rf \"$d\"");
+
+    [SkippableFact] public Task Cp_DirDot_NamesTheDestinationAsGnuDoes() =>
+        Eq("d=$(mktemp -d) && cd \"$d\" && { mkdir -p s d && echo 1 > s/f; cp -rv s/. d; cp -rv s/. new; ln -s s l; mkdir t; "
+            + "cp -r l/. t; echo rc=$?; ls t; }; cd /; rm -rf \"$d\"");
+
+    [SkippableFact] public Task Mv_DirDot_IsRefused() =>
+        Eq("d=$(mktemp -d) && cd \"$d\" && { mkdir -p s/k d && echo 1 > s/f; mv s/. d; echo rc=$?; mv s/k/.. new; echo rc=$?; "
+            + "(cd s && mv . ../x); echo rc=$?; find . | sort; }; cd /; rm -rf \"$d\"");
+
     [SkippableFact] public Task Cp_FileOntoItself_Fails() =>
         Eq(InTree("echo a > sf; cp sf sf 2>/dev/null; echo rc=$?; cat sf"));
 

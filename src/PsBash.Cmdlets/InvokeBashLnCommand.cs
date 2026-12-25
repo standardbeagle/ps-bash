@@ -415,21 +415,27 @@ public sealed class InvokeBashLnCommand : BashCmdlet
         {
             if (symbolic)
             {
+                // On Windows NTFS, a symlink's stored target must use backslashes to resolve through the OS
+                // (`ln -s ../f t/d/lf` stored "../f", which CreateFileW fails with ERROR_FILE_NOT_FOUND).
+                // readlink / find convert back through BashPath.ToShell.
+                var osTarget = OperatingSystem.IsWindows()
+                    ? WindowsPath.Backslashes(WindowsPath.Normalize(linkText))
+                    : linkText;
                 // Target may not exist for a symlink, so we have to guess
                 // file vs directory link type from whatever does exist at
                 // the target path. If the target doesn't exist, default to
                 // a file symlink (bash ln does the same).
-                var targetAbsolute = Path.IsPathRooted(linkText)
-                    ? linkText
-                    : Path.Combine(Path.GetDirectoryName(linkAbsolute) ?? "", linkText);
+                var targetAbsolute = Path.IsPathRooted(osTarget)
+                    ? osTarget
+                    : Path.Combine(Path.GetDirectoryName(linkAbsolute) ?? "", osTarget);
 
                 if (Directory.Exists(targetAbsolute))
                 {
-                    Directory.CreateSymbolicLink(linkAbsolute, linkText);
+                    Directory.CreateSymbolicLink(linkAbsolute, osTarget);
                 }
                 else
                 {
-                    File.CreateSymbolicLink(linkAbsolute, linkText);
+                    File.CreateSymbolicLink(linkAbsolute, osTarget);
                 }
                 WorkspaceCache.NotifyEntryChange(linkAbsolute);
             }

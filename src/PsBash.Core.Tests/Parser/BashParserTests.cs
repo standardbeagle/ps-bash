@@ -2251,6 +2251,18 @@ public class BashParserTests
         Assert.False(hereDoc.StripTabs);
     }
 
+    // REGRESSION: a backslash-newline stayed in the body. Bodies are bash 5.2's own output for the same text.
+    [Theory]
+    [InlineData("cat <<EOF\na \\\nb\nEOF", "a b\n")]
+    [InlineData("cat <<EOF\r\na \\\r\nb\r\nEOF\r\n", "a b\n")]
+    [InlineData("cat <<EOF\na \\\\\nb\nEOF", "a \\\\\nb\n")]   // an escaped backslash does not join
+    [InlineData("cat <<EOF\na \\\nEOF\nb\nEOF", "a EOF\nb\n")]    // the joined line is no delimiter
+    [InlineData("cat <<-EOF\n\ta \\\n\tb\n\tEOF", "a \tb\n")]    // `<<-` strips the start of the joined line only
+    [InlineData("cat <<'EOF'\na \\\nb\nEOF", "a \\\nb\n")]        // quoted delimiter: raw
+    [InlineData("cat <<'EOF'\na \\\nEOF", "a \\\n")]
+    public void Parse_HeredocLineContinuation(string src, string body)
+        => Assert.Equal(body, Assert.Single(Assert.IsType<Command.Simple>(Parse(src)).HereDocs).Body);
+
     [Fact]
     public void Parse_HeredocWithVariableExpansion_SetsExpandTrue()
     {
@@ -2973,5 +2985,21 @@ public class BashParserTests
         Assert.Equal(5, Assert.IsType<Command.ForArith>(list.Commands[4]).Line);
         Assert.Equal(6, Assert.IsType<Command.Case>(list.Commands[5]).Line);
         Assert.Equal(7, Assert.IsType<Command.BoolExpr>(Assert.IsType<Command.BraceGroup>(list.Commands[6]).Body).Line);
+    }
+
+    [Fact]
+    public void Parse_HereDoc_DelimiterSplitAcrossBackslashNewline_TerminatesBody()
+    {
+        var list = Assert.IsType<Command.CommandList>(Parse("cat <<EOF\nhello\nE\\\nOF\necho after\n"));
+        var cat = Assert.IsType<Command.Simple>(list.Commands[0]);
+        Assert.Equal("hello\n", Assert.Single(cat.HereDocs).Body);
+        Assert.Equal(["echo", "after"], GetWordValues(Assert.IsType<Command.Simple>(list.Commands[1])));
+    }
+
+    [Fact]
+    public void Parse_HereDoc_BodyJoiningToEmptyAtEof_StaysEmpty()
+    {
+        var cat = Assert.IsType<Command.Simple>(Parse("cat <<EOF\n\\\n"));
+        Assert.Equal(string.Empty, Assert.Single(cat.HereDocs).Body);
     }
 }

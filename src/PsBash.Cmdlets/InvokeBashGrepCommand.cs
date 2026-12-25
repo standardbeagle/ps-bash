@@ -127,7 +127,7 @@ public sealed class InvokeBashGrepCommand : BashCmdlet
         OptNoMessages = "no-messages", OptInvert = "invert", OptMax = "max-count",
         OptLineNumber = "line-number", OptLineBuffered = "line-buffered", OptWithName = "with-filename",
         OptNoName = "no-filename", OptOnly = "only-matching", OptQuiet = "quiet",
-        OptRecursive = "recursive", OptInclude = "include", OptExclude = "exclude",
+        OptRecursive = "recursive", OptDerefRecursive = "dereference-recursive", OptInclude = "include", OptExclude = "exclude",
         OptExcludeDir = "exclude-dir", OptExcludeFrom = "exclude-from", OptFilesWithout = "files-without",
         OptFilesWith = "files-with", OptCount = "count", OptAfter = "after", OptBefore = "before",
         OptContext = "context", OptContextNum = "context-num", OptColor = "color", OptBinary = "binary",
@@ -177,7 +177,7 @@ public sealed class InvokeBashGrepCommand : BashCmdlet
             new OptSpec(OptQuiet, 'q', "quiet"),
             new OptSpec(OptQuiet, '\0', "silent"),
             new OptSpec(OptRecursive, 'r', "recursive"),
-            new OptSpec(OptRecursive, 'R', "dereference-recursive"),
+            new OptSpec(OptDerefRecursive, 'R', "dereference-recursive"),
             new OptSpec(OptInclude, '\0', "include", OptKind.Value),
             new OptSpec(OptExclude, '\0', "exclude", OptKind.Value),
             new OptSpec(OptExcludeDir, '\0', "exclude-dir", OptKind.Value),
@@ -248,6 +248,9 @@ public sealed class InvokeBashGrepCommand : BashCmdlet
 
         public bool IgnoreCase, Invert, LineNumbers, Count, Quiet, Recursive, FilesWith, FilesWithout;
         public bool Word, OnlyMatching, ForceFileName, SuppressFileName, LineRegexp, NoMessages;
+
+        /// <summary><c>-R</c>: the recursive walk follows links; under <c>-r</c> only one named as an operand is followed.</summary>
+        public bool FollowLinks;
 
         /// <summary><c>--no-index</c> (ps-bash): check each file itself, not the directory listing.</summary>
         public bool NoIndex;
@@ -339,6 +342,7 @@ public sealed class InvokeBashGrepCommand : BashCmdlet
                 case OptQuiet: g.Quiet = true; break;
                 case OptCount: g.Count = true; break;
                 case OptRecursive: g.Directories = GrepDirectories.Recurse; break;
+                case OptDerefRecursive: g.Directories = GrepDirectories.Recurse; g.FollowLinks = true; break;
                 case OptFilesWith: g.FilesWith = true; g.FilesWithout = false; break;
                 case OptFilesWithout: g.FilesWithout = true; g.FilesWith = false; break;
                 case OptInclude: g.Include.Add(v!); break;
@@ -795,7 +799,8 @@ public sealed class InvokeBashGrepCommand : BashCmdlet
                         // grep -r searches dot-files too — only the prune set (.git, bin, obj, node_modules, …)
                         // is skipped; PSBASH_SEARCH_NO_IGNORE turns the prune set off (GNU parity).
                         var files = BashFileSystem.EnumerateSearchEntries(
-                            fp, includeIgnored: noIgnore, includeHidden: true);
+                            fp, includeIgnored: noIgnore, includeHidden: true, plan.FollowLinks, onLoop: dir =>
+                                FileSystemHelpers.WriteStderr(this, $"grep: {WalkDisplayName(shown, operands.Count == 0, fp, dir)}: warning: recursive directory loop"));
                         // --include / --exclude / --exclude-dir apply to the recursive directory walk
                         // (an explicitly-named file is always searched, per grep semantics).
                         if (walkFilter != null) files = files.Where(e => walkFilter(e.FullName));
@@ -806,6 +811,8 @@ public sealed class InvokeBashGrepCommand : BashCmdlet
                                      e => ReadAhead(e, plan, screen)))
                         {
                             if (scanner.QuitAll) break;
+                            // A pipe or socket in the tree: GNU reads one only when it is named. Opening it waited forever.
+                            if (ready is null && readError is null && !BashFileSystem.IsPlainFile(entry.FullName)) continue;
                             SearchFile(entry.FullName, WalkDisplayName(shown, implicitRoot: operands.Count == 0, fp, entry.FullName),
                                 nameInWalk, walked: true, noIgnore, () => readError is not null ? throw readError
                                     : ready ?? BashFileSystem.OpenRead(entry.FullName, plan.NoIndex ? null : entry.Listed));
