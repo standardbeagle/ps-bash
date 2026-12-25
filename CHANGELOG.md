@@ -19,6 +19,10 @@ On Windows, which keeps the `:` for hidden streams, a command that would create 
 
 **A file named like an option can be read with `<`.** `cat < -n` and `x=$(< -n)` failed. A name that begins with `-` is only a name there.
 
+**The host log says when a host could not write its own file.** ps-bash's shared host writes a small file with its process id, by which
+`ps-bash host list` and `kill` find it. When that failed, the host kept working and nothing told you why it was missing. It still keeps
+working, and the host log now has a line `host metadata not written` with the path and the error.
+
 **With `PSBASH_PTY=1` on Linux and macOS, a signal sent to ps-bash is passed on to its own shell only.** This concerns the opt-in
 terminal mode and a `SIGINT` or `SIGTSTP` sent to the ps-bash process, for example with `kill`; a typed Ctrl-C or Ctrl-Z takes another
 way there. In the instant in which ps-bash was starting, a `SIGTSTP` went to ps-bash's own process group instead, which could include
