@@ -1,0 +1,22 @@
+PSBASH-ORACLE-CASSETTE v1
+bash-version: 5.2.21(1)-release
+exit-code: 0
+script-length: 176
+stdout-length: 10
+stderr-length: 0
+==== SCRIPT ====
+export s=$'\xff'
+printf 'x\n' | { /usr/bin/cat; }
+{ read -r l; echo "$l"; /usr/bin/cat; } <<< $'z\nw'
+printf 'p\nq\n' > f
+while read -r l; do echo "$l"; /usr/bin/cat; done < f
+
+==== STDOUT ====
+x
+z
+w
+p
+q
+
+==== STDERR ====
+

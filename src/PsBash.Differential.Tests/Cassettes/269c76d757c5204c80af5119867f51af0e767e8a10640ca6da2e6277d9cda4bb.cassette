@@ -1,0 +1,27 @@
+PSBASH-ORACLE-CASSETTE v1
+bash-version: 5.2.21(1)-release
+exit-code: 0
+script-length: 440
+stdout-length: 95
+stderr-length: 0
+==== SCRIPT ====
+x() { printf '%s:' "$1"; od -An -tx1 | tr -s ' \n' ' '; echo; }
+printf '\xfd\n' | xargs /usr/bin/printf '%s' | x xargs-nothing-kept
+s=$'\xff'
+/usr/bin/printf '%s' "$s" | x argv-noexport
+for f in "$s" "$s$s"; do /usr/bin/printf '%s' "$f" | x loop; done
+printf '%s\n' "$s" | xargs /usr/bin/printf '%s' | x xargs
+{ time /usr/bin/printf '%s' "$s"; } 2>/dev/null | x time
+: > f1; find . -name f1 -exec /usr/bin/printf '%s' "$s" \; | x find-exec
+
+==== STDOUT ====
+xargs-nothing-kept: fd
+argv-noexport: ff
+loop: ff
+loop: ff ff
+xargs: ff
+time: ff
+find-exec: ff
+
+==== STDERR ====
+
