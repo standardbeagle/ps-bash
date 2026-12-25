@@ -4,16 +4,15 @@ exit-code: 0
 script-length: 209
 stdout-length: 23
 stderr-length: 0
----SCRIPT---
+==== SCRIPT ====
 export LC_ALL=C.UTF-8; shopt -s extglob
 cd "$(mktemp -d)" || exit
 touch 'x@(a)y' xa xb; d='@(a)'; echo x"$d"*; echo x@(a|b)*; e='(a|b)'; [[ 'x(a|b)y' == x"$e"* ]] && echo lit; [[ xay == x"$e"* ]] || echo inert
----STDOUT---
+==== STDOUT ====
 x@(a)y
 xa xb
 lit
 inert
 
----STDERR---
+==== STDERR ====
 
----END---

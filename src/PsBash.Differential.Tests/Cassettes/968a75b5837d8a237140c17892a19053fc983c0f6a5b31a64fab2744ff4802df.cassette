@@ -4,17 +4,16 @@ exit-code: 0
 script-length: 178
 stdout-length: 36
 stderr-length: 0
----SCRIPT---
+==== SCRIPT ====
 cd "$(mktemp -d)" || exit
 err() { sed -E 's/^([^:]*: )?(line [0-9]+: )?//' "$1"; }
 { echo y >&5 2>inner; echo "s=$?"; } 2>E
 err E
 [ -e inner ] && echo inner-made || echo no-inner
----STDOUT---
+==== STDOUT ====
 s=1
 5: Bad file descriptor
 no-inner
 
----STDERR---
+==== STDERR ====
 
----END---
