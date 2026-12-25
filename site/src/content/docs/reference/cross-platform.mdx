@@ -248,8 +248,9 @@ A hard link needs no elevation, but the target must be a file on the same NTFS v
 
 ## CI matrix
 
-`.github/workflows/ci.yml` runs the Pester suite on `windows-latest`, `ubuntu-latest` and
-`macos-latest` on pushes and pull requests to `main` (Markdown-only changes are skipped). The
+`.github/workflows/ci.yml` runs the Pester suite on `windows-latest` and `ubuntu-latest` on pushes
+and pull requests to `main` (Markdown-only changes are skipped), and on `macos-latest` on pushes to
+`main` and on pull requests with the label `mac` (`mac.yml`). The
 release workflow, `publish.yml`, runs Pester and the Core, Cmdlets, Host and Differential xUnit
 suites on all three OSes, and publishes nothing unless they pass. The broader `PsBash.Shell.Tests`
 PTY suite is advisory on every OS; a short set of its shell safety and recovery tests blocks. Tests that depend on the OS use Pester's `-Skip:` with
