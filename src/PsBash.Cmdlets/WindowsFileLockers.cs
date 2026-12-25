@@ -216,7 +216,7 @@ internal static class WindowsFileLockers
     /// fallback sees only this user's processes. The refusal itself is never a holder: the Restart Manager
     /// refuses for a file nobody holds just the same.
     /// </summary>
-    internal const string UnidentifiedHolder = "holder not identified (not a process this user can inspect)";
+    internal const string UnidentifiedHolder = "holder not identified (not a process this user can inspect, or the search ran out of time)";
 
     private static string DescribeCore(string path)
     {

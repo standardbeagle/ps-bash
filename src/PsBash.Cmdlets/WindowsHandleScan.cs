@@ -29,7 +29,7 @@ internal static class WindowsHandleScan
     /// <summary>
     /// The processes holding any of <paramref name="paths"/> open — for a directory, also any entry under
     /// it. Null when the scan could not run (not Windows, not 64-bit, the handle table unreadable); an
-    /// empty list means no process this user can inspect holds them.
+    /// empty list means no process this user can inspect holds them, or the time (<see cref="TotalBudget"/>) was not enough.
     /// </summary>
     public static IReadOnlyList<Holder>? Find(IEnumerable<string> paths)
     {
@@ -87,11 +87,14 @@ internal static class WindowsHandleScan
             var deadline = DateTime.UtcNow + TotalBudget;
             try
             {
-                for (long i = 0; i < count; i++)
+                // This process's handles first, then all others. REGRESSION: in table order, a machine with many handles
+                // used up the budget before this process's turn, and a file ps-bash itself held had no known holder.
+                for (long n = 0; n < 2 * count; n++)
                 {
-                    var e = first + (int)(i * EntrySize);
+                    var e = first + (int)(n % count * EntrySize);
                     if ((ushort)Marshal.ReadInt16(e, 30) != fileType) continue;
                     int pid = (int)(long)Marshal.ReadIntPtr(e, 8);
+                    if ((pid == self) != (n < count)) continue;
                     var value = Marshal.ReadIntPtr(e, 16);
                     if (found.ContainsKey(pid) || (pid == self && probes.Contains(value))) continue;
                     if (DateTime.UtcNow > deadline) break;
