@@ -77,6 +77,7 @@ public sealed class NestedShell : IDisposable
     private readonly ManualResetEventSlim _ended = new();
     private int _completed;
     private bool _finished;
+    private bool _stopped;
     private ErrorRecord? _lastError;
     // The shell's $LASTEXITCODE, taken on its own runspace when the script ends (End) or, if that never ran, just before the
     // runspace goes back to the pool: read after that, it could be another job's, or the runspace already closed.
@@ -237,6 +238,8 @@ public sealed class NestedShell : IDisposable
                     tables?.Dispose();
                     ownPid?.Dispose();
                     s_endSignals.Remove(rs);
+                    // Before the caller goes on: a file it reads next must not be held open here.
+                    BashFdTable.Release(rs);
                     // End never ran (the runspace broke): it is not reused, its globals were not cleaned.
                     if (endBox is not { Ended: true }) BashJobRunspaces.MarkDirty(rs);
                     shell._ended.Set();
@@ -273,12 +276,17 @@ public sealed class NestedShell : IDisposable
             var errors = ps.Streams.Error;
             errors.DataAdded += (_, _) =>
             {
-                foreach (var record in errors.ReadAll()) shell.Put(true, record);
+                foreach (var record in errors.ReadAll())
+                    // An error that ended the script is its status, not only text (Emit).
+                    if (EndsTheScript(record) || !BashFdTable.TryDivertNested(rs, 2, () => StderrRecord.Payload(record.ToString(), record.TargetObject)))
+                        shell.Put(true, record);
+                    else shell._lastError = record;
             };
             var output = new PSDataCollection<PSObject>();
             output.DataAdded += (_, _) =>
             {
-                foreach (var item in output.ReadAll()) shell.Put(false, item);
+                foreach (var item in output.ReadAll())
+                    if (!BashFdTable.TryDivertNested(rs, 1, () => BashRuntime.RecordFilePayload(item))) shell.Put(false, item);
             };
             ps.InvocationStateChanged += (_, e) =>
             {
@@ -419,12 +427,14 @@ public sealed class NestedShell : IDisposable
     }
 
     /// <summary>What the shell writes to a copy of its own stdout or stderr (<c>{ echo x &gt;&amp;3; } 3&gt;&amp;1</c>): in order with the
-    /// rest of its output. False once the shell is gone.</summary>
+    /// rest of its output. Once the shell was stopped (<c>| head -1</c>, Ctrl-C) nothing reads it and it is dropped, as after a
+    /// SIGPIPE. False when the shell ended by itself (a job it left behind writes on).</summary>
     private bool WriteOwn(int fd, string text)
     {
-        if (fd == 2) return Put(true, FileSystemHelpers.StderrBytesRecord(text));
+        if (Volatile.Read(ref _stopped)) return true;
+        if (fd == 2) return Put(true, FileSystemHelpers.StderrBytesRecord(text)) || Volatile.Read(ref _stopped);
         foreach (var line in BashRuntime.EmitBashLines(text))
-            if (!Put(false, line)) return false;
+            if (!Put(false, line)) return Volatile.Read(ref _stopped);
         return true;
     }
 
@@ -465,6 +475,12 @@ public sealed class NestedShell : IDisposable
         return status;
     }
 
+    private static int? ExitCodeOf(Exception? ex) =>
+        ex?.Data["psbash.exitcode"] as int? ?? ex?.InnerException?.Data["psbash.exitcode"] as int?;
+
+    private static bool EndsTheScript(ErrorRecord record) =>
+        ExitCodeOf(record.Exception) is not null || record.Exception is RuntimeException { WasThrownFromThrowStatement: true };
+
     private void Emit((bool Error, object Item) entry)
     {
         if (!entry.Error)
@@ -477,8 +493,8 @@ public sealed class NestedShell : IDisposable
         // An error that ended the script (a `throw` reaches the stream once the script statement is over), as the host
         // takes one out of Invoke (SdkWorker.RunCommand): a reported one was written already, its status is its own.
         var ex = record.Exception;
-        int? code = ex?.Data["psbash.exitcode"] as int? ?? ex?.InnerException?.Data["psbash.exitcode"] as int?;
-        if (code is not null || ex is RuntimeException { WasThrownFromThrowStatement: true })
+        int? code = ExitCodeOf(ex);
+        if (EndsTheScript(record))
         {
             _thrown = code ?? 1;
             bool reported = ex?.Data["psbash.reported"] is true || ex?.InnerException?.Data["psbash.reported"] is true;
@@ -538,6 +554,7 @@ public sealed class NestedShell : IDisposable
     /// <summary>Ctrl-C, or the pipeline stopping: the shell stops with it.</summary>
     internal void Stop()
     {
+        Volatile.Write(ref _stopped, true);
         _stop.Cancel();
         _stdin?.CompleteAdding();
         try { _ps.BeginStop(null, null); }

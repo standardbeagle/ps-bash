@@ -83,6 +83,9 @@ internal static class BashFdTable
         internal Func<int, string, bool>? Own;
         /// <summary>The table of the shell that started this nested one: what its original stdout leads into.</summary>
         internal Table? Starter;
+        /// <summary>The runspace of a <see cref="Job"/>: its end closes the table, whoever else shares it; the end of one that
+        /// shares it (a lazy producer) closes nothing.</summary>
+        internal Runspace? Owner;
         internal int Users;
         internal Func<int, string, bool>? Divert;
         public string? Open(int fd, string path, string op, string? shown = null) => OpenOn(this, fd, path, op, shown);
@@ -202,7 +205,9 @@ internal static class BashFdTable
         if (!ByRunspace.TryGetValue(rs, out var table)) return;
         ByRunspace.Remove(rs);
         rs.StateChanged -= ReleaseWhenClosed;
-        if (table.Job || --table.Users <= 0) CloseAllLocked(table);
+        // REGRESSION: a job's table was closed by whoever let go first. `seq 3 | { read a; ...; }` in a job: the producer's
+        // runspace closes while the job runs on, and every descriptor and redirection stage of the job was gone.
+        if (table.Job ? ReferenceEquals(rs, table.Owner) : --table.Users <= 0) CloseAllLocked(table);
     }
 
     private static void ReleaseWhenClosed(object? sender, RunspaceStateEventArgs e)
@@ -767,7 +772,7 @@ internal static class BashFdTable
         {
             ReleaseLocked(job);
             var copy = CopyTableLocked(from);
-            var t = new Table { Job = true, Users = 1, Own = from.Own, Starter = from.Starter };
+            var t = new Table { Job = true, Users = 1, Owner = job, Own = from.Own, Starter = from.Starter };
             RestoreLocked(t, copy);
             ByRunspace.Add(job, t);
             job.StateChanged += ReleaseWhenClosed;
@@ -790,7 +795,7 @@ internal static class BashFdTable
         lock (Gate)
         {
             ReleaseLocked(shell);
-            var t = new Table { Job = true, Users = 1, Own = own, Starter = from };
+            var t = new Table { Job = true, Users = 1, Owner = shell, Own = own, Starter = from };
             foreach (var (fd, h) in from.Fds) { h.Refs++; t.Fds[fd] = h; }
             ByRunspace.Add(shell, t);
             shell.StateChanged += ReleaseWhenClosed;
@@ -825,6 +830,12 @@ internal static class BashFdTable
                 throw new InvalidOperationException("Bad file descriptor");
         }
     }
+
+    /// <summary>What a nested shell's script wrote to its fd 1 / 2, before it becomes its command's output: true when an
+    /// <c>exec</c> the script reached (<c>. ./lib.sh</c>, <c>eval</c>) moved that descriptor and the text went there, as
+    /// <see cref="ShellStdio.Divert"/> does for the host's shell. <paramref name="text"/> is made only then.</summary>
+    internal static bool TryDivertNested(Runspace shell, int fd, Func<string> text) =>
+        ByRunspace.TryGetValue(shell, out var t) && t.Own is not null && Volatile.Read(ref t.Low[fd]) is not null && DivertCore(t, fd, text());
 
     // The host offers what reaches the shell's original fd 1 / 2 (ShellStdio.Divert, set while 1 or 2 has an entry).
     // While stages are registered on that descriptor, what reaches the host came out of them (or out of a pipe stage

@@ -451,6 +451,38 @@ public class BashFdTableTests : IClassFixture<SharedPwshFixture>, IDisposable
         Assert.Equal("child\ncaller\nafter\n", File.ReadAllText(F("f")));
     }
 
+    // `bash -c '{ seq 3 | { read a; echo $a; }; echo b; } > f'`: the lazy producer's runspace shares the nested shell's table and
+    // closes while that shell runs on. GUARDS: BashFdTable.ReleaseLocked (the owner's end closes the table, no one else's).
+    [Fact]
+    public void AttachNested_AProducerThatEnds_LeavesTheShellsDescriptorsOpen()
+    {
+        using var child = System.Management.Automation.Runspaces.RunspaceFactory.CreateRunspace();
+        child.Open();
+        BashFdTable.AttachNested(child, (_, _) => true);
+        var toFile = new System.Text.StringBuilder();
+        On(child, () =>
+        {
+            Assert.Null(BashFdTable.Open(3, F("f"), ">"));
+            var stage = BashFdTable.Register(1, BashFdTable.ForCapture(s => toFile.Append(s)));
+            using (var producer = System.Management.Automation.Runspaces.RunspaceFactory.CreateRunspace())
+            {
+                producer.Open();
+                BashFdTable.ShareWith(producer);
+                producer.Close();
+                // The close is reported from another thread; the release itself is what matters.
+                BashFdTable.Release(producer);
+            }
+            Assert.False(BashFdTable.Moved(stage, out _));
+            Assert.Equal(0, BashFdTable.Write(3, "x\n"));
+            Assert.Equal(0, BashFdTable.Write(1, "b\n"));
+            BashFdTable.Unregister(stage);
+            return 0;
+        });
+        BashFdTable.Release(child);
+        Assert.Equal("x\n", File.ReadAllText(F("f")));
+        Assert.Equal("b\n", toFile.ToString());
+    }
+
     // `bash -c '{ echo x >&3; } 3>&1'`: a copy of the nested shell's own stdout / stderr is its command's output, not the host's.
     [Fact]
     public void AttachNested_ACopyOfItsStdout_IsItsCommandsOutput()

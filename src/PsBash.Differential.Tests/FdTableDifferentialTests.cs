@@ -76,6 +76,13 @@ public class FdTableDifferentialTests
     [InlineData("bash -c '{ echo j >&3; } 3>&1 & wait' > f\necho after\ncat f")]
     [InlineData("v=$(bash -c '( exec >g; echo s ); echo o; exec >h; echo q')\necho \"v=$v\"\ncat g h")]
     [InlineData("bash -c 'bash -c \"{ echo i >&3; } 3>&1\"; echo o' > f\necho after\ncat f")]
+    [InlineData("bash -c '{ seq 3 | { read a; echo $a; }; sleep 0.3; echo b; } > f'\necho after\ncat f")]
+    [InlineData("{ { seq 3 | { read a; echo $a; }; sleep 0.3; echo b; } > f; } & wait\necho after\ncat f")]
+    [InlineData("echo 'exec >log' > lib.sh\nbash -c '. ./lib.sh; echo x; ls lib.sh; echo y'\necho after\ncat log")]
+    [InlineData("echo 'exec >log' > lib.sh\nbash -c '. ./lib.sh; echo x; echo y' > f\necho after\ncat f\necho --\ncat log")]
+    [InlineData("echo 'exec 2>log' > lib.sh\nbash -c '. ./lib.sh; echo x; echo y >&2'\necho after >&2\necho z\ncat log")]
+    [InlineData("echo 'exec 5>&1 >log' > lib.sh\nbash -c '. ./lib.sh; echo x; echo o >&5'\necho after\ncat log")]
+    [InlineData("bash -c '{ for i in 1 2 3; do echo x$i >&3; done; } 3>&1' | head -1\necho after")]
     public Task NestedShell_HasDescriptorsOfItsOwn(string script)
         => AssertOracle.EqualAsync(Prelude + script);
 
