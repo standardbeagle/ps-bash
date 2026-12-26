@@ -349,6 +349,7 @@ public sealed class InvokeBashSedCommand : BashCmdlet
 
     protected override void BeginProcessing()
     {
+        base.BeginProcessing();
         FileSystemHelpers.SetLastExitCode(this, 0);
 
         // Direct PowerShell calls: -e (value-bearing decoy, also what `-E` binds case-insensitively),

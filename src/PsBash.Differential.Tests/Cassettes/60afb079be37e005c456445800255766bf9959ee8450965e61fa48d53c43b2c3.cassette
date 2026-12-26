@@ -1,0 +1,44 @@
+PSBASH-ORACLE-CASSETTE v1
+bash-version: 5.3.9(1)-release
+exit-code: 0
+script-length: 946
+stdout-length: 116
+stderr-length: 0
+==== SCRIPT ====
+cd "$(mktemp -d)" || exit
+cat > t.sh <<'EOF'
+{
+n() { echo "$#"; }
+f1() { local -a u=(1 2); unset u; n "${u[@]}"; for i in "${u[@]}"; do echo loop; done; echo "1 ${u[*]-gone}|${u[@]:-gone}|${u-gone}|${u[0]-gone}|${u[*]+set}|${#u[@]}|${!u[*]}"; }; f1
+f2() { local -A m=([k]=v); unset m; n "${m[@]}"; echo "2 ${m[*]-gone}|${#m[@]}"; }; f2
+f3() { local -a u=(1 2); g3; n "${u[@]}"; echo "3 ${u[*]-gone}"; }; g3() { unset u; }; f3
+f4() { local -a u=(1 2); ( unset u; n "${u[@]}"; echo "4 in ${u[*]-gone}" ); echo "4 ${u[*]}"; }; f4
+f5() { local -a u=(1 2); unset u; u+=(x); echo "5 ${u[*]}|${#u[@]}"; unset u; u=(y z); echo "5 ${u[*]}"; unset u; u[1]=w; echo "5 ${!u[*]}:${u[*]}"; }; f5
+f6() { local -a u=(1 2 3); unset "u[1]"; unset u; echo "6 ${u[*]-gone}"; v=("${u[@]}" e); echo "6 ${#v[@]}"; }; f6
+f7() { eval 'local -a u=(1 2); unset u; n "${u[@]}"; echo "7 ${u[*]-gone}"'; }; f7
+echo "8 ${u[*]-gone}"
+} 2>&1
+EOF
+{ bash t.sh; echo "rc=$?"; } 2>&1
+==== STDOUT ====
+0
+1 gone|gone|gone|gone||0|
+0
+2 gone|0
+0
+3 gone
+0
+4 in gone
+4 1 2
+5 x|1
+5 y z
+5 1:w
+6 gone
+6 1
+0
+7 gone
+8 gone
+rc=0
+
+==== STDERR ====
+

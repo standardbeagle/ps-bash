@@ -130,6 +130,7 @@ public sealed class WriteBashFdCommand : BashCmdlet
 
     protected override void BeginProcessing()
     {
+        base.BeginProcessing();
         // `>&1` / `>&2` (`>&$fd`): the command's own stdout / stderr, wherever its redirections and the table send them.
         if (Descriptor is 1 or 2) _std = Descriptor;
         else if (!BashFdTable.IsOpen(Descriptor))

@@ -368,6 +368,7 @@ public sealed class InvokeBashTailCommand : BashCmdlet
 
     protected override void BeginProcessing()
     {
+        base.BeginProcessing();
         // Re-inject the decoy-bound flags (-v, -c VALUE) so the shared parser sees them.
         var args = ArgsWithDecoys();
 

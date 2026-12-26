@@ -68,6 +68,7 @@ public sealed class FormatStyledCommand : BashCmdlet
     /// <inheritdoc/>
     protected override void BeginProcessing()
     {
+        base.BeginProcessing();
         try
         {
             _renderer = CreateRenderer(this, Css, Property, ClassProperty,

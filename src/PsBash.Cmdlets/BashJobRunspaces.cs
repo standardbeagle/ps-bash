@@ -379,7 +379,7 @@ public static class BashJobRunspaces
     private static Runspace Open()
     {
         // No host: a job's `exit N` calls PSHost.SetShouldExit, which on the shell's own host ended the whole script.
-        var rs = RunspaceFactory.CreateRunspace(InitialState(Volatile.Read(ref _modulePath)));
+        var rs = ScriptPolicy.CreateRunspace(InitialState(Volatile.Read(ref _modulePath)));
         // One pipeline thread for the runspace's life. The default (a new thread per invocation) made BeginInvoke take
         // 40-100 ms and the job's first statement run 35-150 ms after it on a loaded host; reused, 0.3-10 and 2-30 ms.
         rs.ThreadOptions = PSThreadOptions.ReuseThread;

@@ -149,6 +149,7 @@ public sealed class InvokeBashRedirectCommand : BashCmdlet, IStatusTransparentSt
     // even when the command prints nothing.
     protected override void BeginProcessing()
     {
+        base.BeginProcessing();
         OpenTargets();
         if (!_openFailed) RegisterTargets();
     }

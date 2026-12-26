@@ -1,5 +1,6 @@
 using System.Collections;
 using System.Management.Automation;
+using System.Management.Automation.Internal;
 using PsBash.Core;
 
 namespace PsBash.Cmdlets;
@@ -269,6 +270,8 @@ public static class BashVariableLookup
     /// (<c>a=(G); g() { unset a; }; f() { local -a a=(1); g; echo ${a[@]}; }</c> prints G): it takes the global's
     /// value. REGRESSION: it was emptied, so the empty local hid the global (<c>[]</c>).</item>
     /// </list>
+    /// Emptied means <see cref="AutomationNull"/>, which PowerShell counts as no element; it counts a plain null as one.
+    /// REGRESSION: after <c>local -a u=(1); unset u</c>, <c>"${u[@]}"</c> was one empty word and <c>${u[*]-w}</c> was empty.
     /// </summary>
     public static void UnsetSurvivingArray(SessionState state, string name, object? before)
     {
@@ -279,7 +282,7 @@ public static class BashVariableLookup
         if (journal is not null && journal.HoldsOutside(survivor, state))
         {
             journal.Note(survivor, made: null, state);
-            survivor.Value = null;
+            survivor.Value = AutomationNull.Value;
             return;
         }
         string store = BashNameCase.ToStore(name);
@@ -294,7 +297,7 @@ public static class BashVariableLookup
             {
                 var frames = VarFrameStack.Current;
                 frames.LocalArrayDepths(store, out int innermost, out _);
-                survivor.Value = innermost == frames.Depth ? null : global?.Value;
+                survivor.Value = (innermost == frames.Depth ? null : global?.Value) ?? AutomationNull.Value;
             }
         }
         catch (Exception e) when (e is SessionStateException or InvalidOperationException or ArgumentException) { }

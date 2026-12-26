@@ -57,6 +57,7 @@ public sealed class ConvertToBashCaptureCommand : BashCmdlet
 
     protected override void BeginProcessing()
     {
+        base.BeginProcessing();
         _reg = BashFdTable.Register(1, BashFdTable.ForCapture(text =>
         {
             lock (_writtenGate) (_written ??= new StringBuilder()).Append(text);

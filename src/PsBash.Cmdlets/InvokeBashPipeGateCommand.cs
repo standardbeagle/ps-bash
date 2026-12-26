@@ -23,7 +23,7 @@ public sealed class InvokeBashPipeGateCommand : BashCmdlet
     /// <summary>The unterminated end of the records so far (printf / <c>echo -n</c> output), waiting for its newline.</summary>
     private string? _partial;
 
-    protected override void BeginProcessing() => _gate = BashPipeGate.Open();
+    protected override void BeginProcessing() { base.BeginProcessing(); _gate = BashPipeGate.Open(); }
 
     protected override void ProcessRecord()
     {

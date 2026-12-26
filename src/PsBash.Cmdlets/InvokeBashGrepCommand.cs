@@ -571,6 +571,7 @@ public sealed class InvokeBashGrepCommand : BashCmdlet
 
     protected override void BeginProcessing()
     {
+        base.BeginProcessing();
         // Direct PowerShell calls: a bare -d/-i/-v/-c/-w/-P/-o/-A/-B/-e binds a declared decoy parameter
         // (or a common parameter) instead of reaching Arguments. Re-inject them as the ordinary tokens
         // they stand for so the ordered parser sees them. Transpiled bash never gets here: the emitter

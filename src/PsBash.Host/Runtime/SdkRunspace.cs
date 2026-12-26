@@ -62,6 +62,7 @@ internal sealed class SdkRunspace : IAsyncDisposable
 
     public static SdkRunspace Create()
     {
+        PsBash.Cmdlets.ScriptPolicy.ThrowIfRefused(); // before anything is extracted or built
         PinProcessExecutionPolicy();
 
         // Per-phase instrumentation. Enabled with PSBASH_TRACE_STARTUP=1.
@@ -99,7 +100,7 @@ internal sealed class SdkRunspace : IAsyncDisposable
 
         var host = new ExitTrackingHost();
         host.HostUI.BeginOpening();
-        var runspace = RunspaceFactory.CreateRunspace(host, template.NewSessionState());
+        var runspace = PsBash.Cmdlets.ScriptPolicy.CreateRunspace(template.NewSessionState(), host);
         runspace.Open();
         Trace("runspace-opened");
         // From here on every step (SetLocation, setup script, psm1 load) can throw.

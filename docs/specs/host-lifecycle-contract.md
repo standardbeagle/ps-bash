@@ -708,6 +708,28 @@ about 120 ms, 8 refusals to 0. The launcher now also resolves and reaches the ho
 call still costs about 0.8 to 1.2 s on this machine (A and B alike): what is left is launcher process start, JIT and
 transpile, plus per-command host setup. `timeout 0.5 $SH -c` cannot fit that without running `bash -c` in-process.
 
+## Script policy
+
+ps-bash follows the computer's script policy (AppLocker, App Control), which PowerShell reports as `SystemPolicy`. Under an
+enforced policy it does not run, and says so:
+
+| Where | What happens |
+|---|---|
+| a command sent to the host | the reason on stderr, status 126; the host answers health "ready", so the launcher sends the command and gets the reason |
+| the interactive shell, a full-screen command | the reason on stderr, status 126, before a prompt is drawn |
+| `Import-Module PsBash` | stops with the reason; no function or alias of the module is defined |
+| any ps-bash cmdlet in a limited session | refused with the reason (`BashCmdlet.BeginProcessing`) |
+
+Refused as a whole, not run in PowerShell's Constrained Language Mode: the generated PowerShell calls .NET between a script's
+commands, there each such call fails on its own and the script goes on, so after a `cd` that did not happen the next command would
+work in another folder.
+
+- One place asks, and it creates every runspace: `Cmdlets/ScriptPolicy.cs`, compiled into the host too (guard
+  `ScriptPolicyGuardTests`). `PsBash.psm1` asks the same at its top, before it runs any command.
+- An answer Windows does not give counts as an enforced policy.
+- Under an audit policy nothing changes.
+- PowerShell keeps the answer for the life of a process: a policy set later holds from the host's next start.
+
 ## Cold start
 
 A cold start is a launcher with no host to reach: it spawns `ps-bash-host`, waits until the host answers health
