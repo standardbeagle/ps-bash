@@ -668,6 +668,25 @@ public class ShellLanguageGapDifferentialTests
         """);
 
     /// <summary>
+    /// The same while <c>set -x</c> is on: PowerShell then keeps a function's locals as ordinary variables, which the
+    /// builtin could remove. REGRESSION: <c>unset a</c> of a function's own array showed the shell's <c>a</c>, and a
+    /// second one removed that. One macOS run gave the first answer without <c>set -x</c>.
+    /// </summary>
+    [SkippableFact]
+    public Task Unset_OfAFunctionsOwnArray_WhileTracing_StaysItsLocal() => SameAsScript(
+        """
+        {
+        a=(G); set -x
+        f1() { local -a a; a+=(x); unset a; echo "1 f [${a[*]}]"; a=(y); echo "1 f [${a[*]}]"; }; f1; echo "1 ${a[*]}"
+        f2() { local -a a=(1); unset a; unset a; echo "2 f [${a[*]}]"; }; f2; echo "2 ${a[*]}"
+        f3() { local -A a=([k]=v); unset a; echo "3 f [${a[*]}]"; }; f3; echo "3 ${a[*]}"
+        f4() { local -a a=(1); ( unset a; echo "4 in [${a[*]}]" ); echo "4 f [${a[*]}]"; }; f4; echo "4 ${a[*]}"
+        g5() { unset a; }; f5() { local -a a=(1); g5; echo "5 f [${a[*]}]"; }; f5; echo "5 ${a[*]}"
+        f6() { if false; then local -a a; fi; unset a; echo "6 f [${a[*]}]"; }; f6; echo "6 [${a[*]}]"
+        } 2>/dev/null
+        """);
+
+    /// <summary>
     /// An array a function declares local at run time (<c>local -a "$1"</c>) and eval'd text writes is that local, gone
     /// with the call, in a subshell or a pipe stage as anywhere. REGRESSION: eval'd text wrote the shell's global
     /// directly, past the local and past the subshell's journal, so <c>( f a )</c> left the shell's a with x.

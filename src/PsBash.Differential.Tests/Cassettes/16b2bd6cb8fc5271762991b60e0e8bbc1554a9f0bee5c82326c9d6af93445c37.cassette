@@ -1,0 +1,39 @@
+PSBASH-ORACLE-CASSETTE v1
+bash-version: 5.3.9(1)-release
+exit-code: 0
+script-length: 684
+stdout-length: 90
+stderr-length: 0
+==== SCRIPT ====
+cd "$(mktemp -d)" || exit
+cat > t.sh <<'EOF'
+{
+a=(G); set -x
+f1() { local -a a; a+=(x); unset a; echo "1 f [${a[*]}]"; a=(y); echo "1 f [${a[*]}]"; }; f1; echo "1 ${a[*]}"
+f2() { local -a a=(1); unset a; unset a; echo "2 f [${a[*]}]"; }; f2; echo "2 ${a[*]}"
+f3() { local -A a=([k]=v); unset a; echo "3 f [${a[*]}]"; }; f3; echo "3 ${a[*]}"
+f4() { local -a a=(1); ( unset a; echo "4 in [${a[*]}]" ); echo "4 f [${a[*]}]"; }; f4; echo "4 ${a[*]}"
+g5() { unset a; }; f5() { local -a a=(1); g5; echo "5 f [${a[*]}]"; }; f5; echo "5 ${a[*]}"
+f6() { if false; then local -a a; fi; unset a; echo "6 f [${a[*]}]"; }; f6; echo "6 [${a[*]}]"
+} 2>/dev/null
+EOF
+{ bash t.sh; echo "rc=$?"; } 2>&1
+==== STDOUT ====
+1 f []
+1 f [y]
+1 G
+2 f []
+2 G
+3 f []
+3 G
+4 in []
+4 f [1]
+4 G
+5 f [G]
+5 G
+6 f []
+6 []
+rc=0
+
+==== STDERR ====
+
