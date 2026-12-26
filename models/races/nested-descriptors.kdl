@@ -1,0 +1,73 @@
+// Fd 1 of a shell against a nested `bash -c` / `bash FILE` that runs in the same host, beside the stages of its caller's pipeline.
+//
+// `bash -c 'x=$(cmd); echo a' > f; echo b`: the nested shell runs from the moment its command begins; the caller's `> f` stage
+// registers on fd 1 after that, and ends when the output is complete. A `$( )` in the nested shell saves the descriptors and
+// puts that copy back when it ends. The two orders interleave freely.
+//
+// The protection (BashFdTable.AttachNested, called by NestedShell): the nested shell has a descriptor table of its own, so
+// what it puts back is its own (`close` touches nothing of the caller's). With one table for both, a `$( )` that began before
+// the caller's stage put its older copy back over it: the rest of the output went past f, and then the finished capture was the
+// caller's fd 1, so everything after it was lost with status 0. That is the variant below; it must break.
+//
+// Not in the model: descriptors from 3 up (the nested shell has a copy of the entries, the files behind them are shared, as after a
+// fork), and the order of the output itself.
+// The same steps on the real table: Cmdlets.Tests/BashFdTableTests.AttachNested_*; whole scripts against bash:
+// Differential.Tests/FdTableDifferentialTests.NestedShell_*.
+//
+//   statewalk check models/races/nested-descriptors.kdl --variants     exit 0: the model holds and the variant breaks
+model "nested-descriptors"
+fixture "nested-shell-started"
+
+actor "caller" role="caller"
+actor "nested" role="nested"
+
+machine "CallerFd1" {
+    state "Original" initial=#true terminal=#true observe="the caller's fd 1 is its own stdout"
+    state "Stage" observe="it is the `> f` stage of the pipeline the nested shell stands in"
+    state "Lost" observe="it is an older copy: output goes past f, or nowhere"
+    instance "c"
+
+    action "register" environment=#true description="Invoke-BashRedirect begins" {
+        move from="Original" to="Stage"
+        roles "caller"
+    }
+    action "unregister" environment=#true description="Invoke-BashRedirect ends" {
+        move from="Stage" to="Original"
+        roles "caller"
+    }
+}
+
+machine "Substitution" {
+    state "None" initial=#true terminal=#true observe="no $( ) is open in the nested shell"
+    state "SavedBefore" observe="one is open; the caller's stage had not registered when it saved the descriptors"
+    state "SavedAfter" observe="one is open; the caller's stage had registered"
+    instance "s"
+
+    action "openBefore" environment=#true description="$( ) begins: Save" {
+        move from="None" to="SavedBefore"
+        roles "nested"
+        requires "c is Original" bound=#true
+    }
+    action "openAfter" environment=#true description="$( ) begins: Save" {
+        move from="None" to="SavedAfter"
+        roles "nested"
+        requires "c is Stage" bound=#true
+    }
+    action "closeUnderStage" environment=#true description="$( ) ends while the caller's stage is registered: Restore" {
+        move from="SavedBefore" to="None"
+        roles "nested"
+        requires "c is Stage" bound=#true
+    }
+    action "close" environment=#true description="$( ) ends in any other case: Restore puts back what is there" {
+        move from="SavedBefore" to="None"
+        move from="SavedAfter" to="None"
+        roles "nested"
+        requires "not (s is SavedBefore and c is Stage)" bound=#true
+    }
+}
+
+invariant "the-callers-output-goes-where-it-said" "count(CallerFd1, Lost) == 0"
+
+variant "one-table-for-both" expect="the-callers-output-goes-where-it-said" description="the nested shell shares its caller's table" {
+    add "Substitution.closeUnderStage" { effect instance="c" from="Stage" to="Lost"; }
+}
