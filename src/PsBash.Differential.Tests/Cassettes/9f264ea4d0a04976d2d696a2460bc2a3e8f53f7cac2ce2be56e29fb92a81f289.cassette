@@ -1,0 +1,30 @@
+PSBASH-ORACLE-CASSETTE v1
+bash-version: 5.2.21(1)-release
+exit-code: 0
+script-length: 423
+stdout-length: 42
+stderr-length: 0
+==== SCRIPT ====
+seq 3 | { read a & wait; read b; echo "a=$a b=$b"; }
+seq 3 | { cd / && read a & wait; read b; echo "b=$b"; }
+seq 3 | { f() { read x; echo "x=$x"; }; f & wait; read b; echo "b=$b"; }
+seq 3 | { { cd /; read x; echo "x=$x"; } & wait; /usr/bin/cat; }
+echo hi | { eval 'read q; echo "q=$q"' & wait; }
+seq 3 | { cd / && /usr/bin/sleep 0.2 & read b; wait; echo "b=$b"; }
+seq 3 | { { cd /; /usr/bin/head -n1; } & wait; echo end; }
+
+==== STDOUT ====
+a= b=2
+b=2
+x=1
+b=2
+x=1
+2
+3
+q=hi
+b=1
+1
+end
+
+==== STDERR ====
+
