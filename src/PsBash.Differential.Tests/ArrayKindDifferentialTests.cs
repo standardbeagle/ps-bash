@@ -67,4 +67,24 @@ public class ArrayKindDifferentialTests
         g3() { m+=([n]=w); }; f5() { local -A m=([k]=v); g3; echo "5 ${m[n]}|${#m[@]}"; }; f5
         g4() { m[x]=z; }; f6() { local -A m=([k]=v); g4; echo "6 ${m[x]}|${#m[@]}"; }; f6
         """);
+
+    // Where the text does not settle the kind (a subshell's array, both kinds in one body, a hidden associative name), the
+    // write asks at run time.
+    [SkippableFact]
+    public Task AKindTheTextDoesNotSettle_IsAskedAtRunTime() => AssertOracle.EqualAsync(
+        """
+        count() { n=$(declare -A seen; for w in a b a; do seen[$w]=1; done; echo ${#seen[@]}); echo "1 $n"; }; count
+        seen=(p q); echo "1 ${seen[*]}|${#seen[@]}"
+        f2() { ( declare -gA x2; x2[a]=1 ); }; f2; x2=(p q); echo "2 ${x2[*]}|${#x2[@]}"
+        f3() { if [ $1 = a ]; then local -A u; else local -a u; fi; u=(y z); echo "3 ${u[*]}|${#u[@]}"; }; f3 a; f3 i
+        f4() { if [ $1 = i ]; then local -a u; else local -A u; fi; u=(y z); echo "4 ${u[*]}|${#u[@]}"; }; f4 a; f4 i
+        f5() { local -A m; g5; echo "5 ${m[k]}|${#m[@]}"; }
+        PROMPT_COMMAND='echo hi'
+        g5() { m=(k v); }; f5
+        f6() { declare -gA x6; PROMPT_COMMAND='echo hi'; }; f6; x6=(p q); echo "6 ${x6[p]}|${#x6[@]}"
+        declare -A m7; f7() { local -a m7; g7() { m7=(k v); }; }; f7; g7; echo "7 ${m7[k]}|${#m7[@]}"
+        f8() { local -A m; local -a m; m=(k v); echo "8 ${m[k]}|${#m[@]}"; }; f8 2>/dev/null
+        f9() { (declare -A s9; g9; echo "9 ${s9[k]}|${#s9[@]}"); }
+        g9() { s9=(k v); }; f9
+        """);
 }
