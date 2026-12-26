@@ -502,4 +502,54 @@ public class BashFdTableTests : IClassFixture<SharedPwshFixture>, IDisposable
         Assert.Equal([(1, "o\n"), (2, "e\n")], own);
         Assert.False(BashFdTable.IsOpen(3));
     }
+
+    // `exec 3>&2` in the caller, `exec 2>&3` in a file its `bash -c ... 2>f` sources: fd 3 is the host's stderr, not the nested
+    // shell's own. It was taken for the original, so the text followed the caller's redirection.
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    public void AttachNested_ACopyOfTheHostsStream_OnTheSameFd_IsNotTheNestedShellsOwn(int fd)
+    {
+        using var child = System.Management.Automation.Runspaces.RunspaceFactory.CreateRunspace();
+        child.Open();
+        Assert.Null(BashFdTable.Dup(3, fd));
+        var own = new List<string>();
+        BashFdTable.AttachNested(child, (_, text) => { own.Add(text); return true; });
+        On(child, () => { Assert.Null(BashFdTable.Dup(fd, 3)); return 0; });
+        var host = new List<(int, string)>();
+        var before = PsBash.Core.Stdio.ShellStdio.Terminal;
+        PsBash.Core.Stdio.ShellStdio.Terminal = (to, text) => { lock (host) host.Add((to, text)); };
+        try { Assert.True(BashFdTable.TryDivertNested(child, fd, () => "marker-host\n")); }
+        finally { PsBash.Core.Stdio.ShellStdio.Terminal = before; }
+        Assert.Contains((fd, "marker-host\n"), host);
+        Assert.Empty(own);
+    }
+
+    // A job a nested shell left behind: the caller's later `exec >log` does not move the job's stdout.
+    [Fact]
+    public void AttachCopy_InANestedShell_KeepsTheStdoutOfThatMoment()
+    {
+        using var child = System.Management.Automation.Runspaces.RunspaceFactory.CreateRunspace();
+        using var job = System.Management.Automation.Runspaces.RunspaceFactory.CreateRunspace();
+        child.Open();
+        job.Open();
+        BashFdTable.AttachNested(child, (_, _) => true);
+        On(child, () => { BashFdTable.AttachCopy(job); return 0; });
+        Assert.Null(BashFdTable.Open(1, F("log"), ">"));
+        Assert.NotNull(On(child, BashFdTable.StdoutFilePath));
+        Assert.Null(On(job, BashFdTable.StdoutFilePath));
+    }
+
+    // The shell ends between two lines of one write: the line it took is not written a second time.
+    [Theory]
+    [InlineData("a\nb\nc\n", 1, true, "b\nc\n")]
+    [InlineData("a\n\nc", 2, true, "c")]
+    [InlineData("a\nb\n", 0, false, null)]
+    [InlineData("a\nb", 2, true, null)]
+    public void NestedShell_AWriteCutShort_HandsOnOnlyTheRest(string text, int room, bool done, string? rest)
+    {
+        string? late = null;
+        Assert.Equal(done, NestedShell.PutLines(text, _ => room-- > 0, r => late = r));
+        Assert.Equal(rest, late);
+    }
 }

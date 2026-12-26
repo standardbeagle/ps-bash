@@ -375,11 +375,17 @@ internal static class BashFdTable
         var t = Current;
         lock (Gate)
         {
-            var h = ResolveLocked(t, 1, t.Low[1]);
-            // A nested shell's original stdout goes on into its starter's.
-            while (h is null && t.Starter is { } starter) h = ResolveLocked(t = starter, 1, t.Low[1]);
+            var h = StdoutThroughStartersLocked(t);
             return h is { Kind: Kind.File, FilePath: { } file } ? file : null;
         }
+    }
+
+    // A nested shell's original stdout goes on into its starter's.
+    private static Handle? StdoutThroughStartersLocked(Table t)
+    {
+        var h = ResolveLocked(t, 1, t.Low[1]);
+        while (h is null && t.Starter is { } starter) h = ResolveLocked(t = starter, 1, t.Low[1]);
+        return h;
     }
 
     /// <summary>True when <paramref name="fd"/> is a name for the shell's own stdin (<see cref="Dup"/> of 0): its reader
@@ -772,7 +778,14 @@ internal static class BashFdTable
         {
             ReleaseLocked(job);
             var copy = CopyTableLocked(from);
-            var t = new Table { Job = true, Users = 1, Owner = job, Own = from.Own, Starter = from.Starter };
+            var t = new Table { Job = true, Users = 1, Owner = job, Own = from.Own };
+            // Where the starter's stdout leads now: a later `exec >log` there does not move the job's. Only asked for its path
+            // (StdoutFilePath), so it holds no reference.
+            if (from.Starter is { } starter)
+            {
+                t.Starter = new Table();
+                t.Starter.Low[1] = StdoutThroughStartersLocked(starter);
+            }
             RestoreLocked(t, copy);
             ByRunspace.Add(job, t);
             job.StateChanged += ReleaseWhenClosed;
@@ -848,7 +861,7 @@ internal static class BashFdTable
         if (Volatile.Read(ref t.ActiveCount) == 0) h = Volatile.Read(ref t.Low[fd]);
         else lock (Gate) h = OuterLocked(t, fd);
         if (h is null) return false;
-        if (h.Kind == Kind.Terminal && h.Term == fd) return false;
+        if (IsOriginal(t, fd, h)) return false;
         if (h.Kind == Kind.Closed)
         {
             if (fd == 1 && text.Length > 0) t_closedStdoutWrites++;
@@ -907,12 +920,17 @@ internal static class BashFdTable
         return h;
     }
 
+    // Whether `h` is what no entry means for fd 1 / 2 of this shell. Not in a nested shell (Table.Own): its original is its
+    // command's output, and a copy of the HOST's stdout / stderr it got from its caller is another place (`exec 3>&2` in the
+    // caller, `exec 2>&3` in a file the nested shell sources, under the caller's `2>f`).
+    private static bool IsOriginal(Table t, int fd, Handle h) => h.Kind == Kind.Terminal && h.Term == fd && t.Own is null;
+
     // Install `h` (an owned reference, or null for the original / closed) as `fd`, releasing what was there.
     private static void PutLocked(Table t, int fd, Handle? h)
     {
         // A copy of the original fd 1 / 2 put back on that fd IS the original (`exec 5>&1 >f; exec >&5`).
         if (h is not null && fd < 3
-            && ((h.Kind == Kind.Terminal && h.Term == fd) || (fd == 0 && h.Kind == Kind.ShellStdin)))
+            && (IsOriginal(t, fd, h) || (fd == 0 && h.Kind == Kind.ShellStdin)))
         {
             ReleaseLocked(h);
             h = null;

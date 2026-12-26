@@ -84,6 +84,8 @@ public class FdTableDifferentialTests
     [InlineData("echo 'exec 2>log' > lib.sh\nbash -c '. ./lib.sh; echo x; echo y >&2'\necho after >&2\necho z\ncat log")]
     [InlineData("echo 'exec 5>&1 >log' > lib.sh\nbash -c '. ./lib.sh; echo x; echo o >&5'\necho after\ncat log")]
     [InlineData("bash -c '{ for i in 1 2 3; do echo x$i >&3; done; } 3>&1' | head -1\necho after")]
+    [InlineData("echo 'exec 2>&3' > lib.sh\nexec 3>&2\nbash -c '. ./lib.sh; echo err >&2' 2> f\necho after\ncat f")]
+    [InlineData("echo 'exec >&3' > lib.sh\nexec 3>&1\nbash -c '. ./lib.sh; echo x' > f\nv=$(bash -c '. ./lib.sh; echo y')\necho \"v=$v\"\ncat f")]
     public Task NestedShell_HasDescriptorsOfItsOwn(string script)
         => AssertOracle.EqualAsync(Prelude + script);
 

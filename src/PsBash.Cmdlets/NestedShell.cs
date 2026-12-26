@@ -433,8 +433,28 @@ public sealed class NestedShell : IDisposable
     {
         if (Volatile.Read(ref _stopped)) return true;
         if (fd == 2) return Put(true, FileSystemHelpers.StderrBytesRecord(text)) || Volatile.Read(ref _stopped);
+        return PutLines(text, line => Put(false, line), rest =>
+        {
+            if (!Volatile.Read(ref _stopped)) PsBash.Core.Stdio.ShellStdio.WriteTerminal(1, rest);
+        }) || Volatile.Read(ref _stopped);
+    }
+
+    /// <summary>Hands <paramref name="text"/> to <paramref name="put"/> line by line. False when it took none (the caller writes
+    /// all of it elsewhere); when it stops taking them part way, only what is left goes to <paramref name="late"/>.</summary>
+    internal static bool PutLines(string text, Func<object, bool> put, Action<string> late)
+    {
+        int taken = 0;
         foreach (var line in BashRuntime.EmitBashLines(text))
-            if (!Put(false, line)) return Volatile.Read(ref _stopped);
+        {
+            if (!put(line))
+            {
+                if (taken == 0) return false;
+                late(text[taken..]);
+                return true;
+            }
+            int end = text.IndexOf('\n', taken);
+            taken = end < 0 ? text.Length : end + 1;
+        }
         return true;
     }
 
