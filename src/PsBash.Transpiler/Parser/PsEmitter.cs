@@ -6610,7 +6610,7 @@ public static partial class PsEmitter
             // Its readers read the EMPTY scope, never the surrounding one (SealedFromStdinProbe): `ssh h cmd < /dev/null`
             // in a read loop's body leaves the loop its lines, and the loop may still stream.
             // A return in it (`return 6 </dev/null`, `eval 'return 7' </dev/null`) leaves the function past the block.
-            try { result = SealedFromStdinProbe(() => RedirectGroup(WithStdinScope(true, () => EmitSimpleFed(innerCmd)), b => PsBuild.EmptyStdinScope(b, _emptyStdinDepth))); }
+            try { result = SealedFromStdinProbe(() => RedirectGroup(WithStdinScope(true, () => EmitSimpleFedCore(innerCmd)), b => PsBuild.EmptyStdinScope(b, _emptyStdinDepth))); }
             finally { _emptyStdinDepth--; }
             return true;
         }
@@ -6677,7 +6677,7 @@ public static partial class PsEmitter
             // The file is a cursor its readers pull one record at a time (PsBuild.FileStdinScope), never a pipe into the
             // block: a block after a pipe starts only once the file was read to its end (`exec head -c 5 < /dev/zero` hung).
             // REGRESSION: emitted with EmitSimple, `set -u; head -n $((n+1)) < f` re-emitted head unfed (it printed nothing).
-            var fed = WithStdinScope(true, () => WithPipeStageFeed(false, () => EmitSimpleFed(innerCmd)));
+            var fed = WithStdinScope(true, () => WithPipeStageFeed(false, () => EmitSimpleFedCore(innerCmd)));
             string Feed(string body) => PsBuild.FileStdinScope(target, body, "__psbash_fin_prev" + _unitNameSalt + (++_evalStdinSeq));
             result = guarded ? InputRedirectGuarded(target, fed, Feed, failTail, clearsNested) : RedirectGroup(fed, Feed);
             return true;

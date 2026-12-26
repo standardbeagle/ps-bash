@@ -241,12 +241,11 @@ public sealed class InvokeBashNativeCommand : BashCmdlet
             // cursor's one pipe, never the process stdin outside the foreground). Not merged, its stderr goes through
             // this cmdlet's error stream (StreamingChildProcess).
             bool piped = MyInvocation.ExpectingInput;
-            var mode = piped
-                ? new ChildStdioMode(MergeStderr: merge)
-                : NativeStdinBridge.ProgramStdin(this, merge, out _ownStdin);
-            if ((ExactOutput || PipedInput) && !merge && StderrMerge.ErrorsGoToConsole(this))
-                mode = mode with { InheritStderr = true };
-            _child = BashRuntime.StartChildProcessStreaming(psi, keepStdinOpen: piped, mode, ChildOutputForm.For(this, ExactOutput));
+            bool inheritStderr = (ExactOutput || PipedInput) && !merge && StderrMerge.ErrorsGoToConsole(this);
+            _child = BashRuntime.StartChildProcessStreaming(psi, keepStdinOpen: piped,
+                (piped ? new ChildStdioMode(MergeStderr: merge) : NativeStdinBridge.ProgramStdin(this, merge, out _ownStdin))
+                    with { InheritStderr = inheritStderr },
+                ChildOutputForm.For(this, ExactOutput));
         }
         catch (Exception ex) when (!FileSystemHelpers.IsPipelineStop(ex))
         {
@@ -382,13 +381,11 @@ public sealed class InvokeBashNativeCommand : BashCmdlet
         NativeStdinBridge? shellStdin = null;
         try
         {
-            var mode = input is null && inheritStdin
-                ? NativeStdinBridge.ProgramStdin(cmdlet, merge, out shellStdin)
-                : new ChildStdioMode(MergeStderr: merge);
-            if (!merge && StderrMerge.ErrorsGoToConsole(cmdlet))
-                mode = mode with { InheritStderr = true };
+            bool inheritStderr = !merge && StderrMerge.ErrorsGoToConsole(cmdlet);
             using var child = BashRuntime.StartChildProcessStreaming(psi, keepStdinOpen: input is not null,
-                mode, ChildOutputForm.For(cmdlet, exact: false));
+                (input is null && inheritStdin ? NativeStdinBridge.ProgramStdin(cmdlet, merge, out shellStdin) : new ChildStdioMode(MergeStderr: merge))
+                    with { InheritStderr = inheritStderr },
+                ChildOutputForm.For(cmdlet, exact: false));
             if (input is not null)
             {
                 foreach (var record in input)

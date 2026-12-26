@@ -1120,7 +1120,7 @@ public class PsEmitterTests
     // descriptor opened (bash: `cmd {fd}</nofile` never runs cmd).
     [Theory]
     [InlineData("cmd {fd}>out.txt", ". { Invoke-BashExecFd -Variable 'fd' -Operator '>' -Target out.txt; if ($global:LASTEXITCODE -eq 0) { cmd; $global:__BashRedirectFailed = $false } else { $global:__BashRedirectFailed = $true } }")]
-    [InlineData("cmd a {v}<in.txt >o", ". { Invoke-BashExecFd -Variable 'v' -Operator '<' -Target in.txt; if ($global:LASTEXITCODE -eq 0) { Invoke-BashNative -ExactOutput -- cmd a | Invoke-BashRedirect -Path o; $global:__BashRedirectFailed = $false } else { $global:__BashRedirectFailed = $true } }")]
+    [InlineData("cmd a {v}<in.txt >o", ". { Invoke-BashExecFd -Variable 'v' -Operator '<' -Target in.txt; if ($global:LASTEXITCODE -eq 0) { Invoke-BashNative -ExactOutput -- cmd a | Invoke-BashRedirect -Path o } else { $global:__BashRedirectFailed = $true } }")]
     public void Transpile_NamedFdRedirect_OnASimpleCommand_OpensADescriptor(string bash, string expected)
         => Assert.Equal(expected, PsEmitter.Transpile(bash));
 
