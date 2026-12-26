@@ -142,7 +142,7 @@ $bashShim = Join-Path $destDir 'bash.exe'
 Move-OutOfTheWay $bashShim
 Copy-Item (Join-Path $destDir 'ps-bash.exe') $bashShim -Force
 
-Remove-Item "$tempDir\ps-bash\module-*" -Recurse -Force -ErrorAction SilentlyContinue
+Remove-Item "$tempDir\ps-bash\module-*", "$tempDir\psb-admin\module-*" -Recurse -Force -ErrorAction SilentlyContinue
 
 Write-Host "Deployed ps-bash to $destDir\ps-bash.exe (agent shell alias: $bashShim)" -ForegroundColor Green
 

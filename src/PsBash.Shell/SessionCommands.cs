@@ -36,14 +36,19 @@ internal static partial class SessionCommands
     /// <summary>A token of the form <c>pid-startTicks</c> is a launcher-anchored (ephemeral) session.</summary>
     internal static bool IsAnchorToken(string token) => AnchorTokenRegex().IsMatch(token);
 
+    // This version's names, and those of a host an earlier one left running.
+    private static string? SocketPrefixOf(string fileName)
+        => new[] { IpcTransportFactory.SessionSocketPrefix, "host-" }
+            .FirstOrDefault(p => fileName.StartsWith(p, StringComparison.Ordinal));
+
     /// <summary>
     /// The session token inside a metadata sidecar file name (<c>host-USER-sTOKEN.sock.host.json</c>),
     /// or null if the file belongs to another user or is not a per-session endpoint.
     /// </summary>
     internal static string? TokenFromSidecarName(string fileName, string sanitizedUser)
     {
-        const string head = "host-", tail = ".sock.host.json";
-        if (!fileName.StartsWith(head, StringComparison.Ordinal)
+        const string tail = ".sock.host.json";
+        if (SocketPrefixOf(fileName) is not { } head
             || !fileName.EndsWith(tail, StringComparison.Ordinal)
             || fileName.Length < head.Length + tail.Length)
             return null;
@@ -62,8 +67,8 @@ internal static partial class SessionCommands
     /// </summary>
     internal static string? TokenFromTerminalSocketName(string fileName, string sanitizedUser)
     {
-        const string head = "host-", tail = "-t.sock";
-        if (!fileName.StartsWith(head, StringComparison.Ordinal)
+        const string tail = "-t.sock";
+        if (SocketPrefixOf(fileName) is not { } head
             || !fileName.EndsWith(tail, StringComparison.Ordinal)
             || fileName.Length < head.Length + tail.Length)
             return null;

@@ -497,7 +497,7 @@ public class ProcessLifecycleTests
         // Leave room for the automatic pid/start-time endpoint under the 107-char
         // AF_UNIX budget; the old 42-char leaf failed before reaching host reuse.
         var tempRoot = Path.Combine(Path.GetTempPath(), "r-" + Guid.NewGuid().ToString("N")[..8]);
-        var runtimeDir = Path.Combine(tempRoot, "ps-bash");
+        var runtimeDir = Path.Combine(tempRoot, Path.GetFileName(PsBash.Core.Runtime.PsBashRuntimeDirectory.GetPath()));
         Directory.CreateDirectory(runtimeDir);
         var logDir = Directory.CreateTempSubdirectory("ps-bash-one-host-");
         var passed = false;

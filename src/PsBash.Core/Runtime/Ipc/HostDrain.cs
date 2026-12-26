@@ -64,7 +64,7 @@ public static class HostDrain
                     {
                         if (!held.ContainsKey(t))
                         {
-                            var (claim, refused) = await HostRetire.TryClaimIdleAsync(() => new UnixSocketTransport(t.Endpoint), ct).ConfigureAwait(false);
+                            var (claim, refused) = await HostRetire.TryClaimIdleAsync(() => new UnixSocketTransport(t.Endpoint, controlOnly: true), ct).ConfigureAwait(false);
                             if (claim is not null) { held[t] = claim; unanswered.Remove(t); }
                             else if (refused == HostRetire.Outcome.Unreachable && !isAlive(t.Pid)) done = State.Gone;
                             else if (refused == HostRetire.Outcome.Unreachable) unanswered.Add(t);
@@ -79,7 +79,7 @@ public static class HostDrain
                     else
                     {
                         var outcome = await HostRetire.TryRetireIdleAsync(
-                            () => new UnixSocketTransport(t.Endpoint), HostProtocol.DefaultShutdownDeadlineMs, ct).ConfigureAwait(false);
+                            () => new UnixSocketTransport(t.Endpoint, controlOnly: true), HostProtocol.DefaultShutdownDeadlineMs, ct).ConfigureAwait(false);
                         if (outcome == HostRetire.Outcome.Retired) done = State.Retired;
                         else if (outcome == HostRetire.Outcome.Unreachable && !isAlive(t.Pid)) done = State.Gone;
                         else if (outcome == HostRetire.Outcome.Unreachable) unanswered.Add(t);
