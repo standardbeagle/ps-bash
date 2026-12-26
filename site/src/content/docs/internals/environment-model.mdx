@@ -44,7 +44,7 @@ Two reasons put scalars there, and a third follows from them.
 - **A nested host inherits it.** `bash -c` inside a script starts another ps-bash, and an environment variable crosses that process boundary with no serialization step.
 - **PowerShell code agrees with the shell.** The module also loads into a plain PowerShell session, where `$env:COLUMNS = 40; Invoke-BashLs` is how a user sets a variable for `ls`. With one storage, the bash script and the PowerShell around it read the same value.
 
-The choice has costs, and the rest of this page is mostly about paying them. The process environment has no attributes, so it cannot record which variables are exported. It is shared by every runspace in the host process, so a background job or a second session sees what the first one writes. On Windows it ignores case. On Linux and macOS, .NET re-encodes it, so a raw byte that is not valid UTF-8 (`x=$(printf '\xe9')`) becomes U+FFFD; Windows keeps it. That last one is listed in [Known issues](/ps-bash/reference/known-issues/#a-raw-byte-in-a-variable-becomes-ufffd-on-linux-and-macos).
+The choice has costs, and the rest of this page is mostly about paying them. The process environment has no attributes, so it cannot record which variables are exported. It is shared by every runspace in the host process, so a background job or a second session sees what the first one writes. On Windows it ignores case.
 
 ### One storage per variable
 
