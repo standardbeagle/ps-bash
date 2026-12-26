@@ -133,5 +133,7 @@ public class ArrayKindDifferentialTests
         (set -u; s3=x; echo "3 ${s3[@]+some}|${u3[@]+some}|${u3[*]-none}|${u3[@]:-none}")
         declare -n q4=z4; k4() { declare -gA q4=([a]=1); }; k4; q4=(k v); echo "4 ${z4[k]}|${#z4[@]}"
         declare -n q5=z5; k5() { declare -gA q5; }; k5; q5=(k v); echo "5 ${z5[k]}|${#z5[@]}"
+        declare -n q6=z6; declare -A q6; q6=(k v); echo "6 ${z6[k]}|${#z6[@]}"
+        z7=s; declare -n q7=z7; declare -A q7; q7[k]=v; echo "7 ${z7[0]}|${z7[k]}|${#z7[@]}"
         """);
 }

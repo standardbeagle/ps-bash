@@ -7219,6 +7219,9 @@ public static partial class PsEmitter
         bool indexedFlag = cmd.Words.Skip(1).Any(w => GetLiteralValue(w) is { Length: > 1 } fl && fl[0] == '-' && fl.Contains('a'));
         if (isAssoc)
         {
+            // Through a nameref the array is the target's. REGRESSION: `declare -n r=m; declare -A r` made an array r, and a
+            // later `r=(k v)` stored a plain list in m.
+            if (ResolveNameref(varName) is var assocTarget && IsValidVarName(assocTarget)) varName = assocTarget;
             // Re-declaring an existing associative array keeps its entries (bash: `declare -A d` twice).
             // `x=1; declare -A x`: the scalar becomes the element keyed 0.
             result = "if ($global:" + varName + " -isnot [System.Collections.IDictionary]) { $global:" + varName + " = [PsBash.Cmdlets.BashAssoc]::Unset()"
