@@ -1,0 +1,21 @@
+PSBASH-ORACLE-CASSETTE v1
+bash-version: 5.3.9(1)-release
+exit-code: 0
+script-length: 175
+stdout-length: 17
+stderr-length: 0
+==== SCRIPT ====
+cd "$(mktemp -d)" || exit
+err() { sed -E 's/^([^:]*: )?(line [0-9]+: )?//' "$1"; }
+echo 'exec >log' > lib.sh
+bash -c '. ./lib.sh; echo x; ls lib.sh; echo y'
+echo after
+cat log
+==== STDOUT ====
+after
+x
+lib.sh
+y
+
+==== STDERR ====
+

@@ -1,0 +1,18 @@
+PSBASH-ORACLE-CASSETTE v1
+bash-version: 5.3.9(1)-release
+exit-code: 0
+script-length: 167
+stdout-length: 16
+stderr-length: 0
+==== SCRIPT ====
+cd "$(mktemp -d)" || exit
+err() { sed -E 's/^([^:]*: )?(line [0-9]+: )?//' "$1"; }
+bash -c 'exec 3>&1; x=$(echo t >&3; echo c); echo "x=$x"' | sed 's/^/P:/'
+echo after
+==== STDOUT ====
+P:t
+P:x=c
+after
+
+==== STDERR ====
+
