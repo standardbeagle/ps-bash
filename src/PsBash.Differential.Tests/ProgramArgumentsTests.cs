@@ -17,7 +17,7 @@ public class ProgramArgumentsTests
     private static Task Eq(string script)
     {
         Skip.If(OperatingSystem.IsWindows(), "no /usr/bin/printf");
-        return AssertOracle.EqualAsync(Setup + script + "; echo", timeout: TimeSpan.FromSeconds(30));
+        return AssertOracle.EqualAsync(Setup + script + "; echo", timeout: TimeSpan.FromSeconds(30), allowNonWindowsNames: true);
     }
 
     [SkippableFact]

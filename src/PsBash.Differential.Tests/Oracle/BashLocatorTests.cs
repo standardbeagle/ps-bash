@@ -152,7 +152,7 @@ public class BashLocatorTests
         // The same command line, started by a bash that opened 5 and 7: `bash -c 'exec 5>... 7>...; exec "$@"' bash <argv>`.
         var psi = new System.Diagnostics.ProcessStartInfo
         {
-            FileName = oracle.FileName,
+            FileName = host.Kind == BashHostKind.Wsl ? oracle.FileName : host.Path!,
             RedirectStandardOutput = true, StandardOutputEncoding = System.Text.Encoding.UTF8,
             RedirectStandardError = true, StandardErrorEncoding = System.Text.Encoding.UTF8,
             RedirectStandardInput = true,

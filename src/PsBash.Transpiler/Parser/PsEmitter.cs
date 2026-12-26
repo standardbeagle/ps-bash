@@ -8770,7 +8770,7 @@ public static partial class PsEmitter
     /// <c>2&gt;&amp;2</c>) changes nothing (empty); <c>&gt;&amp;-</c> / <c>2&gt;&amp;-</c> discard; <c>&gt;&amp;file</c> is
     /// <c>&amp;&gt;file</c>. Anything else (a user descriptor, <c>1&gt;&amp;2</c> outside the modelled tail, closing stdin,
     /// a word known only at run time) is a visible no-op comment that never holds the target's text. A descriptor a
-    /// command READS (<c>&lt;&amp;3</c>, <c>&lt;&amp;$fd</c>, <see cref="IsDescriptorInput"/>) or writes (<c>&gt;&amp;3</c>)
+    /// command READS (<c>&lt;&amp;3</c>, <c>&lt;&amp;$fd</c>, <see cref="IsDescriptorInput(Redirect)"/>) or writes (<c>&gt;&amp;3</c>)
     /// is taken before the tail (TryEmitFdRedirect, the compound scopes). REGRESSION: <c>echo q | { X=1 cat &lt;&amp;0; }</c>
     /// emitted <c>Invoke-BashCat 0&lt;&amp;0</c>, which PowerShell ran as a background job ("The pwsh executable cannot be
     /// found ... Start-Job"). Guard: Host.Tests DupRedirectParseabilityTests.

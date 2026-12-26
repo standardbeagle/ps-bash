@@ -31,7 +31,7 @@ public class QuotingValueDifferentialTests
         + "$'\\nWrite-Output PWNED-n20' 2>&1 | sed 's/^.*line [0-9]*: //'\n"
         + "$'a\\n\"b' 2>&1 | sed 's/^.*line [0-9]*: //'\n"
         + "$'\\n$(Write-Output PWNED-n22)' 2>&1 | sed 's/^.*line [0-9]*: //'\n"
-        + "$'ab' 2>/dev/null; echo \"st=$?\"\n"
+        + "$'psbash_nosuch_ab' 2>/dev/null; echo \"st=$?\"\n"
         + "$'a b' x 2>/dev/null; echo \"st=$?\"\n"
         + "f() { $'\\nWrite-Output PWNED-f'; echo \"fst=$?\"; }; f 2>/dev/null\n");
 

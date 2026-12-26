@@ -425,8 +425,8 @@ function Resolve-BashCommand {
         # function itself. By name, `&` takes a PowerShell alias first, so `ls() {...}; f=ls; "$f"` and `"ls"` ran
         # Invoke-BashLs; and the old marker test never matched, so `cd() {...}; f=cd; $f` ran the cd builtin.
         if ($__fn.Definition -and $__fn.Definition.StartsWith([PsBash.Core.Parser.PsBuild, PsBash.Transpiler]::FunctionPrologue, [StringComparison]::Ordinal)) { return $__fn }
-        # PowerShell's own function of a bash builtin's name (`help`) is not a bash function: `c=help; $c cd` ran PowerShell's help.
-        if (-not [PsBash.Core.Parser.BashBuiltins, PsBash.Transpiler]::Names.Contains($Name)) { return $Name }
+        # PowerShell's own function of a bash builtin or ps-bash command name (`help`, Windows `mkdir`) is not a bash function: `c=help; $c cd` ran PowerShell's help and `c=mkdir; echo x | $c d` piped into PowerShell's mkdir.
+        if (-not [PsBash.Core.Parser.BashBuiltins, PsBash.Transpiler]::Names.Contains($Name) -and -not (Get-Command -Name ('Invoke-Bash' + [WildcardPattern]::Escape($Name)) -CommandType Cmdlet, Function -ErrorAction Ignore)) { return $Name }
     }
     # A builtin the emitter implements (`eval`, `.`, `set`, `exec`, `local`, `exit`, ...; BashBuiltins.RunAsSource, the one
     # table): run as the static command `NAME 'op'...`, transpiled and run here, so `c=eval; $c 'x=1'` is `eval 'x=1'`.

@@ -178,7 +178,7 @@ public class PatternContextDifferentialTests
     [InlineData("v=ab; echo \"${v#@(a)}\" \"${v/?(a)/X}\" \"${v/*(a)/X}\"; w='@(a)b'; echo \"${w#@(a)}\"")]
     [InlineData("cd \"$(mktemp -d)\" || exit; touch aa ab; g='@(aa|ab)'; echo $g; shopt -s extglob; echo $g; shopt -u extglob; v='*(a)'; touch 'x(a)'; echo x$v; echo $v")]
     [InlineData("cd \"$(mktemp -d)\" || exit; touch aa ab; GLOBIGNORE='+(a)'; echo *; shopt -s extglob; echo *")]
-    [InlineData("v='+(a)'; echo $(compgen -W 'aa ab +(a)' -X \"$v\"); shopt -s extglob; echo $(compgen -W 'aa ab +(a)' -X \"$v\")")]
+    [InlineData("cd \"$(mktemp -d)\" || exit; v='+(a)'; echo $(compgen -W 'aa ab +(a)' -X \"$v\"); shopt -s extglob; echo $(compgen -W 'aa ab +(a)' -X \"$v\")")]
     public Task ExtGlobOff_RunTimeValues_MatchLikeBash(string script)
         => AssertOracle.EqualAsync("export LC_ALL=C.UTF-8\n" + script);
 }

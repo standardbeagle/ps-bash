@@ -232,10 +232,17 @@ public static class AssertOracle
         TimeSpan? timeout = null,
         bool liveOnly = false,
         string? knownGap = null,
-        string? sinceBash = null)
+        string? sinceBash = null,
+        bool allowNonWindowsNames = false)
     {
         // A script that means something else on a case-insensitive file system is not a row (ScriptPortability).
-        if (ScriptPortability.Refusal(script) is { } refusal) throw new XunitException("oracle: " + refusal);
+        string? refusal = allowNonWindowsNames
+            ? (ScriptPortability.CaseCollision(script) is { } pair
+                ? $"the script names files `{pair.A}` and `{pair.B}`, which differ only in case: two files on the Linux "
+                  + "oracle, one on Windows and macOS (a different script there). Rename one."
+                : null)
+            : ScriptPortability.Refusal(script);
+        if (refusal is not null) throw new XunitException("oracle: " + refusal);
         if (PsBash.Testing.ScriptCapture.TryCapture(script, liveOnly)) return;
         Skip.If(Fixture.PsBashPath is null, "ps-bash binary not found -- build PsBash.Shell first");
 

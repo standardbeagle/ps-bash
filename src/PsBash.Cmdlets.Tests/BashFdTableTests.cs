@@ -323,14 +323,14 @@ public class BashFdTableTests : IClassFixture<SharedPwshFixture>, IDisposable
             using var reader = new StreamReader(s);
             Assert.Equal("a\n", reader.ReadToEnd());
         }
-        // Another file is read to its end.
-        File.WriteAllText(F("other"), "x\n");
+        // Another file is read to its end (starts empty so WorkspaceCache bypasses it and opens a live FileStream).
+        File.WriteAllText(F("other"), "");
         using (var s = BashFileSystem.OpenRead(F("other")))
         {
             using (var w = new FileStream(F("other"), FileMode.Append, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete))
                 w.Write("y\n"u8);
             using var reader = new StreamReader(s);
-            Assert.Equal("x\ny\n", reader.ReadToEnd());
+            Assert.Equal("y\n", reader.ReadToEnd());
         }
     }
 

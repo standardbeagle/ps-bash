@@ -512,7 +512,7 @@ public static partial class PsEmitter
         var combos = DynamicBraceCombos(word.Parts);
         if (combos is null)
             return IsBraceGlobWord(word)
-                ? "@(" + EmitBraceExpandedWord(word.Parts) + " | ConvertTo-BashGlob)"
+                ? EmitBraceGlobArray(word)
                 : "@(" + EmitBraceExpandedWord(word.Parts) + ")";
         var items = new List<string>(combos.Count * 2);
         foreach (var combo in combos)
@@ -560,7 +560,7 @@ public static partial class PsEmitter
         foreach (var part in parts)
         {
             var alts = part is WordPart.BracedTuple or WordPart.BracedRange
-                ? BraceAlternatives(part, leading: combos.Count == 1 && combos[0].IsEmpty)
+                ? BraceAlternativesAsWritten(part, leading: combos.Count == 1 && combos[0].IsEmpty)
                 : new List<ImmutableArray<WordPart>> { ImmutableArray.Create(part) };
             CheckBraceWords((long)combos.Count * alts.Count);
             var next = new List<ImmutableArray<WordPart>>(combos.Count * alts.Count);

@@ -120,6 +120,7 @@ public static class StdinReaders
             if (IsCommandLookup(args)) return false;
             return CommandTarget(args) is not { } target || MayReadStdin(target.Name, target.Args);
         }
+        if (name is "bash" or "sh") return true;
         if (CodeRunners.Contains(name)) return args.Count > 0;
         switch (Classify(name))
         {

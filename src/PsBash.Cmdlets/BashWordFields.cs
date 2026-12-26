@@ -335,7 +335,8 @@ public static class BashWordFields
     {
         string value = field.ToString();
         if (!active) return new Field(value, null);
-        bool drive = OperatingSystem.IsWindows() && value.Length >= 3 && char.IsAsciiLetter(value[0]) && value[1] == ':' && value[2] == '\\';
+        bool drive = OperatingSystem.IsWindows() && value.Length >= 3 && char.IsAsciiLetter(value[0]) && value[1] == ':' && value[2] == '\\'
+            && !BashGlobText.BeginsNameWithBackslash(value, windows: true);
         if (!rebuild && !drive) return new Field(value, value);
         var pattern = new StringBuilder(value.Length + 8);
         int k = start;
