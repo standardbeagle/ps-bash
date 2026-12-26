@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Management.Automation;
 using System.Management.Automation.Host;
 using System.Management.Automation.Runspaces;
@@ -92,12 +93,14 @@ internal static class ScriptPolicy
 
     // The question pwsh asks at its start; PowerShell keeps the answer for the life of the process. Asked by name: the type is
     // public only in PowerShell's Windows build, and one build of ours serves every system. Not found throws: see Ask.
+    [UnconditionalSuppressMessage("Trimming", "IL2026", Justification = "PowerShell's own assembly, never trimmed; a type not found counts as an enforced policy.")]
+    [UnconditionalSuppressMessage("Trimming", "IL2075", Justification = "As above.")]
     private static ScriptPolicyMode AskWindows()
     {
         var policy = typeof(PSObject).Assembly.GetType("System.Management.Automation.Security.SystemPolicy", throwOnError: true)!;
         var ask = policy.GetMethod("GetSystemLockdownPolicy", BindingFlags.Public | BindingFlags.Static, Type.EmptyTypes)
             ?? throw new MissingMethodException(policy.Name, "GetSystemLockdownPolicy");
-        return ask.Invoke(null, null)?.ToString() switch
+        return ask.Invoke(null, BindingFlags.DoNotWrapExceptions, null, null, null)?.ToString() switch
         {
             "None" => ScriptPolicyMode.None,
             "Audit" => ScriptPolicyMode.Audit,
