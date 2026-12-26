@@ -229,7 +229,8 @@ public static class StaleArtifactReaper
         return HostMetadata.TryRead("unix", endpoint);
     }
 
-    private static bool IsHostAlive(int pid)
+    /// <summary>Is <paramref name="pid"/> a running ps-bash-host? True when that cannot be told.</summary>
+    internal static bool IsHostAlive(int pid)
     {
         if (pid <= 0) return false;
         try

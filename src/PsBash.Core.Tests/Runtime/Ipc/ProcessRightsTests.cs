@@ -37,16 +37,18 @@ public sealed class ProcessRightsTests : IDisposable
         => Assert.Equal(used, ProcessRights.LauncherMayUse(self, peer));
 
     [Theory]
-    [InlineData(true, true, true, true)]
-    [InlineData(true, false, true, false)]
-    [InlineData(true, null, true, false)]
-    [InlineData(true, null, false, true)]
-    [InlineData(false, true, true, false)]
-    [InlineData(false, false, true, true)]
-    [InlineData(false, null, true, false)]     // an administrator's host that this launcher may not ask about
-    [InlineData(false, null, false, true)]     // ended meanwhile: recovered from
-    public void ALauncher_ReplacesOnlyAHostProvenToHaveItsRights(bool self, bool? host, bool alive, bool replaced)
-        => Assert.Equal(replaced, ProcessRights.MayReplace(self, host, () => alive));
+    [InlineData(true, true, true)]
+    [InlineData(true, false, false)]
+    [InlineData(true, null, false)]
+    [InlineData(false, true, false)]
+    [InlineData(false, false, true)]
+    [InlineData(false, null, false)]     // an administrator's host that this launcher may not ask about
+    public void ALauncher_ReplacesOnlyAHostProvenToHaveItsRights(bool self, bool? host, bool replaced)
+        => Assert.Equal(replaced, ProcessRights.MayReplace(self, host));
+
+    // What keeps a sidecar whose pid went to another program from being taken for a live host.
+    [Fact]
+    public void AProcessThatIsNoHost_IsNotALiveHost() => Assert.False(StaleArtifactReaper.IsHostAlive(Environment.ProcessId));
 
     // Whatever the two sides know of each other, no pair with different rights ends in a served command.
     [Theory]
