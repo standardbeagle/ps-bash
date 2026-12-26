@@ -395,4 +395,161 @@ public class BashFdTableTests : IClassFixture<SharedPwshFixture>, IDisposable
         Assert.Equal("[]", r.Lines[^1]);
         Assert.Equal("a\n", File.ReadAllText(F("g")));
     }
+
+    private static T On<T>(System.Management.Automation.Runspaces.Runspace shell, Func<T> code)
+    {
+        var previous = System.Management.Automation.Runspaces.Runspace.DefaultRunspace;
+        System.Management.Automation.Runspaces.Runspace.DefaultRunspace = shell;
+        try { return code(); }
+        finally { System.Management.Automation.Runspaces.Runspace.DefaultRunspace = previous; }
+    }
+
+    // `bash -c 'x=$(cmd); echo a' > f; echo b`, in the order that lost output: the nested shell's $( ) is open when the
+    // caller's `> f` stage registers, and ends while it is registered.
+    // GUARDS: BashFdTable.AttachNested. With one table for both, the $( ) put its older copy back over the caller's stage (a went
+    // past f), and the stage's end left the finished capture as the caller's fd 1 (b, and all after it, written nowhere).
+    [Fact]
+    public void AttachNested_ASubstitutionThatEndsUnderTheCallersStage_LeavesTheCallersFd1Alone()
+    {
+        using var child = System.Management.Automation.Runspaces.RunspaceFactory.CreateRunspace();
+        child.Open();
+        BashFdTable.AttachNested(child, (_, _) => true);
+        var captured = new System.Text.StringBuilder();
+        var toFile = new System.Text.StringBuilder();
+        var (capture, saved) = On(child, () =>
+            (BashFdTable.Register(1, BashFdTable.ForCapture(s => captured.Append(s))), BashFdTable.Save()));
+        var stage = BashFdTable.Register(1, BashFdTable.ForCapture(s => toFile.Append(s)));
+        On(child, () => { BashFdTable.Restore(saved); BashFdTable.Unregister(capture); return 0; });
+        Assert.False(BashFdTable.Moved(stage, out _));
+        Assert.Equal(0, BashFdTable.Write(1, "a\n"));
+        BashFdTable.Unregister(stage);
+        Assert.Equal(1, BashFdTable.Write(1, "b\n"));
+        Assert.Equal("a\n", toFile.ToString());
+        Assert.Equal("", captured.ToString());
+    }
+
+    // What a child process gets: the caller's descriptors from 3 up as they are now; what it opens or closes is its own.
+    [Fact]
+    public void AttachNested_HasACopyOfTheCallersDescriptors()
+    {
+        Assert.Null(BashFdTable.Open(3, F("f"), ">"));
+        using var child = System.Management.Automation.Runspaces.RunspaceFactory.CreateRunspace();
+        child.Open();
+        BashFdTable.AttachNested(child, (_, _) => true);
+        On(child, () =>
+        {
+            Assert.Equal(0, BashFdTable.Write(3, "child\n"));
+            Assert.Null(BashFdTable.Open(3, F("g"), ">"));
+            Assert.Null(BashFdTable.Open(4, F("h"), ">"));
+            return 0;
+        });
+        Assert.Equal(0, BashFdTable.Write(3, "caller\n"));
+        Assert.False(BashFdTable.IsOpen(4));
+        BashFdTable.Release(child);
+        Assert.Equal(0, BashFdTable.Write(3, "after\n"));
+        BashFdTable.CloseAll();
+        Assert.Equal("child\ncaller\nafter\n", File.ReadAllText(F("f")));
+    }
+
+    // `bash -c '{ seq 3 | { read a; echo $a; }; echo b; } > f'`: the lazy producer's runspace shares the nested shell's table and
+    // closes while that shell runs on. GUARDS: BashFdTable.ReleaseLocked (the owner's end closes the table, no one else's).
+    [Fact]
+    public void AttachNested_AProducerThatEnds_LeavesTheShellsDescriptorsOpen()
+    {
+        using var child = System.Management.Automation.Runspaces.RunspaceFactory.CreateRunspace();
+        child.Open();
+        BashFdTable.AttachNested(child, (_, _) => true);
+        var toFile = new System.Text.StringBuilder();
+        On(child, () =>
+        {
+            Assert.Null(BashFdTable.Open(3, F("f"), ">"));
+            var stage = BashFdTable.Register(1, BashFdTable.ForCapture(s => toFile.Append(s)));
+            using (var producer = System.Management.Automation.Runspaces.RunspaceFactory.CreateRunspace())
+            {
+                producer.Open();
+                BashFdTable.ShareWith(producer);
+                producer.Close();
+                // The close is reported from another thread; the release itself is what matters.
+                BashFdTable.Release(producer);
+            }
+            Assert.False(BashFdTable.Moved(stage, out _));
+            Assert.Equal(0, BashFdTable.Write(3, "x\n"));
+            Assert.Equal(0, BashFdTable.Write(1, "b\n"));
+            BashFdTable.Unregister(stage);
+            return 0;
+        });
+        BashFdTable.Release(child);
+        Assert.Equal("x\n", File.ReadAllText(F("f")));
+        Assert.Equal("b\n", toFile.ToString());
+    }
+
+    // `bash -c '{ echo x >&3; } 3>&1'`: a copy of the nested shell's own stdout / stderr is its command's output, not the host's.
+    [Fact]
+    public void AttachNested_ACopyOfItsStdout_IsItsCommandsOutput()
+    {
+        using var child = System.Management.Automation.Runspaces.RunspaceFactory.CreateRunspace();
+        child.Open();
+        var own = new List<(int, string)>();
+        BashFdTable.AttachNested(child, (fd, text) => { own.Add((fd, text)); return true; });
+        On(child, () =>
+        {
+            Assert.Null(BashFdTable.Dup(3, 1));
+            Assert.Null(BashFdTable.Dup(4, 2));
+            Assert.Equal(0, BashFdTable.Write(3, "o\n"));
+            Assert.Equal(0, BashFdTable.Write(4, "e\n"));
+            return 0;
+        });
+        Assert.Equal([(1, "o\n"), (2, "e\n")], own);
+        Assert.False(BashFdTable.IsOpen(3));
+    }
+
+    // `exec 3>&2` in the caller, `exec 2>&3` in a file its `bash -c ... 2>f` sources: fd 3 is the host's stderr, not the nested
+    // shell's own. It was taken for the original, so the text followed the caller's redirection.
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    public void AttachNested_ACopyOfTheHostsStream_OnTheSameFd_IsNotTheNestedShellsOwn(int fd)
+    {
+        using var child = System.Management.Automation.Runspaces.RunspaceFactory.CreateRunspace();
+        child.Open();
+        Assert.Null(BashFdTable.Dup(3, fd));
+        var own = new List<string>();
+        BashFdTable.AttachNested(child, (_, text) => { own.Add(text); return true; });
+        On(child, () => { Assert.Null(BashFdTable.Dup(fd, 3)); return 0; });
+        var host = new List<(int, string)>();
+        var before = PsBash.Core.Stdio.ShellStdio.Terminal;
+        PsBash.Core.Stdio.ShellStdio.Terminal = (to, text) => { lock (host) host.Add((to, text)); };
+        try { Assert.True(BashFdTable.TryDivertNested(child, fd, () => "marker-host\n")); }
+        finally { PsBash.Core.Stdio.ShellStdio.Terminal = before; }
+        Assert.Contains((fd, "marker-host\n"), host);
+        Assert.Empty(own);
+    }
+
+    // A job a nested shell left behind: the caller's later `exec >log` does not move the job's stdout.
+    [Fact]
+    public void AttachCopy_InANestedShell_KeepsTheStdoutOfThatMoment()
+    {
+        using var child = System.Management.Automation.Runspaces.RunspaceFactory.CreateRunspace();
+        using var job = System.Management.Automation.Runspaces.RunspaceFactory.CreateRunspace();
+        child.Open();
+        job.Open();
+        BashFdTable.AttachNested(child, (_, _) => true);
+        On(child, () => { BashFdTable.AttachCopy(job); return 0; });
+        Assert.Null(BashFdTable.Open(1, F("log"), ">"));
+        Assert.NotNull(On(child, BashFdTable.StdoutFilePath));
+        Assert.Null(On(job, BashFdTable.StdoutFilePath));
+    }
+
+    // The shell ends between two lines of one write: the line it took is not written a second time.
+    [Theory]
+    [InlineData("a\nb\nc\n", 1, true, "b\nc\n")]
+    [InlineData("a\n\nc", 2, true, "c")]
+    [InlineData("a\nb\n", 0, false, null)]
+    [InlineData("a\nb", 2, true, null)]
+    public void NestedShell_AWriteCutShort_HandsOnOnlyTheRest(string text, int room, bool done, string? rest)
+    {
+        string? late = null;
+        Assert.Equal(done, NestedShell.PutLines(text, _ => room-- > 0, r => late = r));
+        Assert.Equal(rest, late);
+    }
 }

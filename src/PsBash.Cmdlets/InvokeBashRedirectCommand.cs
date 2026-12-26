@@ -219,7 +219,7 @@ public sealed class InvokeBashRedirectCommand : BashCmdlet, IStatusTransparentSt
         {
             // No entry: the shell's original descriptor (`exec >&5` with 5 a copy of it), past this stage.
             std = current is null
-                ? (PsBash.Core.Stdio.ShellStdio.WriteTerminal(fd, payload) ? 0 : fd)
+                ? (BashFdTable.WriteOriginal(reg, fd, payload) ? 0 : fd)
                 : BashFdTable.WriteHandle(current, payload);
         }
         catch (InvalidOperationException) { return true; }   // a closed descriptor: the write fails
