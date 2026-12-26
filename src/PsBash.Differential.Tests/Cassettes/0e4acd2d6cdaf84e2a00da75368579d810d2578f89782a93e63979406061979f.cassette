@@ -1,0 +1,22 @@
+PSBASH-ORACLE-CASSETTE v1
+bash-version: 5.2.21(1)-release
+exit-code: 0
+script-length: 179
+stdout-length: 22
+stderr-length: 0
+==== SCRIPT ====
+t=$'\xfe'
+export s=$'\xff'
+printf 'a\nb\n' | /usr/bin/wc -l
+printf ab | /usr/bin/od -An -c
+{ printf 'a\nb\n' | /usr/bin/wc -l; } & wait
+{ printf ab | /usr/bin/od -An -c; } & wait
+
+==== STDOUT ====
+2
+   a   b
+2
+   a   b
+
+==== STDERR ====
+

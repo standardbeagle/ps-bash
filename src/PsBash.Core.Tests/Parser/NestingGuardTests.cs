@@ -76,6 +76,103 @@ public class NestingGuardTests
         Assert.Contains(NestingGuard.TooDeepMessage, ex.Message);
     }
 
+    private const int VeryDeep = 100_000;
+
+    /// <summary>
+    /// One input per recursive edge of the arithmetic grammar, 100k levels deep. REGRESSION: the <c>?:</c> false branch
+    /// recursed into a function that held no NestingGuard level, so <c>0?0:0?0:…1</c> overflowed the stack (the host,
+    /// for <c>e=…; $((e))</c>) instead of failing cleanly. A new recursive edge needs a row here.
+    /// </summary>
+    public static IEnumerable<object[]> EveryArithmeticRecursionEdge() => new[]
+    {
+        new object[] { "?: false branch", Rep("0?0:", VeryDeep) + "1" },
+        new object[] { "?: middle operand", Rep("1?", VeryDeep) + "1" + Rep(":0", VeryDeep) },
+        new object[] { "paren", Rep("(", VeryDeep) + "1" + Rep(")", VeryDeep) },
+        new object[] { "paren comma", Rep("(1,", VeryDeep) + "1" + Rep(")", VeryDeep) },
+        new object[] { "unary -", Rep("- ", VeryDeep) + "1" },
+        new object[] { "unary +", Rep("+ ", VeryDeep) + "1" },
+        new object[] { "unary !", Rep("!", VeryDeep) + "1" },
+        new object[] { "unary ~", Rep("~", VeryDeep) + "1" },
+        new object[] { "power", Rep("2**", VeryDeep) + "1" },
+        new object[] { "assignment chain", Rep("a=", VeryDeep) + "1" },
+        new object[] { "compound assignment chain", Rep("a+=", VeryDeep) + "1" },
+        new object[] { "comma", Rep("1,", VeryDeep) + "1" },
+    };
+
+    [Theory]
+    [MemberData(nameof(EveryArithmeticRecursionEdge))]
+    public void ArithmeticParse_EveryRecursionEdge_FailsCleanly(string shape, string expr)
+    {
+        var ex = Assert.Throws<BashArithmeticParseException>(() => BashArithmeticParser.Parse(expr));
+        Assert.True(ex.Message.Contains(NestingGuard.TooDeepMessage, StringComparison.Ordinal)
+                    || ex.Message.Contains(NestingGuard.TooLongMessage, StringComparison.Ordinal), shape + ": " + ex.Message);
+    }
+
+    [Theory]
+    [MemberData(nameof(EveryArithmeticRecursionEdge))]
+    public void ArithmeticParse_EveryRecursionEdge_OnSmallStackThread_FailsCleanly(string shape, string expr)
+    {
+        // The depth cap and the stack probe both bound every edge: on a 256 KB stack too.
+        Exception? caught = null;
+        var t = new Thread(() =>
+        {
+            try { BashArithmeticParser.Parse(expr); }
+            catch (Exception e) { caught = e; }
+        }, 256 * 1024);
+        t.Start();
+        t.Join();
+        Assert.True(caught is BashArithmeticParseException, shape + ": " + caught);
+    }
+
+    [Theory]
+    [MemberData(nameof(EveryArithmeticRecursionEdge))]
+    public void Transpile_EveryArithmeticRecursionEdge_ThrowsParseException(string shape, string expr)
+    {
+        // A literal $(( … )) is parsed at transpile time: the same limit, as a clean parse error.
+        var ex = Assert.Throws<ParseException>(() => BashTranspiler.Transpile("echo $((" + expr + "))"));
+        Assert.True(ex.Message.Contains(NestingGuard.TooDeepMessage, StringComparison.Ordinal)
+                    || ex.Message.Contains(NestingGuard.TooLongMessage, StringComparison.Ordinal), shape + ": " + ex.Message);
+    }
+
+    [Fact]
+    public void ArithmeticParse_RealisticTernaryChainAndParens_AreAccepted()
+    {
+        // 100 levels of each still parse (a ?: chain is how scripts write a lookup table).
+        Assert.NotNull(BashArithmeticParser.Parse(Rep("0?0:", 100) + "1"));
+        Assert.NotNull(BashArithmeticParser.Parse(Rep("(", 100) + "1" + Rep(")", 100)));
+    }
+
+    /// <summary>
+    /// bash takes <c>$(( ((…((1))…)) ))</c> 1000 parens deep (oracle: 300 and 1000 print 1). REGRESSION: a NestingGuard
+    /// level per precedence FUNCTION cost ~5 levels per paren, so 300 was "nesting too deep". A paren is one level.
+    /// </summary>
+    [Theory]
+    [InlineData(300)]
+    [InlineData(1000)]
+    public void Transpile_NestedParens_AsDeepAsBashTakes_AreAccepted(int depth)
+    {
+        string bash = "echo $((" + Rep("(", depth) + "1" + Rep(")", depth) + "))";
+        Assert.False(string.IsNullOrEmpty(BashTranspiler.Transpile(bash)));
+    }
+
+    [Theory]
+    [InlineData("paren", "(", "1", ")")]
+    [InlineData("?: false branch", "0?0:", "1", "")]
+    [InlineData("?: middle operand", "1?", "1", ":0")]
+    [InlineData("unary -", "- ", "1", "")]
+    [InlineData("power", "1**", "1", "")]
+    [InlineData("assignment chain", "a=", "1", "")]
+    public void ArithmeticParse_NestedParensAndChains_TheLimitIsOneLevelPerEdge(string shape, string open, string atom, string close)
+    {
+        // At the limit it parses (on a large stack, as every transpile and runtime evaluation retries); one past it is
+        // the clean "nesting too deep".
+        static PsBash.Core.Parser.Ast.ArithmeticSyntax Parse(string e) => NestingGuard.OnLargeStack(() => BashArithmeticParser.Parse(e));
+        int max = NestingGuard.MaxArithmeticDepth;
+        Assert.NotNull(Parse(Rep(open, max) + atom + Rep(close, max)));
+        var ex = Assert.Throws<BashArithmeticParseException>(() => { Parse(Rep(open, max + 1) + atom + Rep(close, max + 1)); });
+        Assert.True(ex.Message.Contains(NestingGuard.TooDeepMessage, StringComparison.Ordinal), shape + ": " + ex.Message);
+    }
+
     [Fact]
     public void Transpile_RealisticNesting_IsNotRejected()
     {

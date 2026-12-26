@@ -49,8 +49,6 @@ echo -e '\xe9' | wc -c
 x=$(printf '\351'); printf '%s' "$x" | wc -c
 ## stdout: 1
 ## status: 0
-## XFAIL ps-bash@linux,macos arch-raw-byte-in-variable owner=standardbeagle EXCEPTION, 0.15.7 does the same: a byte that is not valid UTF-8 becomes U+FFFD in a variable, because variables live in the process environment; 0.15.13 (intentional-differences.md, Raw byte in a variable)
-## NOW ps-bash@linux,macos {"status":0,"stdout":"3\n"}
 
 #### Base64_Decode_KeepsTheFinalNewlineByte
 printf 'a\n' | base64 | base64 -d | wc -c; printf 'a' | base64 | base64 -d | wc -c; printf 'a\n\n' | base64 | base64 -d | wc -c

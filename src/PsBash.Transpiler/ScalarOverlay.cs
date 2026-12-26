@@ -1,4 +1,3 @@
-using System.Collections;
 using System.Runtime.CompilerServices;
 
 namespace PsBash.Core;
@@ -56,7 +55,7 @@ public sealed class ScalarOverlay
     /// session with a host's store and in what it starts, else the process environment's.
     /// </summary>
     internal static string? SessionValue(string name)
-        => Current is { InHostSession: true } store ? store.Get(name) : Environment.GetEnvironmentVariable(name);
+        => Current is { InHostSession: true } store ? store.Get(name) : ProcessScalars.Get(name);
 
     internal readonly object Gate = new();
     private readonly Dictionary<string, string> _values;
@@ -98,8 +97,7 @@ public sealed class ScalarOverlay
         if (from is null)
         {
             values = new Dictionary<string, string>(ShellExports.NameComparer);
-            foreach (DictionaryEntry e in Environment.GetEnvironmentVariables())
-                if (e.Key is string name) values[name] = e.Value as string ?? "";
+            foreach (var (name, value) in ProcessScalars.Entries()) values[name] = value;
         }
         else
         {

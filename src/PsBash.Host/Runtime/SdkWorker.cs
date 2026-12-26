@@ -951,7 +951,8 @@ public sealed class SdkWorker : IWorker, ICompletionWorker
         foreach (var entry in environment)
         {
             if (!entry.Key.StartsWith("PSBASH_", StringComparison.Ordinal)) continue;
-            Environment.SetEnvironmentVariable(entry.Key, entry.Value);
+            // Through the shell's store: a stateful session keeps its variables, exact values included, between commands.
+            PsBash.Core.ProcessScalars.Set(entry.Key, entry.Value);
         }
     }
 
@@ -979,9 +980,10 @@ public sealed class SdkWorker : IWorker, ICompletionWorker
         // stale, and the sweep below then deletes the value just set.
         var comparer = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
         // Snapshot the current environment once (already required to find stale vars), then only call the
-        // Win32 SetEnvironmentVariable for entries whose value actually differs. A warm host serves back-to-back
-        // commands from the same launcher environment, so nearly all values match and the per-var P/Invoke
-        // round-trips disappear from the `-c` critical path.
+        // setter for entries whose value actually differs (or carries an escaped-byte marker that ProcessScalars
+        // must keep beside the environment). A warm host serves back-to-back commands from the same launcher
+        // environment, so nearly all values match and the per-var P/Invoke round-trips disappear from the `-c`
+        // critical path.
         var current = new Dictionary<string, string?>(comparer);
         foreach (System.Collections.DictionaryEntry e in Environment.GetEnvironmentVariables())
         {
@@ -989,13 +991,18 @@ public sealed class SdkWorker : IWorker, ICompletionWorker
                 current[name] = e.Value as string;
         }
         var keep = new HashSet<string>(environment.Count, comparer);
+        // An exact value kept beside the environment (ProcessScalars) belongs to the previous command. The block's own
+        // values go in through it: a background job's host gets the shell's scalars this way (BashStateSnapshot), and
+        // `s=$'\xff'; { t=$s; ...; } &` read U+FFFD for t's value there.
+        PsBash.Core.ProcessScalars.Forget();
         foreach (var entry in environment)
         {
             keep.Add(entry.Key);
             if (!current.TryGetValue(entry.Key, out var existing)
-                || !string.Equals(existing, entry.Value, StringComparison.Ordinal))
+                || !string.Equals(existing, entry.Value, StringComparison.Ordinal)
+                || PsBash.Core.RawBytes.ContainsMarker(entry.Value))
             {
-                Environment.SetEnvironmentVariable(entry.Key, entry.Value);
+                PsBash.Core.ProcessScalars.Set(entry.Key, entry.Value);
             }
         }
 
