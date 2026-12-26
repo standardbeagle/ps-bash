@@ -25,6 +25,11 @@ internal static class CanonicalTestEnvironment
     [ModuleInitializer]
     internal static void Initialize()
     {
+        // The thread floor the real host sets (Program.MainCoreAsync): these tests run a HostServer in their own process.
+        // With the default floor (the number of cores) a second request on a hosted Windows machine with four cores waited up
+        // to a second for a thread; with 16 it waited 0.02 s. A test that expects "busy" while a 1.5 s command runs needs that.
+        ThreadPool.GetMinThreads(out var workers, out var io);
+        ThreadPool.SetMinThreads(Math.Max(workers, 16), Math.Max(io, 16));
         foreach (DictionaryEntry e in Environment.GetEnvironmentVariables())
         {
             if (e.Key is not string name || !name.StartsWith("PSBASH_", StringComparison.OrdinalIgnoreCase)) continue;
