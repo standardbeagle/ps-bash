@@ -98,6 +98,7 @@ public sealed class WriteBashFdCommand : BashCmdlet
 
     protected override void BeginProcessing()
     {
+        base.BeginProcessing();
         if (Descriptor is 1 or 2 && !BashFdTable.Current.IsOpen(Descriptor)) _std = Descriptor;
         else if (!BashFdTable.Current.IsOpen(Descriptor))
         {

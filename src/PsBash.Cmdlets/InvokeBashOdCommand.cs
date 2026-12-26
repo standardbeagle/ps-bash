@@ -51,6 +51,7 @@ public sealed class InvokeBashOdCommand : BashCmdlet
 
     protected override void BeginProcessing()
     {
+        base.BeginProcessing();
         // `od f -`: f comes before stdin, so it is dumped now, before the first record; stdin then streams in
         // ProcessRecord exactly as when it is the first input (it used to be held in memory until f was done).
         Planned();

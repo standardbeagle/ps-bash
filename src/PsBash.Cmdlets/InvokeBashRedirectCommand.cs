@@ -132,6 +132,7 @@ public sealed class InvokeBashRedirectCommand : BashCmdlet, IStatusTransparentSt
     // even when the command prints nothing.
     protected override void BeginProcessing()
     {
+        base.BeginProcessing();
         _outDevice = DevicePath.Classify(Path);
         _errDevice = DevicePath.Classify(ErrorPath);
         // A stream device is not a file: `> /dev/stdout` leaves the records where they were going, `> /dev/stderr`

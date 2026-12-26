@@ -8,6 +8,11 @@ https://github.com/standardbeagle/ps-bash/releases
 
 ## Unreleased
 
+**ps-bash follows the computer's script policy.** Where AppLocker or App Control limits PowerShell on Windows, ps-bash does not run: a
+command ends with the reason and status 126, and `Import-Module PsBash` stops with the reason. The same holds in a PowerShell session
+that is limited in another way. ps-bash needs full PowerShell, and running half of a script would be worse than running none of it. Under
+a policy that only audits, and without a policy, nothing changes.
+
 **With `PSBASH_PTY=1` on Linux and macOS, a signal sent to ps-bash is passed on to its own shell only.** This concerns the opt-in
 terminal mode and a `SIGINT` or `SIGTSTP` sent to the ps-bash process, for example with `kill`; a typed Ctrl-C or Ctrl-Z takes another
 way there. In the instant in which ps-bash was starting, a `SIGTSTP` went to ps-bash's own process group instead, which could include

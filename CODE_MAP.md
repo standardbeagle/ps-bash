@@ -41,6 +41,7 @@ Tests: `*.Tests`, `Differential.Tests` (bash oracle), `Canary.Tests`, `Escalatio
 - **AI assist**: `Shell/CommandAssist*.cs`. **z/zi**: `Shell/SqliteFrecencyStore.cs`.
 - **Compact output**: `Runtime/Compaction/OutputCompactor.cs`.
 - **Host startup / autoload**: `SdkRunspace.cs` + `SdkRunspaceSetup.ps1`; cold start `RunspaceTemplate.cs`, `EnginePrimer.cs`, trace `Server/StartupTrace.cs` (spec `host-lifecycle-contract.md` §Cold start).
+- **Script policy (AppLocker, App Control), creating a runspace**: `Cmdlets/ScriptPolicy.cs` only (guard `ScriptPolicyGuardTests`). Spec `host-lifecycle-contract.md` §Script policy.
 - **Host must survive input** (recursion bound, host log, stuck-command poison): `Parser/NestingGuard.cs` (every recursive descent enters it), `Host/Server/HostLog.cs`, `Host/Runtime/StuckCommandWatchdog.cs`. Spec: `host-lifecycle-contract.md` §No input may take the host down.
 - **Child process + tree (spawn/kill/suspend/identity, Job Object / pgroup)**: `Transpiler/Processes/JobProcess*.cs`; cmdlet children reach it via `Cmdlets/ChildStdio.cs` (`SpawnedChild.KillTree`). Spec: `background-jobs.md` §6, `stdio-messaging.md` §4.6.
 - **Embedding lends its terminal to programs** (vim/htop in an in-process session): `Transpiler/HostTerminal.cs` + `Cmdlets/HostTerminalLookup.cs` (lookup hook, `WritesToHost`). Spec `host-terminal.md`.
