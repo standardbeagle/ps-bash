@@ -1,0 +1,19 @@
+PSBASH-ORACLE-CASSETTE v1
+bash-version: 5.2.21(1)-release
+exit-code: 0
+script-length: 372
+stdout-length: 54
+stderr-length: 0
+==== SCRIPT ====
+seq 50000 | { /usr/bin/true & /usr/bin/true; /usr/bin/true; wait; read a; read b; echo "a=$a b=$b"; /usr/bin/cat >/dev/null; }
+seq 50000 | { for i in 1 2 3 4 5 6 7 8 9 10; do /usr/bin/true & /usr/bin/true & wait; done; /usr/bin/cat; } | /usr/bin/md5sum
+seq 20000 | { for i in 1 2 3 4 5; do /usr/bin/true & /usr/bin/true; done; wait; read a; echo "a=$a"; /usr/bin/wc -l; }
+
+==== STDOUT ====
+a=1 b=2
+c1d4ba52c72ac7bcc71ff2d6c083e684  -
+a=1
+19999
+
+==== STDERR ====
+
