@@ -1,0 +1,52 @@
+PSBASH-ORACLE-CASSETTE v1
+bash-version: 5.2.21(1)-release
+exit-code: 0
+script-length: 867
+stdout-length: 942
+stderr-length: 0
+==== SCRIPT ====
+W="$(mktemp -d)"; cd "$W"
+cat > s.sh <<'EOF'
+s=abcdef
+echo "1 $(( 2-$((-1)) )) $(( $((1+2))*3 )) $(( 2*$((1+2)) )) $(( -$((-5)) )) $(( 2-$((1-2)) ))"
+x=3; echo "2 $(( x$((1)) )) $(( 2**$((1+1)) )) ${s:$((1+1))} ${s: -$((1+1))}"
+echo "3 $(( 1 + $((08)) ))"; echo same3
+x=$(( $((08)) + 1 )); echo same4
+echo "5 $(( 1 + $((1/0)) ))"; echo same5
+echo "6 ${s:$((08))}"; echo same6
+(( $((08)) )); echo same7
+let "y=$((08))"; echo same8
+(( 1 + $((1/0)) )) || echo alt9; echo same9
+[[ $((08)) -eq 1 ]]; echo same10
+[[ 1 -eq $((08)) ]] || echo alt11; echo same11
+f() { echo "12 ${s:$((08))}"; echo in-f12; }; f; echo after12
+echo "13 ${s:$((1)):$((08))}"; echo same13
+for i in ${s:08}; do echo "$i"; done; echo same14
+case x in ${s:08}) echo c ;; esac; echo same15
+case ${s:08} in *) echo c ;; esac; echo same16
+echo "end $?"
+EOF
+bash s.sh 2>&1; echo "rc=$?"
+cd /; rm -rf "$W"
+==== STDOUT ====
+1 3 9 6 5 3
+2 0 4 cdef ef
+s.sh: line 4: 08: value too great for base (error token is "08")
+s.sh: line 5: 08: value too great for base (error token is "08")
+s.sh: line 6: 1/0: division by 0 (error token is "0")
+s.sh: line 7: 08: value too great for base (error token is "08")
+s.sh: line 8: 08: value too great for base (error token is "08")
+s.sh: line 9: 08: value too great for base (error token is "08")
+s.sh: line 10: 1/0: division by 0 (error token is "0")
+s.sh: line 11: 08: value too great for base (error token is "08")
+s.sh: line 12: 08: value too great for base (error token is "08")
+s.sh: line 13: 08: value too great for base (error token is "08")
+s.sh: line 14: 08: value too great for base (error token is "08")
+s.sh: line 15: s: 08: value too great for base (error token is "08")
+s.sh: line 16: s: 08: value too great for base (error token is "08")
+s.sh: line 17: s: 08: value too great for base (error token is "08")
+end 1
+rc=0
+
+==== STDERR ====
+

@@ -151,6 +151,12 @@ internal sealed partial class UnixPtyAdapter : IPty
         SetWinsize(_masterFd, cols, rows);
     }
 
+    public void CloseSlave()
+    {
+        int slaveFd = System.Threading.Interlocked.Exchange(ref _slaveFd, -1);
+        if (slaveFd >= 0) NativeMethods.close(slaveFd);
+    }
+
     public ValueTask DisposeAsync()
     {
         DisposeCore();
@@ -164,11 +170,7 @@ internal sealed partial class UnixPtyAdapter : IPty
 
         // Order: slave first, master last. Closing master before slave can
         // SIGHUP a child whose controlling tty is the slave.
-        int slaveFd = System.Threading.Interlocked.Exchange(ref _slaveFd, -1);
-        if (slaveFd >= 0)
-        {
-            NativeMethods.close(slaveFd);
-        }
+        CloseSlave();
 
         _reader.Dispose(); // returns once no read is going on
         try { _masterStream.Dispose(); } catch { /* swallow — fd already closed */ }

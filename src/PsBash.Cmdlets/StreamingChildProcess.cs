@@ -23,7 +23,8 @@ namespace PsBash.Cmdlets;
 /// <para>
 /// <b>Records.</b> stdout is emitted line by line exactly as <see cref="BashRuntime.EmitBashLines"/> would split the
 /// whole output (CRLF→LF, one record per <c>\n</c>, an unterminated last line flagged); stderr is emitted as it
-/// arrives (a prompt without a newline shows at once), CRLF→LF.
+/// arrives (a prompt without a newline shows at once), CRLF→LF. Output that is written as bytes keeps all of them
+/// (<see cref="ChildOutputForm"/>).
 /// </para>
 /// <para>
 /// <b>Back-pressure.</b> At most <see cref="BufferChars"/> of output wait between the reader threads and the pipeline
@@ -58,16 +59,20 @@ public sealed class StreamingChildProcess : IDisposable
     // Cancelled by Kill: ends Complete's wait for the child's exit.
     private readonly CancellationTokenSource _stop = new();
     private readonly AutoResetEvent _signal = new(false);
-    private readonly ChildOutputAssembler _assembler = new();
+    private readonly ChildOutputAssembler _assembler;
+    private readonly ChildOutputForm _form;
+    private bool _firstLine = true;
     private readonly List<string> _lines = new();
     private Stream? _stdin;
     private int _openStreams;
     private int _killed;
     private bool _completed;
 
-    internal StreamingChildProcess(SpawnedChild child, bool keepStdinOpen)
+    internal StreamingChildProcess(SpawnedChild child, bool keepStdinOpen, ChildOutputForm form = default)
     {
         _child = child;
+        _form = form;
+        _assembler = new ChildOutputAssembler(keepCr: form.KeepsBytes, exactStderr: form.ExactStderr);
         if (keepStdinOpen && child.StandardInput is { } stdin)
             _stdin = stdin.BaseStream;
         else
@@ -88,8 +93,9 @@ public sealed class StreamingChildProcess : IDisposable
     public bool StdinOpen => _stdin is not null;
 
     /// <summary>
-    /// Write <paramref name="bytes"/> to the child's stdin, emitting the child's output while the write waits on a
-    /// full pipe (the child may print before it reads). False — and stdin is closed — when the child no longer
+    /// Hand <paramref name="bytes"/> to the child's stdin. A thread of its own writes them, many small records in one write,
+    /// so a producer of short lines is not held up by each; at most <see cref="InputBytes"/> wait there. While that is full
+    /// the child's output is emitted (it may print before it reads). False, and stdin is closed, once the child no longer
     /// reads it (exited, or closed fd 0): bash's broken pipe. Pipeline thread only.
     /// </summary>
     public bool WriteStdin(Cmdlet cmdlet, byte[] bytes) => WriteStdin(SinkFor(cmdlet), bytes);
@@ -99,26 +105,92 @@ public sealed class StreamingChildProcess : IDisposable
         var stdin = _stdin;
         if (stdin is null) return false;
         if (bytes.Length == 0) return true;
-        if (HasExited()) { CloseStdin(); return false; }
-        var write = Task.Run(() => { stdin.Write(bytes, 0, bytes.Length); stdin.Flush(); });
-        var handles = new WaitHandle[] { _signal, ((IAsyncResult)write).AsyncWaitHandle };
-        while (!write.IsCompleted)
+        if (HasExited()) { AbandonInput(); return false; }
+        if (_inputWriter is null)
         {
-            Drain(sink, final: false);
-            WaitHandle.WaitAny(handles, 200);
+            _inputWriter = new Thread(() => WriteInput(stdin)) { IsBackground = true, Name = "ps-bash streaming child stdin" };
+            _inputWriter.Start();
         }
-        if (write.IsCompletedSuccessfully) return true;
-        _ = write.Exception; // observed: a broken pipe is an expected outcome
-        CloseStdin();
+        while (true)
+        {
+            lock (_input)
+            {
+                if (_inputEnded) break;
+                if (_inputBytes == 0 || _inputBytes + bytes.Length <= InputBytes)
+                {
+                    _input.Enqueue(bytes);
+                    _inputBytes += bytes.Length;
+                    Monitor.PulseAll(_input);
+                    return true;
+                }
+            }
+            Drain(sink, final: false);
+            _signal.WaitOne(200);
+        }
+        AbandonInput();
         return false;
     }
 
-    /// <summary>End of input: the child sees EOF on its stdin. Idempotent.</summary>
+    /// <summary>The most input (bytes) that waits for the writer thread: about a pipe buffer.</summary>
+    internal const int InputBytes = 64 * 1024;
+
+    private readonly Queue<byte[]> _input = new(); // guarded by itself, with the four below
+    private int _inputBytes;
+    private bool _inputClosed;    // no more is coming: close the pipe once the queue is written
+    private bool _inputEnded;     // the writer is done: everything written, or the child stopped reading
+    private Thread? _inputWriter; // pipeline thread
+
+    /// <summary>The writer thread: everything queued goes out in one write, until the end of the input or a broken pipe.</summary>
+    private void WriteInput(Stream stdin)
+    {
+        var batch = new MemoryStream();
+        try
+        {
+            while (true)
+            {
+                batch.SetLength(0);
+                lock (_input)
+                {
+                    while (_input.Count == 0 && !_inputClosed) Monitor.Wait(_input);
+                    if (_input.Count == 0) return;
+                    while (_input.TryDequeue(out var piece)) batch.Write(piece);
+                }
+                stdin.Write(batch.GetBuffer(), 0, (int)batch.Length);
+                stdin.Flush();
+                lock (_input) _inputBytes -= (int)batch.Length;
+                Signal();
+            }
+        }
+        catch (Exception ex) when (ex is IOException or ObjectDisposedException or UnauthorizedAccessException)
+        {
+            // The child reads no more: the producer is told at its next write.
+        }
+        finally
+        {
+            lock (_input) { _inputEnded = true; _input.Clear(); }
+            try { _child.StandardInput?.Close(); } catch { /* broken pipe on the final flush; the handle still closes */ }
+            Signal();
+        }
+    }
+
+    /// <summary>End of input: the child sees EOF on its stdin after what was handed to it. Does not wait. Idempotent.</summary>
     public void CloseStdin()
     {
         if (Interlocked.Exchange(ref _stdin, null) is null) return;
-        // Through the writer that owns the stream, so Process.Dispose does not flush a closed one.
-        try { _child.StandardInput?.Close(); } catch { /* broken pipe on the final flush; the handle still closes */ }
+        if (_inputWriter is null)
+        {
+            // Through the writer that owns the stream, so Process.Dispose does not flush a closed one.
+            try { _child.StandardInput?.Close(); } catch { /* as above */ }
+            return;
+        }
+        lock (_input) { _inputClosed = true; Monitor.PulseAll(_input); }
+    }
+
+    /// <summary>The child is gone or reads no more: what still waits for it is dropped.</summary>
+    private void AbandonInput()
+    {
+        lock (_input) _input.Clear();
+        CloseStdin();
     }
 
     /// <summary>Emit whatever output has arrived, without waiting. Pipeline thread only.</summary>
@@ -204,7 +276,7 @@ public sealed class StreamingChildProcess : IDisposable
     {
         if (!HasExited()) Kill();
         Release();
-        CloseStdin();
+        AbandonInput();
         try { _child.Dispose(); } catch { }
         _signal.Dispose();
         _stop.Dispose();
@@ -323,17 +395,31 @@ public sealed class StreamingChildProcess : IDisposable
                 sink.Stderr(_assembler.Stderr(stderr.ToString()));
                 stderr.Clear();
             }
+            if (_form.Whole)
+            {
+                sink.Stdout(BashRuntime.NewBashObject(chunk.Text, "PsBash.TextOutput", noTrailingNewline: true));
+                continue;
+            }
             _lines.Clear();
             _assembler.Stdout(chunk.Text, _lines);
             foreach (var line in _lines)
-                sink.Stdout(BashRuntime.NewBashObject(line));
+                sink.Stdout(Line(line, terminated: true));
         }
         if (stderr is { Length: > 0 })
             sink.Stderr(_assembler.Stderr(stderr.ToString()));
         if (!final) return;
         sink.Stderr(_assembler.StderrEnd());
         if (_assembler.StdoutEnd() is { } partial)
-            sink.Stdout(BashRuntime.NewBashObject(partial, "PsBash.TextOutput", noTrailingNewline: true));
+            sink.Stdout(Line(partial, terminated: false));
+    }
+
+    /// <summary>One line's record; under <see cref="ChildOutputForm.KeepsBytes"/> with its CR, and the output's mark, beside the text.</summary>
+    private object Line(string text, bool terminated)
+    {
+        int beside = _form.KeepsBytes ? BashRuntime.TakeBeside(ref text, _firstLine, terminated) : 0;
+        _firstLine = false;
+        return BashRuntime.WithBeside(terminated ? BashRuntime.NewBashObject(text)
+            : BashRuntime.NewBashObject(text, "PsBash.TextOutput", noTrailingNewline: true), beside);
     }
 
     private CmdletSink? _cmdletSink;
@@ -374,9 +460,10 @@ internal interface IChildOutputSink
 /// The pure part of <see cref="StreamingChildProcess"/>: turns output chunks, cut wherever the OS pipe cut them,
 /// into the records the buffered path made from the whole text. stdout: one line per <c>\n</c>, a <c>\r</c> before
 /// it dropped, the unterminated rest held for the next chunk (or <see cref="StdoutEnd"/>). stderr: CRLF→LF, a
-/// trailing <c>\r</c> held in case its <c>\n</c> is in the next chunk.
+/// trailing <c>\r</c> held in case its <c>\n</c> is in the next chunk. With <c>keepCr</c> a line keeps its CR, for the caller
+/// to put beside the text; with <c>exactStderr</c> stderr is passed on unchanged.
 /// </summary>
-internal sealed class ChildOutputAssembler
+internal sealed class ChildOutputAssembler(bool keepCr = false, bool exactStderr = false)
 {
     private readonly StringBuilder _line = new();
     private bool _stderrHeldCr;
@@ -389,7 +476,7 @@ internal sealed class ChildOutputAssembler
         {
             if (chunk[i] != '\n') continue;
             _line.Append(chunk, start, i - start);
-            if (_line.Length > 0 && _line[^1] == '\r') _line.Length--;
+            if (!keepCr && _line.Length > 0 && _line[^1] == '\r') _line.Length--;
             completed.Add(_line.ToString());
             _line.Clear();
             start = i + 1;
@@ -409,6 +496,7 @@ internal sealed class ChildOutputAssembler
     /// <summary>The text of a stderr chunk to emit now.</summary>
     public string Stderr(string chunk)
     {
+        if (exactStderr) return chunk;
         if (_stderrHeldCr) { chunk = "\r" + chunk; _stderrHeldCr = false; }
         if (chunk.EndsWith('\r')) { _stderrHeldCr = true; chunk = chunk[..^1]; }
         return chunk.Replace("\r\n", "\n");

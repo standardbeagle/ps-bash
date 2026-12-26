@@ -81,7 +81,8 @@ if (SessionCommands.IsSessionCommand(args))
     return await SessionCommands.RunAsync(args);
 }
 
-var shellArgs = ShellArgs.Parse(args);
+// An argument with an invalid byte keeps it (`bash -c 'printf %s "$1"' _ $'\xff'`): .NET decoded it to U+FFFD (LaunchBytes).
+var shellArgs = ShellArgs.Parse(PsBash.Core.Platform.LaunchBytes.Arguments(args));
 if (shellArgs.Error is not null)
 {
     Console.Error.WriteLine($"ps-bash: {shellArgs.Error}");
@@ -724,7 +725,8 @@ static IReadOnlyList<KeyValuePair<string, string>> CaptureLauncherEnvironment(bo
     {
         if (e.Key is string name && name != "PSBASH_DASH_C" && name != "PSBASH_STDIN_SHELL"
             && name != PsBash.Core.ShellVariables.LauncherParentPidVariable && name != PsBash.Core.ShellVariables.ShellChildVariable)
-            entries.Add(new KeyValuePair<string, string>(name, e.Value as string ?? string.Empty));
+            entries.Add(new KeyValuePair<string, string>(name,
+                PsBash.Core.Platform.LaunchBytes.EnvironmentValue(name, e.Value as string ?? string.Empty)));
     }
     // Everything this shell runs descends from a ps-bash shell: a nested launcher must not run its text as PowerShell.
     entries.Add(new KeyValuePair<string, string>(PsBash.Core.ShellVariables.ShellChildVariable, "1"));
@@ -882,15 +884,15 @@ static async Task<int> RunHostUnderPtyAsync(string hostBinary, ShellArgs shellAr
 
     // PTY-5: forward terminal signals from the launcher (the process actually
     // attached to the user's tty) to the host's foreground process group.
-    // Without this, in raw passthrough mode Ctrl-C is dead, Ctrl-Z cannot
-    // suspend the running job, and a window resize never reaches vim/htop.
+    // Without this a window resize never reaches vim/htop, and a SIGINT or
+    // SIGTSTP sent to the launcher ends or stops it instead of the running job.
     // Paired with modeScope: installed inside the same raw-mode region and
     // disposed in the outer finally so a crashed pump still restores the
     // user's default signal handlers. modeScope.IsActive doubles as the
     // "launcher stdin is a real tty" probe — a pipe-driven launcher has no
     // terminal signals to forward.
     await using var signalForwarder = SignalForwarder.Install(
-        hostPid: spawner.Pid,
+        signalHost: spawner.SignalGroup,
         pty: pty,
         isLauncherStdinTty: modeScope.IsActive);
 
@@ -923,11 +925,22 @@ static async Task<int> RunHostUnderPtyAsync(string hostBinary, ShellArgs shellAr
     }
     finally
     {
+        // Our own handle keeps the terminal open, so its output would never end. A program the shell left behind can hold it
+        // too, so the wait for the last output has a limit (models/races/launcher-exit.kdl).
+        bool outputEnds = !OperatingSystem.IsWindows();
+        if (outputEnds)
+        {
+            var closed = Task.Run(pty.CloseSlave);
+            int secs = int.TryParse(Environment.GetEnvironmentVariable("PSBASH_PTY_LAST_OUTPUT_SECS"), out var s) && s > 0 ? s : 2;
+            try { await Task.WhenAll(closed, stdoutTask).WaitAsync(TimeSpan.FromSeconds(secs)).ConfigureAwait(false); } catch { /* the limit */ }
+        }
+
         // Stop the pumps after the child exits. We don't await stdinTask
         // because the launcher's stdin may block on a read forever; cancel
         // signals it and CopyToAsync will return on its own.
         pumpCts.Cancel();
-        try { await stdoutTask.ConfigureAwait(false); } catch { /* swallow */ }
+        if (!outputEnds)
+            try { await stdoutTask.ConfigureAwait(false); } catch { /* swallow */ }
     }
 
     // PTY-7: crash recovery. If the host exited abnormally — a non-zero exit

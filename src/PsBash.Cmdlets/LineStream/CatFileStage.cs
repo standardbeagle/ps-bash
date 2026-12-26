@@ -144,6 +144,9 @@ internal sealed class CatFileStage : ILineStreamStage
             if (!File.Exists(full)) return null;
             // No final newline → the lane would add one byte. Decline.
             if (!EndsWithNewline(full)) return null;
+            // CRLF, a byte-order mark: the cmdlet passes them on and the reader behind it does not see them; this lane has
+            // one text for both.
+            if (HoldsCrLfOrMark(full)) return null;
 
             resolved[i] = full;
         }
@@ -169,6 +172,31 @@ internal sealed class CatFileStage : ILineStreamStage
         catch
         {
             return false;                                  // unreadable → decline
+        }
+    }
+
+    /// <summary>Whether a line of the file ends in CRLF, or it begins with a byte-order mark (the whole file is read once, bytes only); unreadable answers true, which declines.</summary>
+    private static bool HoldsCrLfOrMark(string path)
+    {
+        try
+        {
+            using var fs = BashFileSystem.OpenRead(path);
+            var buffer = new byte[64 * 1024];
+            int read;
+            bool crBefore = false, first = true;
+            while ((read = fs.Read(buffer, 0, buffer.Length)) > 0)
+            {
+                var bytes = buffer.AsSpan(0, read);
+                if (first && (bytes.StartsWith("\uFEFF"u8) || BashFileSystem.HasUtf16Bom(bytes))) return true;
+                first = false;
+                if ((crBefore && bytes[0] == (byte)'\n') || bytes.IndexOf("\r\n"u8) >= 0) return true;
+                crBefore = bytes[^1] == (byte)'\r';
+            }
+            return false;
+        }
+        catch
+        {
+            return true;
         }
     }
 

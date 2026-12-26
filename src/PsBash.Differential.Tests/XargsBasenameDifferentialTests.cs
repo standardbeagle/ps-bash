@@ -68,6 +68,14 @@ public class XargsBasenameDifferentialTests
     [SkippableFact] public Task Xargs_Default_BackslashEscapedSpace() =>
         Eq("printf 'a\\\\ b\\n' | xargs -n 1 echo");
 
+    // A quote its line never closes ends xargs with an error; it used to run the command on the mangled item.
+    [SkippableFact] public Task Xargs_UnmatchedQuote_EndsWithAnError() =>
+        Eq("printf 'a\\nit\\047s\\nb\\n' | xargs -n1 echo; echo $?; echo \"it's\" | xargs echo; echo $?; "
+            + "printf 'x\\nb \"c\\n' | xargs -I{} echo '[{}]'; echo $?; echo \"it's\" | xargs -r echo; echo $?");
+
+    [SkippableFact] public Task Xargs_QuotedText_KeepsItsBackslashes() =>
+        Eq("printf '%s\\n' '\"C:\\dir\\\\x\" \"e\\\"' | xargs -n1 echo; printf '%s\\n' '\"C:\\dir\"' | xargs -I{} echo '{}'");
+
     // ---- xargs: exit-status aggregate ----
 
     [SkippableFact] public Task Xargs_ExitCode_ChildFailure_Is123() =>

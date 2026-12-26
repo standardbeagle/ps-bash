@@ -110,6 +110,13 @@ terminal is the slave.** Both adapters guarantee that on `DisposeAsync`:
 
 Double-`DisposeAsync` is safe and is covered by a regression test.
 
+**`CloseSlave()` comes before the last read.** Reading the master ends only when nobody holds the slave, and the launcher holds it itself
+since `AllocateAsync`. After the host has ended, `RunHostUnderPtyAsync` therefore calls `CloseSlave()`, passes on what is left of the
+output, and returns. A program the shell left behind can still hold the slave, so that wait is limited to 2 s (`PSBASH_PTY_LAST_OUTPUT_SECS`); output that comes later, or
+that the launcher's own stdout doesn't take within that time, is lost, and keys typed meanwhile go nowhere. The close runs beside the
+reader and inside the limit, because it may wait until the output was read. On Windows `CloseSlave()` does nothing: there the pumps are
+cancelled at once, as before. Model: `models/races/launcher-exit.kdl`.
+
 After dispose:
 - `Input` and `Output` are closed and any further I/O raises
   `ObjectDisposedException`.
@@ -342,13 +349,15 @@ PTY-3 raw-mode scope. Tests: `src/PsBash.Shell.Tests/Pty/SignalForwarderTests.cs
 
 ### 8.1 Why the launcher must forward
 
-In raw passthrough mode the **launcher** is the process attached to the
-user's real tty. The kernel delivers terminal signals — `SIGINT`
-(Ctrl-C), `SIGTSTP` (Ctrl-Z), `SIGWINCH` (resize) — to whoever owns the
-controlling terminal, i.e. the launcher. The host runs under a *separate*
-PTY (PTY-2) and never sees the user's keystrokes as signals. Without
-explicit forwarding, Ctrl-C is dead inside ps-bash and a window resize is
-silent (vim/htop never repaint).
+The **launcher** holds the user's real tty; the host runs under a *separate*
+PTY (PTY-2), so no signal of the user's terminal ever reaches it by itself.
+In raw mode (`cfmakeraw` switches ISIG off) a typed Ctrl-C or Ctrl-Z is a
+byte: it goes through the pump, and the host's own PTY makes the signal of
+it. What does arrive at the launcher as a signal is a resize (`SIGWINCH`),
+and a `SIGINT` / `SIGTSTP` that somebody sends (`kill`) or that the tty
+raises once raw mode was left. Without forwarding, a resize is silent
+(vim/htop never repaint), and such a signal ends or stops the launcher
+instead of the running job.
 
 ### 8.2 POSIX
 
@@ -357,9 +366,9 @@ raw-mode host child:
 
 | Signal | Managed API | Action |
 |--------|-------------|--------|
-| `SIGINT` | `PosixSignalRegistration` (covers `SIGINT`); `ctx.Cancel = true` | `killpg(hostPgid, SIGINT)` — re-deliver to the host's foreground process group. Launcher is *not* terminated. |
-| `SIGTSTP` | raw `signal()` P/Invoke (`PosixSignal` does not enumerate `SIGTSTP`) | `killpg(hostPgid, SIGTSTP)`. Launcher is *not* stopped — a stopped launcher freezes byte pumping forever. |
-| `SIGWINCH` | raw `signal()` P/Invoke | `ioctl(TIOCGWINSZ)` on the launcher tty → `IPty.Resize` (`ioctl(TIOCSWINSZ)`) on the PTY master. The kernel then sends `SIGWINCH` to the host through the slave. |
+| `SIGINT` | `PosixSignalRegistration`; `ctx.Cancel = true` | `PtySpawner.SignalGroup(SIGINT)` — re-deliver to the host's process group. Launcher is *not* terminated. |
+| `SIGTSTP` | `PosixSignalRegistration`; `ctx.Cancel = true` | `PtySpawner.SignalGroup(SIGTSTP)`. Launcher is *not* stopped — a stopped launcher freezes byte pumping forever. |
+| `SIGWINCH` | `PosixSignalRegistration` | `ioctl(TIOCGWINSZ)` on the launcher tty → `IPty.Resize` (`ioctl(TIOCSWINSZ)`) on the PTY master. The kernel then sends `SIGWINCH` to the host through the slave. |
 
 **`ioctl` lives in one helper.** `TIOCGWINSZ`/`TIOCSWINSZ` go through
 `PsBash.Core.Platform.TerminalIoctl` — the only `ioctl` declaration
@@ -372,10 +381,19 @@ pointer, the ninth argument, lands at `[sp]` — the callee's first
 integers in the same registers, so they use the plain three-argument
 form. Live check: `PtyAllocationTests.Posix_WindowSize_SetOnMaster_ReadsBackOnSlave`.
 
-`hostPgid` = the host pid. PTY-2 spawns the host with
-`POSIX_SPAWN_SETSID`, so it is a session/process-group leader and its
-pgid equals its pid; `killpg(hostPid, …)` therefore targets the whole
-foreground job.
+PTY-2 spawns the host with `POSIX_SPAWN_SETSID`, so it is a
+session/process-group leader and its pgid equals its pid.
+
+**Never to a pid that is no longer the host's.** The spawner both waits for
+the host and signals it, under one lock: `SignalGroup` first looks whether
+the host has ended (and then takes its status, so `WaitForExitAsync` still
+returns it) and sends only if it has not. Until a process was waited for,
+its pid cannot be given to another. One gap is left: where `SIGCHLD` was
+inherited ignored, the system reaps the host itself, and it can end between
+the look and the sending. Model: `models/races/signal-forwarding.kdl`
+(`statewalk check`), its states in `models/races/signal-forwarding.md`, with
+variants in `models/races/unprotected/` that lack one rule each and break.
+Tests: `Pty/SignalForwardingModelTests` walks it with real signals.
 
 **Orphaned-process-group caveat.** Because the host is its own session
 leader, its process group is *orphaned* by POSIX definition (no member
@@ -432,10 +450,10 @@ the same `using` region as the PTY-3 raw-mode scope and disposed in the
 outer `finally` so a crashed pump still removes the handlers and the
 user's parent shell regains normal Ctrl-C behaviour. A non-tty launcher
 stdin yields an inactive scope (`Install` returns `Inactive`) that
-installs nothing. The launcher publishes `PublishAot=true`: `SIGINT` uses
-the managed `PosixSignalRegistration`, the raw `signal()` /
-`SetConsoleCtrlHandler` P/Invokes use statically-known delegate types
-(no runtime codegen), so the whole path is AOT-safe.
+installs nothing. The launcher publishes `PublishAot=true`:
+`PosixSignalRegistration` and the `SetConsoleCtrlHandler` P/Invoke (a
+statically-known delegate type) need no runtime codegen, so the whole path
+is AOT-safe.
 
 ### 8.6 Test invocation
 
@@ -443,10 +461,10 @@ the managed `PosixSignalRegistration`, the raw `signal()` /
 ./scripts/test.sh --filter "FullyQualifiedName~SignalForwarderTests"
 ```
 
-POSIX tests run on Linux/WSL2 — they spawn a real session-leader child,
-install a forwarder targeting that pgid, raise the signal in-process, and
-assert the child group received it (the `SIGINT` handler sets
-`ctx.Cancel=true` so the test host is not killed). The Windows Ctrl-C /
+POSIX tests run on Linux and macOS — they spawn a real host under a PTY,
+install a forwarder that signals it, raise the signal in-process, and
+assert the host received it (the handlers set `ctx.Cancel=true`, so the
+test host is neither ended nor stopped). The Windows Ctrl-C /
 `ResizePseudoConsole` runtime verification is CI-gated; the Windows-tagged
 test asserts the headless install/dispose contract.
 
@@ -678,14 +696,28 @@ BOM). A request frame carries headers then a body then `<<<END>>>`:
 
 **A Command / Stdin body arrives exact.** The body is raw lines after the headers, and the reader drops a CR
 before each LF, ends the frame at a `<<<END>>>` line and reads a first line shaped like a header (`ENV:`,
-`SESSION:`, `STDIN-FEED:1`, `BODY:`) as one. A body any of that would change (`HostProtocol.BodyNeedsEncoding`:
-it holds a CR, a `<<<END>>>` line or such a first line) is sent instead as one or more `BODY:<base64>` header
+`SESSION:`, `STDIN-FEED:1`, `BODY:`) as one, and refuses a line over `MaxLineBytes` (1 MB). A body any of that
+would change (`HostProtocol.BodyNeedsEncoding`: it holds a CR, a `<<<END>>>` line, such a first line or a line over
+the cap) is sent instead as one or more `BODY:<base64>` header
 lines (chunks of at most `MaxResponseChunkChars` chars, each line under `MaxLineBytes`), and no raw line follows
 them. Every other body keeps the raw-line wire byte for byte (`protocol-request-c.bin`). One writer,
 `HostProtocol.AppendCommandBody`; tests `HostProtocolTests.RoundTrip_CommandAndStdin_BodyIsExact`. Before this a
 script `v=$'a\r\nb'` (whose transpiled text holds a CR) lost the CR on the way to the host, and
-`[[ $v == $'a\r\nb' ]]` failed. A launcher speaking this to an older host is caught by the build identity in the
-health payload (the host is Obsolete and replaced).
+`[[ $v == $'a\r\nb' ]]` failed, and a CR-free script with a 2 MB line failed outright.
+
+This framing is `ProtocolVersion` 4. Both directions break across it: a version-3 host runs each `BODY:<base64>`
+line as bash text, and a version-4 host decodes a version-3 launcher's raw body whose first line starts with
+`BODY:`. The build identity cannot catch it (the health payload carries only the version string; the file stamp is
+in the sidecar, and a host with no sidecar matches on the payload alone), so the number is what does: the health
+payload and the sidecar both carry it. Every connect path checks it before a command is sent: the optimistic
+fast path (`IpcWorker.ShouldReuseLocally` → `HostOwnership.MetadataMatchesLauncher`, sidecar protocol),
+the health probe (`CheckHealthAsync`, exact `HealthPayload`; any other `ps-bash-host …` answer is Obsolete), which
+the daemon, executor-slot and nested-launcher paths all go through (`EnsureHostReachableAsync`); an Obsolete daemon
+is shut down and replaced under the spawn lock. A per-invocation host (`PSBASH_PER_INVOCATION`, overflow,
+`JobHostSpares` for `BashJobProcess`) is the binary just spawned on a private endpoint, so Obsolete there fails at
+once (`HostUnavailableException`) rather than being sent a command. Interactive mode spawns `ps-bash-host
+--interactive` on the tty and speaks no request frames. Test:
+`LifecycleScaleAndFaultTests.OlderProtocolHost_IsReplaced_NeverSentACommand`.
 
 **Session-mode gating.** `PromptReady` / `Busy` / `HostExiting` /
 `SignalDelivered` are emitted **only** under `SESSION:Interactive`. Under
@@ -735,14 +767,13 @@ that topology only the `host restart` subcommand uses `Daemon`.
 
 ### 10.6 Signal forwarding table
 
-In raw-passthrough mode the launcher owns the user's tty and must forward
-terminal signals to the host (which runs under a separate PTY and never sees the
-keystrokes as signals). Full detail in §8; summary:
+The launcher owns the user's tty and must forward what arrives there as a signal to
+the host, which runs under a separate PTY. Typed keys are bytes in raw mode. Full detail in §8; summary:
 
 | Signal / event | POSIX action | Windows action |
 |----------------|--------------|----------------|
-| `SIGINT` (Ctrl-C) | `killpg(hostPgid, SIGINT)` via `PosixSignalRegistration`; launcher not terminated | ConPTY auto-delivers `CTRL_C_EVENT` to host; launcher installs `SetConsoleCtrlHandler` returning `TRUE` to suppress its own terminate |
-| `SIGTSTP` (Ctrl-Z) | `killpg(hostPgid, SIGTSTP)` via raw `signal()`; launcher not stopped (a stopped launcher freezes the pumps) | n/a |
+| `SIGINT` | `PtySpawner.SignalGroup` via `PosixSignalRegistration`; launcher not terminated | ConPTY auto-delivers `CTRL_C_EVENT` to host; launcher installs `SetConsoleCtrlHandler` returning `TRUE` to suppress its own terminate |
+| `SIGTSTP` | `PtySpawner.SignalGroup` via `PosixSignalRegistration`; launcher not stopped (a stopped launcher freezes the pumps) | n/a |
 | Ctrl-Break | n/a | `CTRL_BREAK_EVENT` crosses ConPTY to host; launcher returns `TRUE` (first-class cancel fallback where Ctrl-C does not propagate) |
 | `SIGWINCH` (resize) | `ioctl(TIOCGWINSZ)` on launcher tty → `IPty.Resize` (`TIOCSWINSZ`) on the master | no `SIGWINCH`; 150 ms poll of `Console.WindowWidth/Height` → `IPty.Resize` (ConPTY `ResizePseudoConsole`) |
 | `SIGHUP` (POSIX) | `ProcessExitGuard` restores the terminal, then default disposition terminates the launcher (PTY-7, §9.2) | n/a |

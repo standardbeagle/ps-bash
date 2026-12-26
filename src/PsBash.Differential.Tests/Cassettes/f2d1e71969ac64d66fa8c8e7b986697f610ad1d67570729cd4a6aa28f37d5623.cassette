@@ -1,0 +1,22 @@
+PSBASH-ORACLE-CASSETTE v1
+bash-version: 5.3.9(1)-release
+exit-code: 0
+script-length: 177
+stdout-length: 14
+stderr-length: 396
+==== SCRIPT ====
+printf 'a\nit\047s\nb\n' | xargs -n1 echo; echo $?; echo "it's" | xargs echo; echo $?; printf 'x\nb "c\n' | xargs -I{} echo '[{}]'; echo $?; echo "it's" | xargs -r echo; echo $?
+==== STDOUT ====
+a
+1
+1
+[x]
+1
+1
+
+==== STDERR ====
+xargs: unmatched single quote; by default quotes are special to xargs unless you use the -0 option
+xargs: unmatched single quote; by default quotes are special to xargs unless you use the -0 option
+xargs: unmatched double quote; by default quotes are special to xargs unless you use the -0 option
+xargs: unmatched single quote; by default quotes are special to xargs unless you use the -0 option
+

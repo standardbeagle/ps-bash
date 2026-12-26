@@ -222,7 +222,8 @@ function Get-BashIndirectValue {
         }
         if ($sub -eq '@' -or $sub -eq '*') { return (@($v) -join ' ') }
         # An indexed subscript is arithmetic (`ref='a[i+1]'`); one that does not parse (`a[~+]`) fails the expansion.
-        if ($sub -match '^-?[0-9]+$') { $i = [long]$sub }
+        # Only a plain decimal skips the evaluator (`ref='a[010]'` is element 8): BashArithmeticParser.PlainDecimal.
+        if ($null -ne ($i = [PsBash.Core.Parser.BashArithmeticParser, PsBash.Transpiler]::PlainDecimal($sub))) { }
         else {
             $global:LASTEXITCODE = 0
             $iv = Invoke-BashArith $rawSub
@@ -374,7 +375,7 @@ function Write-BashXtrace {
 # function, then a builtin / ps-bash command (`false`, `true`, `echo`, `test` are not PowerShell commands of
 # those names), then whatever PowerShell can find (a program on PATH). Returns something `&` can call.
 function Resolve-BashCommand {
-    param([string]$Name, [object[]]$Words, [switch]$Fed, [switch]$Piped, [switch]$KeepStatus, [int]$LoopMode = -1)
+    param([string]$Name, [object[]]$Words, [switch]$Fed, [switch]$Piped, [switch]$KeepStatus, [int]$LoopMode = -1, [switch]$ForRunner)
     # A stale eval-return flag (an `eval return` at the top level leaves it) must not make the command about to run
     # look like a `return` to the check after it (PsEmitter.EmitStatement).
     $global:__BashEvalReturn = $false
@@ -389,10 +390,20 @@ function Resolve-BashCommand {
         # expand (their substitutions set it after); -KeepStatus: the words came from a substitution that already did.
         if ($w.Count -eq 0 -and -not $KeepStatus) { $global:LASTEXITCODE = 0 }
         if (-not $Fed -and -not $Piped -and $w.Count -eq 1) { return Resolve-BashCommand -Name ([string]$w[0]) -LoopMode $LoopMode }
+        # -ForRunner: the caller is Invoke-BashNative (PsBuild.ProgramRunner), which starts a program itself. It
+        # is given the program and the words that lead its operands, not a block.
+        if ($ForRunner -and -not $Fed -and $w.Count -gt 0) {
+            $c = Resolve-BashCommand -Name ([string]$w[0]) -LoopMode $LoopMode
+            if ($c -is [string] -and (Get-Command -Name ([WildcardPattern]::Escape($c)) -ErrorAction Ignore | Select-Object -First 1) -is [System.Management.Automation.ApplicationInfo]) {
+                return , @(@($c) + @($w | Select-Object -Skip 1))
+            }
+        }
+        # -Fed: the block feeds the command, and starts a program the same way.
+        $body = if ($ForRunner -and $Fed) { $script:BashDynamicCommandBody.Replace('& $__bc @__bargs', 'Invoke-BashNative -ExactOutput -- $__bc @__bargs') } else { $script:BashDynamicCommandBody }
         # The words are bash DATA: each is a PowerShell literal made by PsBuild.SingleQuote, the one quoting primitive (it
         # doubles U+2018-U+201B too; doubling only ' let `c='a’;Write-Host x;’b'; echo | "$c"` run Write-Host).
         $pre = foreach ($x in $w) { [PsBash.Core.Parser.PsBuild, PsBash.Transpiler]::SingleQuote([string]$x) }
-        return [scriptblock]::Create('$__bw = @(' + ($pre -join ', ') + ') + @($args); $__blm = ' + $LoopMode + '; $__bfed = ' + $(if ($Fed) { '$true' } else { '$false' }) + "`n" + $script:BashDynamicCommandBody)
+        return [scriptblock]::Create('$__bw = @(' + ($pre -join ', ') + ') + @($args); $__blm = ' + $LoopMode + '; $__bfed = ' + $(if ($Fed) { '$true' } else { '$false' }) + "`n" + $body)
     }
     if ($Name -eq '') {
         # `"$empty"` / `''` as a command: bash looks up the empty name and does not find it.
@@ -546,7 +557,7 @@ if ($__bfed -and $__bfn) {
     # hung under an open, silent launcher stdin.
     $__bplan = $(if ($__bsr = 'PsBash.Core.Parser.StdinReaders' -as [type]) { [string]$__bsr::Plan($__bn, [string[]]$__bargs) } else { 'ProcessStdin' })
     if ($__bplan -eq 'Pipe') {
-        & { $__psbash_q = $global:__BashStdIn; $__psbash_r = $null; while ($__psbash_q -and $__psbash_q.TryDequeue([ref]$__psbash_r)) { $__psbash_r } } | & $__bc @__bargs
+        & { $__psbash_q = $global:__BashStdIn; $__psbash_r = $null; while ($__psbash_q -and $__psbash_q.TryDequeue([ref]$__psbash_r)) { $__psbash_r } } | Invoke-BashNative -PipedInput -- $__bc @__bargs
     } elseif ($__bplan -eq 'ProcessStdin' -and $__bn -ne '') {
         $__psbash_native_stdin = Enter-BashNativeStdin $__bn
         try { & $__bc @__bargs } finally { Exit-BashNativeStdin $__psbash_native_stdin }
@@ -667,7 +678,9 @@ function Invoke-ProcessSub {
     [OutputType([string])]
     param(
         [Parameter(Mandatory)]
-        [scriptblock]$Command
+        [scriptblock]$Command,
+        # The reader reads text (`grep x < <(cat f)`): f's byte-order mark is left out, as on a pipe.
+        [switch]$AsText
     )
 
     $subDir = [System.IO.Path]::Combine(([PsBash.Cmdlets.BashRuntime]::ScratchDir() ?? (Stop-BashWithoutTmp 'process substitution')), 'ps-bash', 'proc-sub')
@@ -696,7 +709,7 @@ function Invoke-ProcessSub {
         # STREAM the producer into the file: each record is encoded (exact bytes, \n boundary unless the
         # record is unterminated — the worker serializer's rule) and written as it is produced, so the
         # whole output is never collected. The consumer still starts after the producer finishes.
-        $writer = [PsBash.Cmdlets.ProcessSubFileWriter]::new($tmp)
+        $writer = [PsBash.Cmdlets.ProcessSubFileWriter]::new($tmp, $AsText)
         & $Command | ForEach-Object { $writer.Add($_) }
         $writer.Dispose()
         $writer = $null
@@ -1097,26 +1110,114 @@ function Add-BashArray {
     return ,[PsBash.Cmdlets.BashIndexedArray]::Append($Current, $Items)
 }
 
+function ConvertTo-BashIntegerArray {
+    <#
+    .SYNOPSIS
+        The elements an array write stores under the integer attribute (`declare -ai a=(1+1 x*2)`, `a+=(…)`,
+        `read -a`, `mapfile`): each element's text evaluated as arithmetic, in order, after every word was expanded
+        (bash). A list stays a list; an indexed (sparse) or associative table is converted in place and returned.
+        An element that is no expression is a failed WORD: inside a line scope the rest of the line is dropped, as
+        bash drops it. -KeepStatus: the status is the command's own (`read`, `mapfile`), unless an element failed.
+        -Before: the array before a builtin that writes some elements only (`mapfile -O N`): an element still equal to
+        its old value was not written and is left alone (bash converts only what is assigned). Under `set -u` an
+        unbound name ends the command (Assert-BashArithBound).
+    #>
+    param($__psbashItems, [Alias('KeepStatus')][switch]$__psbashKeepStatus, [Alias('Before')]$__psbashBefore)
+    $__psbashStatus = $global:LASTEXITCODE
+    $global:__BashExpansionFailed = $false
+    if ($__psbashItems -is [System.Collections.IDictionary]) {
+        foreach ($__psbashK in @($__psbashItems.Keys)) {
+            if ($null -ne $__psbashBefore -and (Test-BashElementKept $__psbashBefore $__psbashK $__psbashItems[$__psbashK])) { continue }
+            $__psbashItems[$__psbashK] = [string]$(Invoke-BashArith ([string]$__psbashItems[$__psbashK]))
+            Assert-BashArithBound
+        }
+        if ($__psbashKeepStatus -and -not $global:__BashExpansionFailed) { $global:LASTEXITCODE = $__psbashStatus }
+        return $__psbashItems
+    }
+    if ($null -eq $__psbashItems) { return $null }
+    $__psbashI = 0
+    $__psbashOut = [object[]]@(foreach ($__psbashV in @($__psbashItems)) {
+        if ($null -ne $__psbashBefore -and (Test-BashElementKept $__psbashBefore $__psbashI $__psbashV)) { $__psbashV }
+        else { [string]$(Invoke-BashArith ([string]$__psbashV)); Assert-BashArithBound }
+        $__psbashI++
+    })
+    if ($__psbashKeepStatus -and -not $global:__BashExpansionFailed) { $global:LASTEXITCODE = $__psbashStatus }
+    return ,$__psbashOut
+}
+
+function Test-BashElementKept {
+    # ConvertTo-BashIntegerArray -Before: element KEY of BEFORE (a list, an indexed table, or a scalar as element 0)
+    # has the text VALUE, so the builtin did not write it. KEY is a number already (an indexed table's key or a
+    # list position), never text.
+    param($__psbashBefore, $__psbashKey, $__psbashValue)
+    $__psbashOld = if ($__psbashBefore -is [System.Collections.IDictionary]) { $__psbashBefore[$__psbashKey] }
+        elseif ($__psbashBefore -is [array]) { if ($__psbashKey -lt $__psbashBefore.Count) { $__psbashBefore[$__psbashKey] } }
+        elseif ($__psbashKey -eq 0) { $__psbashBefore }
+    return $null -ne $__psbashOld -and [string]$__psbashOld -ceq [string]$__psbashValue
+}
+
+function Assert-BashArithBound {
+    # After an integer attribute's Invoke-BashArith: under `set -u` an unbound name was reported (the cmdlet set
+    # $global:__BashUnbound) and ends the command, as the emitted PsBuild.ArithNounsetGuard does (bash 5.2: a script exits 1).
+    if ($global:__BashUnbound) {
+        $__psbashUn = $global:__BashUnbound
+        $global:__BashUnbound = $null
+        throw [PsBash.Cmdlets.BashParamErrorException]::Reported($__psbashUn + ': ', 'unbound variable')
+    }
+}
+
+function Get-BashIntegerElement {
+    <#
+    .SYNOPSIS
+        The value an integer array's element write stores (Set-BashElement -Integer): VALUE as arithmetic, and for
+        `a[i]+=v` the element's old value as arithmetic plus it (bash evaluates the old value first). $null when an
+        expression failed: outside a line scope the failure is marked and nothing is stored (inside one it drops the line).
+        Under `set -u` an unbound name ends the command (Assert-BashArithBound).
+    #>
+    param($__psbashOld, $__psbashNew, [Alias('Append')][switch]$__psbashAppend)
+    $global:__BashExpansionFailed = $false
+    if ($__psbashAppend) {
+        $__psbashO = [string]$(Invoke-BashArith ([string]$__psbashOld)); Assert-BashArithBound
+        if ($global:__BashExpansionFailed) { return $null }
+    }
+    $__psbashN = [string]$(Invoke-BashArith ([string]$__psbashNew)); Assert-BashArithBound
+    if ($global:__BashExpansionFailed) { return $null }
+    if (-not $__psbashAppend) { return $__psbashN }
+    $__psbashSum = [string]$(Invoke-BashArith "($__psbashO)+($__psbashN)")
+    if ($global:__BashExpansionFailed) { return $null }
+    return $__psbashSum
+}
+
 function Set-BashElement {
     <#
     .SYNOPSIS
         `name[key]=value` / `name[key]+=value`. An associative array (hashtable) is keyed by the string; an indexed
         array evaluates the subscript as ARITHMETIC (`a[i+1]`, `a[$n]`), and an index past the end pads the gap
         (a PowerShell array cannot be indexed past its Count). Returns the array/table to assign back.
+        -Integer: the array has the integer attribute (`declare -ai`): the value is evaluated as arithmetic AFTER
+        the subscript (`a[i++]=i` stores 1 at 0), and `+=` adds it to the element's value (Get-BashIntegerElement).
     #>
     param($__psbashTarget, [string]$__psbashKey, $__psbashValue, [Alias('Append')][switch]$__psbashAppend,
         # The element as the script wrote it (`b[$i]`), which a bad subscript is reported as.
-        [Alias('Written')][string]$__psbashWritten)
+        [Alias('Written')][string]$__psbashWritten,
+        [Alias('Integer')][switch]$__psbashInteger)
     if (-not $__psbashWritten) { $__psbashWritten = "[${__psbashKey}]" }
     $__psbashSparse = $__psbashTarget -is [PsBash.Cmdlets.BashSparseArray]
     if ($__psbashTarget -is [System.Collections.IDictionary] -and -not $__psbashSparse) {
+        if ($__psbashInteger) {
+            $__psbashValue = Get-BashIntegerElement $__psbashTarget[$__psbashKey] $__psbashValue -Append:$__psbashAppend
+            if ($null -eq $__psbashValue) { return $__psbashTarget }
+            $__psbashAppend = $false
+        }
         $__psbashTarget[$__psbashKey] = if ($__psbashAppend) { "$($__psbashTarget[$__psbashKey])$__psbashValue" } else { $__psbashValue }
         return $__psbashTarget
     }
     $__psbashIdx = 0L
     # Evaluated as a WORD (`$(`): a failed subscript discards the rest of the line, as in bash (`a[1/0]=x; echo no`
     # prints nothing); outside a line scope it marks the expansion failed and nothing is assigned.
-    if (-not [long]::TryParse($__psbashKey, [ref]$__psbashIdx)) {
+    # Only a plain decimal skips the evaluator (`a[010]=x` is element 8): BashArithmeticParser.PlainDecimal.
+    if ($null -ne ($__psbashPlain = [PsBash.Core.Parser.BashArithmeticParser, PsBash.Transpiler]::PlainDecimal($__psbashKey))) { $__psbashIdx = $__psbashPlain }
+    else {
         $global:__BashExpansionFailed = $false
         $__psbashIdx = [long]$(Invoke-BashArith $__psbashKey -Subscript)
         if ($global:__BashExpansionFailed) { return $__psbashTarget }
@@ -1124,6 +1225,11 @@ function Set-BashElement {
     if ($__psbashSparse) {
         $__psbashAt = $__psbashTarget.Resolve($__psbashIdx)
         if ($null -eq $__psbashAt) { Write-BashBadSubscript $__psbashWritten; return $__psbashTarget }
+        if ($__psbashInteger) {
+            $__psbashValue = Get-BashIntegerElement $__psbashTarget[$__psbashAt] $__psbashValue -Append:$__psbashAppend
+            if ($null -eq $__psbashValue) { return $__psbashTarget }
+            $__psbashAppend = $false
+        }
         $__psbashTarget[$__psbashAt] = if ($__psbashAppend) { "$($__psbashTarget[$__psbashAt])$__psbashValue" } else { $__psbashValue }
         return $__psbashTarget
     }
@@ -1132,6 +1238,11 @@ function Set-BashElement {
     $__psbashVec = [PsBash.Cmdlets.BashIndexedArray]::ToVector($__psbashTarget)
     if ($__psbashIdx -lt 0) { $__psbashIdx += $__psbashVec.Count }
     if ($__psbashIdx -lt 0) { Write-BashBadSubscript $__psbashWritten; return ,$__psbashVec }
+    if ($__psbashInteger) {
+        $__psbashValue = Get-BashIntegerElement $(if ($__psbashIdx -lt $__psbashVec.Count) { $__psbashVec[[int]$__psbashIdx] }) $__psbashValue -Append:$__psbashAppend
+        if ($null -eq $__psbashValue) { return ,$__psbashVec }
+        $__psbashAppend = $false
+    }
     if ($__psbashIdx -gt $__psbashVec.Count) {
         # A gap: a dense array cannot hold it, so the array becomes a sparse one.
         $__psbashSp = [PsBash.Cmdlets.BashSparseArray]::FromList($__psbashVec)

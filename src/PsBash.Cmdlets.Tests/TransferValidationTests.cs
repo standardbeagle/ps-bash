@@ -47,10 +47,28 @@ public class TransferValidationTests : IDisposable
     [Fact]
     public void ResolveTarget_ExistingDir_AppendsBasename_TrailingSeparatorIgnored()
     {
-        var target = TransferValidation.ResolveTarget(P("a", "src") + Path.DirectorySeparatorChar, P("d"), destIsDir: true);
+        var target = TransferValidation.ResolveTarget(P("a", "src") + Path.DirectorySeparatorChar, "a/src/", P("d"), destIsDir: true);
         Assert.Equal(P("d", "src"), target);
-        Assert.Equal(P("new"), TransferValidation.ResolveTarget(P("a"), P("new"), destIsDir: false));
+        Assert.Equal(P("new"), TransferValidation.ResolveTarget(P("a"), "a", P("new"), destIsDir: false));
     }
+
+    // REGRESSION: `cp -r src/. dest` made dest/src instead of copying the contents of src into dest.
+    [Theory]
+    [InlineData("src/.")]
+    [InlineData("src/./")]
+    [InlineData("src/k/..")]
+    [InlineData(".")]
+    [InlineData("..")]
+    public void ResolveTarget_DotOperand_IsTheDestinationItself(string typed)
+        => Assert.Equal(P("d"), TransferValidation.ResolveTarget(P("src"), typed, P("d"), destIsDir: true));
+
+    [Theory]
+    [InlineData("src/.x")]
+    [InlineData("src/x.")]
+    [InlineData("src/...")]
+    [InlineData("./src")]
+    [InlineData("../src/")]
+    public void IsDotOperand_ANameWithDots_IsNot(string typed) => Assert.False(TransferValidation.IsDotOperand(typed));
 
     [Fact]
     public void IsStrictlyInside_RequiresSeparatorBoundary()

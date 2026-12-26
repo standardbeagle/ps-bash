@@ -78,6 +78,7 @@ it forces it off. `PSBASH_GREP_TTY` accepts only those words in lowercase: `TRUE
 | `PSBASH_NO_TITLE` | unset | `1` stops the shell from setting the terminal window title. | [Shell configuration](/ps-bash/guides/shell-configuration/#environment-variable-reference) |
 | `PSBASH_PS_PARAMETER_INSERT` | unset | `full` or `canonical`: Tab completes a PowerShell parameter to its full name instead of its shortest unambiguous form. | [Tab completion](/ps-bash/guides/interactive-shell/#tab-completion) |
 | `PSBASH_PTY` | unset | `1` or `true`: the launcher runs the interactive shell under a pseudo-terminal. Ignored when standard input is not a terminal. | |
+| `PSBASH_PTY_LAST_OUTPUT_SECS` | `2` | With `PSBASH_PTY=1` on Linux and macOS: seconds ps-bash waits after `exit` for the last output while another program still holds the terminal. | |
 | `PSBASH_AI_ENABLE` | off | Flag. Turns on AI command assist. | [AI command assist](/ps-bash/guides/interactive-shell/#ai-command-assist) |
 | `PSBASH_AI_DISABLE` | off | Flag. Turns command assist off, even when `PSBASH_AI_ENABLE` is on. | [AI command assist](/ps-bash/guides/interactive-shell/#ai-command-assist) |
 | `PSBASH_AI_ALLOW_EXEC` | off | Flag. Offers the execute action for a suggestion; without it a suggestion can only be inserted. | [Command assist providers](/ps-bash/guides/shell-configuration/#command-assist-providers) |

@@ -1465,6 +1465,111 @@ empty string skipped the operator entirely and `x=; echo ${x:-d}` printed nothin
 - `${arr[n]}` -> `$arr[n]`, `${arr[@]}` -> `$arr`, `${#arr[@]}` -> `$arr.Count`
 - `${!arr[@]}` -> `$arr.Keys`
 
+### One arithmetic evaluator
+
+**Invariant.** Every bash arithmetic context is evaluated by ONE evaluator: `BashArithmeticParser` (parse) plus
+`BashArith.Evaluate` (value), reached from emitted code as `Invoke-BashArith`. The contexts are `$(( ))`, `(( ))`,
+`let`, the `for ((;;))` clauses, a `[[ a -eq b ]]` operand, `declare -i NAME=VALUE`, the offset and length of a
+slice of a string, an array or the positionals (`${s:o:l}`, `${a[@]:o:l}`, `${@:o:l}`), and an indexed subscript
+that is read, written, unset or named indirectly (`${a[i]}`, `${a[$k]}`, `a[i]=x`, `unset 'a[i]'`, `ref='a[i]'; ${!ref}`).
+
+**Integer arrays.** The integer attribute on an array (`declare -ai`, `local -ai`, `declare -ia`, `declare -Ai`,
+`declare -i` on an existing array) evaluates every element write, looked up in ONE place per form. A list (`a=(…)`,
+`+=(…)`, `a=([2]=x [0]=y)`) is expanded whole, then each element evaluated and stored in written order
+(`PsBuild.IntegerListStore` / `IntegerEntriesStore`: `a=(1 a[0]+1)` is `1 2`, a failing element keeps those before
+it). `read -a`, `mapfile`/`readarray` (also as a lastpipe stage) and keyed tables convert after the write
+(`ConvertTo-BashIntegerArray` via `PsEmitter.ElementValues` / `IntegerArrayAround`; `mapfile -O` only the elements it
+changed). `a[i]=v`, `a[i]+=v`, `a=v` go through `PsBuild.SetElement`'s `integer` flag (`Set-BashElement -Integer`:
+subscript first, then the old value, then the new one). Under `set -u` an unbound name ends the shell, scalar or
+element. `unset NAME` and `declare +i NAME` take the attribute away only when they run unconditionally: a command of
+the top-level list or of a function body's list (`PsEmitter.DropIntegerAttribute`); one in an if, a case arm, a loop
+or after `&&`/`||` keeps it. The attribute is tracked at transpile time (`_intVars`), like the scalar's, so one
+dropped inside a function never reaches its caller, and one dropped in a loop body is kept. Guard:
+`IntegerArrayWriteGuardTests`; differentials `ArithOneEvaluatorDifferentialTests.IntegerArray_EveryElementWriteEvaluates`
+and `IntegerAttribute_UnsetScopeAssocLastpipeOrderAndNounset`. Known gaps: a failing `read -a`/`mapfile` element
+keeps the old array (bash keeps the elements stored before it, and prefixes `read:`/`mapfile:`); a keyed element in an append
+or a mixed list (`a+=([3]=x)`, `a=([3]=x 4)`, `a+=([0]+=z)`) is a plain word for EVERY indexed array (stored as the
+text `[3]=x`; bash: element 3), so an integer array reports it as an arithmetic error.
+
+**The one shortcut.** `BashArithmeticParser.TryPlainDecimal` decides when the evaluator can be skipped: only for a
+canonical decimal literal (`0`, `7`, `-12`; no leading `0`, no `+`, no blanks, within 64 bits). Every evaluator reads
+such text as that number, so skipping it cannot change a result. Everything else goes to the evaluator: `010` is
+octal 8, `08` is an error, `-010` is -8, and `1+1`, `i`, `$j` (j=`1+1`) are expressions. In emitted PowerShell, the
+same test is `PsBuild.ArithPlainDecimal` (`[PsBash.Core.Parser.BashArithmeticParser]::PlainDecimal`, a number or
+`$null`), and an evaluated operand used as a number is `PsBuild.ArithValue` (`[long]$(Invoke-BashArith …)`). It is a
+WORD, so a failed operand abandons the command like `$(( 08 ))`. A slice bound goes through
+`PsEmitter.EmitArithOperandValue`, which names the expansion in its error (`s: 08: value too great for base
+(error token is "08")`, `a[@]: …`, `@: …`) with `Invoke-BashArith -Expansion`.
+
+**Word or command: one rule.** bash 5.2 ends the COMMAND and drops the rest of the input line for an arithmetic
+error in any word: a slice bound, a subscript, `$(( ))`, a `$(( ))` nested in another expression, in an assignment as
+in a command, inside a function, a loop or `case`/`for` words (status 1, the next line runs; `bash -c` ends the shell
+only for a subscript error). A failed `(( ))`, `let` or `[[ -eq ]]` only fails. `InvokeBashArithmeticCommand.
+IsWordExpansion` decides from how the call is written: right after `$(` or `$__psbash_av = ` is a word; `-Label`
+names a COMMAND (`((`, `let`, `[[`), so a labelled call is never a word; `-Expansion` names a slice's parameter and
+is always one. REGRESSION: slices passed their name as `-Label`, so `x=${s:08}; echo same` printed same. A
+`$(( ))` inside an expression is expanded first as a word of its own and pasted as TEXT (`x$((1))` is the name x1,
+`1 + $((08))` fails as `08: …`), not paren grouping. `a[08]=x` is an expression with a bad constant
+(`BashArithmeticParseException.InConstant`), evaluated when the write runs, not refused as a key-only subscript.
+The words of a `case`/`for` record its line. Guard `Core.Tests/Parser/ArithmeticWordGuardTests` (every evaluation of
+a bad constant in a word is word-shaped and unlabelled, every `-Label` is a command's); differential
+`ArithExpansionFailureTests.FailedArithWord_InASliceSubscriptOrNestedWord_DropsTheLine` (script and `-c`),
+`NestedArithWord_IsExpandedFirst_AndItsFailureDropsTheLine`. Known gap: after such an error inside a multi-line
+`case`/`for` header, bash 5.2 reports later lines short by the header's extra lines; ps-bash reports the real line.
+
+**The bug class.** Each context had its own shortcut: `int.TryParse` (slices, literal subscripts), `long.TryParse`
+(`declare -i`, `unset`), `[long]` after `-match '^-?[0-9]+$'` (`${a[$k]}`, the indirect element, `Set-BashElement`),
+`value[0] != '0'` (element operands, which let `-010` through). They read `010` as 10 and `08` as 8. A variable
+slice bound (`${a[@]:$j}`) was cast with `[int]` instead of being evaluated, and a bound such as `1+1` or `i`
+degraded to the whole array. The evaluator itself also pasted a `$x` value with blanks around it, so `16#$h` became
+`16# ff`. bash pastes the text verbatim: `h=ff; $((16#$h))` is 255 and `x=2; $((1$x))` is 12.
+
+**Evaluator semantics (bash 5.2, expr.c).**
+
+- A compound assignment reads its target BEFORE the right side runs: `x=1; $((x += (x=10)))` is 11.
+- `**` is exponentiation by squaring with a wrapping multiply. A negative exponent is an error.
+- `-2**63 / -1` wraps to -2**63, and `% -1` is 0. This also holds for `/=`, `%=`, `let` and `(( ))`.
+- No .NET exception leaves the evaluator. A fault is a `BashArithException` of that expression.
+- `++` / `--` is an increment only after a name or before one (blanks allowed). Anywhere else it is two signs:
+  `++5` is 5, `1--1` is 2, and `5++` is "operand expected".
+- `BASE#DIGITS` up to base 36 reads letters of either case as 10-35. Above base 36, a-z are 10-35, A-Z 36-61,
+  `@` 62 and `_` 63.
+- An assignment operator after anything but a name is "attempted assignment to non-variable". This covers `1=2`,
+  and `0 ? 1 : x = 5`, because the false branch is a conditional. A missing operand after `?` or `:` is
+  "expression expected".
+- The recursion limit names the expression that went one level too deep: `r1=r2 r2=r1; $((r1+1))` is
+  `r2: expression recursion level exceeded (error token is "r2")`.
+- An element target's subscript is evaluated ONCE. For a compound op or `++`/`--`, it is resolved at the read and
+  that element is written (`i=0; a=(10 20 30); (( a[i++] += i ))` leaves `i=1 a=(11 20 30)`). For a plain `=`, it is
+  resolved at the write, after the right side (`(( a[i] = i++ ))` sets `a[1]`). The cmdlet passes the resolver
+  (`InvokeBashArithmeticCommand.ResolveLvalue`, the `resolve` callback of `BashArith.Evaluate`).
+- Only the evaluator's own .NET faults become a `BashArithException`. A fault thrown by a read, write or resolve
+  callback passes on unchanged (it is tagged by an exception filter in `BashArith.Callbacks`, without unwinding).
+- Every recursive EDGE of the parser holds one `NestingGuard.EnterArithmetic` level while it is taken: a paren
+  group, both `?:` operands, `a=`, `**` and a unary sign. A paren costs one level, and the arithmetic budget
+  (`NestingGuard.MaxArithmeticDepth`, 1024) is counted apart from the shell's, so 1000 nested parens parse as in
+  bash. A 100000-deep `0?0:…`, `(((…`, `- - …`, `2**2**…` or `a=a=…` fails cleanly ("nesting too deep"), where
+  bash computes some and crashes on others. A run-time parse that runs out of stack first retries on the large
+  stack (`NestingGuard.WithStackFallback`, as a transpile does). The TREE is evaluated on the caller's thread and
+  its depth is not bounded by the parse alone (a left-deep `1+1+…` run takes no level; inside nested parens it is
+  ~32000 nodes deep within the 64 KB source cap), so `BashArith.Eval` probes the stack per node: out of stack is a
+  clean "nesting too deep (out of stack)" error, never a StackOverflow (guard
+  `ArithOneEvaluatorTests.Evaluate_DeepTree_*`, `HostRobustnessTests` "arith-deep-tree"). Guards: `NestingGuardTests.ArithmeticParse_EveryRecursionEdge*`,
+  `NestingGuardTests.ArithmeticParse_NestedParensAndChains_TheLimitIsOneLevelPerEdge`.
+
+**Emitted shapes.** A slice bound or subscript that is ONE variable (`${a[@]:$i:1}`, `${@:$#}`, `${a[$k]}`) reads it
+and takes `PsBuild.ArithPlainOrValue`: its plain-decimal value without an evaluator call, else the evaluator's
+value. An indexed literal key (`a=([010]=x)`) is its literal only when it is a plain decimal; otherwise it is the
+evaluator's value (element 8; `[08]` is an error). Under `set -u`, `PsBuild.ArithNounsetGuard` holds a WORD's value
+in `$__psbash_av` and a command's (`(( ))`, `let`) in `$__psbash_ac`: the cmdlet reads only the first as a word, and
+only a failed word abandons its command.
+
+**Guard.** `Core.Tests/ArithmeticOperandGuardTests`: no C# `int`/`long` `.Parse`/`.TryParse` of an arithmetic operand
+in `PsEmitter*.cs`, `PsBuild.cs` or the cmdlets that evaluate arithmetic. No emitted `[int]`/`[long]` cast except of
+the evaluator's value or of a non-arithmetic number (an fd, a status, the uid). No `[int]::TryParse` / `-match
+'^-?[0-9]+$'` number test in the emitter or the module except an inventoried non-arithmetic one. Behaviour against
+bash: `Differential.Tests/ArithOneEvaluatorDifferentialTests`, `Cmdlets.Tests/ArithOneEvaluatorTests`.
+
 ### Arithmetic operands the evaluator cannot resolve (`BuildArithFragments`)
 
 `$(( … ))` / `(( … ))` / the `for ((;;))` clauses all funnel through

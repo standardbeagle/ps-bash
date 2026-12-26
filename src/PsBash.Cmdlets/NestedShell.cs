@@ -29,7 +29,7 @@ namespace PsBash.Cmdlets;
 /// </para>
 /// <para>
 /// The launcher still runs what this does not model (<see cref="TryPlan"/> returns null): an interactive or login shell,
-/// the program on stdin, an option other than <c>-e -u -x -v -f</c> / <c>-o NAME</c>, an exported <c>SHELLOPTS</c>, a
+/// the program on stdin, an option other than <c>-e -u -x -v -f</c> / <c>-o NAME</c>, an exported <c>SHELLOPTS</c> with any other option, a
 /// script that does not parse, a <c>.ps1</c>, and a script that uses what is still process-wide here
 /// (<see cref="ProcessWideWords"/>: traps and signals, <c>exec</c>, the file-creation mask, resource limits).
 /// <c>PSBASH_NESTED=process</c> sends every nested shell to the launcher.
@@ -79,6 +79,9 @@ public sealed class NestedShell : IDisposable
     // The shell's $LASTEXITCODE, taken on its own runspace when the script ends (End) or, if that never ran, just before the
     // runspace goes back to the pool: read after that, it could be another job's, or the runspace already closed.
     private int? _exitStatus;
+    // The status of an explicit cmdlet-initiated shell exit (ShellSignalTraps.EndShell: e.g. array subscript error under
+    // `bash -c`), which throws PipelineStoppedException after calling SetShouldExit (a nested runspace uses the default host).
+    private int? _forcedExit;
     // The status of an error that ended the script (a `throw`: `${x?}`, an errexit end), seen in its error stream (Emit).
     private int? _thrown;
     // Whether the script ran to its last line: if not, and an error ended it, that error's status is the shell's (Status).
@@ -103,9 +106,16 @@ public sealed class NestedShell : IDisposable
     internal static Plan? TryPlan(IReadOnlyList<string> argv, string location, bool expectingInput)
     {
         if (string.Equals(BashVariableStore.Get(ModeVariable), "process", StringComparison.OrdinalIgnoreCase)) return null;
-        // An exported SHELLOPTS turns options on at start (ShellArgs.WithInheritedShellOpts in the launcher).
-        if (ShellExports.Get("SHELLOPTS") is not null) return null;
         var sets = new List<string>();
+        // An exported SHELLOPTS turns its options on at start (ShellArgs.WithInheritedShellOpts in the launcher). Here, not in
+        // a launcher process: a process has a pipe for each of its streams, and when only an outer command merges them
+        // (`bash -c '...; bash -c "echo 2"' 2>&1`), a trace line could come after the output it announces.
+        foreach (var name in (ShellExports.Get("SHELLOPTS") ?? "").Split(':', StringSplitOptions.RemoveEmptyEntries))
+        {
+            if (name is "braceexpand" or "hashall" or "interactive-comments") continue;   // on in every shell
+            if (!SetONames.Contains(name)) return null;
+            sets.Add("set -o " + name);
+        }
         bool dashC = false;
         int k = 0;
         for (; k < argv.Count; k++)
@@ -278,7 +288,9 @@ public sealed class NestedShell : IDisposable
                 }
             };
             Interlocked.Increment(ref s_runs);
-            endBox = new StrongBoxEnd((status, ranToEnd) => { shell._exitStatus = status; shell._ranToEnd = ranToEnd; });
+            endBox = new StrongBoxEnd(
+                (status, ranToEnd) => { shell._exitStatus = status; shell._ranToEnd = ranToEnd; },
+                status => shell._forcedExit = status);
             s_endSignals.AddOrUpdate(rs, endBox);
             var input = new PSDataCollection<PSObject>();
             input.Complete();
@@ -300,17 +312,27 @@ public sealed class NestedShell : IDisposable
         }
     }
 
-    private sealed class StrongBoxEnd(Action<int, bool> record)
+    private sealed class StrongBoxEnd(Action<int, bool> record, Action<int> forceExit)
     {
         private int _ended;
 
         public bool Ended => Volatile.Read(ref _ended) != 0;
+
+        public void ForceExit(int status) => forceExit(status);
 
         public void End(int status, bool ranToEnd)
         {
             record(status, ranToEnd);
             Volatile.Write(ref _ended, 1);
         }
+    }
+
+    /// <summary>Records an explicit shell-ending status from a cmdlet (<see cref="ShellSignalTraps.EndShell"/>),
+    /// matching <c>PSHost.SetShouldExit</c> on the outer host (a nested runspace uses the default host).</summary>
+    internal static void RecordExit(int status)
+    {
+        if (Runspace.DefaultRunspace is { } rs && s_endSignals.TryGetValue(rs, out var signal))
+            signal.ForceExit(status);
     }
 
     /// <summary>End on the shell's runspace, in an invocation of its own (the script's is over).</summary>
@@ -460,7 +482,7 @@ public sealed class NestedShell : IDisposable
         if (_started is not null)
         {
             try { _ps.EndInvoke(_started); }
-            catch (PipelineStoppedException) { return 130; }
+            catch (PipelineStoppedException) { return _forcedExit ?? 130; }
             catch (System.Management.Automation.ParseException ex)
             {
                 FileSystemHelpers.WriteStderrBytes(_cmdlet, "ps-bash: parse error: " + ex.Message + "\n");
@@ -479,7 +501,7 @@ public sealed class NestedShell : IDisposable
                 return 1;
             }
         }
-        if (_ps.InvocationStateInfo.State == PSInvocationState.Stopped) return 130;
+        if (_ps.InvocationStateInfo.State == PSInvocationState.Stopped) return _forcedExit ?? 130;
         if (!_ranToEnd && _thrown is int thrown) return FileStatus(thrown);
         int status = _exitStatus ?? 0;
         // bash: a command not found is 127 when nothing set a status after it (SdkWorker's rule).

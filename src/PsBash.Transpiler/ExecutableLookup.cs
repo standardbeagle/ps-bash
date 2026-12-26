@@ -37,7 +37,7 @@ public static class ExecutableLookup
     /// </summary>
     public static IEnumerable<string> PathDirectories()
     {
-        var path = Environment.GetEnvironmentVariable("PATH") ?? "";
+        var path = ScalarOverlay.SessionValue("PATH") ?? "";
         foreach (var dir in path.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
             yield return dir;
     }

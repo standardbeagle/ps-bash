@@ -72,7 +72,8 @@ public static class StdinReaders
         "--glob", "--type", "--threads", "--rcfile", "--init-file",
     };
 
-    // Everything that is a bash builtin or a ps-bash command that does not read stdin as its main input.
+    // Everything that is a bash builtin or a ps-bash command that does not read stdin as its main input. Never a program
+    // ps-bash has no command for: what is listed here gets no exact-bytes feed (`cat bin | cmp - f` read a newline more).
     private static readonly HashSet<string> NeverReaders = new(StringComparer.Ordinal)
     {
         "cd", "echo", "printf", "pwd", "ls", "find", "cp", "mv", "rm", "mkdir", "chmod", "rmdir", "touch", "ln",
@@ -82,7 +83,7 @@ public static class StdinReaders
         "let", "eval", "trap", "unset", "shift", "shopt", "tput", "yes", "pushd", "popd", "dirs",
         "source", ".", "export", "local", "declare", "typeset", "readonly", "set", "alias", "unalias",
         "exit", "return", "break", "continue", "true", "false", ":", "read", "wait", "jobs", "fg", "bg",
-        "id", "ps", "diff", "tar", "xan", "browse", "cmp", "hash", "umask", "ulimit",
+        "id", "ps", "diff", "tar", "xan", "browse", "hash", "umask", "ulimit",
         "history", "exec", "getopts", "compgen", "complete", "builtin", "enable", "help", "logout",
         "psgit", "gtui", "psav", "psffmpeg", "avtui", "balias", "unset", "wait",
     };
@@ -126,7 +127,7 @@ public static class StdinReaders
             case Kind.Always: return true;
             // `tar xf -`, `diff - f`: an explicit stdin operand (`cd -` and `echo -` are not one).
             case Kind.Never when name == "du": return DuReadsStdin(args);
-            case Kind.Never: return name is "tar" or "diff" or "cmp" or "xan" && args.Contains("-");
+            case Kind.Never: return name is "tar" or "diff" or "xan" && args.Contains("-");
             default: return ShouldFeed(name, args);
         }
     }

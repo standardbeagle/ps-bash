@@ -1,0 +1,32 @@
+PSBASH-ORACLE-CASSETTE v1
+bash-version: 5.2.21(1)-release
+exit-code: 0
+script-length: 506
+stdout-length: 117
+stderr-length: 0
+==== SCRIPT ====
+x() { printf '%s:' "$1"; od -An -tx1 | tr -s ' \n' ' '; echo; }
+s=$'\xff'
+export E=$s; /usr/bin/printenv E | x export
+E2=$'\xfc' /usr/bin/printenv E2 | x prefix
+/usr/bin/printf '%s' "$s" | x argv
+/usr/bin/printf '%s' "$s" 2>&1 | x merged
+{ /usr/bin/printf '%s' "$s" | x job; } & wait
+s=$'\xfe' /usr/bin/true; printf '%s' "$s" | x prefix-restore
+{ time /usr/bin/printenv E; } 2>/dev/null | x time
+echo E | xargs /usr/bin/printenv | x xargs
+: > f1; find . -name f1 -exec /usr/bin/printenv E \; | x find-exec
+
+==== STDOUT ====
+export: ff 0a
+prefix: fc 0a
+argv: ff
+merged: ff
+job: ff
+prefix-restore: ff
+time: ff 0a
+xargs: ff 0a
+find-exec: ff 0a
+
+==== STDERR ====
+

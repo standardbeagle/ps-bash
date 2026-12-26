@@ -1,8 +1,10 @@
 #!/bin/bash
-# Every variant in unprotected/ lacks one protection and must break its invariant. Exit 0 when all do.
+# Every variant in unprotected/ lacks one protection and must break an invariant; a deadlock or a model error does not count.
+# Exit 0 when all do.
 here=$(cd "$(dirname "$0")" && pwd); status=0
 for m in "$here"/unprotected/*.kdl; do
-  statewalk check "$m" >/dev/null 2>&1; rc=$?
-  if [ $rc -eq 1 ]; then echo "${m##*/}: breaks, as it must"; else echo "${m##*/}: exit $rc, expected 1 (a violation)"; status=1; fi
+  out=$(statewalk check "$m" 2>&1); rc=$?; broken=$(grep -m1 "^VIOLATION invariant" <<<"$out")
+  if [ $rc -eq 1 ] && [ -n "$broken" ]; then echo "${m##*/}: breaks, as it must (${broken#VIOLATION invariant })"
+  else echo "${m##*/}: exit $rc, expected 1 and a broken invariant"; tail -5 <<<"$out"; status=1; fi
 done
 exit $status

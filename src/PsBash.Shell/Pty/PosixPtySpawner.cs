@@ -1,6 +1,5 @@
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
-using System.Text;
 
 namespace PsBash.Shell.Pty;
 
@@ -41,8 +40,10 @@ namespace PsBash.Shell.Pty;
 internal sealed partial class PosixPtySpawner : PtySpawner
 {
     private readonly int _pid;
-    private int _exited;       // 0 = not yet, 1 = reaped (interlocked)
-    private int _cachedStatus; // populated once Wait succeeds
+    // Held while the host is waited for and while its group is signalled: its pid is its own only until it was waited for.
+    private readonly object _reaping = new();
+    private int _exited;   // 0 = not yet, 1 = waited for
+    private int _exitCode; // set before _exited
 
     private PosixPtySpawner(int pid) { _pid = pid; }
 
@@ -189,7 +190,7 @@ internal sealed partial class PosixPtySpawner : PtySpawner
 
     private static IntPtr MarshalNullTerm(string s)
     {
-        var bytes = Encoding.UTF8.GetBytes(s);
+        var bytes = PsBash.Core.RawBytes.GetBytes(s); // exact bytes: an invalid byte stays itself
         IntPtr p = Marshal.AllocHGlobal(bytes.Length + 1);
         Marshal.Copy(bytes, 0, p, bytes.Length);
         Marshal.WriteByte(p, bytes.Length, 0);
@@ -198,7 +199,7 @@ internal sealed partial class PosixPtySpawner : PtySpawner
 
     private static IntPtr MarshalPinNullTerm(string s, List<GCHandle> pins)
     {
-        var bytes = Encoding.UTF8.GetBytes(s);
+        var bytes = PsBash.Core.RawBytes.GetBytes(s); // exact bytes: an invalid byte stays itself
         var buf = new byte[bytes.Length + 1];
         Buffer.BlockCopy(bytes, 0, buf, 0, bytes.Length);
         buf[bytes.Length] = 0;
@@ -216,36 +217,50 @@ internal sealed partial class PosixPtySpawner : PtySpawner
 
     public override async Task<int> WaitForExitAsync(CancellationToken ct)
     {
-        if (Volatile.Read(ref _exited) != 0)
-            return DecodeStatus(_cachedStatus);
+        if (Volatile.Read(ref _exited) != 0) return _exitCode;
 
         while (true)
         {
             ct.ThrowIfCancellationRequested();
+            if (TryReap()) return _exitCode;
+            await Task.Delay(20, ct).ConfigureAwait(false);
+        }
+    }
 
+    /// <summary>
+    /// Until the host was waited for, its pid can be nobody else's, so the look and the signal are one step under the lock.
+    /// Every order of these steps: <c>models/races/signal-forwarding.kdl</c>.
+    /// </summary>
+    public override bool SignalGroup(int signal)
+    {
+        lock (_reaping)
+        {
+            if (TryReap()) return false;
+            NativeMethods.killpg(_pid, signal);
+            return true;
+        }
+    }
+
+    /// <summary>Whether the host has ended; takes its status the first time.</summary>
+    private bool TryReap()
+    {
+        lock (_reaping)
+        {
+            if (_exited != 0) return true;
             int rc = NativeMethods.waitpid(_pid, out int status, NativeMethods.WNOHANG);
-            if (rc == _pid)
-            {
-                _cachedStatus = status;
-                Volatile.Write(ref _exited, 1);
-                return DecodeStatus(status);
-            }
-            if (rc < 0)
+            if (rc == _pid) _exitCode = DecodeStatus(status);
+            else if (rc == 0) return false;
+            else
             {
                 int err = Marshal.GetLastPInvokeError();
-                if (err == PsBash.Core.Platform.OsSignals.ECHILD)
-                {
-                    // The status is gone (another waiter reaped it, or SIGCHLD was inherited ignored): bash's 0.
-                    Volatile.Write(ref _exited, 1);
-                    return PsBash.Core.Platform.OsSignals.LostChildStatus;
-                }
-                if (err == PsBash.Core.Platform.OsSignals.EINTR) continue;
-                throw new InvalidOperationException(
-                    $"waitpid failed (errno={err}): {Marshal.GetPInvokeErrorMessage(err)}");
+                if (err == PsBash.Core.Platform.OsSignals.EINTR) return false;
+                if (err != PsBash.Core.Platform.OsSignals.ECHILD)
+                    throw new InvalidOperationException($"waitpid failed (errno={err}): {Marshal.GetPInvokeErrorMessage(err)}");
+                // The status is gone (another waiter reaped it, or SIGCHLD was inherited ignored): bash's 0.
+                _exitCode = PsBash.Core.Platform.OsSignals.LostChildStatus;
             }
-
-            try { await Task.Delay(20, ct).ConfigureAwait(false); }
-            catch (OperationCanceledException) { throw; }
+            Volatile.Write(ref _exited, 1);
+            return true;
         }
     }
 
@@ -354,5 +369,8 @@ internal sealed partial class PosixPtySpawner : PtySpawner
 
         [LibraryImport(LibC, SetLastError = true)]
         public static partial int waitpid(int pid, out int status, int options);
+
+        [LibraryImport(LibC, SetLastError = true)]
+        public static partial int killpg(int pgrp, int sig);
     }
 }

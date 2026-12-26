@@ -202,7 +202,9 @@ public sealed partial class BashParser
             // path, whose identifier check reports it.
             if (ParseDeclarationPairs() is { } declPairs && !(isReadonlyKw && declPairs.Any(p => p.Name.Contains('['))))
                 return new Command.ShAssignment(declPairs, IsReadonly: isReadonlyKw || _declSawReadonly, IsAssoc: _declSawAssoc, IsDeclare: true, IsIndexed: _declSawIndexed && !_declSawAssoc,
-                    Redirects: _declRedirects.Count == 0 ? default : [.. _declRedirects], IsGlobal: isReadonlyKw || _declSawGlobal, RequestsGlobal: _declSawGlobal);
+                    Redirects: _declRedirects.Count == 0 ? default : [.. _declRedirects], IsGlobal: isReadonlyKw || _declSawGlobal, RequestsGlobal: _declSawGlobal,
+                    // `declare -ai a=(1+1)`: the integer attribute makes every element write evaluate (PsEmitter.ElementValues).
+                    Attrs: DeclaredValueAttrs());
 
             _pos = saved;
         }
@@ -535,8 +537,9 @@ public sealed partial class BashParser
                 body = BashLexer.JoinHereDocContinuations(body);
             // A body that runs to end of input with no delimiter line and no
             // final newline ("here-document delimited by end-of-file") still
-            // ends its last line with "\n" in bash, like every other line.
-            if (!body.EndsWith('\n'))
+            // ends its last line with "\n" in bash, like every other line, unless
+            // continuations reduced the body to empty.
+            if (body.Length > 0 && !body.EndsWith('\n'))
                 body += "\n";
             if (stripTabs)
                 body = StripHereDocTabs(body);

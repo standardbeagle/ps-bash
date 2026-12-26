@@ -202,6 +202,14 @@ public sealed class InvokeBashBashCommand : BashCmdlet
         // host) has none of them: there the host's own bash runs the script, as
         // awk's pipes and sed's `e` already fall back to /bin/sh. Without it every
         // `bash -c` / `bash script.sh` in such a session failed outright.
+        // An exported SHELLOPTS (`export SHELLOPTS; set -x; bash -c ...`) is the options on NOW: bash keeps the exported
+        // value current as `set` changes them, and the child shell turns each one on at startup. It goes into the shell's
+        // own variable store, from which the child's environment is built. REGRESSION: it went into the process's
+        // environment, which is not the store of a shell nested in this host, so its child got the options of the moment
+        // of the `export`: after `set -f` it still expanded `*`.
+        if (BashVariableStore.IsExported("SHELLOPTS"))
+            BashVariableStore.Set("SHELLOPTS", CurrentShellOpts());
+
         // In the host when it can be (NestedShell): no launcher process, no slot host; the launcher runs the rest.
         if (!_programOnStdin && TryStartInHost(forwarded, keepStdinOpen)) return;
 
@@ -212,14 +220,6 @@ public sealed class InvokeBashBashCommand : BashCmdlet
             FileSystemHelpers.WriteBashError(this, "bash: ps-bash executable not found");
             return;
         }
-
-        // An exported SHELLOPTS (`export SHELLOPTS; set -x; bash -c ...`) is the options on NOW: bash keeps the exported
-        // value current as `set` changes them, and the child shell turns each one on at startup. It goes into the shell's
-        // own variable store, from which the child's environment is built. REGRESSION: it went into the process's
-        // environment, which is not the store of a shell nested in this host, so its child got the options of the moment
-        // of the `export`: after `set -f` it still expanded `*`.
-        if (BashVariableStore.IsExported("SHELLOPTS"))
-            BashVariableStore.Set("SHELLOPTS", CurrentShellOpts());
 
         // Shell out. UseShellExecute=false + redirected streams keeps every
         // user-controlled token bound through ArgumentList (Directive 12).
@@ -252,7 +252,7 @@ public sealed class InvokeBashBashCommand : BashCmdlet
             // no-args / REPL-mode child sees EOF and exits instead of hanging on a read. Under `2>&1` (or any merge) the
             // child's stdout and stderr are ONE pipe, so its lines keep the order it wrote them in.
             _child = BashRuntime.StartChildProcessStreaming(psi, keepStdinOpen,
-                new ChildStdioMode(MergeStderr: StderrMerge.JoinsStdout(this)));
+                new ChildStdioMode(MergeStderr: StderrMerge.JoinsStdout(this)), ChildOutputForm.For(this, exact: false));
         }
         catch (Exception ex)
         {

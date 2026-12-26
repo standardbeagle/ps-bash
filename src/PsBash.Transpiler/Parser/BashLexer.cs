@@ -328,7 +328,7 @@ public static class BashLexer
     /// offset where normal tokenizing resumes (the line after the last delimiter,
     /// or end of input if a delimiter never appears — bash's "here-document
     /// delimited by end-of-file"). Matches bash exactly: the delimiter is compared
-    /// against whole physical lines with no quote or comment interpretation;
+    /// against whole lines with no quote or comment interpretation;
     /// <c>&lt;&lt;-</c> strips leading tabs before the comparison.
     ///
     /// The recorded span is <c>[bodyStart, delimLineStart)</c>: it covers the body
@@ -359,13 +359,13 @@ public static class BashLexer
 
     /// <summary>
     /// Skip one heredoc body starting at <paramref name="pos"/> (the first body line): whole
-    /// lines, no quote or comment interpretation, until a line equal to <paramref name="delim"/>
-    /// (leading tabs stripped for <c>&lt;&lt;-</c>) or end of input. With an unquoted delimiter
-    /// (<paramref name="joinContinuations"/>) a line is what bash reads as one: a backslash-newline
+    /// lines, no quote or comment interpretation, until a line equal to
+    /// <paramref name="delim"/> (leading tabs stripped for <c>&lt;&lt;-</c>) or end of input. With an unquoted
+    /// delimiter (<paramref name="joinContinuations"/>) a line is what bash reads as one: a backslash-newline
     /// joins the next physical line onto it (<see cref="JoinHereDocContinuations"/>), so <c>a\</c>
-    /// then <c>EOF</c> is the body line <c>aEOF</c>, not the end. Returns the offset just past the
-    /// delimiter line; <paramref name="bodyEnd"/> is where the delimiter line starts (the end of
-    /// the body text).
+    /// then <c>EOF</c> is the body line <c>aEOF</c> and <c>E\</c> then <c>OF</c> ends the body.
+    /// Returns the offset just past the delimiter line; <paramref name="bodyEnd"/> is where
+    /// the delimiter line starts (the end of the body text).
     /// </summary>
     private static int SkipHeredocBody(string input, int pos, string delim, bool stripTabs, bool joinContinuations, out int bodyEnd)
     {
@@ -401,8 +401,6 @@ public static class BashLexer
         {
             char c = input[i];
             if (c == '\n') return i;
-            // `\` takes the next character with it (`\\` is a pair), and a following newline (CRLF too) with it as well:
-            // the line goes on past it.
             if (c == '\\' && i + 1 < input.Length)
                 i += input[i + 1] == '\r' && i + 2 < input.Length && input[i + 2] == '\n' ? 2 : 1;
         }
@@ -412,9 +410,7 @@ public static class BashLexer
     /// <summary>
     /// The text of an unquoted-delimiter here-document as bash reads it: every backslash-newline (a line continuation)
     /// removed, a backslash taking the character after it with it, so <c>\\</c> before a newline is a literal backslash
-    /// and the newline stays. bash removes them as it reads each line (before the <c>&lt;&lt;-</c> tab strip, the
-    /// delimiter match and expansion); <c>\$</c>, <c>\`</c> and <c>\\</c> are left for expansion.
-    /// The one rule the lexer's delimiter match and the parser's body share.
+    /// and the newline stays.
     /// </summary>
     public static string JoinHereDocContinuations(string text)
     {
@@ -438,6 +434,7 @@ public static class BashLexer
         }
         return sb.ToString();
     }
+
     /// <summary>
     /// Is the next token an argument or a case pattern (not a command start)? True right after a
     /// non-reserved word; or after <c>in</c> (a for-list / the first case pattern) or a case-arm
@@ -839,15 +836,8 @@ public static class BashLexer
             if (c == '$' && pos + 1 < len && input[pos + 1] == '\'')
             {
                 int open = pos + 1;
-                pos += 2; // skip $'
-                while (pos < len && input[pos] != '\'')
-                {
-                    if (input[pos] == '\\' && pos + 1 < len)
-                        pos++; // skip the escaped character
-                    pos++;
-                }
-                if (pos >= len) throw UnterminatedQuote(input, open, '\'');
-                pos++; // skip closing '
+                pos = ScanAnsiCQuoted(input, pos, out bool ansiClosed);
+                if (!ansiClosed) throw UnterminatedQuote(input, open, '\'');
                 continue;
             }
 
@@ -932,64 +922,22 @@ public static class BashLexer
         if (i >= end || !(char.IsAsciiLetter(input[i]) || input[i] == '_')) return 0;
         while (i < end && (char.IsAsciiLetterOrDigit(input[i]) || input[i] == '_')) i++;
         if (i >= end || input[i] != '[') return 0;
-        int close = SubscriptClose(input, i);
-        return close < 0 ? -1 : close < end ? 0 : close + 1;
-    }
-
-    /// <summary>
-    /// THE reader of an array subscript: for the <c>[</c> at <paramref name="open"/>, the index of the <c>]</c> that
-    /// closes it, or -1 when nothing does. As bash's <c>skipsubscript</c>: brackets nest, and quoted text
-    /// (<c>'…'</c>, <c>"…"</c>, <c>$'…'</c>), a backslash-escaped character and <c>$( )</c> / <c>${ }</c> / <c>`…`</c>
-    /// are taken whole, so a <c>]</c> or <c>=</c> inside them is subscript text (<c>m['a]=b']=c</c> keys <c>a]=b</c>).
-    /// Every reader of a <c>NAME[subscript]=</c> word or an array literal's <c>[KEY]=</c> element (lexer, parser,
-    /// emitter: <see cref="ArraySubscript"/>) finds the close here; a scan of its own for <c>]=</c> or <c>]</c> was
-    /// quote-blind (guard ArraySubscriptGuardTests).
-    /// </summary>
-    internal static int SubscriptClose(string text, int open)
-    {
-        int len = text.Length, depth = 0;
-        for (int i = open; i < len; i++)
+        int depth = 0;
+        for (int j = i; j < input.Length; j++)
         {
-            char c = text[i];
+            char c = input[j];
+            if (j >= end && depth == 0) return 0;
             switch (c)
             {
-                case '\\':
-                    i++;
+                case '\\': j++; break;
+                case '\'' or '"':
+                    int q = input.IndexOf(c, j + 1);
+                    if (q < 0) return -1;
+                    j = q;
                     break;
-                case '$' when i + 1 < len && text[i + 1] == '\'':
-                    // $'…': a backslash escapes the next character, so `\'` does not close it.
-                    for (i += 2; i < len && text[i] != '\''; i++)
-                        if (text[i] == '\\') i++;
-                    if (i >= len) return -1;
-                    break;
-                case '$' when i + 1 < len && text[i + 1] == '(':
-                    i = ScanDollarParen(text, i) - 1;
-                    break;
-                case '$' when i + 1 < len && text[i + 1] == '{':
-                    i = ScanDollarBrace(text, i) - 1;
-                    break;
-                case '`':
-                    i = ScanBacktick(text, i) - 1;
-                    break;
-                case '\'':
-                {
-                    int next = ScanSingleQuoted(text, i, out bool closed);
-                    if (!closed) return -1;
-                    i = next - 1;
-                    break;
-                }
-                case '"':
-                {
-                    int next = ScanDoubleQuoted(text, i, out bool closed);
-                    if (!closed) return -1;
-                    i = next - 1;
-                    break;
-                }
-                case '[':
-                    depth++;
-                    break;
+                case '[': depth++; break;
                 case ']':
-                    if (--depth == 0) return i;
+                    if (--depth == 0) return j < end ? 0 : j + 1;
                     break;
             }
         }
@@ -1021,7 +969,10 @@ public static class BashLexer
     }
 
     /// <summary>Advance past a `...` backtick command substitution (no nesting; escapes honored).</summary>
-    private static int ScanBacktick(string input, int pos)
+    internal static int ScanBacktick(string input, int pos) => ScanBacktick(input, pos, out _);
+
+    /// <summary>As <see cref="ScanBacktick(string, int)"/>; <paramref name="closed"/> is false when the input ends first.</summary>
+    internal static int ScanBacktick(string input, int pos, out bool closed)
     {
         int len = input.Length;
         pos++; // opening `
@@ -1031,40 +982,97 @@ public static class BashLexer
                 pos++; // skip escaped char
             pos++;
         }
-        if (pos < len)
+        closed = pos < len;
+        if (closed)
             pos++; // closing `
-        return pos;
+        return Math.Min(pos, len);
     }
 
-    /// <summary>Advance past a ${...} parameter expansion. input[pos]=='$', [pos+1]=='{'.</summary>
-    private static int ScanDollarBrace(string input, int pos)
+    /// <summary>Advance past a ${...} parameter expansion (one past its closing <c>}</c>, or the input's end when it
+    /// never closes). input[pos]=='$', [pos+1]=='{'. The extent is <see cref="DollarBraceClose"/>'s.</summary>
+    internal static int ScanDollarBrace(string input, int pos)
     {
+        int close = DollarBraceClose(input, pos);
+        return close < 0 ? input.Length : close + 1;
+    }
+
+    /// <summary>
+    /// THE extent of a <c>${…}</c> parameter expansion: the index of the <c>}</c> closing the <c>${</c> whose <c>$</c>
+    /// is at <paramref name="dollar"/>, or -1 when the input ends first. Every reader of a <c>${…}</c> extent asks this
+    /// (lexer words, the word parser, assignment-value and subscript splitting, brace items, heredoc bodies,
+    /// arithmetic); guard <c>DollarBraceExtentGuardTests</c>, spec <c>parser-grammar.md</c> §Parameter expansion extent.
+    /// <para>
+    /// bash (parse_matched_pair with P_FIRSTCLOSE): the FIRST unquoted, unescaped <c>}</c> closes it. A bare <c>{</c> in
+    /// the operand does not nest (<c>${u:-{a,b}}</c> is <c>${u:-{a,b}</c> then a literal <c>}</c>; <c>${x/ /{1,2\}}</c>
+    /// closes at its last <c>}</c>); only a nested <c>${…}</c> does. Quoted text, <c>\x</c>, <c>$'…'</c>, <c>$( )</c>,
+    /// <c>$(( ))</c> and backticks are taken whole, so their <c>}</c> is text.
+    /// </para>
+    /// <para>REGRESSION: the lexer and the word parser each counted every <c>{</c> as nesting, so <c>${x/ /{1,2\}}</c>
+    /// never closed and swallowed the rest of the script as one word.</para>
+    /// </summary>
+    internal static int DollarBraceClose(string input, int dollar)
+    {
+        // ${x:-${y:-…}} recurses: bounded (NestingGuard).
+        using var nesting = NestingGuard.Enter();
         int len = input.Length;
-        pos += 2; // skip ${
-        int depth = 1;
-        while (pos < len && depth > 0)
+        int pos = dollar + 2; // skip ${
+        while (pos < len)
         {
             char c = input[pos];
-            // A brace inside a quoted span is literal, not a nesting delimiter:
-            // `${x:-"}"}` closes at the LAST `}`, not the one inside the quotes.
-            // Skip quoted / escaped spans so the depth count stays balanced.
-            if (c == '\'') { pos = ScanSingleQuoted(input, pos); continue; }
-            if (c == '"') { pos = ScanDoubleQuoted(input, pos); continue; }
-            if (c == '\\' && pos + 1 < len) { pos += 2; continue; }
-            if (c == '{') depth++;
-            else if (c == '}') depth--;
-            if (depth > 0) pos++;
+            switch (c)
+            {
+                case '}':
+                    return pos;
+                case '\\':
+                    pos += 2;
+                    continue;
+                case '\'':
+                    pos = ScanSingleQuoted(input, pos);
+                    continue;
+                case '"':
+                    pos = ScanDoubleQuoted(input, pos);
+                    continue;
+                case '`':
+                    pos = ScanBacktick(input, pos);
+                    continue;
+                case '$' when pos + 1 < len && input[pos + 1] == '{':
+                    int inner = DollarBraceClose(input, pos);
+                    if (inner < 0) return -1;
+                    pos = inner + 1;
+                    continue;
+                case '$' when pos + 1 < len && input[pos + 1] == '(':
+                    pos = ScanDollarParen(input, pos);
+                    continue;
+                case '$' when pos + 1 < len && input[pos + 1] == '\'':
+                    pos = ScanAnsiCQuoted(input, pos, out _);
+                    continue;
+            }
+            pos++;
         }
-        if (pos < len)
-            pos++; // skip closing }
-        return pos;
+        return -1;
+    }
+
+    /// <summary>Advance past an ANSI-C quoted <c>$'…'</c> (input[pos]=='$', [pos+1]=='\''): one past the first
+    /// unescaped <c>'</c> (<c>$'it\'s'</c> is one string), or the input's end with <paramref name="closed"/> false.</summary>
+    internal static int ScanAnsiCQuoted(string input, int pos, out bool closed)
+    {
+        int len = input.Length;
+        pos += 2; // skip $'
+        while (pos < len && input[pos] != '\'')
+        {
+            if (input[pos] == '\\' && pos + 1 < len)
+                pos++; // skip the escaped character
+            pos++;
+        }
+        closed = pos < len;
+        return closed ? pos + 1 : len;
     }
 
     /// <summary>
     /// Advance past $((...)) arithmetic or $(...) command substitution.
     /// input[pos]=='$', input[pos+1]=='('.
     /// </summary>
-    private static int ScanDollarParen(string input, int pos)
+    internal static int ScanDollarParen(string input, int pos)
     {
         int len = input.Length;
         if (pos + 2 < len && input[pos + 2] == '(' && IsArithSub(input, pos))
@@ -1178,8 +1186,8 @@ public static class BashLexer
                 int after = ReadRawHeredocDelimiter(input, pos + (stripTabs ? 3 : 2), out var rawDelim);
                 if (rawDelim.Length > 0)
                 {
-                    var (heredocDelim, heredocExpand) = ParseHeredocDelimiter(rawDelim);
-                    (heredocs ??= new()).Add((heredocDelim, stripTabs, heredocExpand));
+                    var (delim, expand) = ParseHeredocDelimiter(rawDelim);
+                    (heredocs ??= new()).Add((delim, stripTabs, expand));
                 }
                 pos = after;
                 continue;
@@ -1193,6 +1201,8 @@ public static class BashLexer
             if (c == '"') { pos = ScanDoubleQuoted(input, pos); continue; }
             if (c == '`') { pos = ScanBacktick(input, pos); continue; }
             if (c == '$' && pos + 1 < len && input[pos + 1] == '(') { pos = ScanDollarParen(input, pos); continue; }
+            // A `${…}` is one unit: the `)` of `$(echo ${u:-)})` is operand text (DollarBraceClose).
+            if (c == '$' && pos + 1 < len && input[pos + 1] == '{') { pos = ScanDollarBrace(input, pos); continue; }
             if (c == 'c' && IsWordAt(input, pos, "case")) { caseDepths.Add(depth); pos += 4; continue; }
             if (c == 'e' && IsWordAt(input, pos, "esac")) { if (caseDepths.Count > 0) caseDepths.RemoveAt(caseDepths.Count - 1); pos += 4; continue; }
             if (c == '(') { depth++; pos++; continue; }
@@ -1257,8 +1267,22 @@ public static class BashLexer
             // quotes or a nested `[` does not close it.
             if (i < value.Length && value[i] == '[')
             {
-                int close = SubscriptClose(value, i);
-                i = close < 0 ? value.Length : close + 1;
+                int depth = 0;
+                while (i < value.Length)
+                {
+                    char c = value[i];
+                    if (c == '\\') { i += 2; continue; }
+                    if (c is '\'' or '"')
+                    {
+                        int j = i + 1;
+                        while (j < value.Length && value[j] != c) j += c == '"' && value[j] == '\\' ? 2 : 1;
+                        i = j + 1;
+                        continue;
+                    }
+                    if (c == '[') depth++;
+                    else if (c == ']' && --depth == 0) { i++; break; }
+                    i++;
+                }
             }
 
             // Support += as well as plain =
@@ -1304,10 +1328,14 @@ public static class BashLexer
         tokens[^1] = last with { Kind = BashTokenKind.IoNumber };
     }
 
-    private static bool IsRedirectOperator(BashTokenKind kind) => RedirectOperators.IsRedirect(kind);
+    private static bool IsRedirectOperator(BashTokenKind kind) =>
+        IsRedirectKind(kind) || kind is BashTokenKind.TLess or BashTokenKind.AmpGreat or BashTokenKind.AmpDGreat;
 
-    /// <summary>The operators a digit word right before them is the descriptor of: the one table, <see cref="RedirectOperators"/>.</summary>
-    private static bool IsRedirectKind(BashTokenKind kind) => RedirectOperators.TakesFdPrefix(kind);
+    private static bool IsRedirectKind(BashTokenKind kind) =>
+        kind is BashTokenKind.Less or BashTokenKind.Great
+            or BashTokenKind.DLess or BashTokenKind.DGreat
+            or BashTokenKind.LessAnd or BashTokenKind.GreatAnd
+            or BashTokenKind.DLessDash;
 
     private static bool IsAllDigits(string s)
     {

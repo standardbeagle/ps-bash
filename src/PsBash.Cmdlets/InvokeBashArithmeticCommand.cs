@@ -49,6 +49,16 @@ public sealed class InvokeBashArithmeticCommand : BashCmdlet
     [Parameter]
     public string? Label { get; set; }
 
+    /// <summary>
+    /// The parameter expansion whose slice bound the expression is (<c>s</c>, <c>a[@]</c>, <c>@</c>), which bash names
+    /// in an error as a <see cref="Label"/> is named: <c>s.sh: line 2: s: 08: value too great for base</c>. Unlike a
+    /// label it names no command: the bound is part of a WORD, so a failure abandons the command (or drops the line) as
+    /// <c>$(( 08 ))</c> does. REGRESSION: slices passed the name as <c>-Label</c>, which made every slice error a
+    /// command's, and <c>x=${s:08}; echo same</c> printed same.
+    /// </summary>
+    [Parameter]
+    public string? Expansion { get; set; }
+
     /// <summary>The expression is an array subscript (<c>${a[1/0]}</c>, <c>a[1/0]=x</c>): see
     /// <see cref="FileSystemHelpers.MarkExpansionFailed(PSCmdlet, bool)"/>.</summary>
     [Parameter]
@@ -56,7 +66,7 @@ public sealed class InvokeBashArithmeticCommand : BashCmdlet
 
     /// <summary>Every arithmetic error is the shell's diagnostic: its prefix, then the label (<see cref="ShellDiagnostic"/>).</summary>
     private void ReportError(string body)
-        => FileSystemHelpers.WriteBashError(this, ShellDiagnostic.Prefix(SessionState) + (Label is null ? "" : Label + ": ") + body);
+        => FileSystemHelpers.WriteBashError(this, ShellDiagnostic.Prefix(SessionState) + ((Label ?? Expansion) is { } named ? named + ": " : "") + body);
 
     protected override void EndProcessing()
     {
@@ -71,9 +81,11 @@ public sealed class InvokeBashArithmeticCommand : BashCmdlet
         // Set directly, not through SetLastExitCode: that would clear the mark an EARLIER word of the same
         // command left (`echo $((1/0)) $((1+1))` is still abandoned).
         FileSystemHelpers.SetLastExitCode(this, 0);
+        string expanded = expr;
         try
         {
-            long result = BashArith.Evaluate(SubstituteExpressionVariables(expr), ReadVar, WriteVar, ReadRawVar);
+            expanded = SubstituteExpressionVariables(expr);
+            long result = BashArith.Evaluate(expanded, ReadVar, WriteVar, ReadRawVar, ResolveLvalue);
             WriteObject(result);
         }
         catch (UnboundVariableException)
@@ -82,7 +94,10 @@ public sealed class InvokeBashArithmeticCommand : BashCmdlet
         }
         catch (ArithRecursionException ex)
         {
-            ReportError($"{ex.Token}: expression recursion level exceeded (error token is \"{ex.Token}\")");
+            // bash names the expression whose operand went one level too deep, and the error token from that operand on.
+            string named = ex.Expression ?? expanded;
+            string token = ex.Token ?? OperandOnward(named, ex.Name);
+            ReportError($"{named}: expression recursion level exceeded (error token is \"{token}\")");
             if (IsWordExpansion()) FileSystemHelpers.MarkExpansionFailed(this);
         }
         catch (BashArith.BashArithException ex)
@@ -99,10 +114,16 @@ public sealed class InvokeBashArithmeticCommand : BashCmdlet
     /// True for <c>$(( expr ))</c>, which the emitter writes as <c>$(Invoke-BashArith ...)</c> (under nounset:
     /// <c>$__psbash_av = Invoke-BashArith ...</c>). The command and condition forms (<c>(( expr ))</c>,
     /// <c>[[ a -eq b ]]</c>: <c>@(Invoke-BashArith ...)</c>, <c>[long](Invoke-BashArith ...)</c>) are not words:
-    /// only a failed WORD abandons the command it belongs to.
+    /// only a failed WORD abandons the command it belongs to. A <see cref="Label"/> names the COMMAND evaluating the
+    /// expression (<c>((</c>, <c>let</c>, <c>[[</c>), so a labelled call is never a word, whatever text surrounds it;
+    /// a slice bound (<see cref="Expansion"/>) always is one.
+    /// REGRESSION: under a nounset-capable script every arithmetic call is wrapped as <c>$__psbash_av = ...</c>, so
+    /// <c>(( 1/0 )) 2>/dev/null; echo x</c> was taken for a failed word and the echo was dropped.
     /// </summary>
     private bool IsWordExpansion()
     {
+        if (Expansion is not null) return true;
+        if (Label is not null) return false;
         var before = (MyInvocation.Line ?? "").AsSpan();
         int at = MyInvocation.OffsetInLine - 1;
         if (at < 0 || at > before.Length) return false;
@@ -119,36 +140,61 @@ public sealed class InvokeBashArithmeticCommand : BashCmdlet
     private sealed class UnboundVariableException : Exception { }
 
     /// <summary>
-    /// bash expands <c>$x</c> / <c>${x}</c> TEXTUALLY before parsing, so x='1 + 2' gives <c>$(( $x * 3 ))</c> = 7,
-    /// not 9. Only a value that is more than one plain integer needs this; a plain integer reads the same either way.
+    /// bash expands <c>$x</c> / <c>${x}</c> TEXTUALLY before parsing: the value takes the reference's place verbatim, so
+    /// x='1 + 2' gives <c>$(( $x * 3 ))</c> = 7, h=ff gives <c>$(( 16#$h ))</c> = 255 and x=2 gives <c>$(( 1$x ))</c> = 12.
+    /// It pasted " value " with blanks around it, which split the token beside it (<c>16# ff</c>: "invalid integer
+    /// constant"). An unset or empty variable keeps its reference, which reads as 0 (and is unbound under <c>set -u</c>).
     /// </summary>
     private string SubstituteExpressionVariables(string expr)
     {
         if (expr.IndexOf('$') < 0) return expr;
-        return System.Text.RegularExpressions.Regex.Replace(expr, @"\$(?:\{([A-Za-z_]\w*)\}|([A-Za-z_]\w*))(?![\w\[])", m =>
+        string expanded = System.Text.RegularExpressions.Regex.Replace(expr, @"\$(?:\{([A-Za-z_]\w*)\}|([A-Za-z_]\w*))(?![\w\[])", m =>
         {
             string name = m.Groups[1].Success ? m.Groups[1].Value : m.Groups[2].Value;
             string? raw = ReadRawVar(name);
-            if (string.IsNullOrEmpty(raw) || System.Text.RegularExpressions.Regex.IsMatch(raw, @"^\s*-?\d+\s*$")) return m.Value;
-            return " " + raw + " ";
-        });
+            return string.IsNullOrEmpty(raw) ? m.Value : raw;
+        }).TrimStart();
+        // A value of blanks leaves no expression, which is 0 (`x=' '; $(( $x ))`).
+        return expanded.Length == 0 ? "0" : expanded;
     }
 
     /// <summary>bash's MAX_EXPR_RECURSION_LEVEL: a value that is an expression naming itself (<c>loop='i<=100&&(s+=i,i++,loop)'</c>)
-    /// recurses until this depth, then the expansion fails (<c>a=b b=a; $((a))</c>: "expression recursion level exceeded").</summary>
+    /// recurses until this depth, then the expansion fails (<c>a=b b=a; $((a))</c>: "expression recursion level exceeded").
+    /// The top-level expression is the first level, so the read at depth <c>MaxRecursionDepth - 1</c> is the one that fails.</summary>
     private const int MaxRecursionDepth = 1024;
 
-    /// <summary>A variable's value nested past <see cref="MaxRecursionDepth"/> (or past what the stack holds).</summary>
-    private sealed class ArithRecursionException(string token) : Exception(token)
+    /// <summary>
+    /// A variable's value nested past <see cref="MaxRecursionDepth"/> (or past what the stack holds). bash reports the
+    /// expression that named <see cref="Name"/> and the error token from that name on (expr.c <c>pushexp</c> fails
+    /// before the value replaces the expression): <c>r1=r2 r2=r1</c> is <c>r2: ... (error token is "r2")</c>,
+    /// <c>r1='r2+1' r2='r1+1'</c> is <c>r2+1: ... (error token is "r2+1")</c>.
+    /// </summary>
+    private sealed class ArithRecursionException(string name) : Exception(name)
     {
-        public string Token { get; } = token;
+        public string Name { get; } = name;
+        public string? Expression { get; set; }
+        public string? Token { get; set; }
+    }
+
+    /// <summary>The text of <paramref name="expression"/> from operand <paramref name="name"/> on (all of it when absent).</summary>
+    private static string OperandOnward(string expression, string name)
+    {
+        for (int at = expression.IndexOf(name, StringComparison.Ordinal); at >= 0;
+             at = expression.IndexOf(name, at + 1, StringComparison.Ordinal))
+        {
+            bool startsName = at == 0 || !(char.IsLetterOrDigit(expression[at - 1]) || expression[at - 1] == '_');
+            int end = at + name.Length;
+            bool endsName = end >= expression.Length || !(char.IsLetterOrDigit(expression[end]) || expression[end] == '_');
+            if (startsName && endsName) return expression[at..];
+        }
+        return expression;
     }
 
     private long ReadVar(string name) => ReadVar(name, 0);
 
     private long ReadVar(string name, int depth)
     {
-        if (depth >= MaxRecursionDepth || !System.Runtime.CompilerServices.RuntimeHelpers.TryEnsureSufficientExecutionStack())
+        if (depth >= MaxRecursionDepth - 1 || !System.Runtime.CompilerServices.RuntimeHelpers.TryEnsureSufficientExecutionStack())
             throw new ArithRecursionException(name);
 
         string? raw = ReadRawVar(name);
@@ -166,23 +212,23 @@ public sealed class InvokeBashArithmeticCommand : BashCmdlet
         var trimmed = raw?.Trim();
         if (string.IsNullOrEmpty(trimmed)) return 0;
         // A leading 0 is octal (x=010 is 8, x=08 is an error), so only a plain decimal is read directly.
-        if (!HasLeadingZero(trimmed)
-            && long.TryParse(trimmed, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var direct))
+        if (PsBash.Core.Parser.BashArithmeticParser.TryPlainDecimal(trimmed, out var direct))
             return direct;
 
         // Otherwise evaluate the value itself as an arithmetic expression. A value that is not one (x='a b',
         // x='a[<(echo)]=1') fails the whole expansion, as in bash ("syntax error in expression", status 1); it read as 0.
         // bash names the value's expression with its trailing blanks (x=' 5 / 0  ': `5 / 0  : division by 0`).
-        return BashArith.Evaluate(raw!.TrimStart(),
-            n => ReadVar(n, depth + 1),
-            WriteVar,
-            ReadRawVar);
-    }
-
-    private static bool HasLeadingZero(string s)
-    {
-        int i = s.Length > 0 && s[0] is '-' or '+' ? 1 : 0;
-        return s.Length > i + 1 && s[i] == '0';
+        string text = raw!.TrimStart();
+        try
+        {
+            return BashArith.Evaluate(text, n => ReadVar(n, depth + 1), WriteVar, ReadRawVar, ResolveLvalue);
+        }
+        catch (ArithRecursionException ex) when (ex.Expression is null)
+        {
+            ex.Expression = text;
+            ex.Token = OperandOnward(text, ex.Name);
+            throw;
+        }
     }
 
     /// <summary>`name[subscript]` as the evaluator passes an array element.</summary>
@@ -199,7 +245,27 @@ public sealed class InvokeBashArithmeticCommand : BashCmdlet
         return false;
     }
 
-    private BashArrayElement.Vars ElementVars => new(ReadVar, WriteVar, ReadRawVar);
+    private BashArrayElement.Vars ElementVars => new(ReadVar, WriteVar, ReadRawVar, ResolveLvalue);
+
+    /// <summary>
+    /// An assignment target as the element it names, its subscript evaluated ONCE (<c>a[i++]</c> -> <c>a[0]</c>, i now 1):
+    /// a compound assignment or <c>++</c>/<c>--</c> then reads and writes that element (BashArith's resolve callback).
+    /// REGRESSION: read and write each re-evaluated the subscript, so <c>(( a[i++] += i ))</c> ran i++ twice and wrote
+    /// the next element. A plain name, a plain decimal subscript and an associative key (expanded text, never evaluated)
+    /// are already what they name.
+    /// </summary>
+    private string ResolveLvalue(string name)
+    {
+        if (name.IndexOf('[') < 0 || !TrySplitElement(name, out var baseName, out var subscript)) return name;
+        if (PsBash.Core.Parser.BashArithmeticParser.TryPlainDecimal(subscript, out _)) return name;
+        if (BashVariableLookup.ArrayHolder(SessionState, BashShellState.ResolveNameref(baseName)) is System.Collections.IDictionary)
+            return name;
+        string sub = ExpandSubscript(subscript, out _);
+        long index;
+        try { index = BashArith.Evaluate(sub, ReadVar, WriteVar, ReadRawVar, ResolveLvalue); }
+        catch (BashArith.BashArithException ex) { ex.InSubscript = true; throw; }
+        return baseName + "[" + index.ToString(CultureInfo.InvariantCulture) + "]";
+    }
 
     /// <summary>
     /// A subscript read from a VALUE (<c>x='a[$(cmd)]'; $(( x ))</c>) with a command substitution in it: bash expands it

@@ -146,7 +146,7 @@ public sealed class WriteBashFdCommand : BashCmdlet
         if (InputObject is null || _bad) return;
         try
         {
-            int std = _std != 0 ? _std : BashFdTable.Current.Write(Descriptor, BashRuntime.RecordBytes(InputObject));
+            int std = _std != 0 ? _std : BashFdTable.Current.Write(Descriptor, BashRuntime.WrittenBytes(InputObject));
             if (std == 1)
                 WriteObject(InputObject);   // a duplicate of stdout: the record just continues down the pipeline
             else if (std == 2)

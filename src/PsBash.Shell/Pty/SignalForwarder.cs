@@ -8,20 +8,15 @@ namespace PsBash.Shell.Pty;
 /// PTY-5: launcher-side terminal-signal forwarding. The follow-on PTY-3
 /// explicitly deferred.
 ///
-/// <para>In raw passthrough mode the launcher is the process attached to the
-/// user's real tty, so the kernel delivers terminal signals
-/// (<c>SIGINT</c> on Ctrl-C, <c>SIGTSTP</c> on Ctrl-Z, <c>SIGWINCH</c> on
-/// window resize) to the <i>launcher</i> — never to the host. Without
-/// explicit forwarding, Ctrl-C is dead inside ps-bash and a window resize is
-/// silent (vim / htop never repaint). This type installs launcher-side
-/// handlers for the lifetime of the raw-mode host child and re-delivers:</para>
+/// <para>The launcher holds the user's real tty, so terminal signals arrive at the <i>launcher</i>, never at the host.
+/// In raw mode a typed Ctrl-C or Ctrl-Z is a byte and goes through the pump; what arrives as a signal is a window resize,
+/// and a <c>SIGINT</c> / <c>SIGTSTP</c> somebody sends (<c>kill</c>) or the tty raises once raw mode was left. This type
+/// installs launcher-side handlers for the lifetime of the raw-mode host child and re-delivers:</para>
 ///
 /// <list type="bullet">
 ///   <item><description><b>POSIX</b> <c>SIGINT</c> / <c>SIGTSTP</c> →
-///     <c>killpg(hostPgid, sig)</c>. The host is a session / process-group
-///     leader (PTY-2's <c>posix_spawn</c> + <c>POSIX_SPAWN_SETSID</c>), so its
-///     pgid equals its pid and the whole foreground job receives the
-///     signal.</description></item>
+///     the host's process group, through <see cref="PtySpawner.SignalGroup"/>,
+///     which sends nothing once the host was waited for.</description></item>
 ///   <item><description><b>POSIX</b> <c>SIGWINCH</c> → read the launcher tty's
 ///     window size via <c>ioctl(TIOCGWINSZ)</c> and push it onto the PTY
 ///     master via <see cref="IPty.Resize"/> (which issues
@@ -46,14 +41,11 @@ namespace PsBash.Shell.Pty;
 /// and the user's parent shell regains normal Ctrl-C behaviour. An inactive
 /// scope (non-tty launcher stdin) installs nothing and disposes as a no-op.</para>
 ///
-/// <para><b>AOT:</b> the launcher publishes with <c>PublishAot=true</c>. POSIX
-/// signal delivery uses <see cref="PosixSignalRegistration"/> where it covers
-/// the signal (<c>SIGINT</c>) and raw <c>sigaction</c> P/Invoke via
-/// <c>[LibraryImport]</c> source-generated marshalling for <c>SIGTSTP</c> /
-/// <c>SIGWINCH</c> which <see cref="PosixSignal"/> does not enumerate. No
-/// runtime codegen, no reflection — AOT-safe.</para>
+/// <para><b>AOT:</b> the launcher publishes with <c>PublishAot=true</c>. POSIX signals come through
+/// <see cref="PosixSignalRegistration"/>: no runtime codegen, no reflection, and the handlers are ordinary code on a
+/// thread-pool thread, so they may take a lock.</para>
 /// </summary>
-internal sealed partial class SignalForwarder : IDisposable, IAsyncDisposable
+internal sealed class SignalForwarder : IDisposable, IAsyncDisposable
 {
     private readonly List<IDisposable> _registrations = new();
     private readonly Action _detach;
@@ -80,6 +72,7 @@ internal sealed partial class SignalForwarder : IDisposable, IAsyncDisposable
     /// </summary>
     public int WinchForwardedCount => Volatile.Read(ref _winchCount);
     private int _winchCount;
+    private readonly object _resizing = new();
 
     /// <summary>Whether this scope installed any handlers.</summary>
     public bool IsActive { get; }
@@ -106,11 +99,9 @@ internal sealed partial class SignalForwarder : IDisposable, IAsyncDisposable
     /// Install launcher-side signal forwarding for the lifetime of a raw-mode
     /// host child.
     /// </summary>
-    /// <param name="hostPid">
-    /// PID of the host spawned under the PTY. On POSIX this is also the host's
-    /// process-group id because PTY-2 spawns it as a session leader
-    /// (<c>POSIX_SPAWN_SETSID</c>); <c>killpg(hostPid, sig)</c> therefore
-    /// targets the whole foreground job.
+    /// <param name="signalHost">
+    /// Sends a signal (the OS's number) to the host's process group and says whether it did:
+    /// <see cref="PtySpawner.SignalGroup"/>. POSIX only.
     /// </param>
     /// <param name="pty">
     /// The PTY whose master receives resize updates on <c>SIGWINCH</c>.
@@ -120,8 +111,9 @@ internal sealed partial class SignalForwarder : IDisposable, IAsyncDisposable
     /// <c>false</c> (pipe-driven launcher, test host) an <see cref="Inactive"/>
     /// scope is returned — there is no controlling tty to receive signals.
     /// </param>
-    public static SignalForwarder Install(int hostPid, IPty pty, bool isLauncherStdinTty)
+    public static SignalForwarder Install(Func<int, bool> signalHost, IPty pty, bool isLauncherStdinTty)
     {
+        ArgumentNullException.ThrowIfNull(signalHost);
         ArgumentNullException.ThrowIfNull(pty);
 
         if (!isLauncherStdinTty)
@@ -130,7 +122,7 @@ internal sealed partial class SignalForwarder : IDisposable, IAsyncDisposable
         if (OperatingSystem.IsWindows())
             return InstallWindows(pty);
 
-        return InstallPosix(hostPid, pty);
+        return InstallPosix(signalHost, pty);
     }
 
     // ------------------------------------------------------------------
@@ -138,81 +130,30 @@ internal sealed partial class SignalForwarder : IDisposable, IAsyncDisposable
     // ------------------------------------------------------------------
 
     [UnsupportedOSPlatform("windows")]
-    private static SignalForwarder InstallPosix(int hostPid, IPty pty)
+    private static SignalForwarder InstallPosix(Func<int, bool> signalHost, IPty pty)
     {
-        SignalForwarder? self = null;
+        var self = new SignalForwarder(active: true, detach: static () => { });
 
-        // SIGINT: PosixSignalRegistration covers it. Cancel=true so the
-        // launcher's own process does NOT terminate — we only re-deliver to
-        // the host's process group. The host's foreground job handles the
-        // SIGINT (cancels the running pipeline); the launcher keeps pumping.
-        var sigint = PosixSignalRegistration.Create(PosixSignal.SIGINT, ctx =>
+        // Cancel: the signal's own action is not taken here. The launcher must neither end nor stop; stopped, it would no
+        // longer pump the host's output.
+        self._registrations.Add(PosixSignalRegistration.Create(PosixSignal.SIGINT, ctx =>
         {
             ctx.Cancel = true;
-            PosixNative.killpg(hostPid, PosixNative.SIGINT);
-            Interlocked.Increment(ref self!._sigintCount);
-        });
-
-        // SIGTSTP and SIGWINCH are not enumerated by PosixSignal, so they need
-        // raw sigaction. We install a single native trampoline per signal that
-        // forwards and (for SIGWINCH) resizes. The handler runs on the signal
-        // stack — it only does async-signal-safe work: a libc killpg / ioctl
-        // and a relaxed counter increment via a static field.
-        PosixNative.InstallRawHandler(PosixNative.SIGTSTP, OnSigtstp);
-        PosixNative.InstallRawHandler(PosixNative.SIGWINCH, OnSigwinch);
-
-        // Static bridge: the raw C handler is a static function pointer, so it
-        // reaches instance state through these statics. Only one raw forwarder
-        // is alive at a time (one host child under PTY), guarded by the
-        // launcher's single interactive path.
-        s_hostPid = hostPid;
-        s_pty = pty;
-
-        void Detach()
+            if (signalHost(OsSignals.ToNative(OsSignals.SIGINT))) Interlocked.Increment(ref self._sigintCount);
+        }));
+        self._registrations.Add(PosixSignalRegistration.Create(PosixSignal.SIGTSTP, ctx =>
         {
-            sigint.Dispose();
-            PosixNative.RestoreDefault(PosixNative.SIGTSTP);
-            PosixNative.RestoreDefault(PosixNative.SIGWINCH);
-            s_pty = null;
-            s_self = null;
-        }
-
-        self = new SignalForwarder(active: true, Detach);
-        s_self = self;
-        self._registrations.Add(sigint);
+            ctx.Cancel = true;
+            if (signalHost(OsSignals.ToNative(OsSignals.SIGTSTP))) Interlocked.Increment(ref self._sigtstpCount);
+        }));
+        self._registrations.Add(PosixSignalRegistration.Create(PosixSignal.SIGWINCH, _ => self.ForwardWinch(pty)));
 
         // Prime the PTY with the launcher's current window size: a resize that
         // happened between PTY allocation and handler install would otherwise
         // be missed until the next SIGWINCH.
-        ForwardWinch();
+        self.ForwardWinch(pty);
 
         return self;
-    }
-
-    // Static bridge for the raw (sigaction) handlers. A POSIX signal handler
-    // is a bare function pointer with no closure; these statics carry the
-    // per-launch context. The launcher runs exactly one interactive PTY child
-    // at a time, so a single set of statics is sufficient and correct.
-    private static int s_hostPid;
-    private static IPty? s_pty;
-    private static SignalForwarder? s_self;
-
-    [UnsupportedOSPlatform("windows")]
-    private static void OnSigtstp(int sig)
-    {
-        // Re-deliver Ctrl-Z to the host's foreground process group so the
-        // running job is suspended (POSIX job control). The launcher itself
-        // is NOT stopped — if it were, byte pumping would freeze and the user
-        // could never resume.
-        PosixNative.killpg(s_hostPid, PosixNative.SIGTSTP);
-        var s = s_self;
-        if (s is not null) Interlocked.Increment(ref s._sigtstpCount);
-    }
-
-    [UnsupportedOSPlatform("windows")]
-    private static void OnSigwinch(int sig)
-    {
-        ForwardWinch();
     }
 
     /// <summary>
@@ -222,25 +163,25 @@ internal sealed partial class SignalForwarder : IDisposable, IAsyncDisposable
     /// PTY yields a silent no-op.
     /// </summary>
     [UnsupportedOSPlatform("windows")]
-    private static void ForwardWinch()
+    private void ForwardWinch(IPty pty)
     {
-        var pty = s_pty;
-        if (pty is null) return;
-
-        if (!PsBash.Core.Platform.TerminalIoctl.TryGetWindowSize(0, out ushort cols, out ushort rows, out _))
-            return;
-        if (cols is 0 or > (ushort)short.MaxValue || rows is 0 or > (ushort)short.MaxValue) return;
-
-        try
+        // Two handlers may run at once: read and set are one step, or the older size could be set last.
+        lock (_resizing)
         {
-            pty.Resize((short)cols, (short)rows);
-            var s = s_self;
-            if (s is not null) Interlocked.Increment(ref s._winchCount);
-        }
-        catch
-        {
-            // PTY disposed mid-resize, or master fd closed. The host child is
-            // on its way out; dropping the resize is the correct fallback.
+            if (!PsBash.Core.Platform.TerminalIoctl.TryGetWindowSize(0, out ushort cols, out ushort rows, out _))
+                return;
+            if (cols is 0 or > (ushort)short.MaxValue || rows is 0 or > (ushort)short.MaxValue) return;
+
+            try
+            {
+                pty.Resize((short)cols, (short)rows);
+                Interlocked.Increment(ref _winchCount);
+            }
+            catch
+            {
+                // PTY disposed mid-resize, or master fd closed. The host child is
+                // on its way out; dropping the resize is the correct fallback.
+            }
         }
     }
 
@@ -378,72 +319,6 @@ internal sealed partial class SignalForwarder : IDisposable, IAsyncDisposable
             try { r.Dispose(); } catch { /* best-effort */ }
         }
         _registrations.Clear();
-    }
-
-    // ------------------------------------------------------------------
-    // POSIX libc
-    // ------------------------------------------------------------------
-
-    [UnsupportedOSPlatform("windows")]
-    private static partial class PosixNative
-    {
-        private const string LibC = "libc";
-
-        // OS signal numbers from the one table (Platform/OsSignals). SIGTSTP is 18 on macOS, where 20 is SIGCHLD:
-        // the old hardcoded 20 replaced the runtime's SIGCHLD handler and never saw Ctrl-Z.
-        public static readonly int SIGINT = OsSignals.ToNative(OsSignals.SIGINT);
-        public static readonly int SIGTSTP = OsSignals.ToNative(OsSignals.SIGTSTP);
-        public static readonly int SIGWINCH = OsSignals.ToNative(OsSignals.SIGWINCH);
-
-        // Raw POSIX handler trampoline. The C signature is void(*)(int) with
-        // the platform default (Cdecl) calling convention. [UnmanagedFunctionPointer]
-        // pins the convention so the AOT compiler emits a correct reverse
-        // P/Invoke stub; the delegate type is statically known so no runtime
-        // codegen is needed.
-        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-        public delegate void SignalHandler(int sig);
-
-        // Keep managed delegates rooted for the lifetime of the registration —
-        // the OS holds a native pointer into them.
-        private static readonly Dictionary<int, SignalHandler> s_rooted = new();
-        private static readonly object s_gate = new();
-
-        public static void InstallRawHandler(int sig, SignalHandler handler)
-        {
-            lock (s_gate)
-            {
-                s_rooted[sig] = handler;
-                IntPtr fn = Marshal.GetFunctionPointerForDelegate(handler);
-                // signal() is the portable, async-signal-safe-to-install
-                // primitive. sigaction() is richer but signal() is sufficient
-                // for "forward this signal" and has identical numbers across
-                // Linux/macOS/BSD. SIG_ERR == (void*)-1 indicates failure.
-                IntPtr prev = signal(sig, fn);
-                if (prev == (IntPtr)(-1))
-                {
-                    // Could not install — drop the root; the signal keeps its
-                    // default disposition. Forwarding for this signal is then
-                    // a no-op, which is a safe degradation.
-                    s_rooted.Remove(sig);
-                }
-            }
-        }
-
-        public static void RestoreDefault(int sig)
-        {
-            lock (s_gate)
-            {
-                // SIG_DFL == (void*)0.
-                signal(sig, IntPtr.Zero);
-                s_rooted.Remove(sig);
-            }
-        }
-
-        [LibraryImport(LibC, SetLastError = true)]
-        public static partial int killpg(int pgrp, int sig);
-
-        [LibraryImport(LibC, SetLastError = true)]
-        public static partial IntPtr signal(int signum, IntPtr handler);
     }
 
     // ------------------------------------------------------------------

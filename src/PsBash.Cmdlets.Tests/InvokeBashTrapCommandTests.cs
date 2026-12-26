@@ -235,4 +235,17 @@ public class InvokeBashTrapCommandTests : IClassFixture<SharedPwshFixture>
     [InlineData("NOPE", null)]
     public void NormalizeSignal_SharesKillsTable(string spec, string? expected)
         => Assert.Equal(expected, InvokeBashTrapCommand.NormalizeSignal(spec));
+
+    [Fact]
+    public void Trap_PrintSpecificSignals_PrintsRequestedOnlyAndRejectsInvalid()
+    {
+        var raw = RunRaw(
+            "Invoke-BashTrap 'echo e' EXIT; Invoke-BashTrap 'echo i' INT; " +
+            "Invoke-BashTrap -p -- INT NOSUCH EXIT 2>&1; $global:LASTEXITCODE");
+        var text = raw.Select(o => o.ToString()!).ToList();
+        Assert.Contains(text, l => l.Contains("echo i") && l.Contains("SIGINT"));
+        Assert.Contains(text, l => l.Contains("echo e") && l.Contains("EXIT"));
+        Assert.Contains(text, l => l.Contains("NOSUCH: invalid signal specification"));
+        Assert.Equal("1", text[^1]);
+    }
 }

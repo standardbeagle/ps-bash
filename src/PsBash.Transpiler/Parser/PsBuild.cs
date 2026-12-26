@@ -485,6 +485,9 @@ public static class PsBuild
         || emitted.Contains("$(Invoke-BashArith", StringComparison.Ordinal)
         || emitted.Contains("$__psbash_av = Invoke-BashArith", StringComparison.Ordinal)
         || (emitted.Contains("Set-BashElement ", StringComparison.Ordinal) && s_computedElementKey.IsMatch(emitted))
+        // An integer array's write evaluates its values as words (`a[0]=1/0`, `a=(1/0)`): a failure drops the line.
+        || (emitted.Contains("Set-BashElement ", StringComparison.Ordinal) && emitted.Contains(" " + IntegerElementSwitch, StringComparison.Ordinal))
+        || emitted.Contains(IntegerElementsFunction, StringComparison.Ordinal)
         || (s_elementOperandBuiltin.IsMatch(emitted) && s_elementOperand.IsMatch(emitted));
 
     /// <summary>
@@ -586,9 +589,27 @@ public static class PsBuild
     public static string ArithPlainDecimal(string textExpr)
         => "[PsBash.Core.Parser.BashArithmeticParser, PsBash.Transpiler]::PlainDecimal(" + textExpr + ")";
 
-    public static string ArithNounsetGuard(string invocation) =>
-        "$($__psbash_av = " + invocation + "; if ($global:__BashUnbound) { $__psbash_un = $global:__BashUnbound; $global:__BashUnbound = $null; "
-        + "throw [PsBash.Cmdlets.BashParamErrorException]::Reported($__psbash_un + ': ', 'unbound variable') }; $__psbash_av)";
+    /// <summary>
+    /// The value of an arithmetic operand whose text is a run-time string (<c>$i</c> in <c>${a[$i]}</c> or
+    /// <c>${a[@]:$i:1}</c>): <see cref="ArithPlainDecimal"/> when it is a canonical decimal (no evaluator call, the hot
+    /// loop case), else <see cref="ArithValue"/> of <paramref name="invocation"/>, the one evaluator on the same text.
+    /// </summary>
+    public static string ArithPlainOrValue(string textExpr, string invocation)
+        => "(" + ArithPlainDecimal(textExpr) + " ?? " + ArithValue(invocation) + ")";
+
+    /// <summary>
+    /// An arithmetic evaluation under <c>set -u</c>: an unbound operand ends the command. <paramref name="word"/> is
+    /// false for the command and condition forms (<c>(( expr ))</c>, <c>let</c>, <c>for (( ))</c>), which hold their
+    /// value in <c>$__psbash_ac</c>: the cmdlet's IsWordExpansion reads <c>$__psbash_av = </c> as a WORD, and a failed
+    /// word abandons its command. REGRESSION: in a script with <c>set -u</c> anywhere, <c>(( 1/0 )); echo $?</c>
+    /// lost the echo (bash: status 1, the line goes on).
+    /// </summary>
+    public static string ArithNounsetGuard(string invocation, bool word = true)
+    {
+        string value = word ? "$__psbash_av" : "$__psbash_ac";
+        return "$(" + value + " = " + invocation + "; if ($global:__BashUnbound) { $__psbash_un = $global:__BashUnbound; $global:__BashUnbound = $null; "
+            + "throw [PsBash.Cmdlets.BashParamErrorException]::Reported($__psbash_un + ': ', 'unbound variable') }; " + value + ")";
+    }
 
     /// <summary>
     /// The save / <c>try</c> / restore of <see cref="ShellStateScope"/> WITHOUT its child <c>&amp; { }</c>: for a
@@ -789,9 +810,92 @@ public static class PsBuild
     /// `a=z` / `a+=z` where a may be an array: an array (or associative array) takes the value as element 0 (key "0");
     /// otherwise <paramref name="scalarWrite"/>, the ordinary scalar assignment, runs.
     /// </summary>
-    public static string WriteElementZeroOrScalar(string arrayVar, string value, bool append, string scalarWrite)
-        => "if (" + arrayVar + " -is [System.Collections.IList] -or " + arrayVar + " -is [System.Collections.IDictionary]) { " + arrayVar
-           + " = Set-BashElement " + TargetArg(arrayVar) + " '0' (" + value + ")" + (append ? " -Append" : "") + " } else { " + scalarWrite + " }";
+    public static string WriteElementZeroOrScalar(string arrayVar, string value, bool append, string scalarWrite, bool integer)
+        => "if (" + arrayVar + " -is [System.Collections.IList] -or " + arrayVar + " -is [System.Collections.IDictionary]) { "
+           + SetElement(arrayVar, "'0'", "(" + value + ")", append, integer) + " } else { " + scalarWrite + " }";
+
+    /// <summary>
+    /// The one emitted element write, <c>NAME[KEY]=VALUE</c> / <c>+=</c> (<c>Set-BashElement</c>), assigning the
+    /// container back to <paramref name="target"/>. <paramref name="integer"/>: NAME has the integer attribute
+    /// (<c>declare -ai</c>), so the value is arithmetic, evaluated after the subscript, and <c>+=</c> adds. Every element
+    /// write the emitter makes goes through here, and every array-literal write through <see cref="IntegerListStore"/>,
+    /// <see cref="IntegerEntriesStore"/> or <see cref="IntegerElements"/> (PsEmitter.ElementValues, IntegerArrayAround):
+    /// the attribute is decided in one place (guard IntegerArrayWriteGuardTests).
+    /// </summary>
+    public static string SetElement(string target, string key, string value, bool append, bool integer, string? written = null)
+        => target + " = Set-BashElement " + TargetArg(target) + " " + key + " " + value + (append ? " -Append" : "")
+           + (written is null ? "" : " -Written " + SingleQuote(written)) + (integer ? " " + IntegerElementSwitch : "");
+
+    /// <summary>The switch that makes <see cref="SetElement"/> an integer array's write.</summary>
+    public const string IntegerElementSwitch = "-Integer";
+
+    /// <summary>
+    /// The elements a builtin or a keyed table write stores into an integer array (<c>read -a</c>, <c>mapfile</c>,
+    /// <c>declare -Ai c=([k]=1+1)</c>): each one's text as arithmetic, in order, once every word is expanded
+    /// (<c>ConvertTo-BashIntegerArray</c>). <paramref name="keepStatus"/>: the command's status stands (read, mapfile).
+    /// <paramref name="sinceBefore"/>: only the elements that differ from <see cref="IntegerBefore"/>'s copy
+    /// (<c>mapfile -O N</c> keeps the others). A list write stores its elements one at a time instead
+    /// (<see cref="IntegerListStore"/>, <see cref="IntegerEntriesStore"/>).
+    /// </summary>
+    public static string IntegerElements(string elementsExpr, bool keepStatus = false, bool sinceBefore = false)
+        => "(" + IntegerElementsFunction + " (" + elementsExpr + ")" + (keepStatus ? " -KeepStatus" : "")
+           + (sinceBefore ? " -Before " + IntegerBeforeVariable : "") + ")";
+
+    /// <summary>The run-time function <see cref="IntegerElements"/> calls.</summary>
+    public const string IntegerElementsFunction = "ConvertTo-BashIntegerArray";
+
+    /// <summary>The array as it was before a builtin that writes some of its elements (<see cref="IntegerElements"/>).</summary>
+    public const string IntegerBeforeVariable = "$__psbash_iold";
+
+    /// <summary>Keeps <paramref name="target"/> as it is now, for <see cref="IntegerElements"/>' <c>sinceBefore</c>.</summary>
+    public static string IntegerBefore(string target) => IntegerBeforeVariable + " = " + target + "; ";
+
+    /// <summary>
+    /// One value under the integer attribute, as a WORD (a failed expression drops the line, as in bash). Under
+    /// <paramref name="nounset"/> an unbound name ends the command (<see cref="ArithNounsetGuard"/>; bash 5.2: a script exits 1).
+    /// </summary>
+    public static string IntegerValue(string valueExpr, bool nounset)
+        => "[string]" + (nounset ? ArithNounsetGuard("Invoke-BashArith ([string](" + valueExpr + "))")
+                                 : "$(Invoke-BashArith ([string](" + valueExpr + ")))");
+
+    /// <summary>
+    /// A scalar's value under the integer attribute (<c>declare -i n; n=x+1</c>): <c>Invoke-BashArith ARGUMENT</c> as a
+    /// value, not a word (a failed expression sets status 1 and the line goes on). Under <paramref name="nounset"/> an
+    /// unbound name ends the command (<see cref="ArithNounsetGuard"/>). REGRESSION: it printed the error and went on.
+    /// </summary>
+    public static string IntegerScalar(string argument, bool nounset)
+        => nounset ? "[string]" + ArithNounsetGuard("Invoke-BashArith " + argument, word: false)
+                   : "[string](Invoke-BashArith " + argument + ")";
+
+    /// <summary>
+    /// An integer array's list write (<c>a=(x y)</c>, <c>a+=(x y)</c>, <c>declare -ai a=(…)</c>): every word is expanded
+    /// first (<paramref name="elementsExpr"/>, <c>@(…)</c>), then each element is evaluated and stored in written order,
+    /// so an element sees the ones before it (bash: <c>a=(1 a[0]+1)</c> is <c>1 2</c>; <c>=</c> empties the array before
+    /// the first one, and a failed element keeps those already stored). <paramref name="appendBase"/>: what <c>+=</c>
+    /// appends to (<see cref="ArrayAppendBase"/>); null for <c>=</c>. REGRESSION: the list was evaluated as a whole after it
+    /// was built, so <c>a+=(a[0]+1 a[1]+1)</c> read no a[1].
+    /// </summary>
+    public static string IntegerListStore(string target, string elementsExpr, string? appendBase, bool nounset)
+        => "$__psbash_ie = " + elementsExpr + "; $__psbash_ib = " + (appendBase ?? "@()") + "; "
+           + (appendBase is null ? target + " = $__psbash_ib; " : "")
+           + "foreach ($__psbash_iv in $__psbash_ie) { $__psbash_ib = Add-BashArray $__psbash_ib @(" + IntegerValue("$__psbash_iv", nounset)
+           + "); " + target + " = $__psbash_ib }";
+
+    /// <summary>
+    /// An integer array's keyed list write (<c>a=([2]=i++ [0]=i++)</c>): the subscript/value
+    /// <paramref name="entries"/> (comma-joined, every word expanded first), then the array emptied and each value
+    /// evaluated and stored in written order (bash: a[2]=5, a[0]=6 for i=5). REGRESSION: the values were evaluated in
+    /// subscript order.
+    /// </summary>
+    public static string IntegerEntriesStore(string target, string entries, bool nounset)
+        => "$__psbash_ie = @(" + entries + "); " + target + " = @(); "
+           + "for ($__psbash_ii = 0; $__psbash_ii + 1 -lt $__psbash_ie.Count; $__psbash_ii += 2) { "
+           + SetElement(target, "($__psbash_ie[$__psbash_ii])", "(" + IntegerValue("$__psbash_ie[$__psbash_ii + 1]", nounset) + ")",
+               append: false, integer: false)
+           + " }";
+
+    /// <summary><c>a=([2]=p [5]=q)</c>: the subscript/value <paramref name="entries"/> (comma-joined) as a sparse array.</summary>
+    public static string SparseLiteral(string entries) => "[PsBash.Cmdlets.BashSparseArray]::FromEntries(" + entries + ")";
 
     /// <summary>
     /// The value of one emitted COMMAND-MODE argument, as an expression: <c>&amp; { $args[0] } arg</c>. An argument
@@ -2483,6 +2587,22 @@ public static class PsBuild
     /// </para>
     /// </summary>
     public const string ArgvLiterals = "$__psbash_argv = [string[]]$args";
+
+    /// <summary>
+    /// What stands in front of a command ps-bash starts itself when it turns out to be a program; anything else runs as it would
+    /// without it. Null: nothing asks for it.
+    /// </summary>
+    /// <param name="exactOutput">Its output is written as bytes (stdio-messaging.md section 5).</param>
+    /// <param name="pipedInput">It is a pipe stage or has a <c>&lt; f</c>: ps-bash feeds it (stdio-messaging.md section 6).</param>
+    /// <param name="records">The name is known only at run time: with piped input the stage is given the records as they are, and
+    /// feeds a program their bytes, anything else their text.</param>
+    public static string? ProgramRunner(bool exactOutput, bool pipedInput, bool records)
+        => !exactOutput && !pipedInput ? null
+            : "Invoke-BashNative " + (exactOutput ? "-ExactOutput " : "") + (pipedInput && !exactOutput ? "-PipedInput " : "")
+                + (pipedInput && records ? RunnerTakesRecords : "") + "-- ";
+
+    /// <summary>In a <see cref="ProgramRunner"/> that takes the records themselves.</summary>
+    public const string RunnerTakesRecords = "-Records ";
 
     /// <summary>The splat of <see cref="ArgvLiterals"/>.</summary>
     public const string ArgvSplat = "@__psbash_argv";

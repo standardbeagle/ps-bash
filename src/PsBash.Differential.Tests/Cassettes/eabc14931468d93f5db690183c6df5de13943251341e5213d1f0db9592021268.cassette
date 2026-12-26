@@ -1,0 +1,16 @@
+PSBASH-ORACLE-CASSETTE v1
+bash-version: 5.3.9(1)-release
+exit-code: 0
+script-length: 140
+stdout-length: 8
+stderr-length: 0
+==== SCRIPT ====
+cd "$(mktemp -d)" || exit 1; '[' a = b ] > o; echo $?; '[' a = a ] > o; echo $?; '[' a = a > o 2> e; echo $?; b='['; $b a = a ] > o; echo $?
+==== STDOUT ====
+1
+0
+2
+0
+
+==== STDERR ====
+

@@ -244,7 +244,7 @@ public sealed class InvokeBashWcCommand : BashCmdlet
         // unterminated record (printf 'abc', echo -n) contributes exactly its bytes, a normal
         // record BashText + "\n". -l therefore counts newlines, as GNU does, and an unterminated
         // record glues to the next one (words, -L) because the state carries across records.
-        string text = BashRuntime.GetBashText(InputObject);
+        string text = BashRuntime.Beside(InputObject) != 0 ? BashRuntime.WrittenBytes(InputObject) : BashRuntime.GetBashText(InputObject);
         if (!text.EndsWith('\n') && !BashRuntime.IsUnterminated(InputObject)) text += "\n";
         AccumulateStream(text);
     }

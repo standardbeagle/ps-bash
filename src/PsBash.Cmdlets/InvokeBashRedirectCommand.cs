@@ -135,6 +135,11 @@ public sealed class InvokeBashRedirectCommand : BashCmdlet, IStatusTransparentSt
         return true;
     }
 
+    /// <summary>True when every stdout record this stage is given is written to a file (<c>&gt; f</c>), none passed on. Valid once
+    /// parameters are bound, as <see cref="KeepsStderrWithStdout"/> is.</summary>
+    internal bool WritesStdoutToFile()
+        => MyInvocation.BoundParameters.ContainsKey(nameof(Path)) && DevicePath.Classify(Path) is not (DeviceKind.Stdout or DeviceKind.Stderr);
+
     // STREAMING (memory bound): the target is opened up front and every record is written as it
     // arrives through a 64 KB-buffered FileStream, so `big | cmd > f` holds O(buffer), not the
     // whole output. The buffer never holds output back for long: RedirectFileWriter writes a slow

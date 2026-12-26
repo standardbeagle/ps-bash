@@ -1,0 +1,19 @@
+PSBASH-ORACLE-CASSETTE v1
+bash-version: 5.3.9(1)-release
+exit-code: 0
+script-length: 246
+stdout-length: 25
+stderr-length: 0
+==== SCRIPT ====
+cd "$(mktemp -d)" || exit 1; mkdir -p out/sub p; echo keep > out/m; echo in > out/sub/n; ln -s ../out p/link; chmod a-w p; rm -rf p 2>/dev/null; echo $?; cat out/m out/sub/n; ls p; chmod u+w p; rm -rf p/link; echo $?; ls -A p; cat out/m out/sub/n
+==== STDOUT ====
+1
+keep
+in
+link
+0
+keep
+in
+
+==== STDERR ====
+

@@ -78,6 +78,6 @@ public static class BashJobOutput
     {
         if (item is null) return eol;
         if (item.BaseObject is ErrorRecord record) return record + eol;
-        return BashRuntime.RecordBytes(item, eol);
+        return BashRuntime.WrittenBytes(item, eol);
     }
 }

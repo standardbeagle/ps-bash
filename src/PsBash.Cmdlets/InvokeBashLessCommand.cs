@@ -129,7 +129,7 @@ public sealed class InvokeBashLessCommand : BashCmdlet
                         WriteObject(BashRuntime.NewBashObject(line));
                     }
                 }
-                catch (System.Exception ex)
+                catch (System.Exception ex) when (!FileSystemHelpers.IsPipelineStop(ex)) // `less f | head -1`
                 {
                     FileSystemHelpers.WriteBashError(this, $"less: {path}: {ex.Message}");
                     FileSystemHelpers.SetLastExitCode(this, 1);

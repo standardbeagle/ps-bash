@@ -217,4 +217,13 @@ public class InvokeBashUnsetCommandTests : IClassFixture<SharedPwshFixture>, IDi
     [Fact]
     public void Unset_NegativeArrayIndex_RemovesFromTheEnd()
         => Assert.Equal("x y", RunAndReadVar("$a = @('x','y','z'); Invoke-BashUnset 'a[-1]'", "a"));
+
+    [Fact]
+    public void Unset_ExplicitVarInvalidIdentifier_ReportsErrorAndStillUnsetsValidNames()
+    {
+        var r = CmdResult.Run(_fixture.AcquireFresh(),
+            "$env:PSBASH_UNSET_GOOD='keep'; Invoke-BashUnset -v 1bad PSBASH_UNSET_GOOD; $rc = $global:LASTEXITCODE; Write-Output \"rc=$rc val=$($env:PSBASH_UNSET_GOOD)\"");
+        Assert.Contains("`1bad': not a valid identifier", r.Stderr, StringComparison.Ordinal);
+        Assert.Contains("rc=1 val=", string.Join("\n", r.Lines));
+    }
 }

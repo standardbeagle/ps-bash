@@ -31,8 +31,15 @@ namespace PsBash.Cmdlets;
 [Cmdlet(VerbsLifecycle.Invoke, "BashNative")]
 public sealed class InvokeBashNativeCommand : BashCmdlet
 {
+    /// <summary>The command: a name; or what <c>Resolve-BashCommand -ExactOutput</c> made of a word known only at run time,
+    /// a name with its first arguments (<c>$CC</c> is <c>gcc -O2</c>) or a script block.</summary>
     [Parameter(Mandatory = true, Position = 0)]
-    public string Name { get; set; } = "";
+    [AllowNull]
+    [AllowEmptyString]
+    [AllowEmptyCollection]
+    public object? Command { get; set; }
+
+    private string Name { get; set; } = "";
 
     [Parameter(Position = 1, ValueFromRemainingArguments = true)]
     [AllowNull]
@@ -58,14 +65,49 @@ public sealed class InvokeBashNativeCommand : BashCmdlet
     [Parameter]
     public SteppedProgram? Stepped { get; set; }
 
+    /// <summary>
+    /// The output is written as bytes, to a file or another program: started here, never by PowerShell, which cuts it into
+    /// lines and loses the CR before each LF and whether the last line ended (<see cref="ChildOutputForm"/>).
+    /// </summary>
+    [Parameter]
+    public SwitchParameter ExactOutput { get; set; }
+
+    /// <summary>
+    /// A pipe stage or <c>prog &lt; f</c>: started here so that it is fed here. PowerShell's own stdin writer reports a broken pipe
+    /// and drops what the program printed when it ends before it read everything (<c>yes | prog</c>). Not where its output
+    /// would go to a console: there PowerShell gives the program the terminal.
+    /// </summary>
+    [Parameter]
+    public SwitchParameter PipedInput { get; set; }
+
+    /// <summary>The input is the stage before's records, not yet text (<see cref="PsBash.Core.Parser.PsBuild.ProgramRunner"/>).</summary>
+    [Parameter]
+    public SwitchParameter Records { get; set; }
+
     private StreamingChildProcess? _child;
-    // The shell's stdin, fed to the program in place of the process stdin (JobStdin).
+    // The shell's stdin, fed to the program in place of the process stdin (JobStdin), or via a shared OS pipe (_ownStdin).
     private PsBash.Core.StdinCursor? _shellStdin;
+    private NativeStdinBridge? _ownStdin;
     private SteppablePipeline? _fallback;
     private bool _finished;
 
     protected override void BeginProcessing()
     {
+        var command = Command is PSObject wrapped ? wrapped.BaseObject : Command;
+        var args = new List<string>();
+        if (command is not (string or ScriptBlock) && command is IEnumerable words)
+        {
+            args = FlattenArguments([words]);
+            command = args.Count > 0 ? args[0] : null;
+            if (args.Count > 0) args.RemoveAt(0);
+        }
+        args.AddRange(FlattenArguments(Arguments));
+        if (command is ScriptBlock block)
+        {
+            BeginFallback(block, args);
+            return;
+        }
+        Name = command as string ?? command?.ToString() ?? "";
         // A program file PowerShell would look for in another folder is found here, and only here.
         string? own = ProgramPaths.Own(SessionState, Name);
         // The one lookup of NAME (the host's command-lookup hook counts it as a use, as running it would).
@@ -74,7 +116,6 @@ public sealed class InvokeBashNativeCommand : BashCmdlet
         try { if (own is null) info = PsBash.Core.CommandLookupRaw.Run(() => InvokeCommand.GetCommand(Name, CommandTypes.All)); }
         catch (Exception ex) when (!FileSystemHelpers.IsPipelineStop(ex)) { info = null; }
 
-        var args = FlattenArguments(Arguments);
         // A program file the OS cannot start as it is runs as ProgramFile's stand-in (the host's lookup hook already
         // gave one; a runspace without the hook, Pester's, did not).
         object? standIn = own is not null
@@ -84,13 +125,16 @@ public sealed class InvokeBashNativeCommand : BashCmdlet
                 : null;
         string? program = own ?? (info as ApplicationInfo)?.Path;
         // In a background job a program is always started here: PowerShell would give it the process environment,
-        // the foreground's scalars, not the job's (ScalarOverlay, background-jobs.md section 3).
+        // the foreground's scalars, not the job's (ScalarOverlay, background-jobs.md section 3). Likewise where its
+        // environment or argv has a value PowerShell's launcher would turn into U+FFFD (Linux: an invalid byte,
+        // NativeRunner).
         bool merge = StderrMerge.JoinsStdout(this);
         if (standIn is null && program is not null && TryRunOnHostTerminal(program, args, merge))
             return;
         // A batch file always: PowerShell's launcher passes its arguments to cmd.exe unescaped (PsBash.Core.Runtime.Processes.BatchFile).
         if (standIn is null && program is not null
-            && (own is not null || merge || OwnsLaunch(SessionState) || IsBatchFile(program) || ProgramArguments.Rewritten(this, args)))
+            && (own is not null || merge || ExactOutput || FeedsProgram || OwnsLaunch(SessionState) || IsBatchFile(program)
+                || ProgramArguments.Rewritten(this, args) || PsBash.Core.ProcessScalars.ChildNeedsExactBytes(args)))
         {
             StartProgram(program, args, merge);
             return;
@@ -102,7 +146,16 @@ public sealed class InvokeBashNativeCommand : BashCmdlet
         // Not found: the status is 127 from here on, before the message is written (`nosuchcmd 2>&1 | head -1` stops
         // this stage once head has the message, and PIPESTATUS reads the status it had: InvokeBashPipeStageCommand).
         if (info is null && standIn is null) FileSystemHelpers.SetLastExitCode(this, 127);
-        _fallback = ScriptBlock.Create("param($__psbash_cmd, $__psbash_args) & $__psbash_cmd @__psbash_args")
+        BeginFallback(target, args);
+    }
+
+    private bool FeedsProgram => PipedInput && MyInvocation.ExpectingInput && !StderrMerge.OutputGoesToConsole(this);
+
+    private void BeginFallback(object target, List<string> args)
+    {
+        // `[` is called by that name, spelled in the call: Invoke-BashTest knows its bracket form from it (InnerCommand).
+        _fallback = ScriptBlock.Create(Name == "[" ? "param($__psbash_cmd, $__psbash_args) & '[' @__psbash_args"
+                : "param($__psbash_cmd, $__psbash_args) & $__psbash_cmd @__psbash_args")
             .GetSteppablePipeline(CommandOrigin.Internal, new object[] { target, args.ToArray<object>() });
         _fallback.Begin(this);
     }
@@ -113,8 +166,9 @@ public sealed class InvokeBashNativeCommand : BashCmdlet
         if (_fallback is not null)
         {
             // Without upstream input the command runs once with none (a program keeps the inherited stdin).
-            if (MyInvocation.ExpectingInput) _fallback.Process(InputObject);
-            else _fallback.Process();
+            if (!MyInvocation.ExpectingInput) _fallback.Process();
+            else if (Records) FeedText(_fallback);
+            else _fallback.Process(InputObject);
             return;
         }
         if (InputObject is null || _child is not { StdinOpen: true }) return;
@@ -128,6 +182,15 @@ public sealed class InvokeBashNativeCommand : BashCmdlet
             return;
         }
         _child.PumpAvailable(this);
+    }
+
+    /// <summary>The record's text, a string for every line; only a last piece without its line end stays a record that says so.</summary>
+    private void FeedText(SteppablePipeline command)
+    {
+        string text = BashRuntime.RecordBytes(InputObject);
+        int start = 0;
+        for (int end; (end = text.IndexOf('\n', start)) >= 0; start = end + 1) command.Process(text[start..end]);
+        if (start < text.Length) command.Process(BashRuntime.BytesRecord(text[start..]));
     }
 
     protected override void EndProcessing()
@@ -152,6 +215,7 @@ public sealed class InvokeBashNativeCommand : BashCmdlet
     protected override void DisposeResources()
     {
         _child?.Dispose();
+        ReleaseOwnStdin();
         _fallback?.Dispose();
     }
 
@@ -176,13 +240,24 @@ public sealed class InvokeBashNativeCommand : BashCmdlet
             // Piped input is fed to it; otherwise it reads the process stdin, as a program PowerShell starts does.
             // Not merged, its stderr goes through this cmdlet's error stream (StreamingChildProcess).
             bool piped = MyInvocation.ExpectingInput;
-            _shellStdin = piped ? null : JobStdin(SessionState);
+            // Outside the foreground (a background job, env's command) the process stdin is the foreground's: such a
+            // program reads its own compound stdin (a job's top level: end of input, as bash's /dev/null) through a
+            // pipe of its own, never by a swap of the process stdin (NativeStdinBridge.Enter refuses it there); a stdin
+            // the shell reads too has one pipe for all its programs (NativeStdinBridge.ForChild).
+            if (!piped && PsBash.Core.ScalarOverlay.Current is not null
+                && NativeStdinBridge.ForChild(SharedStdin.Get(SessionState)) is { } own)
+                _ownStdin = own;
+            _shellStdin = piped || _ownStdin is not null ? null : JobStdin(SessionState);
             bool feeds = piped || _shellStdin is not null;
             _child = BashRuntime.StartChildProcessStreaming(psi, keepStdinOpen: feeds,
-                new ChildStdioMode(MergeStderr: merge, InheritStdin: !feeds));
+                new ChildStdioMode(MergeStderr: merge, InheritStdin: !feeds,
+                    InheritStderr: (ExactOutput || PipedInput) && !merge && StderrMerge.ErrorsGoToConsole(this),
+                    Stdin: _ownStdin?.ChildStdin),
+                ChildOutputForm.For(this, ExactOutput));
         }
         catch (Exception ex) when (!FileSystemHelpers.IsPipelineStop(ex))
         {
+            ReleaseOwnStdin();
             // Found but not runnable (bash: "cannot execute", 126).
             FileSystemHelpers.WriteBashError(this, ShellDiagnostic.Prefix(SessionState) + $"{Name}: {ex.Message}");
             FileSystemHelpers.SetLastExitCode(this, 126);
@@ -196,7 +271,7 @@ public sealed class InvokeBashNativeCommand : BashCmdlet
     /// Only a cursor whose wait can be cancelled: the feed must end when the program does, read or not.
     /// </summary>
     internal static PsBash.Core.StdinCursor? JobStdin(SessionState state)
-        => PsBash.Core.ScalarOverlay.Current is not null && SharedStdin.Get(state) is PsBash.Core.StdinCursor { CanCancelWait: true } cursor
+        => PsBash.Core.ScalarOverlay.CurrentJob is not null && SharedStdin.Get(state) is PsBash.Core.StdinCursor { CanCancelWait: true } cursor
             ? cursor : null;
 
     /// <summary>
@@ -230,18 +305,29 @@ public sealed class InvokeBashNativeCommand : BashCmdlet
             FeedShellStdin(shellStdin);
         }
         _finished = true;
-        int exitCode = _child.Complete(this);
+        int exitCode;
+        try { exitCode = _child.Complete(this); }
+        finally { ReleaseOwnStdin(); }
         if (Stopping) return;
         FileSystemHelpers.SetLastExitCode(this, exitCode);
+    }
+
+    /// <summary>The program is gone: what it left of its own stdin goes back to the compound's (NativeStdinBridge.Exit).</summary>
+    private void ReleaseOwnStdin()
+    {
+        var own = _ownStdin;
+        _ownStdin = null;
+        own?.Exit();
     }
 
     /// <summary>
     /// Whether a program started now must get its environment from ps-bash (<see cref="BashVariableStore.ApplyTo"/>)
     /// rather than from PowerShell's launcher, which copies the process environment: in a background job (its scalars
-    /// are its own store) and in a session that holds secrets (they are never in the process environment).
+    /// are its own store) and in a session that holds secrets (they are never in the process environment). A session with a
+    /// host's store and no secrets keeps the launcher its host chose.
     /// </summary>
-    private static bool OwnsEnvironment
-        => PsBash.Core.ScalarOverlay.Current is not null || PsBash.Core.ShellSecrets.Current is not null;
+    internal static bool OwnsEnvironment
+        => PsBash.Core.ScalarOverlay.CurrentJob is not null || PsBash.Core.ShellSecrets.Current is not null;
 
     /// <summary>Whether ps-bash starts this session's programs itself: for their environment (<see cref="OwnsEnvironment"/>),
     /// or because PowerShell would start them in another folder than the session's (one its location could not enter, or one
@@ -254,24 +340,29 @@ public sealed class InvokeBashNativeCommand : BashCmdlet
     /// path to run through <see cref="RunMerged"/> when the cmdlet's stderr goes down the pipeline
     /// (<see cref="StderrMerge.Redirected"/>: merged, or split off to a file or <c>/dev/null</c>), the cmdlet runs in a
     /// background job, a session holding secrets or a folder PowerShell cannot enter (<see cref="OwnsLaunch"/>), PowerShell would rewrite one of
-    /// <paramref name="args"/> (<see cref="ProgramArguments"/>), or the program is a batch file
+    /// <paramref name="args"/> (<see cref="ProgramArguments"/>), the program needs exact bytes
+    /// (<see cref="PsBash.Core.ProcessScalars.ChildNeedsExactBytes"/>), or the program is a batch file
     /// (<see cref="PsBash.Core.Runtime.Processes.BatchFile"/>), and
     /// <paramref name="name"/> is a program the OS starts as it is; null otherwise (run it by name as before, where the
     /// lookup hook gives a <c>#!</c> script or a document <see cref="PsBash.Core.ProgramFile"/>'s stand-in).
     /// </summary>
     internal static string? MergedProgramPath(PSCmdlet cmdlet, string name, IEnumerable<string> args)
     {
+        ArgumentNullException.ThrowIfNull(args);
         // In a background job always: PowerShell would start it with the process environment, not the job's scalars.
         if (string.IsNullOrEmpty(name)) return null;
-        bool ours = StderrMerge.Redirected(cmdlet) || OwnsLaunch(cmdlet.SessionState) || ProgramArguments.Rewritten(cmdlet, args);
+        // Likewise when its output is written as bytes (ChildOutputForm) or its environment or argv has a value
+        // PowerShell's launcher would turn into U+FFFD (NativeRunner): `xargs prog` over input with an invalid byte,
+        // `find -exec prog {}` over such a name.
+        bool ours = StderrMerge.Redirected(cmdlet) || ChildOutputForm.WrittenAsBytes(cmdlet)
+            || OwnsLaunch(cmdlet.SessionState) || ProgramArguments.Rewritten(cmdlet, args)
+            || PsBash.Core.ProcessScalars.ChildNeedsExactBytes(args);
         // Off Windows there is no batch file: no lookup unless the program is ours to start anyway.
         if (!ours && !OperatingSystem.IsWindows()) return null;
         try
         {
             if (ProgramPaths.Own(cmdlet.SessionState, name) is { } own) return ProgramPaths.StandIn(own, name) is null ? own : null;
-            return PsBash.Core.CommandLookupRaw.Run(() => cmdlet.InvokeCommand.GetCommand(name, CommandTypes.All)) is ApplicationInfo app
-                   && PsBash.Core.ProgramFile.Plan(app.Path) is null
-                   && (ours || IsBatchFile(app.Path))
+            return ProgramLookup.Find(cmdlet, name) is { } app && (ours || IsBatchFile(app.Path))
                 ? app.Path
                 : null;
         }
@@ -294,7 +385,9 @@ public sealed class InvokeBashNativeCommand : BashCmdlet
     {
         var psi = ProgramStartInfo(cmdlet, path, args);
         using var child = BashRuntime.StartChildProcessStreaming(psi, keepStdinOpen: input is not null,
-            new ChildStdioMode(MergeStderr: StderrMerge.JoinsStdout(cmdlet), InheritStdin: input is null && inheritStdin));
+            new ChildStdioMode(MergeStderr: StderrMerge.JoinsStdout(cmdlet), InheritStdin: input is null && inheritStdin,
+                InheritStderr: StderrMerge.ErrorsGoToConsole(cmdlet)),
+            ChildOutputForm.For(cmdlet, exact: false));
         if (input is not null)
         {
             foreach (var record in input)

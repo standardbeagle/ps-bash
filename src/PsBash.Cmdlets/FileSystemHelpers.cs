@@ -699,8 +699,31 @@ internal static class FileSystemHelpers
 
     /// <summary>The text of <see cref="WriteBuiltinInvalidOption"/> (pure).</summary>
     internal static string BuiltinInvalidOptionMessage(string prefix, string builtin, string option)
-        => $"{prefix}{builtin}: {option}: invalid option"
-           + (InvokeBashHelpCommand.Topics.TryGetValue(builtin, out var topic) ? $"\n{builtin}: usage: {topic.Synopsis}" : "");
+        => prefix + BuiltinUsageMessage(builtin, $"{builtin}: {option}: invalid option");
+
+    /// <summary>
+    /// A builtin's failure, as bash's <c>builtin_error</c> reports it: the shell's diagnostic prefix (<c>bash: line 1: </c>),
+    /// then <paramref name="message"/> (<c>dirs: 5: directory stack index out of range</c>), and status
+    /// <paramref name="status"/>. A builtin's bad-argument path ends here or in <see cref="WriteBuiltinUsageError"/>.
+    /// REGRESSION: <c>dirs +5</c>, <c>jobs %9</c>, <c>mapfile -u 9</c> had no failure path at all (status 0, silent), and
+    /// <see cref="WriteBashError"/> drops the prefix bash prints before a builtin's error.
+    /// </summary>
+    public static void WriteBuiltinError(PSCmdlet cmdlet, string message, int status = 1)
+    {
+        WriteStderr(cmdlet, ShellDiagnostic.Prefix(cmdlet.SessionState) + message);
+        SetLastExitCode(cmdlet, status);
+    }
+
+    /// <summary>
+    /// A builtin's usage error (bash <c>builtin_error</c> + <c>builtin_usage</c>): <see cref="WriteBuiltinError"/> with
+    /// <c>NAME: usage: SYNOPSIS</c> after <paramref name="message"/>, status 2 (<c>dirs: +x: invalid number</c>).
+    /// </summary>
+    public static void WriteBuiltinUsageError(PSCmdlet cmdlet, string builtin, string message)
+        => WriteBuiltinError(cmdlet, BuiltinUsageMessage(builtin, message), 2);
+
+    /// <summary><paramref name="message"/> and the builtin's usage line, the synopsis <c>help -s</c> prints (pure).</summary>
+    internal static string BuiltinUsageMessage(string builtin, string message)
+        => message + (InvokeBashHelpCommand.Topics.TryGetValue(builtin, out var topic) ? $"\n{builtin}: usage: {topic.Synopsis}" : "");
 
     /// <summary>
     /// How bash's <c>internal_getopt</c> names a bad option word: <c>--</c> for any <c>--NAME</c> (a builtin has no long
@@ -935,9 +958,19 @@ internal static class FileSystemHelpers
     /// Recursively delete <paramref name="dir"/>. Tries the fast native recursive delete
     /// first; on <see cref="UnauthorizedAccessException"/> (a read-only descendant on
     /// Windows) falls back to a bottom-up walk that clears the read-only bit on each entry.
+    /// <para>
+    /// A link (symbolic link, junction) is removed as a link, and when that fails nothing else is tried: the walk would
+    /// list, and delete, what the link points to. Only a name with a slash at its end (<c>link/</c>) means the folder
+    /// behind the link, as in bash.
+    /// </para>
     /// </summary>
     public static void DeleteDirectoryForce(string dir)
     {
+        if (IsReparsePoint(dir) && !Path.EndsInDirectorySeparator(dir))
+        {
+            DeleteDirectoryLink(dir);
+            return;
+        }
         StepOutOfDirectory(dir);
         // Invalidate before deleting: even a partial/failed recursive delete leaves the tree changed, and a cached
         // listing/content under it must never be served after the command returns.
@@ -992,6 +1025,18 @@ internal static class FileSystemHelpers
             }
         }
         catch { /* best effort: the delete below reports a genuine failure */ }
+    }
+
+    /// <summary>Removes the link <paramref name="link"/> itself; on Windows a read-only link once more without that bit.</summary>
+    private static void DeleteDirectoryLink(string link)
+    {
+        WorkspaceCache.NotifyTree(link);
+        try { Directory.Delete(link, recursive: false); }
+        catch (Exception ex) when (OperatingSystem.IsWindows() && ex is (UnauthorizedAccessException or IOException))
+        {
+            ClearReadOnly(link);
+            Directory.Delete(link, recursive: false);
+        }
     }
 
     /// <summary>
