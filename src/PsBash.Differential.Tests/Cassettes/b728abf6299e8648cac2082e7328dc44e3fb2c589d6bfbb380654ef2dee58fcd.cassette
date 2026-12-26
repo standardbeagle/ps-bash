@@ -1,0 +1,23 @@
+PSBASH-ORACLE-CASSETTE v1
+bash-version: 5.3.9(1)-release
+exit-code: 0
+script-length: 494
+stdout-length: 84
+stderr-length: 0
+==== SCRIPT ====
+declare -A o1=([a]=1); f1() { local o1=$1; echo "1 ${o1[*]+some}|${o1[@]:+some}|${o1[*]-none}|${o1[@]:-none}|${o1[*]}"; }; f1 v; f1 ''; echo "1 ${o1[*]-none}"
+s2=abc; echo "2 ${s2[@]+some}|${s2[*]:-none}|${u2[@]+some}|${u2[*]-none}"
+(set -u; s3=x; echo "3 ${s3[@]+some}|${u3[@]+some}|${u3[*]-none}|${u3[@]:-none}")
+declare -n q4=z4; k4() { declare -gA q4=([a]=1); }; k4; q4=(k v); echo "4 ${z4[k]}|${#z4[@]}"
+declare -n q5=z5; k5() { declare -gA q5; }; k5; q5=(k v); echo "5 ${z5[k]}|${#z5[@]}"
+==== STDOUT ====
+1 some|some|v|v|v
+1 some|||none|
+1 1
+2 some|abc||none
+3 some||none|none
+4 v|1
+5 v|1
+
+==== STDERR ====
+

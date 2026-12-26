@@ -5558,7 +5558,7 @@ public static partial class PsEmitter
                 {
                     _assocVars?.Add(pair.Name);
                     // `declare -n r=m; declare -A r=(...)`: the array is m, and a later write asks for m's kind.
-                    if (!cmd.IsLocal) { _assocVars?.Add(ResolveNameref(pair.Name)); NoteGlobalAttr(pair.Name, 'A'); }
+                    if (!cmd.IsLocal) { _assocVars?.Add(ResolveNameref(pair.Name)); NoteGlobalAttr(pair.Name, 'A'); NoteGlobalAttr(ResolveNameref(pair.Name), 'A'); }
                 }
                 // The kind is the written array's: through a nameref, its target's. REGRESSION: `declare -A r; f() { local -n r=x;
                 // r=(k v); }` stored a pair in the indexed x.
@@ -7087,7 +7087,7 @@ public static partial class PsEmitter
         {
             string? assocName = exprName ?? (varName is null ? null : DeclaredName(varName));
             // `declare -A m; m[0]=x; echo $m`: a bare `$m` reads the element keyed 0.
-            if (assocName is not null && IsValidVarName(assocName)) { _assocVars.Add(assocName); _assocVars.Add(ResolveNameref(assocName)); _arrayVars?.Add(assocName); NoteGlobalAttr(assocName, 'A'); }
+            if (assocName is not null && IsValidVarName(assocName)) { _assocVars.Add(assocName); _assocVars.Add(ResolveNameref(assocName)); _arrayVars?.Add(assocName); NoteGlobalAttr(assocName, 'A'); NoteGlobalAttr(ResolveNameref(assocName), 'A'); }
         }
         if (!isPrint && _intVars is not null && HasDeclareFlag(cmd, 'i'))
         {
@@ -12221,7 +12221,11 @@ public static partial class PsEmitter
                             : arrayVar;
                         // A variable that holds no array (a `local a` that was never written, an unset local) has no element.
                         // REGRESSION: @($null) counted as one, so `local a; echo "${a[*]-w}"` was empty, not w.
-                        string src = $"@(if ({av} -is [System.Collections.IDictionary]) {{ {av}.Values }} elseif ($null -ne {av}) {{ {av} }})";
+                        // A scalar (`s=abc`, a `local o=v` over the caller's array) is one element, the scalar itself.
+                        string scalar = arrayVar == "$" + bvs.Name && EmitSimpleVar(bvs.Name, arrayElem0: false) is var own && own != arrayVar
+                            ? $" else {{ @({own}) -ne $null }}"
+                            : "";
+                        string src = $"@(if ({av} -is [System.Collections.IDictionary]) {{ {av}.Values }} elseif ($null -ne {av}) {{ {av} }}{scalar})";
                         // The colon forms also treat a lone empty element as null (`a=(""); ${a[@]:-w}` is w); two empties are not.
                         string has = subOp.StartsWith(':')
                             ? $"({src}.Count -gt 1 -or ({src}.Count -eq 1 -and {src}[0]))"

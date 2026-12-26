@@ -122,4 +122,16 @@ public class ArrayKindDifferentialTests
         declare -A wf=([k]=v); ff() { local wf; { :; } 2>/dev/null; unset wf; wf=(a b); echo "15 ${wf[*]}|${#wf[@]}"; }; ff; echo "15 ${wf[k]}|${#wf[@]}"
         declare -A wg=([k]=v); fg1() { local wg; echo "16 ${wg[*]-none}|${wg[@]:-none}|${wg[*]+some}|${#wg[@]}"; local -a wh=(1); unset wh; echo "16 ${wh[*]-none}|${wh[@]+some}"; }; fg1; echo "16 ${wg[*]-none}"
         """);
+
+    // The operators on a whole array see a scalar as its one element; `declare -gA` through a nameref is its target's kind
+    // after the function too. REGRESSION: `declare -A o; f() { local o=v; echo "${o[*]+some}"; }` said nothing.
+    [SkippableFact]
+    public Task AScalarIsOneElement_AndAGlobalKindGoesToTheNamerefsTarget() => AssertOracle.EqualAsync(
+        """
+        declare -A o1=([a]=1); f1() { local o1=$1; echo "1 ${o1[*]+some}|${o1[@]:+some}|${o1[*]-none}|${o1[@]:-none}|${o1[*]}"; }; f1 v; f1 ''; echo "1 ${o1[*]-none}"
+        s2=abc; echo "2 ${s2[@]+some}|${s2[*]:-none}|${u2[@]+some}|${u2[*]-none}"
+        (set -u; s3=x; echo "3 ${s3[@]+some}|${u3[@]+some}|${u3[*]-none}|${u3[@]:-none}")
+        declare -n q4=z4; k4() { declare -gA q4=([a]=1); }; k4; q4=(k v); echo "4 ${z4[k]}|${#z4[@]}"
+        declare -n q5=z5; k5() { declare -gA q5; }; k5; q5=(k v); echo "5 ${z5[k]}|${#z5[@]}"
+        """);
 }
