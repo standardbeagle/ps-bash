@@ -63,6 +63,22 @@ public class FdTableDifferentialTests
     public Task Job_GetsACopyOfTheTable(string script)
         => AssertOracle.EqualAsync(Prelude + script);
 
+    // A nested shell is a child process: a copy of the caller's descriptors, and its own stdout and stderr are its command's.
+    // It shared the caller's table while both ran (BashFdTable.AttachNested; the order that lost output is in BashFdTableTests).
+    [SkippableTheory]
+    [InlineData("bash -c 'x=$(echo c); echo \"a$x\"; y=$(echo d); echo \"b$y\"' > f\necho after\ncat f")]
+    [InlineData("bash -c 'echo a; { echo b >&3; } 3>&1; echo c' > f\necho after\ncat f")]
+    [InlineData("bash -c '{ echo e >&3; } 3>&2' 2> f\necho after\ncat f")]
+    [InlineData("bash -c 'exec 3>&1; x=$(echo t >&3; echo c); echo \"x=$x\"' | sed 's/^/P:/'\necho after")]
+    [InlineData("echo x | bash -c 'y=$(cat); { echo \"$y\" >&3; } 3>&1' > f\necho after\ncat f")]
+    [InlineData("{ bash -c 'echo h >&4'; } 4> f\necho after\ncat f")]
+    [InlineData("exec 3>f\nbash -c 'echo n >&3; exec 3>g; echo m >&3'\necho p >&3\nexec 3>&-\ncat f\necho --\ncat g")]
+    [InlineData("bash -c '{ echo j >&3; } 3>&1 & wait' > f\necho after\ncat f")]
+    [InlineData("v=$(bash -c '( exec >g; echo s ); echo o; exec >h; echo q')\necho \"v=$v\"\ncat g h")]
+    [InlineData("bash -c 'bash -c \"{ echo i >&3; } 3>&1\"; echo o' > f\necho after\ncat f")]
+    public Task NestedShell_HasDescriptorsOfItsOwn(string script)
+        => AssertOracle.EqualAsync(Prelude + script);
+
     // `cmd 2>&1` copies fd 1 into fd 2 BEFORE cmd runs (dup2): an exec of fd 1 inside moves fd 1 only, and stderr still
     // goes where fd 1 was. The merge was a pipeline join, so stderr followed the exec into log.
     [SkippableTheory]

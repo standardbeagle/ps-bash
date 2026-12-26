@@ -21,6 +21,8 @@ namespace PsBash.Cmdlets;
 /// the ones a shell binds at start (<see cref="ShellVariables.SeedValues"/>, <c>SHLVL</c> one higher, <c>$PPID</c> the
 /// caller's <c>$$</c>); nothing it sets reaches the caller;</item>
 /// <item>a runspace of its own: no function, alias, array or option of the caller's; its shopt table is per runspace;</item>
+/// <item>its descriptor table is its own (<see cref="BashFdTable.AttachNested"/>): the caller's descriptors from 3 up, and an
+/// fd 1 / 2 that are the cmdlet's output;</item>
 /// <item>its readonly/declare/nameref tables (<see cref="BashShellState.ShellNameTables.Own"/>) and its <c>$$</c>
 /// (<see cref="BashRuntime.OwnShellPid"/>) are its own;</item>
 /// <item>its stdin is the cmdlet's pipeline input (EOF without one), its stdout and stderr the cmdlet's, in order;</item>
@@ -243,7 +245,7 @@ public sealed class NestedShell : IDisposable
             });
             var rs = ps.Runspace;
             store.Attach(rs);
-            BashFdTable.ShareWith(rs);
+            BashFdTable.AttachNested(rs, shell.WriteOwn);
             tables = BashShellState.ShellNameTables.Own(rs);
             ownPid = BashRuntime.OwnShellPid(rs, pid);
             VarFrameStack.ResetFor(rs);
@@ -407,11 +409,23 @@ public sealed class NestedShell : IDisposable
             ? PsBuild.PositionalPreamble(zero, plan.Args, plan.IsFile)
             : "$global:BashPositional = @(); $global:BASH_SOURCE = @(); ";
 
-    private void Put(bool error, object item)
+    /// <summary>False: the shell is gone (stopped, or its output is complete) and nothing takes the item.</summary>
+    private bool Put(bool error, object item)
     {
-        try { _out.Add((error, item), _stop.Token); }
+        try { _out.Add((error, item), _stop.Token); return true; }
         catch (OperationCanceledException) { }
-        catch (InvalidOperationException) { }   // completed: the shell is gone
+        catch (InvalidOperationException) { }   // completed, or disposed
+        return false;
+    }
+
+    /// <summary>What the shell writes to a copy of its own stdout or stderr (<c>{ echo x &gt;&amp;3; } 3&gt;&amp;1</c>): in order with the
+    /// rest of its output. False once the shell is gone.</summary>
+    private bool WriteOwn(int fd, string text)
+    {
+        if (fd == 2) return Put(true, FileSystemHelpers.StderrBytesRecord(text));
+        foreach (var line in BashRuntime.EmitBashLines(text))
+            if (!Put(false, line)) return false;
+        return true;
     }
 
     /// <summary>A record of the cmdlet's pipeline input, onto the shell's stdin. False once the shell has ended.</summary>
