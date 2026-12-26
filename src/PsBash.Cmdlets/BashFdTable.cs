@@ -26,8 +26,10 @@ namespace PsBash.Cmdlets;
 /// One table per shell: per runspace (<see cref="Runspace.DefaultRunspace"/> of the running code), so an in-process
 /// background job works on its own copy taken at the <c>&amp;</c> (<see cref="AttachCopy"/>), as a forked job does, and
 /// two runspaces running at once (a job and the shell, parallel tests) never see each other's redirections. A nested
-/// shell or producer shares its starter's table (<see cref="ShareWith"/>) until <see cref="Release"/> or runspace close;
-/// files close when the last user lets go, or on <see cref="CloseAll"/> (the per-invocation reset).
+/// shell has a table of its own too (<see cref="AttachNested"/>), as a child process does: it runs beside the stages of its
+/// caller's pipeline, which register and end meanwhile. A lazy producer (<see cref="NewBashLazyStdinCommand"/>: literal
+/// words, no subshell) shares its starter's table (<see cref="ShareWith"/>) until <see cref="Release"/> or runspace
+/// close; files close when the last user lets go, or on <see cref="CloseAll"/> (the per-invocation reset).
 /// </summary>
 internal static class BashFdTable
 {
@@ -69,13 +71,21 @@ internal static class BashFdTable
         public int Refs { get; set; } = 1;
     }
 
-    /// <summary>One shell's descriptors. <see cref="Job"/>: a background job's, whose output does not reach the host's
-    /// streams through <see cref="ShellStdio"/> (its fd 1 / 2 never divert the shell's).</summary>
+    /// <summary>One shell's descriptors. <see cref="Job"/>: a background job's or a nested shell's, whose output does not
+    /// reach the host's streams through <see cref="ShellStdio"/> (its fd 1 / 2 never divert the shell's).</summary>
     internal sealed class Table
     {
         internal readonly Handle?[] Low = new Handle?[3];
         internal readonly Dictionary<int, Handle> Fds = new();
         internal bool Job;
+        /// <summary>A nested shell's original stdout and stderr, which are its command's output and not the host's: takes
+        /// (fd, text), false once that shell has ended. Null: the host's (<see cref="ShellStdio.Terminal"/>).</summary>
+        internal Func<int, string, bool>? Own;
+        /// <summary>The table of the shell that started this nested one: what its original stdout leads into.</summary>
+        internal Table? Starter;
+        /// <summary>The runspace of a <see cref="Job"/>: its end closes the table, whoever else shares it; the end of one that
+        /// shares it (a lazy producer) closes nothing.</summary>
+        internal Runspace? Owner;
         internal int Users;
         internal Func<int, string, bool>? Divert;
         public string? Open(int fd, string path, string op, string? shown = null) => OpenOn(this, fd, path, op, shown);
@@ -157,8 +167,9 @@ internal static class BashFdTable
         }
     }
 
-    /// <summary><paramref name="child"/> (a nested shell's or a producer's runspace) uses the calling shell's table
-    /// until <see cref="Release"/>, or until it closes.</summary>
+    /// <summary><paramref name="child"/> (a producer's runspace) uses the calling shell's table until
+    /// <see cref="Release"/>, or until it closes. Not for code that runs a subshell or a stage of its own: see
+    /// <see cref="AttachNested"/>.</summary>
     public static void ShareWith(Runspace child) => Attach(child, Current);
 
     private static Table Attach(Runspace rs, Table? table)
@@ -194,7 +205,9 @@ internal static class BashFdTable
         if (!ByRunspace.TryGetValue(rs, out var table)) return;
         ByRunspace.Remove(rs);
         rs.StateChanged -= ReleaseWhenClosed;
-        if (table.Job || --table.Users <= 0) CloseAllLocked(table);
+        // REGRESSION: a job's table was closed by whoever let go first. `seq 3 | { read a; ...; }` in a job: the producer's
+        // runspace closes while the job runs on, and every descriptor and redirection stage of the job was gone.
+        if (table.Job ? ReferenceEquals(rs, table.Owner) : --table.Users <= 0) CloseAllLocked(table);
     }
 
     private static void ReleaseWhenClosed(object? sender, RunspaceStateEventArgs e)
@@ -360,7 +373,19 @@ internal static class BashFdTable
     public static string? StdoutFilePath()
     {
         var t = Current;
-        lock (Gate) return ResolveLocked(t, 1, t.Low[1]) is { Kind: Kind.File, FilePath: { } file } ? file : null;
+        lock (Gate)
+        {
+            var h = StdoutThroughStartersLocked(t);
+            return h is { Kind: Kind.File, FilePath: { } file } ? file : null;
+        }
+    }
+
+    // A nested shell's original stdout goes on into its starter's.
+    private static Handle? StdoutThroughStartersLocked(Table t)
+    {
+        var h = ResolveLocked(t, 1, t.Low[1]);
+        while (h is null && t.Starter is { } starter) h = ResolveLocked(t = starter, 1, t.Low[1]);
+        return h;
     }
 
     /// <summary>True when <paramref name="fd"/> is a name for the shell's own stdin (<see cref="Dup"/> of 0): its reader
@@ -658,6 +683,11 @@ internal static class BashFdTable
         }
     }
 
+    /// <summary>Write to the original stdout / stderr of the shell <paramref name="reg"/>'s stage runs in, past the stage.
+    /// False when no host sink is attached (the caller sends it down that stream).</summary>
+    internal static bool WriteOriginal(Registration reg, int fd, string text) =>
+        reg.Table.Own?.Invoke(fd, text) is true || ShellStdio.WriteTerminal(fd, text);
+
     /// <summary>A copy of the whole table, for a subshell (<see cref="Restore"/> puts it back).</summary>
     internal static Snapshot Save()
     {
@@ -748,10 +778,40 @@ internal static class BashFdTable
         {
             ReleaseLocked(job);
             var copy = CopyTableLocked(from);
-            var t = new Table { Job = true, Users = 1 };
+            var t = new Table { Job = true, Users = 1, Owner = job, Own = from.Own };
+            // Where the starter's stdout leads now: a later `exec >log` there does not move the job's. Only asked for its path
+            // (StdoutFilePath), so it holds no reference.
+            if (from.Starter is { } starter)
+            {
+                t.Starter = new Table();
+                t.Starter.Low[1] = StdoutThroughStartersLocked(starter);
+            }
             RestoreLocked(t, copy);
             ByRunspace.Add(job, t);
             job.StateChanged += ReleaseWhenClosed;
+        }
+    }
+
+    /// <summary>
+    /// A nested shell starts in <paramref name="shell"/> (bound, not started). It gets a table of its own, as a child
+    /// process does: the caller's descriptors from 3 up as they are now, and an fd 1 / 2 that are its command's output
+    /// (<paramref name="own"/>, <see cref="Table.Own"/>), wherever the caller's pipeline takes that. Nothing it opens,
+    /// closes or puts back reaches the caller.
+    /// REGRESSION: it shared the caller's table while both ran. A <c>$( )</c> in it that was open while the caller's
+    /// <c>&gt; f</c> stage registered put its older copy back over that stage when it ended, and the finished capture became
+    /// the caller's fd 1: <c>bash -c 'x=$(cmd); echo a' &gt; f; echo b</c> now and then printed a, left f short and lost b and all
+    /// output after it, with status 0.
+    /// </summary>
+    internal static void AttachNested(Runspace shell, Func<int, string, bool> own)
+    {
+        var from = Current;
+        lock (Gate)
+        {
+            ReleaseLocked(shell);
+            var t = new Table { Job = true, Users = 1, Owner = shell, Own = own, Starter = from };
+            foreach (var (fd, h) in from.Fds) { h.Refs++; t.Fds[fd] = h; }
+            ByRunspace.Add(shell, t);
+            shell.StateChanged += ReleaseWhenClosed;
         }
     }
 
@@ -784,6 +844,12 @@ internal static class BashFdTable
         }
     }
 
+    /// <summary>What a nested shell's script wrote to its fd 1 / 2, before it becomes its command's output: true when an
+    /// <c>exec</c> the script reached (<c>. ./lib.sh</c>, <c>eval</c>) moved that descriptor and the text went there, as
+    /// <see cref="ShellStdio.Divert"/> does for the host's shell. <paramref name="text"/> is made only then.</summary>
+    internal static bool TryDivertNested(Runspace shell, int fd, Func<string> text) =>
+        ByRunspace.TryGetValue(shell, out var t) && t.Own is not null && Volatile.Read(ref t.Low[fd]) is not null && DivertCore(t, fd, text());
+
     // The host offers what reaches the shell's original fd 1 / 2 (ShellStdio.Divert, set while 1 or 2 has an entry).
     // While stages are registered on that descriptor, what reaches the host came out of them (or out of a pipe stage
     // after them), which routed it already: it goes where the descriptor was when the first of them began
@@ -795,7 +861,7 @@ internal static class BashFdTable
         if (Volatile.Read(ref t.ActiveCount) == 0) h = Volatile.Read(ref t.Low[fd]);
         else lock (Gate) h = OuterLocked(t, fd);
         if (h is null) return false;
-        if (h.Kind == Kind.Terminal && h.Term == fd) return false;
+        if (IsOriginal(t, fd, h)) return false;
         if (h.Kind == Kind.Closed)
         {
             if (fd == 1 && text.Length > 0) t_closedStdoutWrites++;
@@ -843,19 +909,28 @@ internal static class BashFdTable
         if (h is null)
         {
             if (from >= 3) return null;
-            return from == 0 ? new Handle { Kind = Kind.ShellStdin } : new Handle { Kind = Kind.Terminal, Term = from };
+            if (from == 0) return new Handle { Kind = Kind.ShellStdin };
+            // A nested shell's original stdout / stderr is its command's output, not the host's.
+            if (t.Own is { } own)
+                return new Handle { Kind = Kind.Capture, Sink = text => { if (!own(from, text)) ShellStdio.WriteTerminal(from, text); } };
+            return new Handle { Kind = Kind.Terminal, Term = from };
         }
         if (h.Kind == Kind.Closed) return null;
         h.Refs++;
         return h;
     }
 
+    // Whether `h` is what no entry means for fd 1 / 2 of this shell. Not in a nested shell (Table.Own): its original is its
+    // command's output, and a copy of the HOST's stdout / stderr it got from its caller is another place (`exec 3>&2` in the
+    // caller, `exec 2>&3` in a file the nested shell sources, under the caller's `2>f`).
+    private static bool IsOriginal(Table t, int fd, Handle h) => h.Kind == Kind.Terminal && h.Term == fd && t.Own is null;
+
     // Install `h` (an owned reference, or null for the original / closed) as `fd`, releasing what was there.
     private static void PutLocked(Table t, int fd, Handle? h)
     {
         // A copy of the original fd 1 / 2 put back on that fd IS the original (`exec 5>&1 >f; exec >&5`).
         if (h is not null && fd < 3
-            && ((h.Kind == Kind.Terminal && h.Term == fd) || (fd == 0 && h.Kind == Kind.ShellStdin)))
+            && (IsOriginal(t, fd, h) || (fd == 0 && h.Kind == Kind.ShellStdin)))
         {
             ReleaseLocked(h);
             h = null;

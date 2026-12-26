@@ -102,7 +102,7 @@ public sealed class ConvertToBashCaptureCommand : BashCmdlet
             catch (InvalidOperationException) { return; }   // a closed descriptor: the write fails
             if (std == 2) { FileSystemHelpers.WriteStderrBytes(this, text); return; }
             // The shell's original stdout; with no host attached there is nowhere else for it.
-            if (std == 0 || PsBash.Core.Stdio.ShellStdio.WriteTerminal(1, text)) return;
+            if (std == 0 || BashFdTable.WriteOriginal(reg, 1, text)) return;
         }
         Add(text);
     }
