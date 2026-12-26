@@ -6,7 +6,7 @@ the most recent releases to stay under the PSGallery ReleaseNotes size cap; this
 file is the complete history. See also the GitHub releases:
 https://github.com/standardbeagle/ps-bash/releases
 
-## Unreleased
+## v0.15.16
 
 **ps-bash follows the computer's script policy.** Where AppLocker or App Control limits PowerShell on Windows, ps-bash does not run: a
 command ends with the reason and status 126, and `Import-Module PsBash` stops with the reason. The same holds in a PowerShell session
@@ -26,6 +26,59 @@ another program. Both were found by reading the code; earlier versions have them
 **With `PSBASH_PTY=1` on Linux and macOS, ps-bash ends after `exit`.** In this opt-in terminal mode the shell ended, but ps-bash itself
 never returned, because it kept its own terminal open and waited for that terminal's output to end. If a program the shell started still
 holds the terminal, ps-bash waits two seconds for the last output and then returns.
+
+**Files and pipes keep their bytes.** ps-bash removed the carriage return before line ends when it wrote text to a file, `sed -i` included,
+and changed the binary output of programs. `cat`, `head`, `tail`, `sort`, `sed`, `sed -i`, `grep` and `prog > f`, `prog | tee f` and
+`prog | prog2` now write what bash writes. Still different: `$(prog)` and `prog | while read` leave out the carriage return of a line end,
+and so does the redirected output of a function or of `bash -c` that runs a program. On Linux and macOS a variable now keeps a byte that is
+not valid UTF-8.
+
+**A script reaches the shared host exactly.** This concerns a script text or input with a carriage return, a line `<<<END>>>`, a first line
+that looks like a header, or a line over 1 MB.
+
+**`rm`, `cp`, `mv` and `grep` treat links as GNU does.** `rm` removes a link itself; when that fails, it says so and leaves the target alone.
+`cp` and `mv` handle `dir/.` and `link/.`. `grep -r` and `rg` pass over links and pipes they meet; `grep -R` follows links and ends at a loop.
+
+**`xargs` and here-documents.** An unmatched quote in the input of `xargs` is an error; it changed the items. When the reader of `xargs`,
+`less` or `time` stops early, the script goes on. In a here-document without a quoted delimiter, a backslash at a line end joins the lines.
+
+**One arithmetic for every place.** Slices, subscripts, `unset`, `declare -i` and nested `$(( ))` are calculated the same way. An arithmetic
+error ends the command, as in bash.
+
+**Words are split as in bash.** This concerns the end of `${...}`, nested and stepped sequences such as `{x,{1..10..3}}`, `~` after a `:` in an
+assignment, and `~user` on Linux and macOS.
+
+**One pattern compiler for every place.** `case`, `[[ == ]]`, `${x#...}`, `${x/.../...}` and file names now read brackets, `+(...)` and quoted
+characters by the same rules. `[[ s =~ re ]]` takes the longest match on the left, as bash does. No pattern makes ps-bash hang.
+
+**A word is expanded in one pass.** With `x='a b'`, the words `$x$x`, `$x*` and `"$@"$x` are split as in bash; they stayed one word. Every
+quoted `*` form, such as `"${*:2}"` and `"${a[*]:1}"`, joins with the first character of `IFS`. `"${z[@]}"` of an unset array is no word at all.
+A quoted word keeps its value, whatever characters are in it.
+
+**`exec > file` holds until the script changes it.** In a function, a loop, an `if` or sourced text it ended with that part. File descriptors are
+kept in one table, so `exec 5>&1; exec >log; exec >&5` restores the output, and `3>&1 1>&2 2>&3` swaps the two. A command's redirects are made
+from left to right; when one fails, the command does not run, and the message goes where standard error points at that moment.
+
+**`cat` and `grep` refuse to read the file they are writing.** They read it without an end. `echo` to a closed output is an error, status 1.
+
+**`set -e` ends a script where bash ends it.** Whether a failure counts is decided once after each command. A redirect that cannot be opened
+counts too, for every kind of command.
+
+**Commands in a group, their programs and their jobs read one input.** Each goes on where the one before it stopped, also when a background
+job is among them.
+
+**`nohup command &` is a job of the shell.** `jobs`, `wait`, `kill %1` and `$!` know it.
+
+**`mapfile`, `unset -v` and `trap -p` refuse wrong options and names.** They ignored some of them.
+
+**`unset` of a function's own array leaves the shell's array alone while `set -x` is on.** `f() { local -a a=(x); unset a; }` showed the
+shell's `a` afterwards, and a second `unset a` removed it.
+
+**An array unset in a function has no elements.** After `local -a u=(1); unset u`, `"${u[@]}"` still gave a command one empty argument, and
+`${u[*]-word}` was empty instead of `word`.
+
+**For embedding hosts:** a host that runs several sessions in one process can keep each session's variables itself (`IShellVariables`,
+`ShellVariablesSession.Attach`).
 
 ## v0.15.15
 
