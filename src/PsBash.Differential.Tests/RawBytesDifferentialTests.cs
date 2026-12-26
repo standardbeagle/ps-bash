@@ -143,7 +143,7 @@ public class RawBytesDifferentialTests
     // `a b \n`, `wc -l` counted 3). Primitive: PsBash.Cmdlets.ProgramLookup (guard ProgramLookupGuardTests).
     [SkippableFact] public Task Pipe_IntoAProgram_WhileAnExportedScalarIsKept()
     {
-        Skip.If(OperatingSystem.IsWindows(), "the programs are named by their Unix path");
+        Skip.IfNot(OperatingSystem.IsLinux(), "Linux-only: cassette expects GNU /usr/bin/od and /usr/bin/wc formatting (macOS BSD pads output; Windows lacks Unix paths)");
         return AssertOracle.EqualAsync("""
             t=$'\xfe'
             export s=$'\xff'
@@ -158,7 +158,7 @@ public class RawBytesDifferentialTests
     // scalar was kept: the program read the shell's own stdin instead.
     [SkippableFact] public Task StdinScope_ReachesAProgram_WhileAnExportedScalarIsKept()
     {
-        Skip.If(OperatingSystem.IsWindows(), "the programs are named by their Unix path");
+        Skip.IfNot(OperatingSystem.IsLinux(), "Linux-only: script invokes /usr/bin/cat (macOS has /bin/cat; Windows lacks Unix paths)");
         return AssertOracle.EqualAsync("""
             export s=$'\xff'
             printf 'x\n' | { /usr/bin/cat; }
@@ -172,7 +172,7 @@ public class RawBytesDifferentialTests
     // their stdin and argv after each way the value goes.
     [SkippableFact] public Task Programs_AfterTheKeptScalarGoes_GetTheirInput()
     {
-        Skip.If(OperatingSystem.IsWindows(), "the programs are named by their Unix path");
+        Skip.IfNot(OperatingSystem.IsLinux(), "Linux-only: cassette expects GNU /usr/bin/od and /usr/bin/wc formatting (macOS BSD pads output; Windows lacks Unix paths)");
         return AssertOracle.EqualAsync("""
             export s=$'\xff'; unset s
             printf ab | /usr/bin/od -An -c
