@@ -233,7 +233,8 @@ A host of 0.15.15 or older makes no such check. On Windows the sockets of users 
 process id: an id used again within the instant between connecting and the check would be judged by its new owner.
 
 "Administrator rights" is an enabled membership in `BUILTIN\Administrators`. A launcher that is refused (only possible with
-an explicit `PSBASH_IPC_ENDPOINT`) ends with status 125 and says why; it never replaces that host. `host list`, `host gc`
+an explicit `PSBASH_IPC_ENDPOINT`) ends with status 125 and says why; it never replaces that host,
+nor a live one whose rights Windows does not tell. `host list`, `host gc`
 and `kill` know the hosts of both directories (`IpcTransportFactory.AllHostSidecars`).
 
 ## Metadata Record

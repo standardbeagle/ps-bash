@@ -41,6 +41,16 @@ internal static partial class ProcessRights
     /// </summary>
     internal static bool LauncherMayUse(bool self, bool? peer) => self ? peer == true : peer != true;
 
+    /// <summary>
+    /// May a launcher shut down the host <paramref name="pid"/> and take its endpoint? Only one proven to have its own
+    /// rights: Windows may refuse to say what an administrator's process is, so no answer counts as other rights.
+    /// </summary>
+    internal static bool MayReplace(int pid)
+        // Asked in this order: a host that ended before the second question has nothing left to protect.
+        => MayReplace(Administrator, OfProcess(pid), () => HostOwnership.ProbeProcess(pid).Alive);
+
+    internal static bool MayReplace(bool self, bool? host, Func<bool> isAlive) => host is null ? !isAlive() : host == self;
+
     /// <summary>The rights of the process at the other end of <paramref name="socket"/>; null when Windows does not say.</summary>
     public static bool? OfPeer(Socket socket) => PeerPid(socket) is { } pid ? OfProcess(pid) : null;
 

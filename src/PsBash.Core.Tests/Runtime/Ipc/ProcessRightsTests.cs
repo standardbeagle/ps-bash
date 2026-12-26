@@ -36,6 +36,18 @@ public sealed class ProcessRightsTests : IDisposable
     public void ALauncher_UsesOnlyAHostWithItsOwnRights(bool self, bool? peer, bool used)
         => Assert.Equal(used, ProcessRights.LauncherMayUse(self, peer));
 
+    [Theory]
+    [InlineData(true, true, true, true)]
+    [InlineData(true, false, true, false)]
+    [InlineData(true, null, true, false)]
+    [InlineData(true, null, false, true)]
+    [InlineData(false, true, true, false)]
+    [InlineData(false, false, true, true)]
+    [InlineData(false, null, true, false)]     // an administrator's host that this launcher may not ask about
+    [InlineData(false, null, false, true)]     // ended meanwhile: recovered from
+    public void ALauncher_ReplacesOnlyAHostProvenToHaveItsRights(bool self, bool? host, bool alive, bool replaced)
+        => Assert.Equal(replaced, ProcessRights.MayReplace(self, host, () => alive));
+
     // Whatever the two sides know of each other, no pair with different rights ends in a served command.
     [Theory]
     [InlineData(true)]

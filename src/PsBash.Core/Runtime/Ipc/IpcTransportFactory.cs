@@ -258,7 +258,7 @@ public static class IpcTransportFactory
         var sidecars = ReachableHostSidecars();
         if (EnclosingHostSidecar(id, sidecars) is not { } own) return false;
         // Nor one of another version: an older one checks no launcher, and neither do the hosts on its slots.
-        if (OperatingSystem.IsWindows() && own.BuildIdentity.Split('#')[0] != HostProtocol.BuildIdentity) return false;
+        if (OperatingSystem.IsWindows() && own.BuildIdentity?.Split('#')[0] != HostProtocol.BuildIdentity) return false;
         endpoint = ("unix", BaseOfSlotEndpoint(own.Endpoint));
         anchor = EnclosingHostAnchor(id, [own]);
         hostEndpoint = own.Endpoint;

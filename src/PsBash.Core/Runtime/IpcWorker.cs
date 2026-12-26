@@ -467,9 +467,9 @@ public sealed class IpcWorker : IWorker
                 $"Cannot replace ps-bash-host at {_scheme}:{_endpoint} — {unsafeReason}.");
         // Only at an explicit endpoint: a host that did not say which rights it has (UnixSocketTransport) but lives on.
         if (OperatingSystem.IsWindows() && decision == HostOwnership.CleanupDecision.SafeProcessShutdown
-            && ProcessRights.OfProcess(metadata!.Pid) == !ProcessRights.Administrator)
+            && !ProcessRights.MayReplace(metadata!.Pid))
             throw new HostUnavailableException(
-                $"Cannot replace ps-bash-host at {_scheme}:{_endpoint} — it runs with other rights than this ps-bash.");
+                $"Cannot replace ps-bash-host at {_scheme}:{_endpoint} — it is not known to run with the same rights as this ps-bash.");
 
         if (state == HostHealthState.Obsolete && speaksOurProtocol)
         {
