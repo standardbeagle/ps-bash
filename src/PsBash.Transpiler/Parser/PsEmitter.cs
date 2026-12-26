@@ -8596,7 +8596,7 @@ public static partial class PsEmitter
         string? DashOperand(CompoundWord w) => OrderedArgDashLiteral(w) is { } d
             && (quoteEveryDash || (splatSafeCommand && !powerShellCommand && BinderRewritesOperand(d))) ? d : null;
 
-        if (splatSafeCommand && (HasUnquotedVarSplatArg(commandArgs, loneArraySplats: true) || commandArgs.Any(HasIndirectExpansion)))
+        if (splatSafeCommand && (HasUnquotedVarSplatArg(commandArgs, loneArraySplats: true) || commandArgs.Any(HasIndirectExpansion) || (programCall && commandArgs.Any(NeedsHoistedQuoteForProgram))))
         {
             // Hoist each unquoted-variable operand to a temp var and splat it.
             // The command word keeps its existing emission (incl. the `& `
@@ -11741,10 +11741,10 @@ public static partial class PsEmitter
                 string plain = emitPlainArg(i);
                 // `prog "$@" "$(cmd)"`: cmd runs before Resolve-BashProgram looks at the arguments, for it can make a file
                 // that one of them matches.
-                if (programHead is not null && ContainsCommandSub(args[i].Parts))
+                if (programHead is not null && (ContainsCommandSub(args[i].Parts) || IsJoinedOrCommandSubExpr(plain)))
                 {
                     string v = $"$__bashsplat{splatCounter++}";
-                    prelude.Append(v).Append(" = ").Append(PsBuild.ArgValue(plain)).Append("; ");
+                    prelude.Append(v).Append(" = ").Append(IsJoinedOrCommandSubExpr(plain) ? plain : PsBuild.ArgValue(plain)).Append("; ");
                     if (plain.Contains(PsBuild.ExpansionErrorFunction, StringComparison.Ordinal) || plain.Contains("Get-BashIndirectValue", StringComparison.Ordinal)) prelude.Append(PsBuild.AbandonIfExpansionFailed);
                     call.Append(Hoisted(v));
                     continue;
