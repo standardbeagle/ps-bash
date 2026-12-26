@@ -417,6 +417,14 @@ public static class BashShellState
         /// <summary>The session's secrets at the subshell's start (<see cref="PsBash.Core.ShellSecrets.Save"/>): a
         /// subshell's assignment to a secret's name ends with it, as any variable's does.</summary>
         internal object? Secrets { get; init; }
+
+        /// <summary>The line mark (<c>$global:__BashFailGlob</c>): a failglob error or bad substitution in the body ends the
+        /// body only, so the parent's commands after it on its line still run (<c>x=1; ( echo zz* ); echo $?</c>, also a
+        /// command substitution).</summary>
+        internal object? LineMark { get; init; }
+
+        /// <summary>The descriptor table: a subshell gets a copy (`( exec >f ); echo x` prints x).</summary>
+        internal BashFdTable.Snapshot? Fds { get; init; }
     }
 
     /// <summary>The working directory a subshell must put back (see <see cref="SaveWorkingDirectory"/>).</summary>
@@ -540,7 +548,8 @@ public static class BashShellState
             IsTrue(session.PSVariable.GetValue("global:__BashXtrace")), SaveTables(), SaveAliasFunctions(session),
             VarFrameStack.Current.Save(), PsBash.Core.ShellExports.Save(), SaveWorkingDirectory(session))
         { Umask = InvokeBashUmaskCommand.ShellMask, ArrayWrites = BashVariableLookup.OpenJournal(session),
-          Secrets = PsBash.Core.ShellSecrets.Current?.Save(), Home = session.PSVariable.GetValue("HOME") as string };
+          Secrets = PsBash.Core.ShellSecrets.Current?.Save(), Home = session.PSVariable.GetValue("HOME") as string,
+          LineMark = session.PSVariable.GetValue("global:" + LineMarkVariable), Fds = BashFdTable.Save() };
 
         // The body's own state goes in last: a Save that throws (an alias table it can't read) has no Restore after it, so
         // until here nothing of the parent's may have changed.
@@ -563,6 +572,8 @@ public static class BashShellState
         // shared): putting the snapshot back would undo what the parent wrote while the job ran. The job's scalars
         // and their export attribute are its own (ScalarOverlay, taken at the `&`), so those are put back.
         bool inJob = IsTrue(session.PSVariable.GetValue("global:" + BackgroundRunspaceMark));
+        // The descriptor table is this shell's (a job's runspace has its own copy, BashFdTable.AttachCopy).
+        if (saved.Fds is { } fds) BashFdTable.Restore(fds);
         if (inJob && PsBash.Core.ScalarOverlay.Current is null)
             return RestoreRunspaceGlobals(session, saved);
 
@@ -590,8 +601,15 @@ public static class BashShellState
         return RestoreRunspaceGlobals(session, saved);
     }
 
+    /// <summary>The line mark a failglob error or bad substitution sets (<c>PsBuild.UnlessGlobFailed</c> reads it).</summary>
+    private const string LineMarkVariable = "__BashFailGlob";
+
     /// <summary>Set to <c>$true</c> in a background job's pooled runspace by Invoke-BashBackground.</summary>
     public const string BackgroundRunspaceMark = "__psbashBgRunspace";
+
+    /// <summary>True in a background job's runspace (<see cref="BackgroundRunspaceMark"/>).</summary>
+    internal static bool InBackgroundJob(SessionState session)
+        => LanguagePrimitives.IsTrue(session.PSVariable.GetValue("global:" + BackgroundRunspaceMark));
 
     // The $global: shell state lives in the runspace, so it is always the body's own to put back. So is the
     // location; the process cwd is put back with it, after the variables (it rewrites $PWD).
@@ -600,6 +618,9 @@ public static class BashShellState
         // `( mapfile -t arr <<< x )`, `( f )` with `f() { arr+=(z); }`: the arrays are the runspace's, so in a job too.
         saved.ArrayWrites?.Undo(session);
         RestoreWorkingDirectory(session, saved.Cwd);
+        // REGRESSION: `x=1; ( shopt -s failglob; echo zz* ); echo $?` printed nothing after the subshell: its failglob
+        // mark ended the parent's line too.
+        session.PSVariable.Set("global:" + LineMarkVariable, saved.LineMark);
         // REGRESSION: `( umask 077 ); umask` printed 0077 - the mask was not part of the snapshot.
         InvokeBashUmaskCommand.ShellMask = saved.Umask;
         RestoreAliasFunctions(session, saved.AliasFunctions);

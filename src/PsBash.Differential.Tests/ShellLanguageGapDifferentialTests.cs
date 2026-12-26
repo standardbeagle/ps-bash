@@ -668,6 +668,46 @@ public class ShellLanguageGapDifferentialTests
         """);
 
     /// <summary>
+    /// The same while <c>set -x</c> is on: PowerShell then keeps a function's locals as ordinary variables, which the
+    /// builtin could remove. REGRESSION: <c>unset a</c> of a function's own array showed the shell's <c>a</c>, and a
+    /// second one removed that. One macOS run gave the first answer without <c>set -x</c>.
+    /// </summary>
+    [SkippableFact]
+    public Task Unset_OfAFunctionsOwnArray_WhileTracing_StaysItsLocal() => SameAsScript(
+        """
+        {
+        a=(G); set -x
+        f1() { local -a a; a+=(x); unset a; echo "1 f [${a[*]}]"; a=(y); echo "1 f [${a[*]}]"; }; f1; echo "1 ${a[*]}"
+        f2() { local -a a=(1); unset a; unset a; echo "2 f [${a[*]}]"; }; f2; echo "2 ${a[*]}"
+        f3() { local -A a=([k]=v); unset a; echo "3 f [${a[*]}]"; }; f3; echo "3 ${a[*]}"
+        f4() { local -a a=(1); ( unset a; echo "4 in [${a[*]}]" ); echo "4 f [${a[*]}]"; }; f4; echo "4 ${a[*]}"
+        g5() { unset a; }; f5() { local -a a=(1); g5; echo "5 f [${a[*]}]"; }; f5; echo "5 ${a[*]}"
+        f6() { if false; then local -a a; fi; unset a; echo "6 f [${a[*]}]"; }; f6; echo "6 [${a[*]}]"
+        } 2>/dev/null
+        """);
+
+    /// <summary>
+    /// An array unset in a function has no elements and is not set: no word for <c>"${u[@]}"</c>, the default for
+    /// <c>${u[*]-w}</c>, whoever's local it was, and a later write starts it afresh. REGRESSION: PowerShell counted the
+    /// null left in the local as one element, so a command got an empty argument.
+    /// </summary>
+    [SkippableFact]
+    public Task Unset_OfAFunctionsOwnArray_LeavesNoElement() => SameAsScript(
+        """
+        {
+        n() { echo "$#"; }
+        f1() { local -a u=(1 2); unset u; n "${u[@]}"; for i in "${u[@]}"; do echo loop; done; echo "1 ${u[*]-gone}|${u[@]:-gone}|${u-gone}|${u[0]-gone}|${u[*]+set}|${#u[@]}|${!u[*]}"; }; f1
+        f2() { local -A m=([k]=v); unset m; n "${m[@]}"; echo "2 ${m[*]-gone}|${#m[@]}"; }; f2
+        f3() { local -a u=(1 2); g3; n "${u[@]}"; echo "3 ${u[*]-gone}"; }; g3() { unset u; }; f3
+        f4() { local -a u=(1 2); ( unset u; n "${u[@]}"; echo "4 in ${u[*]-gone}" ); echo "4 ${u[*]}"; }; f4
+        f5() { local -a u=(1 2); unset u; u+=(x); echo "5 ${u[*]}|${#u[@]}"; unset u; u=(y z); echo "5 ${u[*]}"; unset u; u[1]=w; echo "5 ${!u[*]}:${u[*]}"; }; f5
+        f6() { local -a u=(1 2 3); unset "u[1]"; unset u; echo "6 ${u[*]-gone}"; v=("${u[@]}" e); echo "6 ${#v[@]}"; }; f6
+        f7() { eval 'local -a u=(1 2); unset u; n "${u[@]}"; echo "7 ${u[*]-gone}"'; }; f7
+        echo "8 ${u[*]-gone}"
+        } 2>&1
+        """);
+
+    /// <summary>
     /// An array a function declares local at run time (<c>local -a "$1"</c>) and eval'd text writes is that local, gone
     /// with the call, in a subshell or a pipe stage as anywhere. REGRESSION: eval'd text wrote the shell's global
     /// directly, past the local and past the subshell's journal, so <c>( f a )</c> left the shell's a with x.
@@ -895,6 +935,24 @@ public class ShellLanguageGapDifferentialTests
         echo "12:$(builtin eval cat < f | tr '\n' ' ')"
         echo "13:$(command -- . ./s < f)"
         } 2>&1
+        """);
+
+    /// <summary>
+    /// A command with a descriptor opened for it alone (<c>cat 7&lt; d</c>, <c>{fd}&lt; d</c>, <c>3&gt;&amp;1</c>) reads its own
+    /// stdin: the pipe, a group's or a loop's. The descriptor is only open. REGRESSION: the block that opens it hid the
+    /// reader from the stdin scope, and <c>echo stdin-text | cat 7&lt; d</c> printed nothing (ExecFdTests, Linux and Windows).
+    /// </summary>
+    [SkippableFact]
+    public Task DescriptorScopedReader_ReadsItsStdin() => SameAsScript(
+        """
+        printf 'FROM-FILE\n' > d
+        echo "1:$(echo stdin-text | cat 7< d)"
+        echo "2:$(echo q | cat {fd}< d)"
+        echo "3:$(echo q | { cat 7< d; })"
+        echo "4:$(printf 'a\nb\n' | { read -r l; cat 7< d; echo "l=$l"; } | tr '\n' ' ')"
+        echo "5:$(echo q | cat 3>&1)"
+        echo "6:$(echo low | tr a-z A-Z 7< d)"
+        echo "7:$(while read -r l; do echo "r=$l"; cat 7< d; done <<< $'x\ny' | tr '\n' ' ')"
         """);
 
     /// <summary>

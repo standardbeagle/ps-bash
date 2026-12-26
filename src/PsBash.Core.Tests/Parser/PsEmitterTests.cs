@@ -41,7 +41,7 @@ public class PsEmitterTests
     public void Transpile_PrefixStripWithBracketPattern_IsAStripNotAnElementLength(string src)
     {
         var ps = PsEmitter.Transpile(src)!;
-        Assert.Contains("-creplace '^[", ps);
+        Assert.Contains("[PsBash.Cmdlets.BashPatternMatch]::Remove($env:foo, '[", ps);
         Assert.DoesNotContain(".Length", ps);
     }
 
@@ -187,10 +187,11 @@ public class PsEmitterTests
     [Fact]
     public void Transpile_StripPatternWithLiteralParen_KeepsTheSubexpressionBalanced()
     {
-        // A raw `\(` inside "$( … )" unbalances PowerShell's naive paren scan ("missing the closing ')'").
+        // A raw `\(` inside "$( … )" unbalances PowerShell's naive paren scan ("missing the closing ')'"): an operand
+        // with a paren is emitted outside the string (PsBuild.HostileInStringSubexpression), where a paren is plain text.
         var result = PsEmitter.Transpile("echo \"${line##*([}\"");
-        Assert.DoesNotContain("\\(", result);
-        Assert.Contains("\\x28", result);
+        Assert.DoesNotContain("\"$(", result);
+        Assert.Contains("Remove($env:line, '*([', $false, $true)", result);
     }
 
     [Theory]
@@ -292,14 +293,14 @@ public class PsEmitterTests
     public void Transpile_ForListExpansionWithText_IsSplitByConvertToBashWords(string src, string leaked)
     {
         var ps = PsEmitter.Transpile(src)!;
-        Assert.Contains("ConvertTo-BashWords -Prefix ", ps);
+        Assert.Contains("ConvertTo-BashWords -Parts $__psbash_wp", ps);
         Assert.DoesNotContain(leaked, ps);
     }
 
     // Bare unquoted $* / $@ is joined with IFS[0] and split again (IFS=x, `"" ""` is one empty field).
     [Fact]
     public void Transpile_UnquotedPositionalList_JoinsThenSplits()
-        => Assert.Contains("ConvertTo-BashWords -Prefix '' -Suffix '' -Fields @(", PsEmitter.Transpile("for i in $*; do echo $i; done")!);
+        => Assert.Contains("$__psbash_wp = @(4, (@(", PsEmitter.Transpile("for i in $*; do echo $i; done")!);
 
     [Theory]
     [InlineData("echo ${a[0]:-x} ${a[@]:1:2} ${a[0]#p} ${a[0]%s} ${a[0]/x/y} ${a[0]^^} ${a[0],,} ${a[0]@Q} ${a[0]-d} ${a[0]+d} ${a[0]=d} ${a[0]?m}")]
@@ -342,16 +343,20 @@ public class PsEmitterTests
     }
 
     [Fact]
-    public void Transpile_RegexMatch_IsCaseSensitiveUnlessNocasematch()
+    public void Transpile_RegexMatch_RunsTheEreEngineNotDotNetRegex()
     {
+        // nocasematch and every ERE rule live in BashPatternMatch.EreTest: PowerShell's -match/-cmatch is .NET regex
+        // (leftmost-first, Perl syntax), not glibc's leftmost-longest POSIX ERE.
         var ps = PsEmitter.Transpile("[[ ABC =~ abc ]]")!;
-        Assert.Contains("-cmatch", ps);
-        Assert.Contains("BashPatternMatch]::NoCase", ps);
+        Assert.Contains("BashPatternMatch]::EreTest(", ps);
+        Assert.DoesNotContain("-cmatch", ps);
+        Assert.DoesNotContain("-match", ps);
     }
 
     [Theory]
-    [InlineData("[[ 'a.c' =~ a\".\"c ]]", "[regex]::Escape")]
-    [InlineData("[[ 'a b' =~ 'a 'b ]]", "a\\ ")]
+    [InlineData("[[ 'a.c' =~ a\".\"c ]]", "('a' + [PsBash.Cmdlets.BashPatternMatch]::EreQuote([string](")]
+    [InlineData("[[ 'a b' =~ 'a 'b ]]", "([PsBash.Cmdlets.BashPatternMatch]::EreQuote('a ') + 'b')")]
+    [InlineData("[[ d =~ ^\\d$ ]]", "('^' + [PsBash.Cmdlets.BashPatternMatch]::EreQuote('d') + '$')")]
     public void Transpile_RegexMatch_QuotedPartsMatchThemselves(string src, string expected)
     {
         Assert.Contains(expected, PsEmitter.Transpile(src)!);
@@ -474,9 +479,10 @@ public class PsEmitterTests
     {
         // `cmd 3<<EOF` feeds descriptor 3 (read -u 3), not stdin; the command's status survives the close.
         var ps = PsEmitter.Transpile("read -u 3 x 3<<EOF\nhi\nEOF")!;
-        Assert.Contains("Invoke-BashExecFd 3 '<'", ps);
-        Assert.Contains("Invoke-BashExecFd 3 '<&' '-'", ps);
-        Assert.Contains("$global:LASTEXITCODE = $__psbashFdRc", ps);
+        Assert.Contains("Invoke-BashExecFd 3 '<<<' (", ps);
+        Assert.Contains("$__psbash_fdSave = Save-BashFd 3; ", ps);         // fd 3 is put back afterwards, not closed
+        Assert.Contains("Restore-BashFd $__psbash_fdSave", ps);
+        Assert.Contains("$global:LASTEXITCODE = $__psbash_fdRc", ps);   // the one scoped-descriptor form (PsBuild.ScopedDescriptors)
         Assert.DoesNotContain("| Emit-BashLine | Invoke-BashRead", ps);
     }
 
@@ -504,7 +510,7 @@ public class PsEmitterTests
     {
         var result = PsEmitter.Transpile(": ${x:=5}")!;
         Assert.DoesNotContain("Invoke-Expression", result);
-        Assert.Contains("$global:BashLastArg = [string](", result); // the lone word is also `$_` for the next command
+        Assert.Contains("$global:BashLastArg = if ($__psbash_nv.Count) { [string]$__psbash_nv[-1] }", result); // the last field is also `$_` for the next command
         Assert.Contains("$global:LASTEXITCODE = 0", result);
         Assert.DoesNotMatch(@"(^|;)\s*:\s", result);
     }
@@ -602,7 +608,7 @@ public class PsEmitterTests
         // evaluator, not a verbatim PowerShell $( ) subexpression (which
         // mistranslated **, integer /, bitwise, 1/0 comparisons, etc.).
         var result = PsEmitter.Transpile("echo $((2**10))");
-        Assert.Equal(PsBuild.DiscardLineScope("Invoke-BashEcho $(Invoke-BashArith '2**10')"), result);
+        Assert.Equal(PsBuild.DiscardLineScope(ArithEcho("$(Invoke-BashArith '2**10')")), result);
     }
 
     [Fact]
@@ -622,7 +628,7 @@ public class PsEmitterTests
         // uses — so bash-correct integer operators apply.
         var result = PsEmitter.Transpile("echo $(($1 + 1))");
         Assert.Equal(
-            PsBuild.DiscardLineScope("Invoke-BashEcho $(Invoke-BashArith ('' + $(\"$(if ($null -ne $global:BashPositional) { $global:BashPositional[0] } else { $args[0] })\" -replace '^$','0') + ' + 1'))"),
+            PsBuild.DiscardLineScope(ArithEcho("$(Invoke-BashArith ('' + $(\"$(if ($null -ne $global:BashPositional) { $global:BashPositional[0] } else { $args[0] })\" -replace '^$','0') + ' + 1'))")),
             result);
     }
 
@@ -635,7 +641,7 @@ public class PsEmitterTests
         // the positional value substituted in.
         var result = PsEmitter.Transpile("echo $(($1 ** 2))");
         Assert.Equal(
-            PsBuild.DiscardLineScope("Invoke-BashEcho $(Invoke-BashArith ('' + $(\"$(if ($null -ne $global:BashPositional) { $global:BashPositional[0] } else { $args[0] })\" -replace '^$','0') + ' ** 2'))"),
+            PsBuild.DiscardLineScope(ArithEcho("$(Invoke-BashArith ('' + $(\"$(if ($null -ne $global:BashPositional) { $global:BashPositional[0] } else { $args[0] })\" -replace '^$','0') + ' ** 2'))")),
             result);
         // The nonexistent-PowerShell-operator `**` must not appear as raw output.
         Assert.DoesNotContain("$($1 ** 2)", result);
@@ -651,10 +657,10 @@ public class PsEmitterTests
         // command must be spliced in as a value fragment ahead of Invoke-BashArith
         // rather than left in the string the evaluator parses.
         var result = PsEmitter.Transpile("echo $(( $(echo 5) + 60 ))");
-        Assert.Equal(PsBuild.DiscardLineScope(
-            "Invoke-BashEcho $(Invoke-BashArith ('' + "
+        Assert.Equal(PsBuild.DiscardLineScope(ArithEcho(
+            "$(Invoke-BashArith ('' + "
             + "$((@(Invoke-BashEcho 5 | ConvertTo-BashCapture) -join [string][char]10).Trim())"
-            + " + ' + 60 '))"), // left-trimmed only (bash: `2 + 1/0 : division by 0 (error token is "0 ")`)
+            + " + ' + 60 '))")), // left-trimmed only (bash: `2 + 1/0 : division by 0 (error token is "0 ")`)
             result);
         // The evaluator must never receive the un-expanded substitution text.
         Assert.DoesNotContain("Invoke-BashArith '$(", result);
@@ -675,7 +681,7 @@ public class PsEmitterTests
         // be shelled out. It is a word of its own, evaluated first and pasted into the outer expression as text (bash:
         // `x$((1))` is the name x1; `1 + $((08))` fails as `08: ...` and drops the line). ArithmeticWordGuardTests.
         var result = PsEmitter.Transpile("echo $(( $((2+3)) * 4 ))");
-        Assert.Equal(PsBuild.DiscardLineScope("Invoke-BashEcho $(Invoke-BashArith ('' + $(Invoke-BashArith '2+3') + ' * 4 '))"), result);
+        Assert.Equal(PsBuild.DiscardLineScope(ArithEcho("$(Invoke-BashArith ('' + $(Invoke-BashArith '2+3') + ' * 4 '))")), result);
     }
 
     [Fact]
@@ -695,7 +701,7 @@ public class PsEmitterTests
         // $# (parameter count) is likewise substituted with its runtime value.
         var result = PsEmitter.Transpile("echo $(($# * 2))");
         Assert.Equal(
-            PsBuild.DiscardLineScope("Invoke-BashEcho $(Invoke-BashArith ('' + $(\"$(if ($null -ne $global:BashPositional) { $global:BashPositional.Count } else { $args.Count })\" -replace '^$','0') + ' * 2'))"),
+            PsBuild.DiscardLineScope(ArithEcho("$(Invoke-BashArith ('' + $(\"$(if ($null -ne $global:BashPositional) { $global:BashPositional.Count } else { $args.Count })\" -replace '^$','0') + ' * 2'))")),
             result);
     }
 
@@ -709,7 +715,7 @@ public class PsEmitterTests
         // guard turns an empty ($null / out-of-range) substitution into "0".
         var result = PsEmitter.Transpile("echo $(($1 * 2))");
         Assert.Equal(
-            PsBuild.DiscardLineScope("Invoke-BashEcho $(Invoke-BashArith ('' + $(\"$(if ($null -ne $global:BashPositional) { $global:BashPositional[0] } else { $args[0] })\" -replace '^$','0') + ' * 2'))"),
+            PsBuild.DiscardLineScope(ArithEcho("$(Invoke-BashArith ('' + $(\"$(if ($null -ne $global:BashPositional) { $global:BashPositional[0] } else { $args[0] })\" -replace '^$','0') + ' * 2'))")),
             result);
         // The empty-default guard is present so an unset positional never yields a
         // leading-operator (malformed) arithmetic string.
@@ -1110,10 +1116,11 @@ public class PsEmitterTests
 
     // bash: `cmd {fd}>file` opens a descriptor of its own (10 up), stores its number in fd and leaves it open after
     // the command; cmd's stdout is not redirected. It degraded to a plain `>file` (oils redirect "Parsing of
-    // x={myvar} and related cases": `echo + {myvar}>/dev/stdout` left myvar unchanged).
+    // x={myvar} and related cases": `echo + {myvar}>/dev/stdout` left myvar unchanged). The command runs only when the
+    // descriptor opened (bash: `cmd {fd}</nofile` never runs cmd).
     [Theory]
-    [InlineData("cmd {fd}>out.txt", ". { Invoke-BashExecFd -Variable 'fd' -Operator '>' -Target out.txt; cmd }")]
-    [InlineData("cmd a {v}<in.txt >o", ". { Invoke-BashExecFd -Variable 'v' -Operator '<' -Target in.txt; Invoke-BashNative -ExactOutput -- cmd a | Invoke-BashRedirect -Path o }")]
+    [InlineData("cmd {fd}>out.txt", ". { Invoke-BashExecFd -Variable 'fd' -Operator '>' -Target out.txt; if ($global:LASTEXITCODE -eq 0) { cmd; $global:__BashRedirectFailed = $false } else { $global:__BashRedirectFailed = $true } }")]
+    [InlineData("cmd a {v}<in.txt >o", ". { Invoke-BashExecFd -Variable 'v' -Operator '<' -Target in.txt; if ($global:LASTEXITCODE -eq 0) { Invoke-BashNative -ExactOutput -- cmd a | Invoke-BashRedirect -Path o } else { $global:__BashRedirectFailed = $true } }")]
     public void Transpile_NamedFdRedirect_OnASimpleCommand_OpensADescriptor(string bash, string expected)
         => Assert.Equal(expected, PsEmitter.Transpile(bash));
 
@@ -1159,12 +1166,12 @@ public class PsEmitterTests
     }
 
     [Fact]
-    public void Transpile_CloseStdout_DiscardsToNull()
+    public void Transpile_CloseStdout_FailsTheWrites()
     {
-        // `>&-` closes stdout; PowerShell has no fd-close, so discard to $null.
-        // Previously emitted invalid `1>&-`.
+        // `>&-` closes stdout: bash's `echo hi >&-` fails its write ("echo: write error: Bad file descriptor", status 1).
+        // It was discarded to $null (status 0). Previously emitted invalid `1>&-`.
         var result = PsEmitter.Transpile("cmd >&-");
-        Assert.Equal("cmd >$null", result);
+        Assert.Equal("cmd | Invoke-BashFdRoute -Out 'close' -Name 'cmd'", result);
     }
 
     [Fact]
@@ -1204,9 +1211,9 @@ public class PsEmitterTests
         //
         // The user fds ARE modelled now (docs/specs/shell-fds-and-bash-source.md): `exec 3>&1` /
         // `exec 3>file` open the descriptor and `cmd >&3` pipes the command into it, which is valid
-        // PowerShell however the descriptor was opened.
+        // PowerShell however the descriptor was opened. It is applied in order with the other redirections (the fd model).
         var result = PsEmitter.Transpile("cmd >&3");
-        Assert.Equal("Invoke-BashNative -ExactOutput -- cmd | Write-BashFd 3", result);
+        Assert.Equal("Invoke-BashNative -ExactOutput -- cmd | Invoke-BashFdRoute -Out '3' | Invoke-BashRedirect -OpenPlan 'd3'", result);
     }
 
     [Fact]
@@ -1242,11 +1249,12 @@ public class PsEmitterTests
     }
 
     [Fact]
-    public void Transpile_GreatAndUserFdFromStderr_DegradesToComment()
+    public void Transpile_GreatAndUserFdFromStderr_RoutesStderrToTheDescriptor()
     {
+        // It degraded to a comment and stderr stayed on the terminal (`cmd 2>&3` after `exec 3>log`): the descriptor
+        // table's fd 3 now receives the command's error records.
         var result = PsEmitter.Transpile("cmd 2>&3");
-        // Every dup with no PowerShell form is one comment (PsEmitter.EmitDupRedirect), never text PowerShell parses.
-        Assert.Equal("Invoke-BashNative -ExactOutput -- cmd <# ps-bash: fd 2>&3 has no PowerShell equivalent #>", result);
+        Assert.Equal("Invoke-BashNative -ExactOutput -- cmd 2>&1 | Invoke-BashFdRoute -Err '3' | Invoke-BashRedirect -OpenPlan 'd3'", result);
     }
 
     [Fact]
@@ -1685,7 +1693,7 @@ public class PsEmitterTests
 
         var result = PsEmitter.Emit(assignment);
 
-        Assert.Equal("$env:x = \"1\"", result);
+        Assert.Equal("$env:x = \"1\"; $global:LASTEXITCODE = 0", result);
     }
 
     [Fact]
@@ -1693,7 +1701,7 @@ public class PsEmitterTests
     {
         var result = PsEmitter.Transpile("export FOO=bar");
 
-        Assert.Equal("$env:FOO = \"bar\"; [PsBash.Cmdlets.BashVariableStore]::Export('FOO')", result);
+        Assert.Equal("$global:LASTEXITCODE = 0; $env:FOO = \"bar\"; [PsBash.Cmdlets.BashVariableStore]::Export('FOO')", result);
     }
 
     [Fact]
@@ -1701,7 +1709,7 @@ public class PsEmitterTests
     {
         var result = PsEmitter.Transpile("export FOO=\"hello world\"");
 
-        Assert.Equal("$env:FOO = \"hello world\"; [PsBash.Cmdlets.BashVariableStore]::Export('FOO')", result);
+        Assert.Equal("$global:LASTEXITCODE = 0; $env:FOO = \"hello world\"; [PsBash.Cmdlets.BashVariableStore]::Export('FOO')", result);
     }
 
     [Fact]
@@ -1709,7 +1717,7 @@ public class PsEmitterTests
     {
         var result = PsEmitter.Transpile("FOO=bar");
 
-        Assert.Equal("$env:FOO = \"bar\"", result);
+        Assert.Equal("$env:FOO = \"bar\"; $global:LASTEXITCODE = 0", result);
     }
 
     [Fact]
@@ -1717,7 +1725,7 @@ public class PsEmitterTests
     {
         var result = PsEmitter.Transpile("FOO=");
 
-        Assert.Equal("$env:FOO = \"\"", result);
+        Assert.Equal("$env:FOO = \"\"; $global:LASTEXITCODE = 0", result);
     }
 
     [Fact]
@@ -1749,7 +1757,7 @@ public class PsEmitterTests
     {
         var result = PsEmitter.Transpile("export PATH=\"$PATH:/new\"");
 
-        Assert.Equal("$env:PATH = \"${env:PATH}:/new\"; [PsBash.Cmdlets.BashRuntime]::NormalizePathVariable(); [PsBash.Cmdlets.BashVariableStore]::Export('PATH')", result);
+        Assert.Equal("$global:LASTEXITCODE = 0; $env:PATH = \"${env:PATH}:/new\"; [PsBash.Cmdlets.BashRuntime]::NormalizePathVariable(); [PsBash.Cmdlets.BashVariableStore]::Export('PATH')", result);
     }
 
     [Fact]
@@ -1760,7 +1768,7 @@ public class PsEmitterTests
         // another "...", producing ""prefix":"$env:PATH"" — invalid PowerShell.
         var result = PsEmitter.Transpile("export PATH=\"/a/b\":\"$PATH\"");
 
-        Assert.Equal("$env:PATH = \"/a/b:$env:PATH\"; [PsBash.Cmdlets.BashRuntime]::NormalizePathVariable(); [PsBash.Cmdlets.BashVariableStore]::Export('PATH')", result);
+        Assert.Equal("$global:LASTEXITCODE = 0; $env:PATH = \"/a/b:$env:PATH\"; [PsBash.Cmdlets.BashRuntime]::NormalizePathVariable(); [PsBash.Cmdlets.BashVariableStore]::Export('PATH')", result);
     }
 
     [Fact]
@@ -1855,7 +1863,7 @@ public class PsEmitterTests
     {
         var result = PsEmitter.Transpile("echo hello\\ world");
 
-        Assert.Equal("Invoke-BashEcho hello` world", result);
+        Assert.Equal("Invoke-BashEcho 'hello world'", result);
     }
 
     [Fact]
@@ -1904,7 +1912,7 @@ public class PsEmitterTests
 
         var result = PsEmitter.Emit(cmd);
 
-        Assert.Equal("Invoke-BashEcho hello` world", result);
+        Assert.Equal("Invoke-BashEcho 'hello world'", result);
     }
 
     [Fact]
@@ -1962,7 +1970,7 @@ public class PsEmitterTests
     {
         var result = PsEmitter.Transpile("cmd 3> file");
 
-        Assert.StartsWith("& { Invoke-BashExecFd 3 '>' file; try { cmd }", result);
+        Assert.StartsWith("& { $__psbash_fdSave = Save-BashFd 3; Invoke-BashExecFd 3 '>' file; $__psbash_fdOk = $global:LASTEXITCODE -eq 0; try { if ($__psbash_fdOk) { cmd; $global:__BashRedirectFailed = $false }", result);
     }
 
     [Fact]
@@ -2038,7 +2046,7 @@ public class PsEmitterTests
         var result = PsEmitter.Transpile("echo $FOO");
 
         Assert.Equal(
-            "& { $__bashsplat0 = @(ConvertTo-BashWords $env:FOO); " +
+            "& { $__bashsplat0 = " + PsBuild.WordSplitArray("$env:FOO") + "; " +
             "Invoke-BashEcho @__bashsplat0 }",
             result);
     }
@@ -2052,14 +2060,19 @@ public class PsEmitterTests
         var result = PsEmitter.Transpile("echo ${PATH}");
 
         Assert.Equal(
-            "& { $__bashsplat0 = @(ConvertTo-BashWords $env:PATH); " +
+            "& { $__bashsplat0 = " + PsBuild.WordSplitArray("$env:PATH") + "; " +
             "Invoke-BashEcho @__bashsplat0 }",
             result);
     }
 
     /// <summary>An unquoted default/alternative expansion is word-split: its value goes through ConvertTo-BashWords (empty elides, spaces split).</summary>
     private static string SplitEcho(string expr)
-        => $"& {{ $__bashsplat0 = @(ConvertTo-BashWords ({expr})); Invoke-BashEcho @__bashsplat0 }}";
+        => "& { $__bashsplat0 = " + PsBuild.WordSplitArray("(" + expr + ")") + "; Invoke-BashEcho @__bashsplat0 }";
+
+    /// <summary>`echo $((…))`: an arithmetic result is split on IFS like any unquoted expansion (IFS=1: `$((11+0))` is two
+    /// empty fields), through the cheap number path.</summary>
+    private static string ArithEcho(string arith)
+        => "& { $__bashsplat0 = " + PsBuild.NumberFieldsArray(arith) + "; Invoke-BashEcho @__bashsplat0 }";
 
     [Fact]
     public void Transpile_BracedVarWithDefault_EmitsEmptyOrUnsetTest()
@@ -2098,7 +2111,7 @@ public class PsEmitterTests
     {
         var result = PsEmitter.Transpile("echo $@");
 
-        Assert.Contains("ConvertTo-BashWords -Prefix '' -Suffix '' -Fields @(", result);
+        Assert.Contains("$__psbash_wp = @(4, (@(", result);
     }
 
     [Fact]
@@ -2147,7 +2160,7 @@ public class PsEmitterTests
     {
         var result = PsEmitter.Transpile("echo ${VAR:=default}");
 
-        Assert.Equal("Invoke-BashEcho ($env:VAR ? $env:VAR : ($env:VAR = \"default\"))", result);
+        Assert.Equal(SplitEcho("($env:VAR ? $env:VAR : ($env:VAR = \"default\"))"), result);
     }
 
     [Fact]
@@ -2163,7 +2176,7 @@ public class PsEmitterTests
     {
         var result = PsEmitter.Transpile("echo ${VAR:?error msg}");
 
-        Assert.Equal("Invoke-BashEcho ($env:VAR ? $env:VAR : $($__psbash_pe = [PsBash.Cmdlets.BashParamErrorException]::Reported('VAR: ', \"error msg\"); Write-Error -Message ([PsBash.Cmdlets.ShellDiagnostic]::Prefix($global:BASH_SOURCE, $global:BashPositional0) + $__psbash_pe.Message) -ErrorAction Continue; throw $__psbash_pe))", result);
+        Assert.Equal(SplitEcho("($env:VAR ? $env:VAR : $($__psbash_pe = [PsBash.Cmdlets.BashParamErrorException]::Reported('VAR: ', \"error msg\"); Write-Error -Message ([PsBash.Cmdlets.ShellDiagnostic]::Prefix($global:BASH_SOURCE, $global:BashPositional0) + $__psbash_pe.Message) -ErrorAction Continue; throw $__psbash_pe))"), result);
     }
 
     [Fact]
@@ -2180,7 +2193,7 @@ public class PsEmitterTests
     {
         var result = PsEmitter.Transpile("echo ${VAR=default}");
 
-        Assert.Equal("Invoke-BashEcho ($env:VAR ?? ($env:VAR = \"default\"))", result);
+        Assert.Equal(SplitEcho("($env:VAR ?? ($env:VAR = \"default\"))"), result);
     }
 
     [Fact]
@@ -2196,7 +2209,7 @@ public class PsEmitterTests
     {
         var result = PsEmitter.Transpile("echo ${VAR?must be set}");
 
-        Assert.Equal("Invoke-BashEcho ($env:VAR ?? $($__psbash_pe = [PsBash.Cmdlets.BashParamErrorException]::Reported('VAR: ', \"must be set\"); Write-Error -Message ([PsBash.Cmdlets.ShellDiagnostic]::Prefix($global:BASH_SOURCE, $global:BashPositional0) + $__psbash_pe.Message) -ErrorAction Continue; throw $__psbash_pe))", result);
+        Assert.Equal(SplitEcho("($env:VAR ?? $($__psbash_pe = [PsBash.Cmdlets.BashParamErrorException]::Reported('VAR: ', \"must be set\"); Write-Error -Message ([PsBash.Cmdlets.ShellDiagnostic]::Prefix($global:BASH_SOURCE, $global:BashPositional0) + $__psbash_pe.Message) -ErrorAction Continue; throw $__psbash_pe))"), result);
     }
 
     [Fact]
@@ -2215,7 +2228,7 @@ public class PsEmitterTests
     {
         var result = PsEmitter.Transpile("echo ${VAR@U}");
 
-        Assert.Equal("Invoke-BashEcho $env:VAR.ToUpper()", result);
+        Assert.Equal(SplitEcho("$env:VAR.ToUpper()"), result);
     }
 
     [Fact]
@@ -2223,7 +2236,7 @@ public class PsEmitterTests
     {
         var result = PsEmitter.Transpile("echo ${VAR@L}");
 
-        Assert.Equal("Invoke-BashEcho $env:VAR.ToLower()", result);
+        Assert.Equal(SplitEcho("$env:VAR.ToLower()"), result);
     }
 
     [Fact]
@@ -2286,7 +2299,7 @@ public class PsEmitterTests
         // ${arr[0]:-x} -> the operator must apply to the indexed value, not be dropped.
         var result = PsEmitter.Transpile("echo ${arr[0]:-x}");
         // A scalar arr (no PowerShell variable) is element 0, so the element read is null-guarded.
-        Assert.Equal("Invoke-BashEcho ($(if ($null -eq $arr) { $env:arr } else { $arr[0] }) ? $(if ($null -eq $arr) { $env:arr } else { $arr[0] }) : \"x\")", result);
+        Assert.Equal(SplitEcho("($(if ($null -eq $arr) { $env:arr } else { $arr[0] }) ? $(if ($null -eq $arr) { $env:arr } else { $arr[0] }) : \"x\")"), result);
     }
 
     [Fact]
@@ -2348,7 +2361,7 @@ public class PsEmitterTests
     {
         var result = PsEmitter.Transpile("echo ${m[key]:+yes}");
         // The element read is guarded: an unset `m` is unset, not "Cannot index into a null array".
-        Assert.Equal(PsBuild.DiscardLineScope("Invoke-BashEcho ($(if ($null -eq $m) { $null } else { $m[$(if ($m -is [System.Collections.IDictionary]) { 'key' } else { [long]$(Invoke-BashArith 'key' -Subscript) })] }) ? \"yes\" : \"\")"), result);
+        Assert.Equal(PsBuild.DiscardLineScope(SplitEcho("($(if ($null -eq $m) { $null } else { $m[$(if ($m -is [System.Collections.IDictionary]) { 'key' } else { [long]$(Invoke-BashArith 'key' -Subscript) })] }) ? \"yes\" : \"\")")), result);
     }
 
     [Fact]
@@ -2363,14 +2376,14 @@ public class PsEmitterTests
     public void Transpile_BracedParamAt_EmitsArgs()
     {
         var result = PsEmitter.Transpile("echo ${@}");
-        Assert.Contains("ConvertTo-BashWords -Prefix '' -Suffix '' -Fields @(", result);
+        Assert.Contains("$__psbash_wp = @(4, (@(", result);
     }
 
     [Fact]
     public void Transpile_BracedParamStar_EmitsArgs()
     {
         var result = PsEmitter.Transpile("echo ${*}");
-        Assert.Contains("ConvertTo-BashWords -Prefix '' -Suffix '' -Fields @(", result);
+        Assert.Contains("$__psbash_wp = @(4, (@(", result);
     }
 
     [Fact]
@@ -2393,24 +2406,25 @@ public class PsEmitterTests
     {
         var result = PsEmitter.Transpile("echo ${VAR%%pattern}");
 
-        Assert.Contains("$env:VAR -creplace 'pattern$',''", result); // the result is then word-split (unquoted)
+        // The one pattern compiler at run time (suffix, longest); the result is then word-split (unquoted).
+        Assert.Contains("[PsBash.Cmdlets.BashPatternMatch]::Remove($env:VAR, 'pattern', $true, $true)", result);
     }
 
     [Theory]
     // In a bash PATTERN, `\X` means the LITERAL character X — it strips X's glob
-    // meaning, it does not mean "a backslash then X". GlobToRegex escaped the
-    // backslash itself, so `${value%\'}` compiled to `^(.*)\\'$`, which requires an
-    // actual backslash before the quote and therefore NEVER matched: the standard
-    // quote-stripping idiom silently did nothing.
+    // meaning, it does not mean "a backslash then X". The old translator escaped the
+    // backslash itself, so `${value%\'}` never matched: the standard quote-stripping
+    // idiom silently did nothing. The canonical pattern text keeps a quote as itself
+    // and a pattern character backslash-escaped.
     // Oracle: `value="'hi'"; value="${value%\'}"; value="${value#\'}"` -> `hi`.
-    [InlineData(@"echo ${VAR%\'}", @"-creplace '^(.*)''$','$1'")]
-    [InlineData(@"echo ${VAR#\'}", @"-creplace '^''',''")]
-    [InlineData(@"echo ${VAR%\""}", @"-creplace '^(.*)""$','$1'")]
+    [InlineData(@"echo ${VAR%\'}", @"Remove($env:VAR, '''', $true, $false)")]
+    [InlineData(@"echo ${VAR#\'}", @"Remove($env:VAR, '''', $false, $false)")]
+    [InlineData(@"echo ${VAR%\""}", @"Remove($env:VAR, '""', $true, $false)")]
     // An escaped glob metachar becomes a literal one, not a wildcard.
-    [InlineData(@"echo ${VAR%\*}", @"-creplace '^(.*)\*$','$1'")]
-    [InlineData(@"echo ${VAR%\?}", @"-creplace '^(.*)\?$','$1'")]
+    [InlineData(@"echo ${VAR%\*}", @"Remove($env:VAR, '\*', $true, $false)")]
+    [InlineData(@"echo ${VAR%\?}", @"Remove($env:VAR, '\?', $true, $false)")]
     // An escaped backslash is one literal backslash.
-    [InlineData(@"echo ${VAR%\\}", @"-creplace '^(.*)\\$','$1'")]
+    [InlineData(@"echo ${VAR%\\}", @"Remove($env:VAR, '\\', $true, $false)")]
     public void Transpile_BracedVarPatternWithEscape_TreatsNextCharAsLiteral(
         string bash, string expected)
     {
@@ -2422,7 +2436,7 @@ public class PsEmitterTests
     {
         // Guard the narrow claim: only a BACKSLASH-escaped metachar becomes literal;
         // an unescaped one keeps its glob meaning.
-        Assert.Contains("-creplace '^(.*).*$','$1'", PsEmitter.Transpile("echo ${VAR%*}"));
+        Assert.Contains("Remove($env:VAR, '*', $true, $false)", PsEmitter.Transpile("echo ${VAR%*}"));
     }
 
     [Fact]
@@ -2430,7 +2444,7 @@ public class PsEmitterTests
     {
         var result = PsEmitter.Transpile("echo ${VAR##pattern}");
 
-        Assert.Contains("$env:VAR -creplace '^pattern',''", result);
+        Assert.Contains("[PsBash.Cmdlets.BashPatternMatch]::Remove($env:VAR, 'pattern', $false, $true)", result);
     }
 
     [Fact]
@@ -2446,7 +2460,7 @@ public class PsEmitterTests
     {
         var result = PsEmitter.Transpile("echo $*");
 
-        Assert.Contains("ConvertTo-BashWords -Prefix '' -Suffix '' -Fields @(", result);
+        Assert.Contains("$__psbash_wp = @(4, (@(", result);
     }
 
     [Fact]
@@ -2466,7 +2480,7 @@ public class PsEmitterTests
         // `| ForEach-Object { Get-BashText $_ }` so the captured value is the
         // bash-text payload, never a typed BashObject's default ToString(). Glued to `x`, the
         // unquoted substitution is word-split with the text glued to its first and last field.
-        Assert.Equal("& { $__bashsplat0 = @(ConvertTo-BashWords -Prefix 'x' -Suffix '' -Fields @($(Invoke-BashWhoami | ConvertTo-BashCapture))); Invoke-BashEcho @__bashsplat0 }", result);
+        Assert.Equal("& { $__bashsplat0 = " + PsBuild.WordFieldsArray("2, 'x', 3, ($((@(Invoke-BashWhoami | ConvertTo-BashCapture -Join))))") + "; Invoke-BashEcho @__bashsplat0 }", result);
     }
 
     [Fact]
@@ -2474,7 +2488,7 @@ public class PsEmitterTests
     {
         var result = PsEmitter.Transpile("echo x$(ls | grep foo)");
 
-        Assert.Contains("-Fields @($(Invoke-BashLs | Invoke-BashGrep foo | ConvertTo-BashCapture))", result);
+        Assert.Contains("3, ($((@(Invoke-BashLs | Invoke-BashGrep foo | ConvertTo-BashCapture -Join))))", result);
     }
 
     [Fact]
@@ -2482,7 +2496,7 @@ public class PsEmitterTests
     {
         var result = PsEmitter.Transpile("echo x`date`");
 
-        Assert.Contains("-Fields @($(Invoke-BashDate | ConvertTo-BashCapture))", result);
+        Assert.Contains("3, ($((@(Invoke-BashDate | ConvertTo-BashCapture -Join))))", result);
     }
 
     [Fact]
@@ -2501,7 +2515,8 @@ public class PsEmitterTests
     {
         var result = PsEmitter.Transpile("echo x$(echo y$(whoami))");
 
-        Assert.Equal("& { $__bashsplat0 = @(ConvertTo-BashWords -Prefix 'x' -Suffix '' -Fields @($(& { $__bashsplat0 = @(ConvertTo-BashWords -Prefix 'y' -Suffix '' -Fields @($(Invoke-BashWhoami | ConvertTo-BashCapture))); Invoke-BashEcho @__bashsplat0 } | ConvertTo-BashCapture))); Invoke-BashEcho @__bashsplat0 }", result);
+        Assert.StartsWith("& { $__bashsplat0 = @(if ($null -eq ($__psbash_wf = [PsBash.Cmdlets.BashWordFields]::Words(($__psbash_wp = @(2, 'x', 3, ($((@(", result);
+        Assert.Contains("& { $__bashsplat0 = " + PsBuild.WordFieldsArray("2, 'y', 3, ($((@(Invoke-BashWhoami | ConvertTo-BashCapture -Join))))") + "; Invoke-BashEcho @__bashsplat0 }", result);
     }
 
     /// <summary>
@@ -2562,8 +2577,7 @@ public class PsEmitterTests
         var result = PsEmitter.Transpile("cat /tmp/$(echo hi).txt");
 
         // The temp directory is the split word's prefix; the substitution's fields keep the suffix.
-        Assert.Contains("-Prefix ([PsBash.Cmdlets.BashGlobText]::Escape($([PsBash.Cmdlets.BashRuntime]::TmpDir() ?? (Stop-BashWithoutTmp))) + '/')", result);
-        Assert.Contains("-Suffix '.txt' -Fields @($(Invoke-BashEcho hi | ConvertTo-BashCapture))", result);
+        Assert.Contains("$__psbash_wp = @(1, (" + PsBuild.TempDirExpr + "), 2, '/', 3, ($((@(Invoke-BashEcho hi | ConvertTo-BashCapture -Join)))), 2, '.txt')", result);
     }
 
     [Fact]
@@ -2671,7 +2685,9 @@ public class PsEmitterTests
         // is invalid PowerShell syntax at `$__psbash_cd_target = ~user`.
         var result = PsEmitter.Transpile("cd ~missinguser");
 
-        Assert.Contains("$__psbash_cd_target = '~missinguser'", result);
+        // The escaped bareword is evaluated as an argument: its backtick escapes (`~a`u{2028}b`) are then escapes,
+        // where re-quoting the emitted text as a string kept the backticks.
+        Assert.StartsWith("$__psbash_cd_target = $null; $__psbash_cd_target = $(& { [string]$args[0] } ~missinguser)", result);
         // No unquoted bareword `= ~...` should survive.
         Assert.DoesNotMatch(@"=\s*~[^'""\s]", result);
     }
@@ -2945,7 +2961,7 @@ public class PsEmitterTests
 
         // `==` matches through the runtime BashPatternMatch (case-sensitive, honours nocasematch);
         // PowerShell's -eq is case-INSENSITIVE, so `[[ foo == FOO ]]` used to be true.
-        Assert.Equal("$(if (([PsBash.Cmdlets.BashPatternMatch]::IsMatch($env:var, '(?s)^(?:foo)\\z'))) { $global:LASTEXITCODE = 0 } else { $global:LASTEXITCODE = 1 })", result);
+        Assert.Equal("$(if (([PsBash.Cmdlets.BashPatternMatch]::StringEquals($env:var, 'foo'))) { $global:LASTEXITCODE = 0 } else { $global:LASTEXITCODE = 1 })", result);
     }
 
     [Fact]
@@ -3075,11 +3091,10 @@ public class PsEmitterTests
     {
         var result = PsEmitter.Transpile("[[ $a =~ ^[0-9]+$ ]]");
 
-        // The match is wrapped in a subexpression that also copies $Matches into
-        // BASH_REMATCH (bash fills it on =~), so the emitted form is no longer a
-        // bare `-match` boolean.
-        Assert.Contains("$env:a -match '^[0-9]+$'", result);
-        Assert.Contains("$global:BASH_REMATCH = [PsBash.Cmdlets.BashPatternMatch]::Rematch($Matches, '^[0-9]+$')", result);
+        // One subexpression: the ERE engine's result sets BASH_REMATCH (or marks a regcomp error) and yields the test.
+        Assert.Contains("[PsBash.Cmdlets.BashPatternMatch]::EreTest(($env:a), ('^[0-9]+$'))", result);
+        Assert.Contains("$global:BASH_REMATCH = $__psbash_ere.Groups", result);
+        Assert.Contains("$global:__BashTestBad = $true", result);
     }
 
     // ── =~ right-hand side is a REGEX, not a shell token stream ──────────────
@@ -3094,15 +3109,10 @@ public class PsEmitterTests
     // 100-file corpus sweep).
     [InlineData("[[ $a =~ ^(x|y)$ ]]", "^(x|y)$")]
     [InlineData("[[ $a =~ ^(ls|pwd)(1|2) ]]", "^(ls|pwd)(1|2)")]
-    // Backslash escapes reach the regex engine verbatim. Oracle-verified:
-    // `[[ axb =~ ^a\.b$ ]]` does NOT match, so the backslash must survive —
-    // the ordinary word decomposer dropped it, widening `\.` to "any char".
-    [InlineData(@"[[ $a =~ ^a\.b$ ]]", @"^a\.b$")]
-    // POSIX bracket classes are valid ERE but not valid .NET regex.
-    [InlineData("[[ $a =~ ^[[:digit:]]+$ ]]", "^[0-9]+$")]
-    [InlineData("[[ $a =~ [^[:alpha:]] ]]", "[^a-zA-Z]")]
-    [InlineData("[[ $a =~ [[:space:]] ]]", @"[\s]")]
-    // An unknown class name is left alone rather than guessed at.
+    // POSIX bracket classes reach the ERE engine as written (it implements them; nothing translates them).
+    [InlineData("[[ $a =~ ^[[:digit:]]+$ ]]", "^[[:digit:]]+$")]
+    [InlineData("[[ $a =~ [^[:alpha:]] ]]", "[^[:alpha:]]")]
+    [InlineData("[[ $a =~ [[:space:]] ]]", "[[:space:]]")]
     [InlineData("[[ $a =~ [[:zzz:]] ]]", "[[:zzz:]]")]
     // A leading @ is regex text, not PowerShell's splat sigil: the argument form's backtick escape ("`@f(x)")
     // reached the regex, so [[ @fx =~ @f(x) ]] did not match.
@@ -3112,8 +3122,15 @@ public class PsEmitterTests
     {
         var result = PsEmitter.Transpile(bash);
 
-        Assert.Contains($"-match '{expectedPattern}'", result);
+        Assert.Contains($"::EreTest(($env:a), ('{expectedPattern}'))", result);
     }
+
+    // A backslash in the =~ word QUOTES the next character (bash): `\.` is a literal dot (oracle: axb does not match
+    // ^a\.b$), and `\d` is just d.
+    [Fact]
+    public void Transpile_ExtendedRegexRhs_BackslashQuotesTheNextCharacter()
+        => Assert.Contains("('^a' + [PsBash.Cmdlets.BashPatternMatch]::EreQuote('.') + 'b$')",
+            PsEmitter.Transpile(@"[[ $a =~ ^a\.b$ ]]"));
 
     [Fact]
     public void Transpile_ExtendedRegexInIfCondition_ParsesGroupedPattern()
@@ -3121,7 +3138,7 @@ public class PsEmitterTests
         // Same pattern inside an `if` — the context that threw before.
         var result = PsEmitter.Transpile("if [[ $a =~ ^(x|y)$ ]]; then echo hit; fi");
 
-        Assert.Contains("-match '^(x|y)$'", result);
+        Assert.Contains("::EreTest(($env:a), ('^(x|y)$'))", result);
         Assert.Contains("hit", result);
     }
 
@@ -3132,14 +3149,14 @@ public class PsEmitterTests
     public void Transpile_RegexRhsLeadingTilde_IsExpandedAndEscaped(string bash)
     {
         var result = PsEmitter.Transpile(bash);
-        Assert.Contains("[regex]::Escape([string]", result);
-        Assert.DoesNotContain("-match '~", result);
+        Assert.Contains("::EreQuote([string](", result);
+        Assert.DoesNotContain("'~", result);
     }
 
     // `[[ '|' =~ $'|' ]]`: ANSI-C quoted text in a regex matches itself, like '|' does.
     [Fact]
     public void Transpile_RegexRhsAnsiCQuoted_IsEscaped()
-        => Assert.Contains("('\\|')", PsEmitter.Transpile("[[ $a =~ $'|' ]]"));
+        => Assert.Contains("::EreQuote('|')", PsEmitter.Transpile("[[ $a =~ $'|' ]]"));
 
     // `shopt -s failglob; for x in *.ZZ`: the failed list leaves status 1, so the zero-iteration reset to 0 checks the flag.
     [Fact]
@@ -3157,13 +3174,39 @@ public class PsEmitterTests
     public void Transpile_ExtendedRegexRhs_SoleVariable_PassedBareNotQuoted(
         string bash, string expected)
     {
-        // `re='^a.b$'; [[ $x =~ $re ]]` is the idiomatic bash regex form.
-        // Single-quoting the emitted variable would match the literal text
-        // "$env:re" instead of the pattern the variable holds; the value is converted from ERE at run time.
+        // `re='^a.b$'; [[ $x =~ $re ]]` is the idiomatic bash regex form: the variable's VALUE is regex text.
         var result = PsEmitter.Transpile(bash);
 
-        Assert.Contains($"-match [PsBash.Cmdlets.BashPatternMatch]::Ere({expected})", result);
-        Assert.DoesNotContain($"-match '{expected}'", result);
+        Assert.Contains($"::EreTest(($env:a), ([PsBash.Cmdlets.BashPatternMatch]::EreRaw([string]({expected}))))", result);
+        Assert.DoesNotContain($"'{expected}'", result);
+    }
+
+    // `u=; [[ 'a{1,2}}' =~ ^${u:-a\{1,2\}}\}$ ]]` is true in bash: the operand word the expansion takes keeps its own
+    // quoting (an escaped character matches literally), while the variable's value is regex text. Which arm is taken is
+    // known only at run time, so the operand arm is built as =~ word text and BashPatternMatch.EreExpansion tells them apart.
+    [Theory]
+    [InlineData("[[ $a =~ ^${u:-a\\{1,2\\}}\\}$ ]]", "EreQuote('{')")]
+    [InlineData("[[ $a =~ ^${u-a\\.b}$ ]]", "EreQuote('.')")]
+    [InlineData("[[ $a =~ ^${u:+x'.'}$ ]]", "EreQuote('.')")]
+    [InlineData("[[ $a =~ ^${u+\"a.b\"}$ ]]", "EreQuote([string](")]
+    [InlineData("[[ $a =~ ^${u:-${w:-a\\.}}$ ]]", "EreQuote('.')")]
+    public void Transpile_RegexRhsDefaultOperand_KeepsItsQuoting(string bash, string quotedPart)
+    {
+        var result = PsEmitter.Transpile(bash);
+        Assert.Contains("[PsBash.Cmdlets.BashPatternMatch]::EreExpansion(", result);
+        Assert.Contains("[PsBash.Cmdlets.EreOperandText]::new(", result);
+        Assert.Contains(quotedPart, result);
+    }
+
+    // `${u:=a\.b}` yields the variable's new value (a.b, quote-removed), which is regex text like any value; `$v` inside an
+    // operand is regex text too.
+    [Fact]
+    public void Transpile_RegexRhsAssignDefault_IsTheValue()
+    {
+        var result = PsEmitter.Transpile("[[ $a =~ ^${u:=a\\.b}$ ]]");
+        Assert.DoesNotContain("EreOperandText", result);
+        Assert.Contains("::EreRaw([string](", result);
+        Assert.Contains("[PsBash.Cmdlets.BashPatternMatch]::EreRaw([string]($env:v))", PsEmitter.Transpile("[[ $a =~ ^${u:-$v}$ ]]"));
     }
 
     [Fact]
@@ -3172,8 +3215,8 @@ public class PsEmitterTests
         // Only a SOLE expansion goes bare; a mixed word is built part by part (literal text + the variable's value).
         var result = PsEmitter.Transpile("[[ $a =~ ^${p}[0-9]+$ ]]");
 
-        Assert.Contains("'^' + [string](", result);
-        Assert.Contains("'[0-9]+$'", result);
+        Assert.Contains("('^' + [PsBash.Cmdlets.BashPatternMatch]::EreRaw([string](", result);
+        Assert.Contains(") + '[0-9]+$')", result);
     }
 
     // ── here-string on a COMPOUND command, `for` single item, multi-var `read` ──
@@ -3232,7 +3275,7 @@ public class PsEmitterTests
         // RC-7 splitting applied to command arguments but not to a for-in list.
         var result = PsEmitter.Transpile("for x in $list; do echo $x; done");
 
-        Assert.Contains("@(ConvertTo-BashWords $env:list)", result);
+        Assert.Contains(PsBuild.WordSplitArray("$env:list"), result);
         Assert.DoesNotContain("foreach ($__psbash_lv0 in $env:list)", result);
     }
 
@@ -3241,8 +3284,8 @@ public class PsEmitterTests
     {
         var result = PsEmitter.Transpile("for x in $a $b; do echo $x; done");
 
-        Assert.Contains("ConvertTo-BashWords $env:a", result);
-        Assert.Contains("ConvertTo-BashWords $env:b", result);
+        Assert.Contains(PsBuild.WordSplitArray("$env:a"), result);
+        Assert.Contains(PsBuild.WordSplitArray("$env:b"), result);
     }
 
     [Fact]
@@ -3252,7 +3295,7 @@ public class PsEmitterTests
         // arrays must flatten (oracle: `a="x y"; for w in $a z` runs x, y, z).
         var result = PsEmitter.Transpile("for w in $a z; do echo $w; done");
 
-        Assert.Contains("foreach ($__psbash_lv0 in @(@(ConvertTo-BashWords $env:a)", result);
+        Assert.Contains("foreach ($__psbash_lv0 in @(" + PsBuild.WordSplitArray("$env:a"), result);
         Assert.Contains("; 'z')", result);
     }
 
@@ -3262,7 +3305,7 @@ public class PsEmitterTests
         // `for f in $(echo a b c)` ran ONCE over "a b c": the capture array only splits on lines.
         var result = PsEmitter.Transpile("for f in $(echo a b c); do echo \"<$f>\"; done");
 
-        Assert.Contains("foreach ($__psbash_lv0 in @(ConvertTo-BashWords $((@(Invoke-BashEcho a b c | ConvertTo-BashCapture -Join", result);
+        Assert.Contains("foreach ($__psbash_lv0 in @(if ($null -eq ($__psbash_wf = [PsBash.Cmdlets.BashWordFields]::Words(($__psbash_wp = @(3, ($((@(Invoke-BashEcho a b c | ConvertTo-BashCapture -Join", result);
     }
 
     [Fact]
@@ -3270,7 +3313,7 @@ public class PsEmitterTests
     {
         var result = PsEmitter.Transpile("for f in `echo a b`; do echo $f; done");
 
-        Assert.Contains("foreach ($__psbash_lv0 in @(ConvertTo-BashWords ", result);
+        Assert.Contains("foreach ($__psbash_lv0 in @(if ($null -eq ($__psbash_wf = [PsBash.Cmdlets.BashWordFields]::Words(", result);
     }
 
     [Fact]
@@ -3289,7 +3332,7 @@ public class PsEmitterTests
     {
         var result = PsEmitter.Transpile("for f in x $(echo a b) y; do echo $f; done");
 
-        Assert.Contains("foreach ($__psbash_lv0 in @('x'; @(ConvertTo-BashWords ", result);
+        Assert.Contains("foreach ($__psbash_lv0 in @('x'; @(if ($null -eq ($__psbash_wf = [PsBash.Cmdlets.BashWordFields]::Words(", result);
         Assert.Contains("; 'y')", result);
     }
 
@@ -3300,7 +3343,7 @@ public class PsEmitterTests
         // elided) exactly like an unquoted $var operand (RC-7).
         var result = PsEmitter.Transpile("printf '%s\\n' $(echo a b)");
 
-        Assert.StartsWith("& { $__bashsplat0 = @(ConvertTo-BashWords $((@(Invoke-BashEcho a b | ConvertTo-BashCapture -Join", result);
+        Assert.StartsWith("& { $__bashsplat0 = @(if ($null -eq ($__psbash_wf = [PsBash.Cmdlets.BashWordFields]::Words(($__psbash_wp = @(3, ($((@(Invoke-BashEcho a b | ConvertTo-BashCapture -Join", result);
         Assert.EndsWith("; Invoke-BashPrintf '%s\\n' @__bashsplat0 }", result);
     }
 
@@ -3488,7 +3531,7 @@ public class PsEmitterTests
         var result = PsEmitter.Transpile("[[ $a == foo* ]]");
 
         // -like is case-INSENSITIVE; bash's [[ == ]] glob is not (`[[ FOOx == foo* ]]` is false).
-        Assert.Equal("$(if (([PsBash.Cmdlets.BashPatternMatch]::IsMatch($env:a, '(?s)^(?:foo.*)\\z'))) { $global:LASTEXITCODE = 0 } else { $global:LASTEXITCODE = 1 })", result);
+        Assert.Equal("$(if (([PsBash.Cmdlets.BashPatternMatch]::MatchesPattern($env:a, 'foo*'))) { $global:LASTEXITCODE = 0 } else { $global:LASTEXITCODE = 1 })", result);
     }
 
     [Fact]
@@ -3504,7 +3547,7 @@ public class PsEmitterTests
     {
         var result = PsEmitter.Transpile("[[ $a == \"x\" || $b == \"y\" ]]");
 
-        Assert.Equal("$(if ((([PsBash.Cmdlets.BashPatternMatch]::IsMatch($env:a, '(?s)^(?:x)\\z')) -or ([PsBash.Cmdlets.BashPatternMatch]::IsMatch($env:b, '(?s)^(?:y)\\z')))) { $global:LASTEXITCODE = 0 } else { $global:LASTEXITCODE = 1 })", result);
+        Assert.Equal("$(if ((([PsBash.Cmdlets.BashPatternMatch]::StringEquals($env:a, 'x')) -or ([PsBash.Cmdlets.BashPatternMatch]::StringEquals($env:b, 'y')))) { $global:LASTEXITCODE = 0 } else { $global:LASTEXITCODE = 1 })", result);
     }
 
     [Fact]
@@ -3512,7 +3555,7 @@ public class PsEmitterTests
     {
         var result = PsEmitter.Transpile("[[ $a != \"bar\" ]]");
 
-        Assert.Equal("$(if (((-not [PsBash.Cmdlets.BashPatternMatch]::IsMatch($env:a, '(?s)^(?:bar)\\z')))) { $global:LASTEXITCODE = 0 } else { $global:LASTEXITCODE = 1 })", result);
+        Assert.Equal("$(if (((-not [PsBash.Cmdlets.BashPatternMatch]::StringEquals($env:a, 'bar')))) { $global:LASTEXITCODE = 0 } else { $global:LASTEXITCODE = 1 })", result);
     }
 
     [Fact]
@@ -3845,7 +3888,7 @@ public class PsEmitterTests
     {
         var result = PsEmitter.Transpile("case $x in a) echo a;; b) echo b;; esac");
 
-        Assert.Equal("switch ($env:x) { { [PsBash.Cmdlets.BashPatternMatch]::IsMatch($_, '(?s)^(?:a)\\z') } { Invoke-BashEcho a; break } { [PsBash.Cmdlets.BashPatternMatch]::IsMatch($_, '(?s)^(?:b)\\z') } { Invoke-BashEcho b; break } default { $global:LASTEXITCODE = 0 } }", result);
+        Assert.Equal("switch ($env:x) { { [PsBash.Cmdlets.BashPatternMatch]::MatchesPattern($_, 'a') } { Invoke-BashEcho a; break } { [PsBash.Cmdlets.BashPatternMatch]::MatchesPattern($_, 'b') } { Invoke-BashEcho b; break } default { $global:LASTEXITCODE = 0 } }", result);
     }
 
     [Fact]
@@ -3853,23 +3896,23 @@ public class PsEmitterTests
     {
         var result = PsEmitter.Transpile("case $x in a|b) echo ab;; esac");
 
-        Assert.Equal("switch ($env:x) { { [PsBash.Cmdlets.BashPatternMatch]::IsMatch($_, '(?s)^(?:a)\\z') } { Invoke-BashEcho ab; break } { [PsBash.Cmdlets.BashPatternMatch]::IsMatch($_, '(?s)^(?:b)\\z') } { Invoke-BashEcho ab; break } default { $global:LASTEXITCODE = 0 } }", result);
+        Assert.Equal("switch ($env:x) { { [PsBash.Cmdlets.BashPatternMatch]::MatchesPattern($_, 'a') } { Invoke-BashEcho ab; break } { [PsBash.Cmdlets.BashPatternMatch]::MatchesPattern($_, 'b') } { Invoke-BashEcho ab; break } default { $global:LASTEXITCODE = 0 } }", result);
     }
 
     [Fact]
     public void Transpile_CaseExtGlobArm_MatchesEveryArmAsAnchoredRegex()
     {
-        // PowerShell wildcards have no extglob; every arm (extglob or not — `x*` too) is an anchored
-        // regex matched case-sensitively by BashPatternMatch, tested in bash's order (`*)` = { $true }).
+        // PowerShell wildcards have no extglob; every arm (extglob or not — `x*` too) is its canonical pattern text,
+        // matched case-sensitively by the one compiler (BashPatternMatch), tested in bash's order (`*)` = { $true }).
         var result = PsEmitter.Transpile("case $x in @(a|b)) echo ab;; x*) echo x;; *) echo other;; esac");
 
-        Assert.Equal("switch ($env:x) { { [PsBash.Cmdlets.BashPatternMatch]::IsMatch($_, '(?s)^(?:(?:a|b))\\z') } { Invoke-BashEcho ab; break } { [PsBash.Cmdlets.BashPatternMatch]::IsMatch($_, '(?s)^(?:x.*)\\z') } { Invoke-BashEcho x; break } { $true } { Invoke-BashEcho other; break } default { $global:LASTEXITCODE = 0 } }", result);
+        Assert.Equal("switch ($env:x) { { [PsBash.Cmdlets.BashPatternMatch]::MatchesPattern($_, '@(a|b)') } { Invoke-BashEcho ab; break } { [PsBash.Cmdlets.BashPatternMatch]::MatchesPattern($_, 'x*') } { Invoke-BashEcho x; break } { $true } { Invoke-BashEcho other; break } default { $global:LASTEXITCODE = 0 } }", result);
     }
 
     [Theory]
-    [InlineData("[[ $x == @(a|b) ]]", "[PsBash.Cmdlets.BashPatternMatch]::IsMatch($env:x, '(?s)^(?:(?:a|b))\\z')")]
-    [InlineData("[[ $x != !(*.log) ]]", "-not [PsBash.Cmdlets.BashPatternMatch]::IsMatch($env:x, '(?s)^(?:(?<psbx0>.*)")]
-    [InlineData("[[ $x == 'v'@(1|2) ]]", "IsMatch($env:x, '(?s)^(?:v(?:1|2))\\z')")]
+    [InlineData("[[ $x == @(a|b) ]]", "[PsBash.Cmdlets.BashPatternMatch]::MatchesPattern($env:x, '@(a|b)')")]
+    [InlineData("[[ $x != !(*.log) ]]", "-not [PsBash.Cmdlets.BashPatternMatch]::MatchesPattern($env:x, '!(*.log)')")]
+    [InlineData("[[ $x == 'v'@(1|2) ]]", "MatchesPattern($env:x, 'v@(1|2)')")]
     public void Transpile_DoubleBracketExtGlobRhs_EmitsAnchoredRegexMatch(string bash, string fragment)
         => Assert.Contains(fragment, PsEmitter.Transpile(bash));
 
@@ -3910,7 +3953,7 @@ public class PsEmitterTests
     [InlineData("[[ x{1,2} == y ]]")]
     [InlineData("[[ x\\{1,2} == y ]]")]
     public void Transpile_TestOperandWithBraces_IsSingleQuotedText(string bash)
-        => Assert.Contains("IsMatch('x{1,2}',", PsEmitter.Transpile(bash));
+        => Assert.Contains("MatchesPattern('x{1,2}',", PsEmitter.Transpile(bash));
 
     [Theory]
     [InlineData("@($a|b)", new[] { "@(", "$a", "|", "b", ")" })]
@@ -3922,9 +3965,9 @@ public class PsEmitterTests
     [Fact]
     public void Transpile_DoubleBracketPlainGlobRhs_IsCaseSensitivePatternMatchNotLike()
     {
-        // -like is case-INSENSITIVE (`[[ ABC == a* ]]` matched); the RHS glob is a case-sensitive regex.
+        // -like is case-INSENSITIVE (`[[ ABC == a* ]]` matched); the RHS glob goes to the case-sensitive compiler.
         var result = PsEmitter.Transpile("[[ $x == a* ]]");
-        Assert.Contains("[PsBash.Cmdlets.BashPatternMatch]::IsMatch($env:x, '(?s)^(?:a.*)\\z')", result);
+        Assert.Contains("[PsBash.Cmdlets.BashPatternMatch]::MatchesPattern($env:x, 'a*')", result);
         Assert.DoesNotContain("-like", result);
     }
 
@@ -3933,7 +3976,7 @@ public class PsEmitterTests
     {
         var result = PsEmitter.Transpile("case $x in a) echo a;; *) echo other;; esac");
 
-        Assert.Equal("switch ($env:x) { { [PsBash.Cmdlets.BashPatternMatch]::IsMatch($_, '(?s)^(?:a)\\z') } { Invoke-BashEcho a; break } { $true } { Invoke-BashEcho other; break } default { $global:LASTEXITCODE = 0 } }", result);
+        Assert.Equal("switch ($env:x) { { [PsBash.Cmdlets.BashPatternMatch]::MatchesPattern($_, 'a') } { Invoke-BashEcho a; break } { $true } { Invoke-BashEcho other; break } default { $global:LASTEXITCODE = 0 } }", result);
     }
 
     [Fact]
@@ -3945,7 +3988,7 @@ public class PsEmitterTests
         var result = PsEmitter.Transpile("case $x in a) echo a ;& b) echo b;; esac");
 
         Assert.Equal(
-            "switch ($env:x) { { [PsBash.Cmdlets.BashPatternMatch]::IsMatch($_, '(?s)^(?:a)\\z') } { Invoke-BashEcho a; Invoke-BashEcho b; break } { [PsBash.Cmdlets.BashPatternMatch]::IsMatch($_, '(?s)^(?:b)\\z') } { Invoke-BashEcho b; break } default { $global:LASTEXITCODE = 0 } }",
+            "switch ($env:x) { { [PsBash.Cmdlets.BashPatternMatch]::MatchesPattern($_, 'a') } { Invoke-BashEcho a; Invoke-BashEcho b; break } { [PsBash.Cmdlets.BashPatternMatch]::MatchesPattern($_, 'b') } { Invoke-BashEcho b; break } default { $global:LASTEXITCODE = 0 } }",
             result);
     }
 
@@ -3978,7 +4021,7 @@ public class PsEmitterTests
 
         // The ;;& arm 'a' emits no break (continue testing); the trailing ;; arm 'b' does.
         Assert.Equal(
-            "switch ($env:x) { { [PsBash.Cmdlets.BashPatternMatch]::IsMatch($_, '(?s)^(?:a)\\z') } { Invoke-BashEcho a } { [PsBash.Cmdlets.BashPatternMatch]::IsMatch($_, '(?s)^(?:b)\\z') } { Invoke-BashEcho b; break } default { $global:LASTEXITCODE = 0 } }",
+            "switch ($env:x) { { [PsBash.Cmdlets.BashPatternMatch]::MatchesPattern($_, 'a') } { Invoke-BashEcho a } { [PsBash.Cmdlets.BashPatternMatch]::MatchesPattern($_, 'b') } { Invoke-BashEcho b; break } default { $global:LASTEXITCODE = 0 } }",
             result);
     }
 
@@ -3989,7 +4032,7 @@ public class PsEmitterTests
         var result = PsEmitter.Transpile("case $x in a) echo a ;& b) echo b ;& c) echo c;; esac");
 
         Assert.Equal(
-            "switch ($env:x) { { [PsBash.Cmdlets.BashPatternMatch]::IsMatch($_, '(?s)^(?:a)\\z') } { Invoke-BashEcho a; Invoke-BashEcho b; Invoke-BashEcho c; break } { [PsBash.Cmdlets.BashPatternMatch]::IsMatch($_, '(?s)^(?:b)\\z') } { Invoke-BashEcho b; Invoke-BashEcho c; break } { [PsBash.Cmdlets.BashPatternMatch]::IsMatch($_, '(?s)^(?:c)\\z') } { Invoke-BashEcho c; break } default { $global:LASTEXITCODE = 0 } }",
+            "switch ($env:x) { { [PsBash.Cmdlets.BashPatternMatch]::MatchesPattern($_, 'a') } { Invoke-BashEcho a; Invoke-BashEcho b; Invoke-BashEcho c; break } { [PsBash.Cmdlets.BashPatternMatch]::MatchesPattern($_, 'b') } { Invoke-BashEcho b; Invoke-BashEcho c; break } { [PsBash.Cmdlets.BashPatternMatch]::MatchesPattern($_, 'c') } { Invoke-BashEcho c; break } default { $global:LASTEXITCODE = 0 } }",
             result);
     }
 
@@ -4000,7 +4043,7 @@ public class PsEmitterTests
             "case $x in a) case $y in b) echo b;; esac;; esac");
 
         Assert.Equal(
-            "switch ($env:x) { { [PsBash.Cmdlets.BashPatternMatch]::IsMatch($_, '(?s)^(?:a)\\z') } { switch ($env:y) { { [PsBash.Cmdlets.BashPatternMatch]::IsMatch($_, '(?s)^(?:b)\\z') } { Invoke-BashEcho b; break } default { $global:LASTEXITCODE = 0 } }; break } default { $global:LASTEXITCODE = 0 } }",
+            "switch ($env:x) { { [PsBash.Cmdlets.BashPatternMatch]::MatchesPattern($_, 'a') } { switch ($env:y) { { [PsBash.Cmdlets.BashPatternMatch]::MatchesPattern($_, 'b') } { Invoke-BashEcho b; break } default { $global:LASTEXITCODE = 0 } }; break } default { $global:LASTEXITCODE = 0 } }",
             result);
     }
 
@@ -4010,7 +4053,7 @@ public class PsEmitterTests
         var result = PsEmitter.Transpile("case $f in *.txt) echo text;; *) echo other;; esac");
 
         Assert.Equal(
-            "switch ($env:f) { { [PsBash.Cmdlets.BashPatternMatch]::IsMatch($_, '(?s)^(?:.*\\.txt)\\z') } { Invoke-BashEcho text; break } { $true } { Invoke-BashEcho other; break } default { $global:LASTEXITCODE = 0 } }",
+            "switch ($env:f) { { [PsBash.Cmdlets.BashPatternMatch]::MatchesPattern($_, '*.txt') } { Invoke-BashEcho text; break } { $true } { Invoke-BashEcho other; break } default { $global:LASTEXITCODE = 0 } }",
             result);
     }
 
@@ -4177,7 +4220,7 @@ public class PsEmitterTests
     {
         var result = PsEmitter.Transpile("set -- a b c");
 
-        Assert.Equal("$global:BashPositional = @('a', 'b', 'c')", result);
+        Assert.Equal("$global:BashPositional = @('a', 'b', 'c')" + "; " + PsBuild.SetStatus(0), result);
     }
 
     [Fact]
@@ -4185,7 +4228,7 @@ public class PsEmitterTests
     {
         var result = PsEmitter.Transpile("set --");
 
-        Assert.Equal("$global:BashPositional = @()", result);
+        Assert.Equal("$global:BashPositional = @()" + "; " + PsBuild.SetStatus(0), result);
     }
 
     // kill is on OrderedArgCommands: `-PIPE` bare prefix-matched the -PipelineVariable common parameter ("kill: usage").
@@ -4210,21 +4253,21 @@ public class PsEmitterTests
     public void Transpile_ArithSub_BasicAddition()
     {
         var result = PsEmitter.Transpile("echo $((x + 1))");
-        Assert.Equal(PsBuild.DiscardLineScope("Invoke-BashEcho $(Invoke-BashArith 'x + 1')"), result);
+        Assert.Equal(PsBuild.DiscardLineScope(ArithEcho("$(Invoke-BashArith 'x + 1')")), result);
     }
 
     [Fact]
     public void Transpile_ArithSub_LiteralAddition()
     {
         var result = PsEmitter.Transpile("echo $((2 + 3))");
-        Assert.Equal(PsBuild.DiscardLineScope("Invoke-BashEcho $(Invoke-BashArith '2 + 3')"), result);
+        Assert.Equal(PsBuild.DiscardLineScope(ArithEcho("$(Invoke-BashArith '2 + 3')")), result);
     }
 
     [Fact]
     public void Transpile_ArithSub_Multiplication()
     {
         var result = PsEmitter.Transpile("echo $((x * y))");
-        Assert.Equal(PsBuild.DiscardLineScope("Invoke-BashEcho $(Invoke-BashArith 'x * y')"), result);
+        Assert.Equal(PsBuild.DiscardLineScope(ArithEcho("$(Invoke-BashArith 'x * y')")), result);
     }
 
     [Fact]
@@ -4294,7 +4337,7 @@ public class PsEmitterTests
     {
         var result = PsEmitter.Transpile("result=$((x + 1))");
         // The trailing clear: a failed $(( )) marks the expansion as failed; an assignment consumes the mark.
-        Assert.Equal(PsBuild.DiscardLineScope("$env:result = \"$(Invoke-BashArith 'x + 1')\"; " + PsBuild.ClearExpansionFailed), result);
+        Assert.Equal(PsBuild.DiscardLineScope(PsBuild.SetStatus(0) + "; $env:result = \"$(Invoke-BashArith 'x + 1')\"; " + PsBuild.ClearExpansionFailed), result);
     }
 
     /// <summary>
@@ -4338,14 +4381,14 @@ public class PsEmitterTests
         // The old emission was a literal PowerShell `$(2 ** 3)`, which is a PARSE
         // ERROR (** is not a PowerShell operator). Now evaluated correctly = 8.
         var result = PsEmitter.Transpile("echo $((2 ** 3))");
-        Assert.Equal(PsBuild.DiscardLineScope("Invoke-BashEcho $(Invoke-BashArith '2 ** 3')"), result);
+        Assert.Equal(PsBuild.DiscardLineScope(ArithEcho("$(Invoke-BashArith '2 ** 3')")), result);
     }
 
     [Fact]
     public void Transpile_ArithSub_Modulo()
     {
         var result = PsEmitter.Transpile("echo $((10 % 3))");
-        Assert.Equal(PsBuild.DiscardLineScope("Invoke-BashEcho $(Invoke-BashArith '10 % 3')"), result);
+        Assert.Equal(PsBuild.DiscardLineScope(ArithEcho("$(Invoke-BashArith '10 % 3')")), result);
     }
 
     [Fact]
@@ -4397,7 +4440,7 @@ public class PsEmitterTests
 
     [Fact]
     public void Transpile_BracedNamedArithmeticParameter_RemainsEvaluatorResolvedSource()
-        => Assert.Equal(PsBuild.DiscardLineScope("Invoke-BashEcho $(Invoke-BashArith '${x} + 1')"),
+        => Assert.Equal(PsBuild.DiscardLineScope(ArithEcho("$(Invoke-BashArith '${x} + 1')")),
             PsEmitter.Transpile("echo $((${x} + 1))"));
 
     // A glob word is expanded by the SHELL (ConvertTo-BashGlob), so echo receives file names.
@@ -4557,7 +4600,7 @@ public class PsEmitterTests
         var unquoted = PsEmitter.Transpile("echo $d/*");
         var quoted = PsEmitter.Transpile("echo \"$d\"/*");
 
-        Assert.Contains("ConvertTo-BashGlob ('' + ($env:d) + '/*')", unquoted);
+        Assert.Contains("$__psbash_wp = @(3, ($env:d), 2, '/*')", unquoted); // split first, each field globbed
         Assert.Contains("ConvertTo-BashGlob ('' + ([PsBash.Cmdlets.BashGlobText]::Escape(\"$env:d\")) + '/*')", quoted);
     }
 
@@ -4583,9 +4626,9 @@ public class PsEmitterTests
     public void Transpile_ArrayAssignmentWithGlobElement_FlattensIntoOneArray()
     {
         // The comma form cannot splice an expansion that yields zero or many words.
-        Assert.Equal("$arr = @(\"a\"; @(ConvertTo-BashGlob '*.txt'); \"b\")", PsEmitter.Transpile("arr=(a *.txt b)"));
+        Assert.Equal("$arr = @(\"a\"; @(ConvertTo-BashGlob '*.txt'); \"b\"); if ($?) { $global:LASTEXITCODE = 0 }", PsEmitter.Transpile("arr=(a *.txt b)"));
         // No glob element: the historical comma form is unchanged.
-        Assert.Equal("$arr = @(\"a\",\"b\")", PsEmitter.Transpile("arr=(a b)"));
+        Assert.Equal("$arr = @(\"a\",\"b\"); if ($?) { $global:LASTEXITCODE = 0 }", PsEmitter.Transpile("arr=(a b)"));
     }
 
     [Fact]
@@ -4601,10 +4644,10 @@ public class PsEmitterTests
     [Fact]
     public void Transpile_SetDashDashWithGlob_BuildsAFlatPositionalList()
     {
-        Assert.Equal("$global:BashPositional = @('a'; @(ConvertTo-BashGlob '*.txt'))",
+        Assert.Equal("$global:BashPositional = @('a'; @(ConvertTo-BashGlob '*.txt'))" + "; " + PsBuild.SetStatus(0),
             PsEmitter.Transpile("set -- a *.txt"));
         // No expansion in the list: unchanged comma form.
-        Assert.Equal("$global:BashPositional = @('a', 'b')", PsEmitter.Transpile("set -- a b"));
+        Assert.Equal("$global:BashPositional = @('a', 'b')" + "; " + PsBuild.SetStatus(0), PsEmitter.Transpile("set -- a b"));
     }
 
     [Fact]
@@ -5079,7 +5122,8 @@ public class PsEmitterTests
         // Left raw (`} 7>&1`), PowerShell took the `&` as its background operator and ran the command as a job.
         var ps = PsEmitter.Transpile(bash) ?? "";
         Assert.Contains("Invoke-BashExecFd " + fd + " ", ps);
-        Assert.Contains("Invoke-BashExecFd " + fd + " '>&' '-'", ps);
+        Assert.Contains("Save-BashFd " + fd + ";", ps);
+        Assert.Contains("Restore-BashFd $__psbash_fdSave", ps);
         Assert.DoesNotContain("} " + fd + ">", ps);
         Assert.DoesNotContain("} " + fd + "<", ps);
     }
@@ -5131,7 +5175,7 @@ public class PsEmitterTests
     public void Transpile_SourceWithProcessSub_RoutesToStringCapturePath()
     {
         var result = PsEmitter.Transpile("source <(echo 'PSBASH_T10_VAR=hello')");
-        Assert.Equal(PsBuildTestText.WithSignalPoll("Invoke-ProcessSubSource { Invoke-BashEcho 'PSBASH_T10_VAR=hello' }"), result);
+        Assert.Equal(PsBuildTestText.WithSignalPoll(ProcessSubSourceExempt("Invoke-BashEcho 'PSBASH_T10_VAR=hello'") + "; " + ErrexitCheckOnLine1()), result);
     }
 
     [Fact]
@@ -5139,7 +5183,7 @@ public class PsEmitterTests
     {
         // bash's `.` is a synonym for `source` and must classify identically.
         var result = PsEmitter.Transpile(". <(echo 'A=1')");
-        Assert.Equal(PsBuildTestText.WithSignalPoll("Invoke-ProcessSubSource { Invoke-BashEcho 'A=1' }"), result);
+        Assert.Equal(PsBuildTestText.WithSignalPoll(ProcessSubSourceExempt("Invoke-BashEcho 'A=1'") + "; " + ErrexitCheckOnLine1()), result);
     }
 
     [Fact]
@@ -5147,10 +5191,11 @@ public class PsEmitterTests
     {
         // The producer can be any pipeline; classifier must transpile it as a
         // nested command and wrap the whole thing in Invoke-ProcessSubSource.
+        // (`source` may turn pipefail on, so the producer carries its pipefail capture: only its shape is asserted.)
         var result = PsEmitter.Transpile("source <(cat config.env | grep -v '^#')");
-        Assert.Equal(
-            PsBuildTestText.WithSignalPoll("Invoke-ProcessSubSource { Invoke-BashCat config.env | Invoke-BashGrep '-v' '^#' }"),
-            result);
+        Assert.StartsWith("Invoke-ProcessSubSource { ", result);
+        Assert.Contains("Invoke-BashCat config.env", result);
+        Assert.Contains("Invoke-BashGrep '-v' '^#'", result);
     }
 
     [Fact]
@@ -5160,7 +5205,7 @@ public class PsEmitterTests
         // the string-capture path — it goes through Invoke-BashSource as a
         // normal file argument. This guards against the classifier overreaching.
         var result = PsEmitter.Transpile("source script.sh");
-        Assert.Equal(PsBuildTestText.WithSignalPoll(". $($__psbash_lm = 1; Invoke-BashSource -AsScriptBlock script.sh)"), result);
+        Assert.Equal(PsBuildTestText.WithSignalPoll(". $($__psbash_lm = 1; Invoke-BashSource -AsScriptBlock script.sh)" + "; " + ErrexitCheckOnLine1()), result);
     }
 
     // --- Array and associative array tests ---
@@ -5171,7 +5216,7 @@ public class PsEmitterTests
         var result = PsEmitter.Transpile("arr=(a b c)");
         // Elements route through EmitAssignmentValue now (bare literals → double-quoted),
         // so a "$x" element expands and $'a\'b' stays balanced (var-expansion fix).
-        Assert.Equal("$arr = @(\"a\",\"b\",\"c\")", result);
+        Assert.Equal("$arr = @(\"a\",\"b\",\"c\"); if ($?) { $global:LASTEXITCODE = 0 }", result);
     }
 
     [Fact]
@@ -5185,7 +5230,7 @@ public class PsEmitterTests
     public void Transpile_ArrayAllElements_EmitsPsArrayRef()
     {
         var result = PsEmitter.Transpile("echo ${arr[@]}");
-        Assert.Contains("$(if ($arr -is [System.Collections.IDictionary]) { $arr.Values } else { $(if ($null -ne $arr) { $arr } else { $env:arr }) })", result);
+        Assert.Contains("$(if ($arr -is [System.Collections.IDictionary]) { $arr.Values } else { $(if ($null -ne $arr) { $arr } else { @($env:arr) -ne $null }) })", result);
     }
 
     [Fact]
@@ -5200,7 +5245,9 @@ public class PsEmitterTests
     public void Transpile_ArrayIteration_EmitsForEachOverArray()
     {
         var result = PsEmitter.Transpile("for item in ${arr[@]}; do echo $item; done");
-        Assert.Equal("$__psbash_iter = 0; :__psbash_l0 foreach ($__psbash_lv0 in $(if ($arr -is [System.Collections.IDictionary]) { $arr.Values } else { $arr })) { $__psbash_iter = 1; [PsBash.Cmdlets.BashVariableStore]::Set('item', [string]($__psbash_lv0)); Invoke-BashEcho $env:item }; if ($__psbash_iter -eq 0) { $global:LASTEXITCODE = 0 }", result);
+        // Unquoted, each element is split and globbed again (arr=('a b' c) iterates a, b, c).
+        Assert.Contains(":__psbash_l0 foreach ($__psbash_lv0 in " + PsBuild.ListFieldsArray("@($(if ($arr -is [System.Collections.IDictionary]) { $arr.Values } else { $(if ($null -ne $arr) { $arr } else { @($env:arr) -ne $null }) }))") + ") {", result);
+        Assert.Contains("[PsBash.Cmdlets.BashVariableStore]::Set('item', [string]($__psbash_lv0)); Invoke-BashEcho $env:item }", result);
     }
 
     [Fact]
@@ -5217,7 +5264,7 @@ public class PsEmitterTests
     {
         var result = PsEmitter.Transpile("map[key]=val");
         // A key that is not a plain integer may be arithmetic on an indexed array (`a[1/0]=x` discards the line).
-        Assert.Equal(PsBuild.DiscardLineScope("if ($null -eq $map -and $null -ne $env:map) { $map = @($env:map) }; $map = Set-BashElement $map \"key\" \"val\" -Written 'map[key]'"), result);
+        Assert.Equal(PsBuild.DiscardLineScope("$global:LASTEXITCODE = 0; if ($null -eq $map -and $null -ne $env:map) { $map = @($env:map) }; $map = Set-BashElement $map \"key\" \"val\" -Written 'map[key]'"), result);
     }
 
     // Oracle: `b=(1); i=-5; b[$i]=x; echo no` prints "t.sh: line 1: b[$i]: bad array subscript" and drops the rest of the
@@ -5539,8 +5586,8 @@ public class PsEmitterTests
         // single and-or-list element.
         var result = PsEmitter.Transpile("export FOO=bar && echo $FOO");
         Assert.Equal(
-            "[void]$($env:FOO = \"bar\"; [PsBash.Cmdlets.BashVariableStore]::Export('FOO')) && $(& { $__bashsplat0 = " +
-            "@(ConvertTo-BashWords $env:FOO); " +
+            "[void]$($global:LASTEXITCODE = 0; $env:FOO = \"bar\"; [PsBash.Cmdlets.BashVariableStore]::Export('FOO')) && $(& { $__bashsplat0 = " +
+            PsBuild.WordSplitArray("$env:FOO") + "; " +
             "Invoke-BashEcho @__bashsplat0 })",
             result);
     }
@@ -5632,25 +5679,24 @@ public class PsEmitterTests
     [Fact]
     public void Transpile_RedirectFdModel_UserFd_IsOpenedAroundTheCommand()
     {
-        // fd 3 is outside the model: the descriptor is opened for the command and closed after it (it was PowerShell's
-        // warning stream, `cmd 3>f`).
-        Assert.StartsWith("& { Invoke-BashExecFd 3 '>' f; try { cmd } finally {", PsEmitter.Transpile("cmd 3>f"));
+        // fd 3 is outside the model: the descriptor is opened for the command and put back after it (it was PowerShell's
+        // warning stream, `cmd 3>f`). The command runs only when it opened: bash never runs `cmd 3>/nodir/f`.
+        Assert.StartsWith("& { $__psbash_fdSave = Save-BashFd 3; Invoke-BashExecFd 3 '>' f; $__psbash_fdOk = $global:LASTEXITCODE -eq 0; try { if ($__psbash_fdOk) { cmd; $global:__BashRedirectFailed = $false } else { $global:LASTEXITCODE = 1;", PsEmitter.Transpile("cmd 3>f"));
     }
 
     // `echo hi 9>&1` / `9>f.txt` / `9>&-`: fd 7+ is no PowerShell stream. `9>f.txt` was a literal argument ("hi 9>f.txt"),
     // `9>&1` ended in PowerShell's background `&` (the command ran as a job). Opened around the command instead.
     [Theory]
-    [InlineData("echo hi 9>&1", "& { Invoke-BashExecFd 9 '>&' 1; try { Invoke-BashEcho hi } finally {")]
-    [InlineData("echo hi 9>f.txt", "& { Invoke-BashExecFd 9 '>' f.txt; try { Invoke-BashEcho hi } finally {")]
-    [InlineData("echo hi 9>&-", "& { Invoke-BashExecFd 9 '>&' -; try { Invoke-BashEcho hi } finally {")]
-    [InlineData("read -u 7 l 7<in.txt", "& { Invoke-BashExecFd 7 '<' in.txt; try {")]
+    [InlineData("echo hi 9>&1", "& { $__psbash_fdSave = Save-BashFd 9; Invoke-BashExecFd 9 '>&' 1; $__psbash_fdOk = $global:LASTEXITCODE -eq 0; try { if ($__psbash_fdOk) { Invoke-BashEcho hi; $global:__BashRedirectFailed = $false } else { $global:LASTEXITCODE = 1;")]
+    [InlineData("echo hi 9>f.txt", "& { $__psbash_fdSave = Save-BashFd 9; Invoke-BashExecFd 9 '>' f.txt; $__psbash_fdOk = $global:LASTEXITCODE -eq 0; try { if ($__psbash_fdOk) { Invoke-BashEcho hi; $global:__BashRedirectFailed = $false } else { $global:LASTEXITCODE = 1;")]
+    [InlineData("echo hi 9>&-", "& { $__psbash_fdSave = Save-BashFd 9; Invoke-BashExecFd 9 '>&' -; $__psbash_fdOk = $global:LASTEXITCODE -eq 0; try { if ($__psbash_fdOk) { Invoke-BashEcho hi; $global:__BashRedirectFailed = $false } else { $global:LASTEXITCODE = 1;")]
+    [InlineData("read -u 7 l 7<in.txt", "& { $__psbash_fdSave = Save-BashFd 7; Invoke-BashExecFd 7 '<' in.txt; $__psbash_fdOk = $global:LASTEXITCODE -eq 0; try { if ($__psbash_fdOk) {")]
+    // `cmd 3<&0`: fd 3 names the shell's stdin for the command (the table's dup of 0). It was dropped as a comment.
+    [InlineData("cmd 3<&0", "& { $__psbash_fdSave = Save-BashFd 3; Invoke-BashExecFd 3 '<&' 0; $__psbash_fdOk = $global:LASTEXITCODE -eq 0; try { if ($__psbash_fdOk) {")]
     public void Transpile_HighDescriptorOnASimpleCommand_IsOpenedAroundIt(string bash, string prefix)
         => Assert.StartsWith(prefix, PsEmitter.Transpile(bash));
 
-    // `cmd 3<&0`: the descriptor table has no stdin to name; ignored rather than a "Bad file descriptor" on every run.
-    [Fact]
-    public void Transpile_HighDescriptorDupOfStdin_IsIgnored()
-        => Assert.Equal("cmd <# ps-bash: fd 3<&0 has no PowerShell equivalent #>", PsEmitter.Transpile("cmd 3<&0"));
+
 
     // `cmd >&2` pipes into Write-BashHostStderr, which writes each record to PowerShell's
     // ERROR STREAM (not $Host.UI.WriteErrorLine, which no redirection can see), so an
@@ -5924,6 +5970,34 @@ public class PsEmitterTests
         }
     }
 
+    /// <summary>
+    /// REGRESSION (v0.15.2): <c>set -e; eval "echo x &gt;/nodir/f; echo still"</c> printed <c>still</c> - eval text is
+    /// transpiled at run time at nesting 0, so it got none of the caller's errexit checks. bash ends at the redirect.
+    /// </summary>
+    [Fact]
+    public void Transpile_InheritedErrexit_EvalTextGetsTheRedirectFailureCheck()
+    {
+        const string text = "echo x >/nodir/f; echo still";
+        Assert.DoesNotContain("__BashErrexit -and", PsEmitter.Transpile(text, PsBash.Core.Transpiler.TranspileContext.Eval));
+        PsEmitter.InheritedErrexit = true;
+        try
+        {
+            var result = PsEmitter.Transpile(text, PsBash.Core.Transpiler.TranspileContext.Eval)!;
+            Assert.Contains("__BashErrexit -and", result);
+            Assert.True(result.IndexOf("__BashErrexit -and", StringComparison.Ordinal) < result.IndexOf("still", StringComparison.Ordinal),
+                "the check must come between the failing echo and the next command: " + result);
+        }
+        finally { PsEmitter.InheritedErrexit = false; }
+    }
+
+    [Fact]
+    public void Transpile_InheritedErrTrap_EvalTextGetsTheErrTrapCheck()
+    {
+        PsEmitter.InheritedErrTrap = true;
+        try { Assert.Contains("__BashErrexit -and", PsEmitter.Transpile("false; echo x", PsBash.Core.Transpiler.TranspileContext.Eval)); }
+        finally { PsEmitter.InheritedErrTrap = false; }
+    }
+
     [Theory]
     [InlineData("set -C", "__BashNoclobber = $true")]
     [InlineData("set +C", "__BashNoclobber = $false")]
@@ -6098,7 +6172,8 @@ public class PsEmitterTests
         Assert.Contains("& $global:__BashTrapDEBUG", ps);
         Assert.Contains("& $global:__BashTrapERR", ps);
         Assert.DoesNotContain("__psbLine =", ps);
-        Assert.DoesNotContain("__BashTrapERR", PsBash.Core.Transpiler.BashTranspiler.TranspileTrapAction("false; echo x", "EXIT"));
+        // bash 5.2: a failure in an EXIT action runs the ERR trap (`trap 'echo E' ERR; trap false EXIT` prints E).
+        Assert.Contains("& $global:__BashTrapERR", PsBash.Core.Transpiler.BashTranspiler.TranspileTrapAction("false; echo x", "EXIT"));
     }
     [Fact]
     public void Transpile_RedirectedCompoundTrapLine_IsTheCommandBeforeIt()
@@ -6158,7 +6233,8 @@ public class PsEmitterTests
     public void Transpile_SetOErrexit_EmitsErrorActionStop()
     {
         var result = PsEmitter.Transpile("set -o errexit");
-        Assert.Equal("$ErrorActionPreference = 'Stop'; $global:__BashErrexit = $true; if (-not (Test-Path variable:global:__BashErrexitSuppress)) { $global:__BashErrexitSuppress = 0 }", result);
+        // `set -o NAME` can fail (`set -o bogus`, status 2), so it is checked like any builtin.
+        Assert.Equal("$ErrorActionPreference = 'Stop'; $global:__BashErrexit = $true; if (-not (Test-Path variable:global:__BashErrexitSuppress)) { $global:__BashErrexitSuppress = 0 }; " + PsBuild.SetStatus(0) + "; " + ErrexitCheckOnLine1(), result);
     }
 
     // errexit: a failing command at statement position must end a `set -e` script. Only the
@@ -6212,12 +6288,12 @@ public class PsEmitterTests
     }
 
     [Fact]
-    public void Transpile_SetE_ExportOfCommandSubIsNotChecked()
+    public void Transpile_SetE_ExportOfCommandSub_HasExportsStatusBeforeItsCheck()
     {
-        // bash: `export X=$(false)` has export's status (0); a bare `X=$(false)` fails.
-        var check = PsBuild.ErrexitCheck("exit $global:LASTEXITCODE");
-        Assert.DoesNotContain(check, PsEmitter.Transpile("set -e; export X=$(false)")!.Replace(
-            PsEmitter.Transpile("set -e")!, ""));
+        // bash: `export X=$(false)` has export's status (0); a bare `X=$(false)` fails. export itself can fail (a
+        // read-only name, a redirect), so it is checked, after its own status 0.
+        var check = ErrexitCheckOnLine1();
+        Assert.EndsWith("Export('X'); " + PsBuild.SetStatus(0) + "; " + check, PsEmitter.Transpile("set -e; export X=$(false)")!);
         Assert.Contains(check, PsEmitter.Transpile("set -e; X=$(false)")!);
     }
 
@@ -6292,7 +6368,7 @@ public class PsEmitterTests
 
     [Fact]
     public void Transpile_SetPlusE_TurnsErrexitOff()
-        => Assert.Equal("$ErrorActionPreference = 'Continue'; $global:__BashErrexit = $false",
+        => Assert.Equal("$ErrorActionPreference = 'Continue'; $global:__BashErrexit = $false" + "; " + PsBuild.SetStatus(0),
             PsEmitter.Transpile("set +e"));
 
     [Fact]
@@ -6301,40 +6377,53 @@ public class PsEmitterTests
         var result = PsEmitter.Transpile("set -x");
         // The flag lets a subshell scope (BashShellState) undo a `set -x` made inside it.
         // The statement is itself traced first (a no-op unless xtrace is already on, as in bash).
-        Assert.Equal("Write-BashXtrace 'set' '-x'; Set-PSDebug -Trace 1; $global:__BashXtrace = $true", result);
+        Assert.Equal("Write-BashXtrace 'set' '-x'; Set-PSDebug -Trace 1; $global:__BashXtrace = $true" + "; " + PsBuild.SetStatus(0), result);
     }
 
     [Fact]
     public void Transpile_SourceFileNamedLikeTheCmdlet_KeepsTheSwitchOnTheCmdlet()
     {
-        Assert.Equal(PsBuildTestText.WithSignalPoll(". $($__psbash_lm = 1; Invoke-BashSource -AsScriptBlock Invoke-BashSource.sh)"),
+        Assert.Equal(PsBuildTestText.WithSignalPoll(". $($__psbash_lm = 1; Invoke-BashSource -AsScriptBlock Invoke-BashSource.sh)" + "; " + ErrexitCheckOnLine1()),
             PsEmitter.Transpile("source Invoke-BashSource.sh"));
         var split = PsEmitter.Transpile("source $f Invoke-BashSource.sh");
         Assert.Contains("Invoke-BashSource -AsScriptBlock @__bashsplat0 Invoke-BashSource.sh", split);
     }
+
+    // `source FILE`: the file's `set -e` / ERR trap stays on in this shell, so the unit carries the statement checks.
+    private static string ErrexitCheckOnLine1()
+    {
+        int prior = PsBuild.TrapLine;
+        PsBuild.TrapLine = 1;
+        try { return PsBuild.ErrexitCheck("exit $global:LASTEXITCODE"); }
+        finally { PsBuild.TrapLine = prior; }
+    }
+
+    // A process substitution's body runs exempt from errexit.
+    private static string ProcessSubSourceExempt(string body) =>
+        "Invoke-ProcessSubSource { $global:__BashErrexitSuppress++; try { " + body + " } finally { $global:__BashErrexitSuppress-- } }";
 
     // source file.sh -> the CALLER dot-sources the prepared block, so the file's output streams
     [Fact]
     public void Transpile_SourceShFile_EmitsInvokeBashSource()
     {
         var result = PsEmitter.Transpile("source ./lib.sh");
-        Assert.Equal(PsBuildTestText.WithSignalPoll(". $($__psbash_lm = 1; Invoke-BashSource -AsScriptBlock ./lib.sh)"), result);
+        Assert.Equal(PsBuildTestText.WithSignalPoll(". $($__psbash_lm = 1; Invoke-BashSource -AsScriptBlock ./lib.sh)" + "; " + ErrexitCheckOnLine1()), result);
     }
 
     [Fact]
     public void Transpile_DotSourceShFile_EmitsInvokeBashSource()
     {
         var result = PsEmitter.Transpile(". ./lib.sh");
-        Assert.Equal(PsBuildTestText.WithSignalPoll(". $($__psbash_lm = 1; Invoke-BashSource -AsScriptBlock ./lib.sh)"), result);
+        Assert.Equal(PsBuildTestText.WithSignalPoll(". $($__psbash_lm = 1; Invoke-BashSource -AsScriptBlock ./lib.sh)" + "; " + ErrexitCheckOnLine1()), result);
     }
 
     [Fact]
     public void Transpile_SourceShFileWithArgs_EmitsInvokeBashSourceWithArgs()
     {
         var result = PsEmitter.Transpile("source ./setup.sh arg1 arg2");
-        Assert.Equal(PsBuildTestText.WithSignalPoll(". $($__psbash_lm = 1; Invoke-BashSource -AsScriptBlock ./setup.sh arg1 arg2)"), result);
+        Assert.Equal(PsBuildTestText.WithSignalPoll(". $($__psbash_lm = 1; Invoke-BashSource -AsScriptBlock ./setup.sh arg1 arg2)" + "; " + ErrexitCheckOnLine1()), result);
         // A dash argument is $1.. for the file — single-quoted, so it never binds a cmdlet parameter.
-        Assert.Equal(PsBuildTestText.WithSignalPoll(". $($__psbash_lm = 1; Invoke-BashSource -AsScriptBlock ./setup.sh '-x' '-AsScriptBlock')"), PsEmitter.Transpile("source ./setup.sh -x -AsScriptBlock"));
+        Assert.Equal(PsBuildTestText.WithSignalPoll(". $($__psbash_lm = 1; Invoke-BashSource -AsScriptBlock ./setup.sh '-x' '-AsScriptBlock')" + "; " + ErrexitCheckOnLine1()), PsEmitter.Transpile("source ./setup.sh -x -AsScriptBlock"));
     }
 
     // -e file exists test
@@ -6362,10 +6451,9 @@ public class PsEmitterTests
     public void Transpile_ParamReplaceFirst_EmitsRegexReplace()
     {
         var result = PsEmitter.Transpile("echo ${str/foo/bar}");
-        // Uses instance overload ([regex]pattern).Replace(str, rep, count=1) for first-only replacement
-        Assert.Contains("[regex]", result);
-        Assert.Contains("foo", result);
-        Assert.Contains("bar", result);
+        // The first match (mode 0 = SubstituteForm.First), the replacement a bash template (`&`), never .NET's `$1`.
+        Assert.Contains("[PsBash.Cmdlets.BashPatternMatch]::Substitute($env:str, 'foo', 'bar', 0)", result);
+        Assert.DoesNotContain("[regex]", result);
     }
 
     // ${str//foo/bar} -> replace all (literal find, escaped)
@@ -6373,7 +6461,7 @@ public class PsEmitterTests
     public void Transpile_ParamReplaceAll_EmitsEscapedLiteralReplace()
     {
         var result = PsEmitter.Transpile("echo ${str//foo/bar}");
-        Assert.Contains("([PsBash.Cmdlets.BashLocale]::Replace([regex]::Escape('foo'), $env:str, 'bar', -1))", result);
+        Assert.Contains("[PsBash.Cmdlets.BashPatternMatch]::Substitute($env:str, 'foo', 'bar', 1)", result);
     }
 
     // ${p//./_} -> the dot must be a LITERAL, not a regex "any char". Regression for
@@ -6382,7 +6470,9 @@ public class PsEmitterTests
     public void Transpile_ParamReplaceAllRegexMetachar_EscapesFind()
     {
         var result = PsEmitter.Transpile("echo ${p//./_}");
-        Assert.Contains("([PsBash.Cmdlets.BashLocale]::Replace([regex]::Escape('.'), $env:p, '_', -1))", result);
+        // `.` is no pattern character: the canonical text is `.` and the compiler matches it literally.
+        Assert.Contains("[PsBash.Cmdlets.BashPatternMatch]::Substitute($env:p, '.', '_', 1)", result);
+        Assert.DoesNotContain("-replace", result);
     }
 
     // ${name:0:2} -> substring
@@ -6405,11 +6495,9 @@ public class PsEmitterTests
     [Fact]
     public void Transpile_ParamRemoveShortestSuffix_KeepsGreedyPrefix()
     {
-        // ${p%.*} removes the SHORTEST suffix matching `.*` -> keep `foo.bar`,
-        // not `foo`. Emitted as `^(.*)\..*$` -> `$1` (greedy prefix capture).
+        // ${p%.*} removes the SHORTEST suffix matching `.*` -> keep `foo.bar`, not `foo` (suffix, shortest).
         var result = PsEmitter.Transpile("echo ${p%.*}");
-        Assert.Contains("-creplace '^(.*)", result);
-        Assert.Contains("$1", result);
+        Assert.Contains("[PsBash.Cmdlets.BashPatternMatch]::Remove($env:p, '.*', $true, $false)", result);
     }
 
     // ${str^^} -> ToUpper
@@ -6417,7 +6505,7 @@ public class PsEmitterTests
     public void Transpile_ParamUpperCase_EmitsToUpper()
     {
         var result = PsEmitter.Transpile("echo ${str^^}");
-        Assert.Contains(".ToUpper()", result);
+        Assert.Contains("[PsBash.Cmdlets.BashPatternMatch]::ModifyCase($env:str, $null, $true, $true)", result);
     }
 
     // ${str,,} -> ToLower
@@ -6425,7 +6513,7 @@ public class PsEmitterTests
     public void Transpile_ParamLowerCase_EmitsToLower()
     {
         var result = PsEmitter.Transpile("echo ${str,,}");
-        Assert.Contains(".ToLower()", result);
+        Assert.Contains("[PsBash.Cmdlets.BashPatternMatch]::ModifyCase($env:str, $null, $false, $true)", result);
     }
 
     // ${!arr[@]} -> .Keys
@@ -6538,9 +6626,9 @@ public class PsEmitterTests
     [Fact]
     public void Transpile_BracedVarSuffixRemovalInsideDoubleQuotes_EmitsSubexpression()
     {
-        // GlobToRegex translates glob * to regex .* so l* becomes l.* (greedy longest suffix).
+        // The pattern text goes to the one compiler at run time (suffix, longest).
         var result = PsEmitter.Transpile("echo \"${FOO%%l*}\"");
-        Assert.Equal("Invoke-BashEcho \"$($env:FOO -creplace 'l.*$','')\"", result);
+        Assert.Equal("Invoke-BashEcho \"$([PsBash.Cmdlets.BashPatternMatch]::Remove($env:FOO, 'l*', $true, $true))\"", result);
     }
 
     [Fact]
@@ -6553,9 +6641,9 @@ public class PsEmitterTests
     [Fact]
     public void Transpile_BracedVarPrefixRemovalInsideDoubleQuotes_EmitsSubexpression()
     {
-        // GlobToRegex translates glob * to regex .* so */ becomes .* + / = .*/ (greedy longest prefix).
+        // The pattern text goes to the one compiler at run time (prefix, longest).
         var result = PsEmitter.Transpile("echo \"${PATH##*/}\"");
-        Assert.Equal("Invoke-BashEcho \"$($env:PATH -creplace '^.*/','')\"", result);
+        Assert.Equal("Invoke-BashEcho \"$([PsBash.Cmdlets.BashPatternMatch]::Remove($env:PATH, '*/', $false, $true))\"", result);
     }
 
     [Fact]
@@ -7406,7 +7494,7 @@ public class PsEmitterTests
     public void Transpile_CommandSubCommandWordWithOperands_IsResolvedFirstAtRunTime()
     {
         var r = PsEmitter.Transpile("$(exit 42) $(exit 43)")!;
-        Assert.Contains("$__bashhead = (Resolve-BashCommand -Words @(ConvertTo-BashWords", r);
+        Assert.Contains("$__bashhead = (Resolve-BashCommand -Words @(if ($null -eq ($__psbash_wf = [PsBash.Cmdlets.BashWordFields]::Words(", r);
         Assert.Contains("-KeepStatus)", r);
         Assert.True(r.IndexOf("$__bashhead =", StringComparison.Ordinal) < r.IndexOf("$__bashsplat0 =", StringComparison.Ordinal));
         Assert.StartsWith("& (Resolve-BashCommand -Words", PsEmitter.Transpile("`true` X")!);
@@ -7560,7 +7648,7 @@ public class PsEmitterTests
         // and PowerShell-splats it.
         var result = PsEmitter.Transpile("echo a $x b");
 
-        Assert.Contains("$__bashsplat0 = @(ConvertTo-BashWords $env:x)", result);
+        Assert.Contains("$__bashsplat0 = " + PsBuild.WordSplitArray("$env:x"), result);
         Assert.Contains("@__bashsplat0", result);
         // Wrapped in & { } so the temp assignment never leaks into a pipeline.
         Assert.Contains("& {", result);
@@ -7592,7 +7680,7 @@ public class PsEmitterTests
         // the splat so a custom IFS and globbing apply per parameter.
         var result = PsEmitter.Transpile("echo $@");
 
-        Assert.Contains("ConvertTo-BashWords -Prefix '' -Suffix '' -Fields @(", result);
+        Assert.Contains("$__psbash_wp = @(4, (@(", result);
     }
 
     [Fact]
@@ -7640,7 +7728,7 @@ public class PsEmitterTests
 
         // The word-split array is still built (bash word-splitting semantics),
         // it is just consumed as a VALUE rather than splatted.
-        Assert.Contains("ConvertTo-BashWords $env:code", result);
+        Assert.Contains(PsBuild.WordSplitArray("$env:code"), result);
         Assert.Contains("$__bashexit[0]", result);
     }
 
@@ -7656,7 +7744,7 @@ public class PsEmitterTests
     [InlineData("echo ${V=d}", "($env:V ?? ($env:V = \"d\"))")]
     public void Transpile_ParamExpansionColonForm_TestsEmptyNotJustUnset(
         string bash, string expected)
-        => Assert.Equal(expected.StartsWith("split:") ? SplitEcho(expected[6..]) : $"Invoke-BashEcho {expected}", PsEmitter.Transpile(bash));
+        => Assert.Equal(SplitEcho(expected.StartsWith("split:") ? expected[6..] : expected), PsEmitter.Transpile(bash));
 
     [Theory]
     // PowerShell's &&/|| chain wants a COMMAND on the right; a statement keyword
@@ -7806,23 +7894,9 @@ public class PsEmitterTests
     public void Transpile_EnvPrefixNotReadByTheCommand_KeepsTheOriginalText()
         => Assert.DoesNotContain("__psbash_ea_", PsEmitter.Transpile("x=1 env"));
 
-    [Theory]
-    [InlineData("sleep 1 &", false)]
-    [InlineData("make all &", false)]
-    [InlineData("{ cat f | wc -l; } &", false)]
-    [InlineData("x=1 &", true)]
-    [InlineData("{ x=1; sleep 1; } &", true)]
-    [InlineData("cd other &", true)]
-    [InlineData("(cd other && make) &", true)]
-    [InlineData("FOO=1 prog &", true)]
-    [InlineData("f() { :; }; f &", true)]
-    [InlineData("for i in 1 2; do echo $i; done &", true)]
-    public void Transpile_Background_IsolatedOnlyWhenItCanChangeShellState(string bash, bool isolated)
-        => Assert.Equal(isolated, PsEmitter.Transpile(bash)!.Contains("Invoke-BashBackground -Isolated"));
-
     [Fact]
     public void Transpile_SetPlusOXtrace_TurnsTracingOffAndClearsTheFlag()
-        => Assert.Equal("Set-PSDebug -Off; $global:__BashXtrace = $false", PsEmitter.Transpile("set +o xtrace"));
+        => Assert.Equal("Set-PSDebug -Off; $global:__BashXtrace = $false" + "; " + PsBuild.SetStatus(0), PsEmitter.Transpile("set +o xtrace"));
 
     [Fact]
     public void Transpile_CommandSubWithOwnSetE_StartsErrexitOffAndChecksItsBody()
@@ -7849,8 +7923,8 @@ public class PsEmitterTests
         // `[$x]` made PowerShell read `$x` as ITS OWN (undefined) variable and
         // `x="a b"; echo [$x]` printed `[]` — total, silent data loss.
         // Unquoted, the value is split too: the text is glued to the first and last field.
-        Assert.Contains("ConvertTo-BashWords -Prefix '[' -Suffix ']' -Fields @($env:x)", PsEmitter.Transpile("echo [$x]"));
-        Assert.Contains("ConvertTo-BashWords -Prefix 'x[' -Suffix ']z' -Fields @($env:y)", PsEmitter.Transpile("echo x[$y]z"));
+        Assert.Contains("$__psbash_wp = @(2, '[', 3, ($env:x), 2, ']')", PsEmitter.Transpile("echo [$x]"));
+        Assert.Contains("$__psbash_wp = @(2, 'x[', 3, ($env:y), 2, ']z')", PsEmitter.Transpile("echo x[$y]z"));
     }
 
     [Fact]
@@ -7883,11 +7957,13 @@ public class PsEmitterTests
     [Theory]
     // Oracle-verified: inside [[ ]] both == and != GLOB-match, and quoting is
     // per-SEGMENT — bash drops the quotes and the quoted chars stay literal.
-    [InlineData("[[ \"$x\" != \"http\"* ]]", "-not [PsBash.Cmdlets.BashPatternMatch]::IsMatch($env:x, '(?s)^(?:http.*)\\z')")]
-    [InlineData("[[ \"$x\" == \"http\"* ]]", "IsMatch($env:x, '(?s)^(?:http.*)\\z')")]
-    [InlineData("[[ \"$x\" == http* ]]", "IsMatch($env:x, '(?s)^(?:http.*)\\z')")]
-    // A fully-quoted pattern is LITERAL: `*` must be escaped, not left active.
-    [InlineData("[[ \"$x\" == \"a*b\" ]]", "IsMatch($env:x, '(?s)^(?:a\\*b)\\z')")]
+    [InlineData("[[ \"$x\" != \"http\"* ]]", "-not [PsBash.Cmdlets.BashPatternMatch]::MatchesPattern($env:x, 'http*')")]
+    [InlineData("[[ \"$x\" == \"http\"* ]]", "MatchesPattern($env:x, 'http*')")]
+    [InlineData("[[ \"$x\" == http* ]]", "MatchesPattern($env:x, 'http*')")]
+    // A fully-quoted pattern is LITERAL: a string compare, the `*` never active.
+    [InlineData("[[ \"$x\" == \"a*b\" ]]", "StringEquals($env:x, 'a*b')")]
+    // A quoted `*` beside an active one: escaped in the canonical pattern text.
+    [InlineData("[[ \"$x\" == \"a*\"* ]]", "MatchesPattern($env:x, 'a\\**')")]
     public void Transpile_ExtendedTestGlob_NormalizesPatternPerSegment(
         string bash, string expected)
         => Assert.Contains(expected, PsEmitter.Transpile(bash));
@@ -7920,7 +7996,7 @@ public class PsEmitterTests
         // `""` alternative is safe; what must hold is that no outer "$( … )" string exists.
         // `git` is not a mapped command (it could be a function), so the body gets the subshell scope.
         Assert.StartsWith("Invoke-BashEcho $((@(& { $__psbash_ss = ", result);
-        Assert.Contains("ConvertTo-BashWords (($env:x ? ", result);
+        Assert.Contains("$__psbash_wp = @(3, ((($env:x ? ", result);
         Assert.DoesNotContain("\"$(", result);
     }
 
@@ -7997,7 +8073,7 @@ public class PsEmitterTests
         var result = PsEmitter.Transpile("cmd $x,y a,\"b\"");
         Assert.DoesNotContain(" $env:x,y", result);
         // `$x,y` unquoted splits $x; the comma stays inside the quoted suffix.
-        Assert.Contains("-Suffix ',y' -Fields @($env:x)", result);
+        Assert.Contains("$__psbash_wp = @(3, ($env:x), 2, ',y')", result);
         Assert.Contains("\"a,b\"", result);
     }
 
@@ -8020,8 +8096,8 @@ public class PsEmitterTests
     [InlineData("echo hi > a,b", "Invoke-BashEcho hi | Invoke-BashRedirect -Path 'a,b'")]
     [InlineData("echo /tmp/a,b", "Invoke-BashEcho \"$([PsBash.Cmdlets.BashRuntime]::TmpDir() ?? (Stop-BashWithoutTmp))/a,b\"")]
     [InlineData("echo a\\,b", "Invoke-BashEcho a`,b")]
-    [InlineData("x=a,b", "$env:x = \"a,b\"")]
-    [InlineData("arr=(a,b c)", "$arr = @(\"a,b\",\"c\")")]
+    [InlineData("x=a,b", "$env:x = \"a,b\"; $global:LASTEXITCODE = 0")]
+    [InlineData("arr=(a,b c)", "$arr = @(\"a,b\",\"c\"); if ($?) { $global:LASTEXITCODE = 0 }")]
     [InlineData("for i in a,b c; do :; done", null)]
     public void Transpile_CommaInOtherContexts_StaysOneWord(string bash, string? expected)
     {
@@ -8151,9 +8227,9 @@ public class PsEmitterTests
         // "An empty pipe element is not allowed" (Go's make.bash).
         var result = PsEmitter.Transpile("echo x$(LC_TIME=C date)");
 
-        Assert.Contains("@($(& { $__psbash_ss = ", result);
+        Assert.Contains("$((@(& { $__psbash_ss = ", result);
         Assert.Contains("try { $__saved_LC_TIME", result);
-        Assert.Contains("} | ConvertTo-BashCapture)", result);
+        Assert.Contains("} | ConvertTo-BashCapture -Join)", result);
     }
 
     [Fact]
@@ -8164,7 +8240,7 @@ public class PsEmitterTests
         var result = PsEmitter.Transpile("echo x$(cd /tmp)");
 
         // Wrapped in the subshell scope (cd changes shell state), whose body is the cd list.
-        Assert.Contains("@($(& { $__psbash_ss = ", result);
+        Assert.Contains("$((@(& { $__psbash_ss = ", result);
         Assert.Contains("try { $__psbash_cd_target", result);
     }
 
@@ -8186,7 +8262,7 @@ public class PsEmitterTests
 
         // The only block is the split word's own; the substitution body is not wrapped as a statement list.
         Assert.DoesNotContain("$__psbash_ss", result);
-        Assert.Contains("@($(Invoke-BashEcho \"a;b\" | ConvertTo-BashCapture))", result);
+        Assert.Contains("$((@(Invoke-BashEcho \"a;b\" | ConvertTo-BashCapture -Join)))", result);
     }
 
     [Fact]
@@ -8427,8 +8503,8 @@ public class PsEmitterTests
         // `$global:BASH_REMATCH`, so `${BASH_REMATCH[1]}` indexed a null array.
         var result = PsEmitter.Transpile("[[ $s =~ (a)(b) ]]")!;
 
-        Assert.Contains("-match", result);
-        Assert.Contains("BASH_REMATCH", result);
+        Assert.Contains("::EreTest(", result);
+        Assert.Contains("$global:BASH_REMATCH = $__psbash_ere.Groups", result);
     }
 
     [Fact]

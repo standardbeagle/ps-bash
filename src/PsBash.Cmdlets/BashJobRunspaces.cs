@@ -109,7 +109,8 @@ public static class BashJobRunspaces
                 .AddParameter("__bgStatus", status).AddParameter("__bgTurn", turn).AddParameter("__bgBody", block);
             Bind(ps, modulePath, turn, session.PSVariable.GetValue("HOME") as string);
             scalars.Attach(ps.Runspace);
-            BashFdTable.ShareWith(ps.Runspace);
+            // Its descriptors as of the `&`, too: a copy of the shell's table (BashFdTable).
+            BashFdTable.AttachCopy(ps.Runspace);
             Inherit(ps, ps.Runspace, location, globals);
             // The launch: the job's sleeps count from here (JobClock), as a forked job's do in bash. After the bind: time the
             // launcher spent waiting for a runspace delays the shell as much as the job, so it is not the job's to pay back.

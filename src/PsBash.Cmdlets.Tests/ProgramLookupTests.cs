@@ -99,30 +99,6 @@ public class ProgramLookupTests : IClassFixture<SharedPwshFixture>
         Assert.Equal("bc", BashRuntime.GetBashText(rest));
         Assert.False(cursor.TryDequeue(out _));
     }
-
-    // A stdin a job shares with the shell has ONE pipe for every program that reads it, as bash's readers share one file
-    // description: what the first program left is the next one's, and the rest goes back after the last.
-    // REGRESSION: `echo hi | { /usr/bin/cat & wait; }` printed nothing (the job's program kept the process stdin).
-    [SkippableFact]
-    public void ForChild_AStdinSharedWithAJob_IsOnePipeForAllItsPrograms()
-    {
-        Skip.If(OperatingSystem.IsWindows(), "POSIX: /bin/dd bs=1 count=1 reads one byte; the bridge itself is the same on Windows");
-        var cursor = new StdinCursor { SharedWithAJob = true };
-        cursor.Enqueue(BashRuntime.TextRecord("abc", unterminated: true));
-        var first = NativeStdinBridge.ForChild(cursor);
-        var second = NativeStdinBridge.ForChild(cursor);
-        Assert.NotNull(first);
-        Assert.Same(first, second);
-
-        Assert.Equal("a", ReadOneByte(first!));
-        first!.Exit();
-        Assert.False(cursor.TryDequeue(out _));    // the second holder still reads the pipe
-        Assert.Equal("b", ReadOneByte(second!));
-        second!.Exit();
-        Assert.True(cursor.TryDequeue(out var rest));
-        Assert.Equal("c", BashRuntime.GetBashText(rest));
-    }
-
     // dd bs=1 count=1 issues a single 1-byte read(0, buf, 1) on both Linux and macOS (BSD head -c1 uses buffered
     // stdio and drains the entire pipe before printing 1 byte).
     private static string ReadOneByte(NativeStdinBridge bridge)

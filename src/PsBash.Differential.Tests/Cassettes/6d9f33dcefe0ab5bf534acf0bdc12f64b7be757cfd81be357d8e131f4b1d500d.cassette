@@ -1,0 +1,30 @@
+PSBASH-ORACLE-CASSETTE v1
+bash-version: 5.2.21(1)-release
+exit-code: 0
+script-length: 697
+stdout-length: 53
+stderr-length: 0
+==== SCRIPT ====
+nohup /usr/bin/sleep 0.3 > /dev/null & jobs -p > jp.txt; [ "$(/usr/bin/cat jp.txt)" = "$!" ] && echo same; wait $!; echo "st=$?"
+nohup /usr/bin/sleep 0.3 > /dev/null & wait %1; echo "st=$?"
+nohup /bin/sh -c 'exit 3' > /dev/null & wait $!; echo "st=$?"
+nohup /bin/sh -c 'exit 4' > /dev/null & wait -n; echo "st=$?"
+nohup /usr/bin/sleep 5 > /dev/null & kill %1; wait %1; echo "st=$?"
+nohup /usr/bin/sleep 5 > /dev/null & kill $!; wait; echo "st=$?"
+nohup /usr/bin/sleep 5 > /dev/null & /usr/bin/sleep 0.3; kill -HUP $!; /usr/bin/sleep 0.2; kill -0 $! && echo alive; kill $!; wait $!; echo "st=$?"
+echo in | { nohup /bin/sh -c '/usr/bin/sleep 0.2; /usr/bin/cat' > o.txt & wait; }; /usr/bin/cat o.txt
+
+==== STDOUT ====
+same
+st=0
+st=0
+st=3
+st=4
+st=143
+st=0
+alive
+st=143
+in
+
+==== STDERR ====
+

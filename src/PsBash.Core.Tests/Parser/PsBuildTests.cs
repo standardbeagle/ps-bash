@@ -48,6 +48,44 @@ public class PsBuildTests
         Assert.Contains("{ LOOP; $global:__BashRedirectFailed = $false } else { ", PsBuild.InputRedirectGuardInline("f", "LOOP"));
     }
 
+    // `export 1x=2 >f` / `local v=$(x) 2>/nodir/e`: the command's own status counts, so the check runs after it either way,
+    // on status 1 when the open failed. One check, never two (the ERR trap would run twice).
+    [Fact]
+    public void RedirectFailureChecked_StatusCounts_RunsTheCheckOnceAfterTheCommand()
+        => Assert.Equal(
+            "$global:__BashRedirectFailed = $false; CMD; "
+            + "if ($global:__BashRedirectFailed) { $global:__BashRedirectFailed = $false; $global:LASTEXITCODE = 1 }; CHECK",
+            PsBuild.RedirectFailureChecked("CMD", "CHECK", statusCounts: true));
+
+    // ─────────────── FdOpensGated ───────────────
+
+    // `cmd 3>a 4<b`: each open gates the rest; a failed one skips the command and raises the flag (bash runs nothing).
+    [Fact]
+    public void FdOpensGated_EachOpenGatesTheRestAndAFailureRaisesTheFlag()
+        => Assert.Equal(
+            "O3; if ($global:LASTEXITCODE -eq 0) { O4; if ($global:LASTEXITCODE -eq 0) { CMD; $global:__BashRedirectFailed = $false } "
+            + "else { $global:__BashRedirectFailed = $true } } else { $global:__BashRedirectFailed = $true }",
+            PsBuild.FdOpensGated(["O3", "O4"], "CMD", clearsNested: true));
+
+    [Fact]
+    public void FdOpensGated_CommandThatReportsItself_KeepsItsFlag()
+        => Assert.Equal(
+            "O3; if ($global:LASTEXITCODE -eq 0) { CMD } else { $global:__BashRedirectFailed = $true }",
+            PsBuild.FdOpensGated(["O3"], "CMD", clearsNested: false));
+
+    // `cmd 2>e 3>&5`: the scoped descriptors' open reports through its fail tail (the fd agent's one report path) AND
+    // raises the flag the one errexit / ERR check reads; the command runs only when every open worked.
+    [Fact]
+    public void ScopedDescriptors_AFailedOpenReportsAndRaisesTheFlag()
+    {
+        string withTail = PsBuild.ScopedDescriptors([3], [("O3", " | TAIL")], "CMD", clearsNested: true);
+        Assert.Contains("if ($__psbash_fdOk) { CMD; $global:__BashRedirectFailed = $false } else { $global:LASTEXITCODE = 1; "
+            + "$global:__BashRedirectFailed = $true }", withTail);
+        Assert.Contains(" | TAIL }", withTail);
+        Assert.Contains("if ($__psbash_fdOk) { CMD } else { $global:LASTEXITCODE = 1; $global:__BashRedirectFailed = $true }",
+            PsBuild.ScopedDescriptors([3], [("O3", null)], "CMD", clearsNested: false));
+    }
+
     // ─────────────── InheritErrexitCapture / PosixElse / SpecialBuiltinRedefined ───────────────
 
     // `shopt -s inherit_errexit`: a substitution keeps set -e only while the option is on; otherwise it runs suppressed,
@@ -204,6 +242,20 @@ public class PsBuildTests
             PsBuild.SignalFailIfFailed());
     }
 
+    [Theory]
+    [InlineData(false, "$(if ($global:__BashRedirectFailed) { $global:__BashRedirectFailed = $false; Write-Error '' -ErrorAction SilentlyContinue })")]
+    [InlineData(true, "$(if ($global:__BashRedirectFailed -or $global:LASTEXITCODE -ne 0) { $global:__BashRedirectFailed = $false; Write-Error '' -ErrorAction SilentlyContinue })")]
+    public void SignalFailIfOpenFailed_BridgesTheOpenersFlagAndClearsIt(bool orStatus, string expected)
+    {
+        // `x=1 >/nodir/f || echo c`: the assignment's status is the failed open's, raised as a flag; `export y=$(false)`
+        // leaves LASTEXITCODE 1 though the builtin's status is 0, so the status joins only when asked.
+        Assert.Equal(expected, PsBuild.SignalFailIfOpenFailed(orStatus));
+    }
+
+    [Fact]
+    public void StatusZeroUnlessExpansionFailed_LeavesAFailedExpansionsStatus()
+        => Assert.Equal("if (-not $global:__BashExpansionFailed) { $global:LASTEXITCODE = 0 }", PsBuild.StatusZeroUnlessExpansionFailed);
+
     // ─────────────── ExitCodeTest ───────────────
 
     [Fact]
@@ -258,14 +310,82 @@ public class PsBuildTests
         // The OUTER @(...) is required so the empty branch stays an empty array (not $null,
         // which would splat one spurious empty argument).
         var result = PsBuild.WordSplitArray("$env:x");
-        // ConvertTo-BashWords splits on $IFS (leading/trailing IFS whitespace discarded, blank = no
-        // word) and pathname-expands each word, matching bash word splitting + globbing.
-        Assert.Equal("@(ConvertTo-BashWords $env:x)", result);
+        // One split segment: the words of $IFS splitting (leading/trailing IFS whitespace discarded, blank = no word),
+        // each pathname-expanded, matching bash word splitting + globbing.
+        Assert.StartsWith("@(", result);
+        Assert.EndsWith(")", result);
+        Assert.Equal(PsBuild.WordFieldsArray("3, ($env:x)"), result);
+    }
+
+    // The static call first; the cmdlet only when a field must be pathname-expanded, on the segments already evaluated.
+    [Fact]
+    public void WordFieldsArray_CallsTheStaticWordsFirstAndTheCmdletOnlyForAPattern()
+        => Assert.Equal("@(if ($null -eq ($__psbash_wf = [PsBash.Cmdlets.BashWordFields]::Words(($__psbash_wp = @(2, 'a', 3, ($env:x)))))) { "
+                + "ConvertTo-BashWords -Parts $__psbash_wp } else { $__psbash_wf })",
+            PsBuild.WordFieldsArray(PsBuild.WordSegment(2, "'a'") + ", " + PsBuild.WordSegment(3, "$env:x")));
+
+    // Inside `IFS=: cmd $x` the words read the IFS parked from before the binding.
+    [Fact]
+    public void WordFieldsArray_WithAnIfsVariable_PassesItToBothCalls()
+        => Assert.Equal("@(if ($null -eq ($__psbash_wf = [PsBash.Cmdlets.BashWordFields]::Words(($__psbash_wp = @(3, ($env:x))), '__psbash_ea_IFS'))) { "
+                + "ConvertTo-BashWords -Parts $__psbash_wp -IfsVariable '__psbash_ea_IFS' } else { $__psbash_wf })",
+            PsBuild.WordFieldsArray("3, ($env:x)", "__psbash_ea_IFS"));
+
+    [Fact]
+    public void NumberFieldsArray_WithAnIfsVariable_PassesIt()
+        => Assert.Equal("@([PsBash.Cmdlets.BashWordFields]::SplitNumber(5, '__psbash_ea_IFS'))", PsBuild.NumberFieldsArray("5", "__psbash_ea_IFS"));
+
+    // An empty IFS is set, not unset: the park goes through the store, never a `$env:` write of ''. And in ONE store call:
+    // `Set('t', Get('IFS'))` in script passed an unset IFS (null) as '' (`unset IFS; IFS=: cmd $x` did not split).
+    [Fact]
+    public void ParkShellVariable_CopiesInsideTheStore()
+        => Assert.Equal("[PsBash.Cmdlets.BashVariableStore]::Copy('IFS', '__psbash_ea_IFS')",
+            PsBuild.ParkShellVariable("__psbash_ea_IFS", "IFS"));
+
+    [Fact]
+    public void UnparkShellVariable_CopiesTheParkedValueBack()
+        => Assert.Equal("[PsBash.Cmdlets.BashVariableStore]::Copy('__psbash_ea_IFS', 'IFS')",
+            PsBuild.UnparkShellVariable("IFS", "__psbash_ea_IFS"));
+
+    // `echo "c=$(echo zz*)"; echo $?` under failglob: the error ends the substitution only, and the line mark it set is
+    // put back (the parent's `echo $?` was dropped).
+    [Fact]
+    public void FailGlobScope_CatchesTheErrorAndRestoresTheLineMark()
+    {
+        string s = PsBuild.FailGlobScope("Invoke-BashEcho @(ConvertTo-BashGlob 'zz*')");
+        Assert.StartsWith("& { $__psbash_fg = $global:__BashFailGlob; try { Invoke-BashEcho", s);
+        Assert.Contains("catch [PsBash.Cmdlets.BashNoMatchException]", s);
+        Assert.EndsWith(" finally { $global:__BashFailGlob = $__psbash_fg } }", s);
+    }
+
+    [Theory]
+    [InlineData("@(ConvertTo-BashGlob 'zz*')", true)]
+    [InlineData("Invoke-BashEcho 'zz*'", false)]
+    public void MayFailGlob_SeesGlobsAndWordFields(string emitted, bool expected)
+    {
+        Assert.Equal(expected, PsBuild.MayFailGlob(emitted));
+        Assert.True(PsBuild.MayFailGlob(PsBuild.WordSplitArray("$env:x")));
     }
 
     [Fact]
-    public void QuotedAffixArray_GluesTextToTheElementsWithoutSplitting()
-        => Assert.Equal("@([PsBash.Cmdlets.BashQuotedWords]::Affix(\"-\", '', @($a)))", PsBuild.QuotedAffixArray("\"-\"", "''", "@($a)"));
+    public void ExpandsWords_SeesTheBuiltWordFields()
+    {
+        Assert.True(PsBuild.ExpandsWords("Invoke-BashEcho @" + PsBuild.WordSplitArray("$env:x")));
+        Assert.False(PsBuild.ExpandsWords("Invoke-BashEcho $env:x"));
+    }
+
+    // A quoted literal stays bare; any other value is parenthesised so a command or `,` in it stays one element.
+    [Theory]
+    [InlineData("'a b'", "1, 'a b'")]
+    [InlineData("'it''s'", "1, ('it''s')")]
+    [InlineData("$null", "6, $null")]
+    [InlineData("@($a)", "5, (@($a))")]
+    public void WordSegment_ParenthesisesEveryValueButAQuotedLiteral(string value, string expected)
+        => Assert.Equal(expected, PsBuild.WordSegment(expected[0] - '0', value));
+
+    [Fact]
+    public void WordSegmentGroup_ProbesForTheAlternativeX()
+        => Assert.Equal("$(if ([string]($p) -ceq 'x') { ,@(3, ($v)) } else { ,@() })", PsBuild.WordSegmentGroup("$p", "3, ($v)", ""));
 
     // ─────────────── NullSafeBashText ───────────────
 
@@ -768,13 +888,26 @@ public class PsBuildTests
     [Fact]
     public void RunBashTextCall_BoundsTheDepthAndEndsWithTheReturnCheck()
     {
-        var ps = PsBuild.RunBashTextCall("fc", PsBuild.LoopModeSet(0), ", $null", "CHECK");
+        var ps = PsBuild.RunBashTextCall("eval", PsBuild.LoopModeSet(0), ", $null", "CHECK", callerStatus: false);
         Assert.StartsWith("if (-not [string]::IsNullOrWhiteSpace($__psbash_eval_src)) { ", ps);
-        Assert.Contains("throw 'fc: nesting depth limit (5) exceeded; possible infinite recursion'", ps);
+        Assert.Contains("throw 'eval: nesting depth limit (5) exceeded; possible infinite recursion'", ps);
         Assert.Contains("try { " + PsBuild.LoopModeSet(0) + "$__psbash_eval_pwsh = $null; ", ps);
-        Assert.Contains("'fc: '", ps);
-        Assert.EndsWith("} finally { $global:__BashEvalDepth = $__psbash_eval_depth } CHECK }", ps);
-        Assert.EndsWith("} finally { $global:__BashEvalDepth = $__psbash_eval_depth } }", PsBuild.RunBashTextCall("eval", "", ", $null", ""));
+        Assert.Contains("'eval: '", ps);
+        // Blank text runs no command: status 0 (`false; e=''; eval "$e"`).
+        Assert.EndsWith("} finally { $global:__BashEvalDepth = $__psbash_eval_depth } CHECK } else { $global:LASTEXITCODE = 0 }", ps);
+        Assert.EndsWith("} finally { $global:__BashEvalDepth = $__psbash_eval_depth } } else { $global:LASTEXITCODE = 0 }",
+            PsBuild.RunBashTextCall("eval", "", ", $null", "", callerStatus: false));
+    }
+
+    /// <summary>fc chose no text (nothing to re-run, a bad option): the status Invoke-BashFc published stands; only eval's
+    /// blank text is 0. REGRESSION: <c>history -c; fc -s; echo $?</c> printed 0 (bash: 1).</summary>
+    [Fact]
+    public void RunBashTextCall_CallerStatus_BlankTextKeepsTheCommandsStatus()
+    {
+        string fc = PsBuild.RunBashTextCall("fc", "", ", $null", "", callerStatus: true);
+        string eval = PsBuild.RunBashTextCall("fc", "", ", $null", "", callerStatus: false);
+        Assert.EndsWith("} finally { $global:__BashEvalDepth = $__psbash_eval_depth } }", fc);
+        Assert.Equal(fc + " else { $global:LASTEXITCODE = 0 }", eval);
     }
 
     [Theory]
@@ -797,7 +930,8 @@ public class PsBuildTests
     public void Transpile_FcWithARedirect_TakesAndRunsTheRerunInsideTheRedirectedBlock()
     {
         var ps = PsEmitter.Transpile("fc -s > out")!;
-        Assert.StartsWith(". { $global:__BashFcRerun = $null; Invoke-BashFc -s; $__psbash_eval_src = $global:__BashFcRerun; ", ps);
+        // fc's re-run may turn set -e on, so its redirect is checked (PsBuild.RedirectFailureChecked): after the flag reset.
+        Assert.StartsWith(PsBuild.RedirectFailedVariable + " = $false; . { $global:__BashFcRerun = $null; Invoke-BashFc -s; $__psbash_eval_src = $global:__BashFcRerun; ", ps);
         int run = ps.IndexOf("Invoke-Expression $__psbash_eval_pwsh", StringComparison.Ordinal);
         int redirect = ps.IndexOf("} | Invoke-BashRedirect -Path out", StringComparison.Ordinal);
         Assert.True(run > 0 && redirect > run, ps);

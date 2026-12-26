@@ -167,7 +167,7 @@ internal static class DeviceStreams
     private sealed class FdWriteStream(int fd, PSCmdlet? owner) : Stream
     {
         // Its shell's table: a buffered write can come from the flush timer's thread, which runs no shell.
-        private readonly BashFdTable _table = BashFdTable.Current;
+        private readonly BashFdTable.Table _table = BashFdTable.Current;
         private CommandStream? _out;
         private CommandStream? _err;
 

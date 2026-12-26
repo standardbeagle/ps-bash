@@ -14,6 +14,7 @@ namespace PsBash.Cmdlets.Tests;
 /// Oracle note (qa-rubric Directive 1): what each device does is compared with bash by DeviceNameDifferentialTests; the
 /// "no file is touched" half has no bash equivalent (bash has a real /dev).
 /// </summary>
+[Collection(FdTableCollection.Name)]
 public class DeviceChokePointTests : IClassFixture<SharedPwshFixture>, IDisposable
 {
     private readonly SharedPwshFixture _fixture;

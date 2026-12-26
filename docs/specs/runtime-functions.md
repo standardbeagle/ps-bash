@@ -322,6 +322,24 @@ The fused lane (`Invoke-BashFusedPipeline`) and `Invoke-ProcessSubPipeline` are 
 fused lane only ever carries strings (its allowlist has no typed producer), and the process-sub
 route hands the producer's objects to a consumer that follows the rules above.
 
+## Word fields (`ConvertTo-BashWords`)
+
+Word splitting and pathname expansion of an unquoted word run at the emitter step through ONE runtime
+primitive, `PsBash.Cmdlets.BashWordFields` (`src/PsBash.Cmdlets/BashWordFields.cs`). The emitter hands it the
+word as ordered segments, `@(kind, value, ...)`: 1 quoted text, 2 pattern text, 3 a split value, 4 an unquoted
+list, 5 a quoted list, 6 a field break, 7 quoted text with no literal character; a nested list is a group
+spliced in place (null = empty group). `Expand` IFS-splits only kind 3/4 text (IFS characters are code
+points), glues a quoted list's first and last elements to their neighbours, drops a field made only of empty
+split text (a quoted null or literal quoted text keeps it), and gives a field a glob pattern only when it
+holds an active glob character (quoted ones, extglob operators included, escaped).
+
+Two entry points: the static `BashWordFields.Words(parts[, ifsVariable])` gives the fields, or null when a
+field must be pathname-expanded; only then does `ConvertTo-BashWords -Parts` (`ConvertToBashWordsCommand.cs`)
+run, which globs those fields with the `ConvertTo-BashGlob` engine (`set -f`, nullglob, failglob). `SplitNumber`
+is the allocation-light path for a lone `$((...))`. `ifsVariable` / `-IfsVariable` names the variable holding
+the IFS (`__psbash_ea_IFS` for the words of `IFS=: cmd $x`, parked by `BashVariableStore.Copy`). Emission and
+the predicate: `emitter-strategy.md` Word expansion: one primitive. Engine tests: `Cmdlets.Tests/BashWordFieldsTests`.
+
 ## Memory / streaming
 
 Retained memory is bounded by the working set, not the stream length, on these paths (each has a
@@ -455,11 +473,19 @@ INVARIANT: `command`, `env`, `flock` and a foreground `nohup` run NAME ARGS thro
   run command`), 127; `flock`'s `failed to execute` is 69 (util-linux EX_UNAVAILABLE). Only `command`/`builtin` run a builtin the emitter
   implements (`cd`, `eval`).
 
-`nohup CMD &` (the emitter's `--psbash-bg`) detaches CMD and returns at once. A foreground `nohup CMD`
+`nohup CMD &` (the emitter's `--psbash-bg`) detaches CMD and returns at once. CMD is a JOB of the shell, as in
+bash: it enters the job table through `BashBgJobTable.AddProcessJob` (a `DetachedJob`; the table's one way in is
+`BashBgJobTable.Enter`, guard `JobTableEntryGuardTests`), its OS pid is `$!` and `jobs -p`, `wait` (bare, `$!`,
+`%N`, `-n`) collects its status, and `kill %N` / `kill $!` sends it the signal (POSIX: to its process group, HUP
+ignored by the child; Windows: HUP ignored, anything else ends it with 128+N). The shell neither waits for it at
+its end nor ends it (`Remove-BashBgState`, `Complete-BashBgJobsAtExit` skip a running `Detached` record). A foreground `nohup CMD`
 waits and returns CMD's status: with its output redirected (or stdout a terminal: `nohup.out`) CMD
 still runs detached and nohup waits for it; with stdout a pipe or a capture (`nohup CMD | cat`,
 `$(nohup CMD)`) CMD runs in place through the runner and no `nohup.out` is made, as GNU nohup leaves
 a non-terminal stdout alone.
+Its stdin, likewise, is the shell's when there is one (`echo in | { nohup cat > o & wait; }`
+writes `in`; a background `nohup` reads the compound's stdin, never the shell's own), held for the child (`DetachedJob`) until it exits
+(`stdio-messaging.md` §4.7); otherwise the null device. The message says `ignoring input` only for the null device.
 
 INVARIANT: the detached child's redirect files are opened as the shell would open them (`DetachedProcess`):
 `>`/`2>` truncate, `>>`/`2>>` append (the emitter's `--psbash-append` / `--psbash-err-append`), and on

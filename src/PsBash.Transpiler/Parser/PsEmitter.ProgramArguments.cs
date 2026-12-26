@@ -10,10 +10,26 @@ namespace PsBash.Core.Parser;
 /// </summary>
 public static partial class PsEmitter
 {
+    private static bool IsJoinedOrCommandSubExpr(string emitted) =>
+        emitted.StartsWith("(-join @(", StringComparison.Ordinal)
+        || emitted.StartsWith(CommandSubStringPrefix, StringComparison.Ordinal);
+
+    /// <summary>True when a non-split operand of a program emits as a joined/command-sub expression (which cannot be
+    /// safely wrapped in <c>"$(...)"</c> because PowerShell's expandable-string scanner counts parens inside quotes, so it
+    /// must be hoisted into a variable and passed quoted as <c>"$__bashsplatN"</c>).</summary>
+    private static bool NeedsHoistedQuoteForProgram(CompoundWord word) =>
+        !IsUnquotedSplitWord(word) && !HasBraceExpansion(word.Parts)
+        && MayHoldPattern(word.Parts, atStart: true)
+        && TryGetStaticArgValue(word) is null
+        && (EmbedsCommandSubInString(word.Parts, inDq: false)
+            || HasStringHostileVar(word.Parts)
+            || word.Parts.Any(p => p is WordPart.ProcessSub));
+
     /// <summary><paramref name="emitted"/>, or the same single value as a quoted string when it could hold a pattern at run time.</summary>
     private static string KeepFromExpansion(CompoundWord word, string emitted)
     {
-        if (emitted.Length == 0 || emitted[0] is '"' or '\'' or '@') return emitted;
+        if (emitted.Length == 0 || emitted[0] is '"' or '\'' or '@' || IsJoinedOrCommandSubExpr(emitted))
+            return emitted;
         // A glob, a brace list or an array is not one value.
         if (IsUnquotedSplitWord(word) || HasBraceExpansion(word.Parts)) return emitted;
         if (!MayHoldPattern(word.Parts, atStart: true)) return emitted;
@@ -38,7 +54,8 @@ public static partial class PsEmitter
         if (OrderedArgDashLiteral(word) is { } dash) return PsBuild.SingleQuote(dash);
         if (IsUnquotedSplitWord(word)) return EmitUnquotedSplitWordArray(word);
         string text = EmitArgWord(word);
-        if (text.Length > 0 && text[0] is '\'' or '"') return text; // a quoted token is an expression already
+        if (text.Length > 0 && (text[0] is '\'' or '"' || IsJoinedOrCommandSubExpr(text)))
+            return text; // a quoted token or joined/command-sub expression is a string expression already (and must not sit inside "$(...)")
         string value = PsBuild.ArgValue(text);
         return HasBraceExpansion(word.Parts) ? value : "\"$(" + value + ")\"";
     }
