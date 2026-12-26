@@ -72,7 +72,8 @@ public class FdTableDifferentialTests
     [InlineData("bash -c 'exec 3>&1; x=$(echo t >&3; echo c); echo \"x=$x\"' | sed 's/^/P:/'\necho after")]
     [InlineData("echo x | bash -c 'y=$(cat); { echo \"$y\" >&3; } 3>&1' > f\necho after\ncat f")]
     [InlineData("{ bash -c 'echo h >&4'; } 4> f\necho after\ncat f")]
-    [InlineData("exec 3>f\nbash -c 'echo n >&3; exec 3>g; echo m >&3'\necho p >&3\nexec 3>&-\ncat f\necho --\ncat g")]
+    // The exec is in a sourced file: with the word in its own text the nested shell runs in a launcher process, which has no fd 3.
+    [InlineData("echo 'exec 3>g' > lib.sh\nexec 3>f\nbash -c 'echo n >&3; . ./lib.sh; echo m >&3'\necho p >&3\nexec 3>&-\ncat f\necho --\ncat g")]
     [InlineData("bash -c '{ echo j >&3; } 3>&1 & wait' > f\necho after\ncat f")]
     [InlineData("v=$(bash -c '( exec >g; echo s ); echo o; exec >h; echo q')\necho \"v=$v\"\ncat g h")]
     [InlineData("bash -c 'bash -c \"{ echo i >&3; } 3>&1\"; echo o' > f\necho after\ncat f")]
