@@ -6,9 +6,9 @@ the most recent releases to stay under the PSGallery ReleaseNotes size cap; this
 file is the complete history. See also the GitHub releases:
 https://github.com/standardbeagle/ps-bash/releases
 
-## v0.15.17
+## v0.15.18
 
-0.15.16 was tagged but never published; its changes are the ones listed here.
+0.15.16 and 0.15.17 were tagged but never published; their changes are the ones listed here.
 
 **ps-bash follows the computer's script policy.** Where AppLocker or App Control limits PowerShell on Windows, ps-bash does not run: a
 command ends with the reason and status 126, and `Import-Module PsBash` stops with the reason. The same holds in a PowerShell session
