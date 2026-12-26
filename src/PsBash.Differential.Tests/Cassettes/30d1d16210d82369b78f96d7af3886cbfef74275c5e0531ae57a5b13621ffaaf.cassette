@@ -1,8 +1,8 @@
 PSBASH-ORACLE-CASSETTE v1
 bash-version: 5.3.9(1)-release
 exit-code: 0
-script-length: 907
-stdout-length: 78
+script-length: 931
+stdout-length: 84
 stderr-length: 0
 ==== SCRIPT ====
 count() { n=$(declare -A seen; for w in a b a; do seen[$w]=1; done; echo ${#seen[@]}); echo "1 $n"; }; count
@@ -16,8 +16,7 @@ g5() { m=(k v); }; f5
 f6() { declare -gA x6; PROMPT_COMMAND='echo hi'; }; f6; x6=(p q); echo "6 ${x6[p]}|${#x6[@]}"
 declare -A m7; f7() { local -a m7; g7() { m7=(k v); }; }; f7; g7; echo "7 ${m7[k]}|${#m7[@]}"
 f8() { local -A m; local -a m; m=(k v); echo "8 ${m[k]}|${#m[@]}"; }; f8 2>/dev/null
-f9() { (declare -A s9; g9; echo "9 ${s9[k]}|${#s9[@]}"); }
-g9() { s9=(k v); }; f9
+f9() { (local -A u; u=(a b); echo "9 ${u[a]}"); local -a u=(1); u=(y z); echo "9 ${u[*]}|${#u[@]}"; }; f9
 ==== STDOUT ====
 1 2
 1 p q|2
@@ -30,7 +29,8 @@ g9() { s9=(k v); }; f9
 6 q|1
 7 v|1
 8 v|1
-9 v|1
+9 b
+9 y z|2
 
 ==== STDERR ====
 

@@ -68,8 +68,7 @@ public class ArrayKindDifferentialTests
         g4() { m[x]=z; }; f6() { local -A m=([k]=v); g4; echo "6 ${m[x]}|${#m[@]}"; }; f6
         """);
 
-    // Where the text does not settle the kind (a subshell's array, both kinds in one body, a hidden associative name), the
-    // write asks at run time.
+    // A subshell's array ends with it. Both kinds in one body, or a hidden associative name: the write asks at run time.
     [SkippableFact]
     public Task AKindTheTextDoesNotSettle_IsAskedAtRunTime() => AssertOracle.EqualAsync(
         """
@@ -84,7 +83,6 @@ public class ArrayKindDifferentialTests
         f6() { declare -gA x6; PROMPT_COMMAND='echo hi'; }; f6; x6=(p q); echo "6 ${x6[p]}|${#x6[@]}"
         declare -A m7; f7() { local -a m7; g7() { m7=(k v); }; }; f7; g7; echo "7 ${m7[k]}|${#m7[@]}"
         f8() { local -A m; local -a m; m=(k v); echo "8 ${m[k]}|${#m[@]}"; }; f8 2>/dev/null
-        f9() { (declare -A s9; g9; echo "9 ${s9[k]}|${#s9[@]}"); }
-        g9() { s9=(k v); }; f9
+        f9() { (local -A u; u=(a b); echo "9 ${u[a]}"); local -a u=(1); u=(y z); echo "9 ${u[*]}|${#u[@]}"; }; f9
         """);
 }

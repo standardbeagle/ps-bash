@@ -209,8 +209,8 @@ public static partial class PsEmitter
 
     /// <summary>
     /// Names whose array kind the text does not settle, so a write asks at run time: a function's <c>local -A</c>, which a
-    /// function it calls may write (<c>g() { m=(k v); }; f() { local -A m; g; }</c>), a <c>declare -A</c> in a subshell, and an
-    /// associative name that a local hides. Only grows while a script is emitted.
+    /// function it calls may write (<c>g() { m=(k v); }; f() { local -A m; g; }</c>), and an associative
+    /// name that a local hides. Grows while a script is emitted; what a subshell adds ends with it (EnterSubshellTables).
     /// </summary>
     [ThreadStatic]
     private static HashSet<string>? _assocUnsure;
@@ -276,7 +276,6 @@ public static partial class PsEmitter
     private static void NoteGlobalAttr(string name, char letter)
     {
         if (_functionDepth > 0) (_globalAttrsInFunctions ??= new()).Add((name, letter));
-        if (letter == 'A' && _subshellDepth > 0) NoteUnsureKind(name);
     }
 
     private static void NoteUnsureKind(string name) => (_assocUnsure ??= new HashSet<string>(StringComparer.Ordinal)).Add(name);
@@ -395,7 +394,7 @@ public static partial class PsEmitter
     private readonly record struct SubshellTables(HashSet<string>? Readonly, Dictionary<string, string>? Namerefs,
         HashSet<string>? PendingNamerefs, HashSet<string>? RuntimeNamerefs, Dictionary<string, string>? LitAssigned,
         HashSet<string>? IntVars, Dictionary<string, bool>? CaseVars, HashSet<string>? AssocVars, int FunctionDepth,
-        List<(string Name, char Letter)>? GlobalAttrs);
+        List<(string Name, char Letter)>? GlobalAttrs, HashSet<string>? AssocUnsure, Dictionary<string, int>? LocalArrayKinds);
 
     /// <summary>
     /// A subshell body starts (<c>( )</c>, <c>$( )</c>, <c>&lt;( )</c>, <c>cmd &amp;</c>, a pipe stage): it gets a copy of
@@ -407,7 +406,8 @@ public static partial class PsEmitter
     /// </summary>
     private static SubshellTables EnterSubshellTables()
     {
-        var outer = new SubshellTables(_readonlyVars, _namerefs, _pendingNamerefs, _runtimeNamerefs, _litAssigned, _intVars, _caseVars, _assocVars, _subshellFunctionDepth, _globalAttrsInFunctions);
+        var outer = new SubshellTables(_readonlyVars, _namerefs, _pendingNamerefs, _runtimeNamerefs, _litAssigned, _intVars, _caseVars, _assocVars, _subshellFunctionDepth,
+            _globalAttrsInFunctions, _assocUnsure, _localArrayKinds);
         _subshellFunctionDepth = _functionDepth;
         if (_readonlyVars is { } ro) _readonlyVars = new HashSet<string>(ro, VarNameKeys);
         if (_namerefs is { } refs) _namerefs = new Dictionary<string, string>(refs, VarNameKeys);
@@ -419,6 +419,9 @@ public static partial class PsEmitter
         if (_assocVars is { } assoc) _assocVars = new HashSet<string>(assoc, VarNameKeys);
         // REGRESSION: `f() { n=$(declare -A s; ...); }` put s back as associative at the end of f, for the rest of the script.
         if (_globalAttrsInFunctions is { } globals) _globalAttrsInFunctions = new(globals);
+        // After the subshell its array can still be there at run time, so a later write must not ask for its kind.
+        if (_assocUnsure is { } unsure) _assocUnsure = new HashSet<string>(unsure, StringComparer.Ordinal);
+        if (_localArrayKinds is { } kinds) _localArrayKinds = new Dictionary<string, int>(kinds, VarNameKeys);
         return outer;
     }
 
@@ -433,7 +436,7 @@ public static partial class PsEmitter
     {
         _readonlyVars = outer.Readonly; _namerefs = outer.Namerefs; _pendingNamerefs = outer.PendingNamerefs; _runtimeNamerefs = outer.RuntimeNamerefs;
         _litAssigned = outer.LitAssigned; _intVars = outer.IntVars; _caseVars = outer.CaseVars; _assocVars = outer.AssocVars; _subshellFunctionDepth = outer.FunctionDepth;
-        _globalAttrsInFunctions = outer.GlobalAttrs;
+        _globalAttrsInFunctions = outer.GlobalAttrs; _assocUnsure = outer.AssocUnsure; _localArrayKinds = outer.LocalArrayKinds;
     }
 
     [ThreadStatic] private static bool _scriptReadsLastArg;
