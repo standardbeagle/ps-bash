@@ -13,7 +13,10 @@ public static partial class PsEmitter
     /// <summary><paramref name="emitted"/>, or the same single value as a quoted string when it could hold a pattern at run time.</summary>
     private static string KeepFromExpansion(CompoundWord word, string emitted)
     {
-        if (emitted.Length == 0 || emitted[0] is '"' or '\'' or '@') return emitted;
+        if (emitted.Length == 0 || emitted[0] is '"' or '\'' or '@'
+            || emitted.StartsWith("(-join @(", StringComparison.Ordinal)
+            || emitted.StartsWith(CommandSubStringPrefix, StringComparison.Ordinal))
+            return emitted;
         // A glob, a brace list or an array is not one value.
         if (IsUnquotedSplitWord(word) || HasBraceExpansion(word.Parts)) return emitted;
         if (!MayHoldPattern(word.Parts, atStart: true)) return emitted;
@@ -38,7 +41,10 @@ public static partial class PsEmitter
         if (OrderedArgDashLiteral(word) is { } dash) return PsBuild.SingleQuote(dash);
         if (IsUnquotedSplitWord(word)) return EmitUnquotedSplitWordArray(word);
         string text = EmitArgWord(word);
-        if (text.Length > 0 && text[0] is '\'' or '"') return text; // a quoted token is an expression already
+        if (text.Length > 0 && (text[0] is '\'' or '"'
+            || text.StartsWith("(-join @(", StringComparison.Ordinal)
+            || text.StartsWith(CommandSubStringPrefix, StringComparison.Ordinal)))
+            return text; // a quoted token or joined/command-sub expression is a string expression already (and must not sit inside "$(...)")
         string value = PsBuild.ArgValue(text);
         return HasBraceExpansion(word.Parts) ? value : "\"$(" + value + ")\"";
     }
