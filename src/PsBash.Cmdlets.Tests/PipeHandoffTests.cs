@@ -17,7 +17,7 @@ namespace PsBash.Cmdlets.Tests;
 public class PipeHandoffTests
 {
     private static void SkipWhereThereIsNoHandoff()
-        => Skip.IfNot(OperatingSystem.IsWindows() || OperatingSystem.IsLinux(), "macOS has no pipe handoff (a known gap)");
+        => Skip.IfNot(OperatingSystem.IsWindows() || OperatingSystem.IsLinux() || OperatingSystem.IsMacOS(), "unsupported OS for pipe handoff");
 
     private static AnonymousPipeServerStream Writer()
         => new(PipeDirection.Out, OperatingSystem.IsWindows() ? HandleInheritability.Inheritable : HandleInheritability.None);
@@ -73,6 +73,7 @@ public class PipeHandoffTests
         Assert.Null(PipeHandoff.Accept("w:abc"));
         Assert.Null(PipeHandoff.Accept("p:1"));
         Assert.Null(PipeHandoff.Accept(OperatingSystem.IsWindows() ? "p:1:2" : "w:5"));
+        Assert.Null(PipeHandoff.Accept("u:/tmp/psbash-no-such-handoff.s"));
         // A job whose pipe cannot be had reads end of input.
         Assert.False(BackgroundJobStdin.Adopt("x:1").TryDequeue(out _));
     }

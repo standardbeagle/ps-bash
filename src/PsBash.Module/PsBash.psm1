@@ -475,7 +475,7 @@ function Resolve-BashCommand {
     if ($cmd) { return $cmd.Name }
     # A name the emitter maps under another command's name (`egrep` is Invoke-BashGrep -E, `gawk` Invoke-BashAwk): the
     # static table's command (PsEmitter.RunTimeMappedCommand), not a program of that name or "command not found".
-    if ($__mapped = [PsBash.Core.Parser.PsEmitter, PsBash.Transpiler]::RunTimeMappedCommand($Name)) { return [scriptblock]::Create($__mapped) }
+    if (($__pe = 'PsBash.Core.Parser.PsEmitter, PsBash.Transpiler' -as [type]) -and ($__mapped = $__pe::RunTimeMappedCommand($Name))) { return [scriptblock]::Create($__mapped) }
     if ($isAlias) {
         $app = Get-Command -Name ([WildcardPattern]::Escape($Name)) -CommandType Application -ErrorAction Ignore | Select-Object -First 1
         if ($app) { return $app.Source }

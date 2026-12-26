@@ -71,7 +71,7 @@ public static class DetachedProcess
     private static DetachedChild StartUnix(string exe, IReadOnlyList<string> args, string? cwd, string outPath, bool append, string? errPath, bool errAppend,
         IntPtr? stdin)
     {
-        var psi = new ProcessStartInfo(PsBash.Core.Platform.SystemTools.PosixShell) { WorkingDirectory = cwd ?? "", UseShellExecute = false };
+        var psi = new ProcessStartInfo(PsBash.Core.Platform.SystemTools.PosixShell) { UseShellExecute = false };
         var op = append ? ">>" : ">";
         psi.ArgumentList.Add("-c");
         // The file names go in as positional parameters, never the environment: they were OUT / ERR, which a script's
@@ -102,7 +102,7 @@ public static class DetachedProcess
     // ---- Windows ----
     private static readonly IntPtr InvalidHandle = new(-1);
     private const uint GenericRead = 0x80000000, GenericWrite = 0x40000000;
-    private const uint ShareRW = 0x3, OpenExisting = 3, OpenAlways = 4, CreateAlways = 2, FileEnd = 2;
+    private const uint ShareRW = 0x7, OpenExisting = 3, OpenAlways = 4, CreateAlways = 2, FileEnd = 2;
     private const int StartfUseStdHandles = 0x100;
     private const uint DetachedProcessFlag = 0x8, NewProcessGroup = 0x200, BreakawayFromJob = 0x01000000, ExtendedStartupInfoPresent = 0x80000, UnicodeEnvironment = 0x400;
     private static readonly IntPtr ProcThreadAttributeHandleList = new(0x00020002);

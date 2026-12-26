@@ -33,7 +33,12 @@ public class DetachedProcessRedirectTests : IDisposable
         return child.Wait(stop.Token);
     }
 
-    private static string Text(string path) => File.ReadAllText(path).Replace("\r\n", "\n");
+    private static string Text(string path)
+    {
+        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        using var reader = new StreamReader(stream);
+        return reader.ReadToEnd().Replace("\r\n", "\n");
+    }
 
     [Fact]
     public void Truncate_ReplacesBothFiles()
