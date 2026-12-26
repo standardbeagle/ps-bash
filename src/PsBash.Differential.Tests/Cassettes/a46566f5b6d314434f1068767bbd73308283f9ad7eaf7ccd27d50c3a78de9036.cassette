@@ -1,0 +1,36 @@
+PSBASH-ORACLE-CASSETTE v1
+bash-version: 5.3.9(1)-release
+exit-code: 0
+script-length: 769
+stdout-length: 93
+stderr-length: 0
+==== SCRIPT ====
+f2() { local -A u=([k]=v); echo "${u[k]}"; }; f2
+f5() { local -a u=(1 2); u=(y z); echo "5 ${u[*]}|${#u[@]}"; }; f5
+f6() { local u; u=(y z); echo "6 ${u[*]}|${#u[@]}"; }; f6
+u=(y z); echo "7 ${u[*]}|${#u[@]}"
+declare -A w=([k]=v); f8() { local -a w; w=(a b); echo "8 ${w[*]}|${#w[@]}"; }; f8
+w=(a b); echo "9 ${w[a]}|${#w[@]}"
+f10() { w=(c d); }; f10; echo "10 ${w[c]}|${#w[@]}"
+f11() { declare -gA x; }; f11; x=(p q); echo "11 ${x[p]}|${#x[@]}"
+f12() { declare -gA y=([k]=v); }; f12; y=(p q); echo "12 ${y[p]}|${#y[@]}"
+f13() { (local -A z; z=(a b); echo "13 ${z[a]}|${#z[@]}"); z=(a b); echo "13 ${z[*]}|${#z[@]}"; }; f13
+f14() { local -a u=(1); eval 'u=(y z)'; echo "14 ${u[*]}|${#u[@]}"; }; f14
+f15() { local -A u; eval 'u=(y z)'; echo "15 ${u[y]}|${#u[@]}"; }; f15
+==== STDOUT ====
+v
+5 y z|2
+6 y z|2
+7 y z|2
+8 a b|2
+9 b|1
+10 d|1
+11 q|1
+12 q|1
+13 b|1
+13 a b|2
+14 y z|2
+15 z|1
+
+==== STDERR ====
+
