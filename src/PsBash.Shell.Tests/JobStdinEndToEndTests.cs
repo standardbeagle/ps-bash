@@ -19,7 +19,7 @@ public class JobStdinEndToEndTests
     private static readonly string Sleeper = OperatingSystem.IsWindows() ? "ping.exe -n 4 127.0.0.1 >/dev/null" : "/bin/sleep 3";
     private static readonly string Reader = OperatingSystem.IsWindows() ? "sort.exe" : "/bin/cat";
     // A program that exits at once without reading stdin, and one that runs about a second without reading it.
-    private static readonly string Quick = OperatingSystem.IsWindows() ? "hostname.exe >/dev/null" : "/bin/true";
+    private static readonly string Quick = OperatingSystem.IsWindows() ? "hostname.exe >/dev/null" : "/usr/bin/true";
     private static readonly string Short = OperatingSystem.IsWindows() ? "ping.exe -n 2 127.0.0.1 >/dev/null" : "/bin/sleep 1";
     // A program that runs a minute (nohup's own redirect takes its output), and one that exits with status 3.
     private static readonly string Long = OperatingSystem.IsWindows() ? "ping.exe -n 60 127.0.0.1" : "/bin/sleep 60";

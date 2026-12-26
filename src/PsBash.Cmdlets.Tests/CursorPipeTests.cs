@@ -82,7 +82,7 @@ public class CursorPipeTests
     [SkippableFact]
     public void TwoPrograms_OneStdin_ReadOnePipe()
     {
-        Skip.If(OperatingSystem.IsWindows(), "/usr/bin/head -c1 reads one byte; the pipe itself is the same on Windows");
+        Skip.If(OperatingSystem.IsWindows(), "POSIX: /bin/dd bs=1 count=1 reads one byte; the pipe itself is the same on Windows");
         var cursor = new StdinCursor();
         cursor.Enqueue(BashRuntime.TextRecord("abc", unterminated: true));
         var first = NativeStdinBridge.ForChild(cursor);
@@ -91,21 +91,24 @@ public class CursorPipeTests
         Assert.NotNull(second);
         Assert.Same(first!.ChildStdin, second!.ChildStdin);
 
-        Assert.Equal("a", HeadOneByte(first));
+        Assert.Equal("a", ReadOneByte(first));
         first.Exit();
-        Assert.Equal("b", HeadOneByte(second));
+        Assert.Equal("b", ReadOneByte(second));
         second.Exit();
         Assert.True(cursor.TryDequeue(out var rest));
         Assert.Equal("c", BashRuntime.GetBashText(rest));
         Assert.False(cursor.TryDequeue(out _));
     }
 
-    private static string HeadOneByte(NativeStdinBridge bridge)
+    // dd bs=1 count=1 issues a single 1-byte read(0, buf, 1) on both Linux and macOS (BSD head -c1 uses buffered
+    // stdio and drains the entire pipe before printing 1 byte).
+    private static string ReadOneByte(NativeStdinBridge bridge)
     {
-        var psi = new ProcessStartInfo("/usr/bin/head") { ArgumentList = { "-c1" } };
+        var dd = File.Exists("/bin/dd") ? "/bin/dd" : "/usr/bin/dd";
+        var psi = new ProcessStartInfo(dd) { ArgumentList = { "bs=1", "count=1" } };
         using var child = ChildStdio.Start(psi, new ChildStdioMode(Stdin: bridge.ChildStdin));
         string output = child.StandardOutput.ReadToEnd();
-        Assert.True(child.WaitForExit(30_000), "head never exited");
+        Assert.True(child.WaitForExit(30_000), "dd never exited");
         return output;
     }
 }

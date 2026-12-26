@@ -15,7 +15,7 @@ public class JobStdinDifferentialTests
     // program that reads nothing starved the shell's reads the same way (`a b`; `a=`).
     [SkippableFact] public Task ReadLoop_BesideABackgroundProgram_ReadsEveryLine()
     {
-        Skip.If(OperatingSystem.IsWindows(), "the programs are named by their Unix path");
+        Skip.IfNot(OperatingSystem.IsLinux(), "Linux-only: scripts invoke GNU coreutils at /usr/bin/{cat,sleep,echo,md5sum,wc,head} (macOS uses /bin and BSD utilities; Windows lacks Unix paths)");
         return AssertOracle.EqualAsync("""
             printf 'a\nb\nc\n' > in.txt
             while read x; do /usr/bin/true & /usr/bin/echo $x; done < in.txt; wait; echo end-file
@@ -31,7 +31,7 @@ public class JobStdinDifferentialTests
     // records behind it first (`a=2 b=1`, 8 runs in 15).
     [SkippableFact] public Task Records_AfterProgramsComeAndGo_KeepTheirOrder()
     {
-        Skip.If(OperatingSystem.IsWindows(), "the programs are named by their Unix path");
+        Skip.IfNot(OperatingSystem.IsLinux(), "Linux-only: scripts invoke GNU coreutils at /usr/bin/{cat,sleep,echo,md5sum,wc,head} (macOS uses /bin and BSD utilities; Windows lacks Unix paths)");
         return AssertOracle.EqualAsync("""
             seq 50000 | { /usr/bin/true & /usr/bin/true; /usr/bin/true; wait; read a; read b; echo "a=$a b=$b"; /usr/bin/cat >/dev/null; }
             seq 50000 | { for i in 1 2 3 4 5 6 7 8 9 10; do /usr/bin/true & /usr/bin/true & wait; done; /usr/bin/cat; } | /usr/bin/md5sum
@@ -43,7 +43,7 @@ public class JobStdinDifferentialTests
     // `command prog &` job went to a job host, which reads none of it.
     [SkippableFact] public Task ProgramsRunByACommand_ReadTheCompoundsStdin()
     {
-        Skip.If(OperatingSystem.IsWindows(), "the programs are named by their Unix path");
+        Skip.IfNot(OperatingSystem.IsLinux(), "Linux-only: scripts invoke GNU coreutils at /usr/bin/{cat,sleep,echo,md5sum,wc,head} (macOS uses /bin and BSD utilities; Windows lacks Unix paths)");
         return AssertOracle.EqualAsync("""
             echo in1 | { env X=1 /usr/bin/cat; }
             echo in2 | { env X=1 /usr/bin/cat & wait; }
@@ -59,7 +59,7 @@ public class JobStdinDifferentialTests
     // runs eval) read none of the compound's stdin: `b=1` where bash says `b=2`, `x=` where bash says `x=1`.
     [SkippableFact] public Task AJobInAHostOfItsOwn_ReadsTheCompoundsStdin()
     {
-        Skip.If(OperatingSystem.IsWindows(), "the programs are named by their Unix path");
+        Skip.IfNot(OperatingSystem.IsLinux(), "Linux-only: scripts invoke GNU coreutils at /usr/bin/{cat,sleep,echo,md5sum,wc,head} (macOS uses /bin and BSD utilities; Windows lacks Unix paths)");
         return AssertOracle.EqualAsync("""
             seq 3 | { read a & wait; read b; echo "a=$a b=$b"; }
             seq 3 | { cd / && read a & wait; read b; echo "b=$b"; }
@@ -75,7 +75,7 @@ public class JobStdinDifferentialTests
     // terminal alone. `wait` waits for the nohup child: it is a job of the shell (NohupChild_IsAJobOfTheShell).
     [SkippableFact] public Task Nohup_ReadsTheCompoundsStdin()
     {
-        Skip.If(OperatingSystem.IsWindows(), "the programs are named by their Unix path");
+        Skip.IfNot(OperatingSystem.IsLinux(), "Linux-only: scripts invoke GNU coreutils at /usr/bin/{cat,sleep,echo,md5sum,wc,head} (macOS uses /bin and BSD utilities; Windows lacks Unix paths)");
         return AssertOracle.EqualAsync("""
             echo in | { nohup /usr/bin/cat > o.txt & wait; }; /usr/bin/cat o.txt
             echo in2 | nohup /usr/bin/cat > o2.txt; /usr/bin/cat o2.txt
@@ -87,7 +87,7 @@ public class JobStdinDifferentialTests
     // listed nothing, `kill %1` and `wait %1` said "no such job", and `wait -n` had nothing to wait for (127).
     [SkippableFact] public Task NohupChild_IsAJobOfTheShell()
     {
-        Skip.If(OperatingSystem.IsWindows(), "the programs are named by their Unix path");
+        Skip.IfNot(OperatingSystem.IsLinux(), "Linux-only: scripts invoke GNU coreutils at /usr/bin/{cat,sleep,echo,md5sum,wc,head} (macOS uses /bin and BSD utilities; Windows lacks Unix paths)");
         return AssertOracle.EqualAsync("""
             nohup /usr/bin/sleep 0.3 > /dev/null & jobs -p > jp.txt; [ "$(/usr/bin/cat jp.txt)" = "$!" ] && echo same; wait $!; echo "st=$?"
             nohup /usr/bin/sleep 0.3 > /dev/null & wait %1; echo "st=$?"
