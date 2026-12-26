@@ -68,6 +68,11 @@ if (HostCommands.IsHostCommand(args))
     if (HasNoTempFolder()) return 1;
     // No usable socket directory (unwritable, insecure, too long): the reason in one line, not a stack trace.
     try { return await HostCommands.RunAsync(args); }
+    catch (HostUnavailableException ex)
+    {
+        Console.Error.WriteLine($"ps-bash: {ex.Message}");
+        return 125;
+    }
     catch (IOException ex)
     {
         Console.Error.WriteLine($"ps-bash: {ex.Message}");
@@ -78,7 +83,7 @@ if (HostCommands.IsHostCommand(args))
 if (SessionCommands.IsSessionCommand(args))
 {
     if (HasNoTempFolder()) return 1;
-    return await SessionCommands.RunAsync(args);
+    return await HostFailureGuard.RunAsync(() => SessionCommands.RunAsync(args));
 }
 
 // An argument with an invalid byte keeps it (`bash -c 'printf %s "$1"' _ $'\xff'`): .NET decoded it to U+FFFD (LaunchBytes).

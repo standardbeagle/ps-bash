@@ -11,6 +11,7 @@ namespace PsBash.Core.Runtime.Ipc;
 public sealed class UnixSocketTransport : IIpcTransport
 {
     private readonly string _socketPath;
+    private readonly bool _controlOnly;
     private Socket? _listener;
     private bool _listening;
     private int _disposed;
@@ -18,10 +19,16 @@ public sealed class UnixSocketTransport : IIpcTransport
     public string Endpoint => _socketPath;
     public string Scheme => "unix";
 
-    public UnixSocketTransport(string socketPath)
+    /// <param name="socketPath">The socket file.</param>
+    /// <param name="controlOnly">
+    /// The caller only signals or retires the host and gives it no command of the user's: an administrator may do that
+    /// to a host without administrator rights (an install drains it), but never run a command there.
+    /// </param>
+    public UnixSocketTransport(string socketPath, bool controlOnly = false)
     {
         if (string.IsNullOrEmpty(socketPath)) throw new ArgumentException("socketPath required", nameof(socketPath));
         _socketPath = socketPath;
+        _controlOnly = controlOnly;
     }
 
     public Task ListenAsync(CancellationToken ct = default)
@@ -81,8 +88,14 @@ public sealed class UnixSocketTransport : IIpcTransport
     public async Task<Stream> AcceptAsync(CancellationToken ct = default)
     {
         if (!_listening || _listener is null) throw new InvalidOperationException("Call ListenAsync first");
-        var client = await _listener.AcceptAsync(ct);
-        return new NetworkStream(client, ownsSocket: true);
+        while (true)
+        {
+            var client = await _listener.AcceptAsync(ct);
+            // Before a byte is read: the socket's name proves nothing, anyone who can write to its folder can connect.
+            if (ProcessRights.HostMayServe(ProcessRights.Administrator, ProcessRights.Administrator ? ProcessRights.OfPeer(client) : null))
+                return new NetworkStream(client, ownsSocket: true);
+            client.Dispose();
+        }
     }
 
     internal const int ListenBacklog = 512;
@@ -109,6 +122,7 @@ public sealed class UnixSocketTransport : IIpcTransport
             try
             {
                 await sock.ConnectAsync(ep, ct);
+                RequireSameRights(sock);
                 return new NetworkStream(sock, ownsSocket: true);
             }
             catch (SocketException ex) when (IsQueueFull(ex) && DateTime.UtcNow < giveUpAt)
@@ -122,6 +136,24 @@ public sealed class UnixSocketTransport : IIpcTransport
             }
             await Task.Delay(BacklogFullRetryDelay, ct);
         }
+    }
+
+    /// <summary>
+    /// Refuses a host with other rights than this launcher's. A proven mismatch is not an IOException: those mean "no host there", and the
+    /// launcher would then replace a host that is alive and not its own.
+    /// </summary>
+    private void RequireSameRights(Socket host)
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        bool self = ProcessRights.Administrator;
+        if (_controlOnly && self) return;
+        bool? peer = ProcessRights.OfPeer(host);
+        if (ProcessRights.LauncherMayUse(self, peer)) return;
+        // Not proven either way: usually a host that ended just now, which the launcher recovers from by itself.
+        if (peer is null) throw new IOException($"the host at unix:{_socketPath} did not stay to say which rights it has");
+        throw new HostUnavailableException(
+            $"the host at unix:{_socketPath} runs {(self ? "without" : "with")} administrator rights and this ps-bash runs " +
+            $"{(self ? "with" : "without")} them. Use another {IpcTransportFactory.EndpointEnvVar}, or leave it unset.");
     }
 
     public ValueTask DisposeAsync()

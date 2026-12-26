@@ -147,7 +147,7 @@ public class NestedInvocationTests
         }
         finally
         {
-            KillHostsUnder(Path.Combine(tempRoot, "ps-bash"));
+            KillHostsUnder(Path.Combine(tempRoot, Path.GetFileName(PsBash.Core.Runtime.PsBashRuntimeDirectory.GetPath())));
             try { Directory.Delete(tempRoot, recursive: true); } catch { }
         }
     }
@@ -259,7 +259,10 @@ public class NestedInvocationTests
         foreach (var root in OperatingSystem.IsWindows()
                      ? temps.Append(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData))
                      : temps.Append("/tmp"))
+        {
             dirs.AddRange(Directory.GetDirectories(root, "ps-bash*"));
+            dirs.AddRange(Directory.GetDirectories(root, "psb-admin")); // Windows, with administrator rights
+        }
         var hosts = new List<HostMetadata>();
         foreach (var dir in dirs.Distinct())
         {

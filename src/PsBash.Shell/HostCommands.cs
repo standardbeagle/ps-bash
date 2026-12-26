@@ -186,7 +186,7 @@ internal static class HostCommands
     private static Dictionary<int, HostMetadata> RegisteredHosts()
     {
         var byPid = new Dictionary<int, HostMetadata>();
-        foreach (var meta in HostMetadata.ReadAll(IpcTransportFactory.SocketDirectory()))
+        foreach (var meta in IpcTransportFactory.AllHostSidecars())
             byPid[meta.Pid] = meta;
         return byPid;
     }

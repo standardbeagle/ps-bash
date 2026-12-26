@@ -465,6 +465,17 @@ public sealed class IpcWorker : IWorker
         if (decision == HostOwnership.CleanupDecision.UnsafeToTouch)
             throw new HostUnavailableException(
                 $"Cannot replace ps-bash-host at {_scheme}:{_endpoint} — {unsafeReason}.");
+        // Only at an explicit endpoint: a host that did not say which rights it has (UnixSocketTransport) but lives on.
+        if (OperatingSystem.IsWindows() && decision == HostOwnership.CleanupDecision.SafeProcessShutdown
+            && !ProcessRights.MayReplace(ProcessRights.Administrator, ProcessRights.OfProcess(metadata!.Pid)))
+        {
+            if (StaleArtifactReaper.IsHostAlive(metadata.Pid))
+                throw new HostUnavailableException(
+                    $"Cannot replace ps-bash-host at {_scheme}:{_endpoint} — it is not known to run with the same rights as this ps-bash.");
+            // The host ended, perhaps before a restart of the computer, and its pid may be another program's now: only
+            // the socket and the sidecar are left to clean up.
+            decision = HostOwnership.CleanupDecision.SafeArtifactCleanup;
+        }
 
         if (state == HostHealthState.Obsolete && speaksOurProtocol)
         {
@@ -567,6 +578,7 @@ public sealed class IpcWorker : IWorker
         catch (ArgumentException) { return true; }            // exited between probe and kill
         catch (InvalidOperationException) { return true; }    // same
         catch (System.ComponentModel.Win32Exception) { return false; } // permission denied; still alive
+        catch (AggregateException) { return false; }          // the same, for part of its tree
     }
 
     /// <summary>

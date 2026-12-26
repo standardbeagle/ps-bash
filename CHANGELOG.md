@@ -13,6 +13,10 @@ command ends with the reason and status 126, and `Import-Module PsBash` stops wi
 that is limited in another way. ps-bash needs full PowerShell, and running half of a script would be worse than running none of it. Under
 a policy that only audits, and without a policy, nothing changes.
 
+**On Windows, a shared host is kept per user and per rights.** ps-bash started as administrator and ps-bash started normally now each have
+a host of their own, also under the same `PSBASH_SESSION`. With an explicit `PSBASH_IPC_ENDPOINT` that belongs to a host with other rights,
+ps-bash stops with status 125 and says so. The files of an administrator's ps-bash are in `%TEMP%\psb-admin`.
+
 **With `PSBASH_PTY=1` on Linux and macOS, a signal sent to ps-bash is passed on to its own shell only.** This concerns the opt-in
 terminal mode and a `SIGINT` or `SIGTSTP` sent to the ps-bash process, for example with `kill`; a typed Ctrl-C or Ctrl-Z takes another
 way there. In the instant in which ps-bash was starting, a `SIGTSTP` went to ps-bash's own process group instead, which could include
