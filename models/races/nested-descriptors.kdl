@@ -7,14 +7,17 @@
 // The protection (BashFdTable.AttachNested, called by NestedShell): the nested shell has a descriptor table of its own, so
 // what it puts back is its own (`close` touches nothing of the caller's). With one table for both, a `$( )` that began before
 // the caller's stage put its older copy back over it: the rest of the output went past f, and then the finished capture was the
-// caller's fd 1, so everything after it was lost with status 0. That is the variant below; it must break.
+// caller's fd 1, so everything after it was lost with status 0. That is the first variant below; it must break.
+//
+// The second protection (`Table.Owner`): a lazy producer (`seq 3 | { read a; ...; }`) shares the nested shell's table, and its
+// runspace closes while the shell runs on. Only the shell's own end closes the table; the second variant lacks that.
 //
 // Not in the model: descriptors from 3 up (the nested shell has a copy of the entries, the files behind them are shared, as after a
 // fork), and the order of the output itself.
 // The same steps on the real table: Cmdlets.Tests/BashFdTableTests.AttachNested_*; whole scripts against bash:
 // Differential.Tests/FdTableDifferentialTests.NestedShell_*.
 //
-//   statewalk check models/races/nested-descriptors.kdl --variants     exit 0: the model holds and the variant breaks
+//   statewalk check models/races/nested-descriptors.kdl --variants     exit 0: the model holds and each variant breaks
 model "nested-descriptors"
 fixture "nested-shell-started"
 
@@ -47,11 +50,13 @@ machine "Substitution" {
         move from="None" to="SavedBefore"
         roles "nested"
         requires "c is Original" bound=#true
+        requires "t is InUse" bound=#true
     }
     action "openAfter" environment=#true description="$( ) begins: Save" {
         move from="None" to="SavedAfter"
         roles "nested"
         requires "c is Stage" bound=#true
+        requires "t is InUse" bound=#true
     }
     action "closeUnderStage" environment=#true description="$( ) ends while the caller's stage is registered: Restore" {
         move from="SavedBefore" to="None"
@@ -66,8 +71,44 @@ machine "Substitution" {
     }
 }
 
+machine "NestedTable" {
+    state "InUse" initial=#true observe="the nested shell runs; its descriptors and stages are there"
+    state "Closed" terminal=#true observe="the nested shell has ended; its table is closed"
+    state "ClosedInUse" observe="the nested shell runs on without its descriptors"
+    instance "t"
+
+    action "shellEnds" environment=#true description="Release of the owner's runspace" {
+        move from="InUse" to="Closed"
+        roles "nested"
+        requires "s is None" bound=#true
+        requires "p in (None, Gone)" bound=#true
+    }
+}
+
+machine "Producer" {
+    state "None" initial=#true terminal=#true observe="no lazy producer has started"
+    state "Runs" observe="it shares the nested shell's table"
+    state "Gone" terminal=#true observe="its runspace has closed"
+    instance "p"
+
+    action "start" environment=#true description="New-BashLazyStdin: ShareWith" {
+        move from="None" to="Runs"
+        roles "nested"
+        requires "t is InUse" bound=#true
+    }
+    action "end" environment=#true description="its runspace closes: Release" {
+        move from="Runs" to="Gone"
+        roles "nested"
+    }
+}
+
 invariant "the-callers-output-goes-where-it-said" "count(CallerFd1, Lost) == 0"
+invariant "a-running-shell-keeps-its-descriptors" "count(NestedTable, ClosedInUse) == 0"
 
 variant "one-table-for-both" expect="the-callers-output-goes-where-it-said" description="the nested shell shares its caller's table" {
     add "Substitution.closeUnderStage" { effect instance="c" from="Stage" to="Lost"; }
+}
+
+variant "whoever-ends-closes-it" expect="a-running-shell-keeps-its-descriptors" description="a producer's end closes the table it shares" {
+    add "Producer.end" { effect instance="t" from="InUse" to="ClosedInUse"; }
 }
