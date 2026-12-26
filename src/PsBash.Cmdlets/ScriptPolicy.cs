@@ -1,13 +1,12 @@
 using System.Management.Automation;
 using System.Management.Automation.Host;
 using System.Management.Automation.Runspaces;
-using System.Management.Automation.Security;
-using System.Runtime.CompilerServices;
+using System.Reflection;
 
 namespace PsBash.Cmdlets;
 
-/// <summary>What the computer's script policy (AppLocker, App Control) asks of PowerShell. PowerShell's own enum has no
-/// counterpart in its Linux and macOS builds, so this code may not name it outside <see cref="ScriptPolicy.AskWindows"/>.</summary>
+/// <summary>What the computer's script policy (AppLocker, App Control) asks of PowerShell. PowerShell's own enum is
+/// not public in its Linux and macOS builds.</summary>
 internal enum ScriptPolicyMode { None, Audit, Enforce }
 
 /// <summary>ps-bash does not run here, and the message says why.</summary>
@@ -91,13 +90,19 @@ internal static class ScriptPolicy
         }
     }
 
-    // The question pwsh asks at its start; PowerShell keeps the answer for the life of the process.
-    [MethodImpl(MethodImplOptions.NoInlining)]
-    private static ScriptPolicyMode AskWindows() => SystemPolicy.GetSystemLockdownPolicy() switch
+    // The question pwsh asks at its start; PowerShell keeps the answer for the life of the process. Asked by name: the type is
+    // public only in PowerShell's Windows build, and one build of ours serves every system. Not found throws: see Ask.
+    private static ScriptPolicyMode AskWindows()
     {
-        SystemEnforcementMode.None => ScriptPolicyMode.None,
-        SystemEnforcementMode.Audit => ScriptPolicyMode.Audit,
-        SystemEnforcementMode.Enforce => ScriptPolicyMode.Enforce,
-        var other => (ScriptPolicyMode)(100 + (int)other),
-    };
+        var policy = typeof(PSObject).Assembly.GetType("System.Management.Automation.Security.SystemPolicy", throwOnError: true)!;
+        var ask = policy.GetMethod("GetSystemLockdownPolicy", BindingFlags.Public | BindingFlags.Static, Type.EmptyTypes)
+            ?? throw new MissingMethodException(policy.Name, "GetSystemLockdownPolicy");
+        return ask.Invoke(null, null)?.ToString() switch
+        {
+            "None" => ScriptPolicyMode.None,
+            "Audit" => ScriptPolicyMode.Audit,
+            "Enforce" => ScriptPolicyMode.Enforce,
+            _ => (ScriptPolicyMode)100,
+        };
+    }
 }
