@@ -315,12 +315,15 @@ public static partial class PsEmitter
     /// <summary>
     /// <c>&gt;&amp;N</c>, <c>2&gt;&amp;N</c> or <c>&lt;&amp;N</c> (N &gt;= 3) copying a table descriptor that no earlier redirect of
     /// <paramref name="all"/> opened (or one it closed): whether N is open is only known when the list reaches it.
+    /// <paramref name="anyDescriptor"/>: also a numbered descriptor's own copy (<c>3&gt;&amp;5</c>, <c>3&lt;&amp;5</c>, opened by
+    /// PsBuild.ScopedDescriptors), for the question "can this command's redirection fail?" (PsEmitter.HasOpenableRedirect).
     /// </summary>
-    private static bool IsUncheckedDescriptorCopy(IReadOnlyList<Redirect> all, Redirect r, out int fd)
+    private static bool IsUncheckedDescriptorCopy(IReadOnlyList<Redirect> all, Redirect r, out int fd, bool anyDescriptor = false)
     {
         fd = -1;
         if (r.FdVar is not null || r.Here is not null) return false;
-        if (!(r.Op == ">&" && r.Fd is 1 or 2) && !IsDescriptorInput(r, out _)) return false;
+        if (!(r.Op == ">&" && r.Fd is 1 or 2) && !IsDescriptorInput(r, out _)
+            && !(anyDescriptor && r.Fd >= 3 && r.Op is ">&" or "<&")) return false;
         if (!TryParseDescriptor(GetLiteralValue(r.Target), out fd) || fd < 3) return false;
         bool open = false;
         foreach (var earlier in all)

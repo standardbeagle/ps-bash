@@ -113,7 +113,10 @@ Non-goals
    (`PsBuild.DynamicExit`); `kill $$` still ends the shell. bash's "Terminated" report for a foreground child is not
    made (known gap). Guard `Cmdlets.Tests/JobSelfSignalGuardTests`; oracle `BackgroundJobSelfSignalDifferentialTests`.
 3. **stdin.** A non-interactive job's stdin is `/dev/null` (NUL) unless redirected; an interactive one
-   inherits the terminal (and gets SIGTTIN semantics only where the OS has them).
+   inherits the terminal (and gets SIGTTIN semantics only where the OS has them). A job started inside a compound
+   that has its own stdin (`seq 3 | { cat & wait; }`) reads that stdin at the same position as the shell and its
+   other programs (one pipe per cursor, `stdio-messaging.md` §4.7); a job's program never falls back to the
+   foreground's stdin.
 4. **Status.** `wait N` returns the job's exit status (128+signal on kill); unknown pid → 127;
    `wait` with no args → 0; `wait -n` → first finisher. `set -e` sees that status.
 5. **Lifetime.** A job is not waited for at command end (bash behaviour). Output produced after the
@@ -392,6 +395,13 @@ foreground command for CPU. That is the thing to fix, and the executor model mus
 | `jobs [-lp]`, `fg`, `bg`, `disown [-ah]`, `kill [-s sig] %n \| pid` | `kill` of a registry pid routes through `JobProcess.Signal` (tree-aware); other pids use the OS directly |
 | Pipeline stages with side effects (`{ x=1; } \| cat`) | out of scope here; fix with `ShellStateScope` per stage (separate task) |
 | `Remove-BashBgState` / pool teardown in `SdkRunspace` | replaced by `JobRegistry.OnConnectionEnd(policy)` per §6.2 |
+
+**Invariant: a job enters the table one way.** `BashBgJobTable.Enter` gives it its job number and adds it; the launch
+that registered it sets `$!`: `BashBgJobTable.LaunchInProcess` (an in-process job), psm1 `Start-BashBgJob` (a job in a
+host of its own, via `$script:BashBgJobTable.Enter`) and `BashBgJobTable.AddProcessJob` (a `nohup CMD &` child, a
+`DetachedJob` record with `Detached`). A `nohup` child is a job as in bash: `wait`, `jobs`, `kill %N`, `wait -n` see it;
+`kill` sends it the signal and `wait` collects its real status; the shell's teardown leaves it running. `nohup` once set
+`$!` itself and entered nothing, so `wait` returned at once. Guard: `Core.Tests/JobTableEntryGuardTests`.
 
 **Invariant: a jobspec names a job through one resolver.** `%N`, `%%`/`%+`/`%`, `%-` and a `$!` id map to a job-table
 entry only in psm1 `Find-BashBgJob` (`kill`, `wait`, `fg`). `%N` is the job's own number (`Get-BashJobNumber`: one past
@@ -780,6 +790,51 @@ idle and asserts:
 
 `ConnectionJobRunspaceWarmTests` pins which commands warm the runspaces. `BackgroundJobPoolLifetimeTests`
 covers teardown. `BackgroundJobPoolTests` covers the execution policy of a job runspace.
+
+### 12.6 Which jobs need a host process of their own (`PsEmitter.JobNeedsOwnProcess`)
+
+An `-Isolated` job runs in a `ps-bash-host` of its own (§11, `JobHostSpares`). On Windows that host's start (process,
+runspace, psm1) takes seconds, and the spares started when the command begins are not ready for a job reached in its
+first seconds. A job runspace (§12.5) starts in milliseconds.
+
+**Invariant: a job goes to a host process only when it can change something an in-process job shares with the
+shell.** That is:
+- the working directory, which is the process's (`cd`, `pushd`, `popd`, also inside a `$( )` or `<( )` of the job);
+- the readonly, attribute and nameref tables, which are process-wide statics (`readonly`, `declare`, `typeset`,
+  `local`);
+- the program lookup, which reads the process `PATH` (§3, not covered);
+- the other state builtins (`set`, `shopt`, `trap`, `exec`, `umask`, `read`, ...), `eval` and `source` text, a command
+  named by an expansion, a function of the unit (a job runspace has no copy of the shell's functions), a function
+  definition, `select`, a job in a job.
+
+`command NAME` and `builtin NAME` are judged by NAME (`command cat &` stays in-process, `command cd x &` does not):
+sending `command cat &` to a job host made it read none of the compound's stdin (`echo in | { command cat & wait; }`
+printed nothing). A job that must go to a host now gets the compound's stdin pipe handed to the running host
+(`PipeHandoff`, `stdio-messaging.md` §4.7): `seq 3 | { cd / && read a & wait; read b; }` gives b=2, as bash. Still a
+gap on macOS (no handoff there: the job reads end of input).
+
+Writing a scalar or an array is not on the list. An in-process job's scalars are its own copy (§3, `ScalarOverlay`)
+and its arrays are globals of its own runspace, so an assignment, `FOO=1 prog`, a loop variable, `${x=1}`,
+`$((n++))`, `(( ))` and `let` stay in-process. The classifier was written before that copy existed (it isolated
+assignments, loops and assigning expansions) and was not narrowed when the copy arrived.
+
+**Measured** (Windows, idle, fresh host per run; `&` → next statement, from
+`$EPOCHREALTIME`):
+
+| Job | Before | After |
+|---|---|---|
+| `echo a &` (first job: a job runspace opens) | 587 ms | 362 ms |
+| `for i in 1 2 3; do echo $i; sleep 0.0$i; done &` | 4751 ms (a job host spawned: the spare was still starting) | 18 ms |
+| `echo ${bar=2} &` | 20 ms, then 440 ms to finish (the spare job host) | 7 ms, 31 ms to finish |
+| `{ echo x; } &` | 4 ms | 4 ms |
+| the whole probe (7 jobs, each waited for) | 7.2 s | 1.0 s |
+
+Two oils `background.spec.sh` cases had passed the spec runner's 30 s case limit under gate load because of the
+job-host start. The `bgtime.sh` probe that reported 8 s for `{ echo x; } &` measured with `SECONDS=0`, which ps-bash
+ignores (`$SECONDS` counts from the shell's start): the 8 s was the earlier `for` job's.
+
+Guards: `JobProcessChoiceEmitterTests` (Core.Tests: which jobs are `-Isolated`, with the reason for each); bash
+behaviour of the newly in-process forms: `BackgroundJobLaunchValuesDifferentialTests.AnInProcessJobsWrites_StayInTheJob`.
 
 ## 13. A signal sent to a ps-bash shell
 

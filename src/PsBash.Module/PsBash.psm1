@@ -425,8 +425,11 @@ function Resolve-BashCommand {
         # function itself. By name, `&` takes a PowerShell alias first, so `ls() {...}; f=ls; "$f"` and `"ls"` ran
         # Invoke-BashLs; and the old marker test never matched, so `cd() {...}; f=cd; $f` ran the cd builtin.
         if ($__fn.Definition -and $__fn.Definition.StartsWith([PsBash.Core.Parser.PsBuild, PsBash.Transpiler]::FunctionPrologue, [StringComparison]::Ordinal)) { return $__fn }
-        # PowerShell's own function of a bash builtin or ps-bash command name (`help`, Windows `mkdir`) is not a bash function: `c=help; $c cd` ran PowerShell's help and `c=mkdir; echo x | $c d` piped into PowerShell's mkdir.
-        if (-not [PsBash.Core.Parser.BashBuiltins, PsBash.Transpiler]::Names.Contains($Name) -and -not (Get-Command -Name ('Invoke-Bash' + [WildcardPattern]::Escape($Name)) -CommandType Cmdlet, Function -ErrorAction Ignore)) { return $Name }
+        # Any other function of the name is PowerShell's, not a bash function, and never shadows a builtin or a ps-bash
+        # command: with none of those it is what `return $Name` below reaches. REGRESSIONS: `c=help; $c cd` ran PowerShell's
+        # help; on Windows, whose PowerShell has `mkdir` and `more` functions, `c=mkdir; echo x | $c d` returned the bare
+        # name, the run-time body took it for a function, which reads stdin, and piped the record into Invoke-BashMkdir
+        # ("The input object cannot be bound", status 1). Guard: Host.Tests DynamicCommandTableGuardTests.
     }
     # A builtin the emitter implements (`eval`, `.`, `set`, `exec`, `local`, `exit`, ...; BashBuiltins.RunAsSource, the one
     # table): run as the static command `NAME 'op'...`, transpiled and run here, so `c=eval; $c 'x=1'` is `eval 'x=1'`.
@@ -470,6 +473,9 @@ function Resolve-BashCommand {
     }
     $cmd = Get-Command -Name ('Invoke-Bash' + [WildcardPattern]::Escape($Name)) -CommandType Cmdlet, Function -ErrorAction Ignore
     if ($cmd) { return $cmd.Name }
+    # A name the emitter maps under another command's name (`egrep` is Invoke-BashGrep -E, `gawk` Invoke-BashAwk): the
+    # static table's command (PsEmitter.RunTimeMappedCommand), not a program of that name or "command not found".
+    if (($__pe = 'PsBash.Core.Parser.PsEmitter, PsBash.Transpiler' -as [type]) -and ($__mapped = $__pe::RunTimeMappedCommand($Name))) { return [scriptblock]::Create($__mapped) }
     if ($isAlias) {
         $app = Get-Command -Name ([WildcardPattern]::Escape($Name)) -CommandType Application -ErrorAction Ignore | Select-Object -First 1
         if ($app) { return $app.Source }
@@ -3194,7 +3200,8 @@ function Complete-BashBgJob {
     if ($Job.Done) { return }
     $ps = $Job.PowerShell
     # The signal the job sent itself, recorded by its wrapper: status 128+N, and `wait` reports it (Write-BashBgSignalReport).
-    $selfSignal = if ($Job.Status -is [System.Collections.IDictionary]) { $Job.Status.Signal } else { $null }
+    # A nohup child (Detached): the signal a `kill` sent that ended it (PsBash.Cmdlets.DetachedJob.Signal).
+    $selfSignal = if ($Job.Status -is [System.Collections.IDictionary] -or $Job.PSObject.Properties['Detached']) { $Job.Status.Signal } else { $null }
     if ($selfSignal) { $Job | Add-Member -NotePropertyName Signal -NotePropertyValue ([int]$selfSignal) -Force }
     try {
         $out = $ps.EndInvoke($Job.AsyncResult)
@@ -3290,6 +3297,9 @@ function Stop-BashBgJob {
     if ($null -eq $job) { return $false }
     # SIGWINCH does not end a job; a finished job is a zombie that kill still finds.
     if ($Probe -or $Signal -eq 28 -or $job.Done -or $job.AsyncResult.IsCompleted) { return $true }
+    # A nohup child (`nohup cmd &`, PsBash.Cmdlets.DetachedJob) is a process that may catch or ignore the signal (it
+    # ignores HUP): it is sent the signal, and `wait` collects its real status, as bash's does.
+    if ($job.PSObject.Properties['Detached']) { [void]$job.PowerShell.Send($Signal); return $true }
     if ($Signal -in 18, 19, 20, 21, 22) {
         # A job in its own host (PsBash.Host.Runtime.BashJobProcess) suspends and resumes its whole process tree.
         if ($null -ne $job.PowerShell -and $job.PowerShell.PSObject.Methods['Signal']) {
@@ -3363,7 +3373,8 @@ function Complete-BashBgJobsAtExit {
         they finished.
     #>
     param([int]$GraceMs = 1000)
-    $jobs = @($script:BashBgJobs | Where-Object { -not $_.Done })
+    # A nohup child still running is not waited for: it was started to outlive the shell (its output is in its file).
+    $jobs = @($script:BashBgJobs | Where-Object { -not $_.Done -and -not ($_.PSObject.Properties['Detached'] -and -not $_.AsyncResult.IsCompleted) })
     if ($jobs.Count -eq 0) { return }
     $deadline = [Environment]::TickCount64 + $GraceMs
     foreach ($job in $jobs) {
@@ -3389,7 +3400,8 @@ function Remove-BashBgState {
     #>
     $had = $script:BashBgJobs.Count -gt 0 -or $null -ne $global:BashBgLastPid
     foreach ($job in @($script:BashBgJobs)) {
-        try { if (-not $job.AsyncResult.IsCompleted) { $job.PowerShell.Stop() } } catch { }
+        # A nohup child (Detached) is forgotten, never stopped: it was started to outlive the shell.
+        try { if (-not $job.AsyncResult.IsCompleted -and -not $job.PSObject.Properties['Detached']) { $job.PowerShell.Stop() } } catch { }
         try { $job.PowerShell.Dispose() } catch { }
         $job.Done = $true
     }
@@ -3449,8 +3461,10 @@ function Start-BashBgProcessJob {
         an -Isolated job unless PSBASH_BG_MODE=inproc (docs/specs/background-jobs.md section 11). Called by
         Invoke-BashBackground, only where the host exposes the launcher type.
     #>
-    param([Parameter(Mandatory)][scriptblock]$Command, [hashtable]$Vars, $Mux, [string]$Text)
+    param([Parameter(Mandatory)][scriptblock]$Command, [hashtable]$Vars, $Mux, [string]$Text, $Stdin)
     $__bgMux = $Mux
+    # The compound's stdin as a held pipe (BackgroundJobStdin.ForProcess) or $null; BashJobProcess::Start owns it.
+    $__bgStdin = $Stdin
     if ($Vars -and $Vars.Count) {
         # Names and values are data: both are literals made by PsBuild.SingleQuote (the one quoting primitive), never
         # spliced as code (`-replace "'", "''"` missed U+2018-U+201B, which also end a PowerShell string).
@@ -3472,7 +3486,7 @@ function Start-BashBgProcessJob {
         try { $this.PowerShell.Stop() } catch { }
         $this.Done = $true
     } -Force
-    Start-BashBgJob -BgJob $job -Process -StartJob { [PsBash.Host.Runtime.BashJobProcess]::Start($prelude, $__bgBody, $__bgEnv, $__bgMux) }
+    Start-BashBgJob -BgJob $job -Process -StartJob { [PsBash.Host.Runtime.BashJobProcess]::Start($prelude, $__bgBody, $__bgEnv, $__bgMux, $__bgStdin) }
 }
 
 function Start-BashBgJob {
@@ -3480,7 +3494,7 @@ function Start-BashBgJob {
     .SYNOPSIS
         The one place the module starts a background job (`cmd &`): a job in a host process of its own
         (Start-BashBgProcessJob; an in-process job is started in C#, PsBash.Cmdlets.BashBgJobTable.LaunchInProcess, the same
-        way). Registers the record ($BgJob) in the job table, then runs $StartJob (BashJobProcess::Start) as the LAST act,
+        way, and a `nohup cmd &` child enters through BashBgJobTable.AddProcessJob). Registers the record ($BgJob) in the job table, then runs $StartJob (BashJobProcess::Start) as the LAST act,
         keeping its result with property sets only. Once the job runs, the launcher's way back to the next command must be work-free
         (docs/specs/background-jobs.md section 12.4): on Windows every script->.NET method call (the table's .Add) is
         reported to AMSI under PowerShell's process-wide lock, slow when Defender is loaded, while the job's way to its
@@ -3489,11 +3503,9 @@ function Start-BashBgJob {
         Guard: BackgroundJobLaunchGuardTests (nothing but property and variable sets after the start).
     #>
     param([Parameter(Mandatory)]$BgJob, [Parameter(Mandatory)][scriptblock]$StartJob, [switch]$Process)
-    # bash's job number: one past the highest in the table (Get-BashJobNumber, Find-BashBgJob's %N).
-    $__bgNumber = 1
-    foreach ($__bgOther in $script:BashBgJobs) { $__n = Get-BashJobNumber $__bgOther @($script:BashBgJobs); if ($__n -ge $__bgNumber) { $__bgNumber = $__n + 1 } }
-    $BgJob.JobNumber = $__bgNumber
-    $script:BashBgJobs.Add($BgJob)
+    # The table's one way in (PsBash.Cmdlets.BashBgJobTable.Enter): bash's job number, one past the highest in the
+    # table (Get-BashJobNumber, Find-BashBgJob's %N), then the list. Guard: JobTableEntryGuardTests.
+    $script:BashBgJobTable.Enter($BgJob)
     try { $__bgStarted = & $StartJob }
     catch {
         # A refused start (PSBASH_JOBS_MAX) is reported and the script goes on, as when the start was a plain
@@ -3516,7 +3528,8 @@ function Start-BashBgJob {
 
 # The job table Invoke-BashBackground (a cmdlet) launches into: this module's list, path, process-job launcher and
 # reaper, one per runspace. A re-import replaces it with the new module's.
-$global:__psbashBgJobTable = [PsBash.Cmdlets.BashBgJobTable]::new($script:BashBgJobs, $script:BashBgModulePath, ${function:Start-BashBgProcessJob}, ${function:Remove-BashBgFinished})
+$script:BashBgJobTable = [PsBash.Cmdlets.BashBgJobTable]::new($script:BashBgJobs, $script:BashBgModulePath, ${function:Start-BashBgProcessJob}, ${function:Remove-BashBgFinished})
+$global:__psbashBgJobTable = $script:BashBgJobTable
 
 # A Windows batch file (npm, npx, yarn) is started by ps-bash in every runspace that imports the module, not only in the
 # ps-bash host: PowerShell's own launcher hands cmd.exe its arguments unescaped, so a bash function sourced with

@@ -1,0 +1,27 @@
+PSBASH-ORACLE-CASSETTE v1
+bash-version: 5.2.21(1)-release
+exit-code: 0
+script-length: 343
+stdout-length: 31
+stderr-length: 0
+==== SCRIPT ====
+echo in1 | { env X=1 /usr/bin/cat; }
+echo in2 | { env X=1 /usr/bin/cat & wait; }
+echo in3 | { command /usr/bin/cat & wait; }
+echo in4 | { time /usr/bin/cat & wait; } 2>/dev/null
+printf 'in5\nrest\n' | { env X=1 /usr/bin/head -n1; read r; echo "r=$r"; }
+echo in6 | { command cat & wait; }
+echo in7 | { command -p command /usr/bin/cat & wait; }
+
+==== STDOUT ====
+in1
+in2
+in3
+in4
+in5
+r=
+in6
+in7
+
+==== STDERR ====
+

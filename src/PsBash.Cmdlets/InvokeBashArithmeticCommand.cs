@@ -78,9 +78,10 @@ public sealed class InvokeBashArithmeticCommand : BashCmdlet
         // An empty / blank expression is 0 in bash (`$(( ))`, `[[ "" -eq 0 ]]`).
         if (string.IsNullOrWhiteSpace(expr)) expr = "0";
 
-        // Set directly, not through SetLastExitCode: that would clear the mark an EARLIER word of the same
-        // command left (`echo $((1/0)) $((1+1))` is still abandoned).
-        FileSystemHelpers.SetLastExitCode(this, 0);
+        // The command forms (`(( e ))`, `let`, `[[ a -eq b ]]`) are commands: status 0 unless they fail. A WORD that
+        // expands leaves the status alone (bash: `false; echo "$((1+1)) $?"` prints `2 1`); only its failure sets 1.
+        // Set directly, not through SetLastExitCode: that would clear the mark an EARLIER word of the same command left.
+        if (!IsWordExpansion()) FileSystemHelpers.SetLastExitCode(this, 0);
         string expanded = expr;
         try
         {

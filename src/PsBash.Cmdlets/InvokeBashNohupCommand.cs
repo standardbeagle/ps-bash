@@ -1,5 +1,6 @@
 using System.Management.Automation;
 using PsBash.Core;
+using PsBash.Core.Platform;
 using PsBash.Cmdlets.Args;
 
 namespace PsBash.Cmdlets;
@@ -8,8 +9,10 @@ namespace PsBash.Cmdlets;
 /// The <c>nohup</c> builtin: runs a command immune to hangups, as GNU nohup does.
 /// <list type="bullet">
 /// <item><c>nohup CMD &amp;</c> (the emitter's <c>--psbash-bg</c>): CMD runs so it outlives this shell (see
-/// <see cref="DetachedProcess"/>) and nohup returns at once. The new process's real OS pid becomes <c>$!</c>, and none of
-/// this shell's pipes are inherited, so an agent waiting for EOF on the tool call's output does not hang.</item>
+/// <see cref="DetachedProcess"/>) and nohup returns at once. CMD is a job of this shell, as in bash: it enters the job
+/// table (<see cref="BashBgJobTable.AddProcessJob"/>, a <see cref="DetachedJob"/>), its real OS pid is <c>$!</c>, and
+/// <c>wait</c>, <c>jobs</c>, <c>kill %N</c> see it. None of this shell's pipes are inherited, so an agent waiting for EOF
+/// on the tool call's output does not hang, and the shell ending neither waits for CMD nor ends it.</item>
 /// <item>A foreground <c>nohup CMD</c> WAITS for CMD and its status is CMD's (<c>nohup ls /x &gt; o</c> is 2): it still
 /// runs detached when its output goes to a file (the caller's redirect, or <c>nohup.out</c> when stdout is a terminal), so
 /// the shell going away does not take it down.</item>
@@ -138,25 +141,39 @@ public sealed class InvokeBashNohupCommand : BashCmdlet
             return;
         }
 
+        // CMD's stdin: GNU nohup leaves a stdin that is not a terminal alone, so CMD reads the shell's stdin (a job's: the
+        // compound's, never the shell's own; BackgroundJobStdin). The pipe is held until CMD exits.
+        var stdin = background ? BackgroundJobStdin.ForProcess(SessionState) : NativeStdinBridge.HoldFor(SharedStdin.Get(SessionState));
         if (defaultLog)
-            FileSystemHelpers.WriteStderr(this, "nohup: ignoring input and appending output to 'nohup.out'");
+            FileSystemHelpers.WriteStderr(this, stdin is null
+                ? "nohup: ignoring input and appending output to 'nohup.out'"
+                : "nohup: appending output to 'nohup.out'");
         try
         {
-            using var child = DetachedProcess.SpawnChild(exe, exeArgs, folder, outPath, append || defaultLog, errPath, errAppend);
+            var child = DetachedProcess.SpawnChild(exe, exeArgs, folder, outPath, append || defaultLog, errPath, errAppend, stdin?.ReadEnd);
+            // The job owns the child and the shell's pipe from here: it lets go of both when CMD exits, whatever this
+            // shell does meanwhile (`nohup x &`, a stopped wait), so CMD keeps reading the pipe while it runs.
+            var job = new DetachedJob(child, stdin);
+            stdin = null;
             if (background)
             {
-                InvokeCommand.InvokeScript("param($p) $global:BashBgLastPid = $p", child.Pid);
+                // A job of this shell, as bash's `nohup CMD &` is: the one way into the job table, which sets $!.
+                BashBgJobTable.Of(SessionState)?.AddProcessJob(this, job, "nohup " + string.Join(' ', rest));
                 return;
             }
             // Foreground: nohup's status is CMD's. A stop (Ctrl+C) ends the wait, never CMD: it was started to survive.
-            if (child.Wait(_stop.Token) is int status) FileSystemHelpers.SetLastExitCode(this, status);
-            else FileSystemHelpers.SetLastExitCode(this, 130);
+            WaitHandle.WaitAny([job.AsyncResult.AsyncWaitHandle, _stop.Token.WaitHandle]);
+            FileSystemHelpers.SetLastExitCode(this, job.AsyncResult.IsCompleted ? job.Code : 130);
         }
         catch (Exception ex)
         {
             if (FileSystemHelpers.IsPipelineStop(ex)) throw;
             Fail($"nohup: failed to run command '{rest[0]}': {ex.Message}", 126,
                 defaultLog ? null : outPath, append: true, errToOut, errPath, errAppend);
+        }
+        finally
+        {
+            stdin?.Dispose(); // CMD never started
         }
     }
 

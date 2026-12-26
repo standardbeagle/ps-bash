@@ -1,0 +1,39 @@
+PSBASH-ORACLE-CASSETTE v1
+bash-version: 5.2.21(1)-release
+exit-code: 0
+script-length: 534
+stdout-length: 130
+stderr-length: 0
+==== SCRIPT ====
+exec 2>/dev/null
+t() { echo "$1=$2"; }
+history -c; fc -s; t fc_s $?
+fc -z; t fc_z $?
+fc --bogus-xyz; t fc_bogus $?
+( fc --bogus-xyz ) </dev/null >/dev/null; t fc_bogus_sub $?
+g() { history -c; fc -s; }; g; t fn_fcs $?
+history -c; fc -s >/dev/null; t redir_fcs $?
+history -c; eval 'fc -s'; t eval_fcs $?
+history -c; c=fc; $c -s; t dyn_fcs $?
+history -c; fc -s || echo caught
+f() { history -c; fc -s; echo "in $?"; return 4; }; f; t fn_ret $?
+history -s 'false'; fc -s; t rerun_false $?
+history -s 'true'; false; fc -s; t rerun_true $?
+
+==== STDOUT ====
+fc_s=1
+fc_z=2
+fc_bogus=2
+fc_bogus_sub=2
+fn_fcs=1
+redir_fcs=1
+eval_fcs=1
+dyn_fcs=1
+caught
+in 1
+fn_ret=4
+rerun_false=1
+rerun_true=0
+
+==== STDERR ====
+

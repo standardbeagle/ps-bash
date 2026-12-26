@@ -11,6 +11,7 @@ namespace PsBash.Host.Tests.Runtime;
 /// `echo` (the earlier CommandNotFoundPerfTests in PsBash.Shell.Tests, which a loaded box could fail).
 /// Oracle note (Directive 1): host-internal caching, no bash oracle.
 /// </summary>
+[Collection(ProcessEnvironmentCollection.Name)]
 public sealed class CommandNotFoundIndexTests : IClassFixture<HostWorkerFixture>
 {
     private readonly HostWorkerFixture _fixture;
