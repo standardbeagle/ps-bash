@@ -120,5 +120,6 @@ public class ArrayKindDifferentialTests
         declare -n rd=md; declare -A rd=([a]=1); rd=(k v); echo "13 ${md[k]}|${#md[@]}"
         fe() { local -A me=([a]=1); { :; } 2>/dev/null; unset me; me[0]=x; echo "14 ${me[0]}|${#me[@]}"; }; fe; echo "14 ${#me[@]}"
         declare -A wf=([k]=v); ff() { local wf; { :; } 2>/dev/null; unset wf; wf=(a b); echo "15 ${wf[*]}|${#wf[@]}"; }; ff; echo "15 ${wf[k]}|${#wf[@]}"
+        declare -A wg=([k]=v); fg1() { local wg; echo "16 ${wg[*]-none}|${wg[@]:-none}|${wg[*]+some}|${#wg[@]}"; local -a wh=(1); unset wh; echo "16 ${wh[*]-none}|${wh[@]+some}"; }; fg1; echo "16 ${wg[*]-none}"
         """);
 }

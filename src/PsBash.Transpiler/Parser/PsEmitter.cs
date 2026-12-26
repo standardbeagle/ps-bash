@@ -12219,7 +12219,9 @@ public static partial class PsEmitter
                         string av = arrayVar.StartsWith("$") && arrayVar.AsSpan(1).IndexOfAnyExcept(VarNameChars) < 0
                             ? $"(Get-Variable -Name {arrayVar[1..]} -ValueOnly -ErrorAction SilentlyContinue)"
                             : arrayVar;
-                        string src = $"@(if ({av} -is [System.Collections.IDictionary]) {{ {av}.Values }} else {{ {av} }})";
+                        // A variable that holds no array (a `local a` that was never written, an unset local) has no element.
+                        // REGRESSION: @($null) counted as one, so `local a; echo "${a[*]-w}"` was empty, not w.
+                        string src = $"@(if ({av} -is [System.Collections.IDictionary]) {{ {av}.Values }} elseif ($null -ne {av}) {{ {av} }})";
                         // The colon forms also treat a lone empty element as null (`a=(""); ${a[@]:-w}` is w); two empties are not.
                         string has = subOp.StartsWith(':')
                             ? $"({src}.Count -gt 1 -or ({src}.Count -eq 1 -and {src}[0]))"
