@@ -50,6 +50,9 @@ assignment, and `~user` on Linux and macOS.
 
 **`mapfile`, `unset -v` and `trap -p` refuse wrong options and names.** They ignored some of them.
 
+**`unset` of a function's own array leaves the shell's array alone while `set -x` is on.** `f() { local -a a=(x); unset a; }` showed the
+shell's `a` afterwards, and a second `unset a` removed it.
+
 **For embedding hosts:** a host that runs several sessions in one process can keep each session's variables itself (`IShellVariables`,
 `ShellVariablesSession.Attach`).
 
