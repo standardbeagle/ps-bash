@@ -174,7 +174,8 @@ public class BashLocatorTests
         await proc.WaitForExitAsync();
 
         Assert.Equal("0=bash\n", (await stdout).Replace("\r\n", "\n"));
-        Assert.StartsWith("bash: line 1: nosuch", await stderr);
+        // The argv[0] prefix is the point; bash 3.2 (macOS's /bin/bash) omits "line 1:" for command-not-found.
+        Assert.Matches(@"^bash: (line 1: )?nosuch:", await stderr);
     }
 
     // REGRESSION: a native host ran `/usr/bin/bash -c script`, so bash's messages read "/usr/bin/bash: line 2: ...",
