@@ -67,7 +67,7 @@ public class ConvertToBashWordsTests : IClassFixture<SharedPwshFixture>
 
         var fields = BashWordSplitter.AffixFields(prefix, suffix, list, ifs);
 
-        Assert.Equal(expected, string.Join("#", fields.Select(f => f.Text.Length == 0 ? "[]" : f.Text)));
+        Assert.Equal(expected, string.Join("#", fields.Select(f => f.Length == 0 ? "[]" : f)));
     }
 
     // The prefix and suffix are text glued on, never split (`"a b"$x`, `"$d"/$x` with d='My Files'); a quoted affix starts a
@@ -90,38 +90,42 @@ public class ConvertToBashWordsTests : IClassFixture<SharedPwshFixture>
     {
         var fields = BashWordSplitter.AffixFields(prefix, suffix, new[] { value }, ifs, anchorPrefix, anchorSuffix);
 
-        Assert.Equal(expected, string.Join("#", fields.Select(f => f.Text.Length == 0 ? "[]" : f.Text)));
+        Assert.Equal(expected, string.Join("#", fields.Select(f => f.Length == 0 ? "[]" : f)));
     }
 
-    // The affix is pattern text: what the script quoted arrives escaped and matches itself, the value and unquoted text
-    // beside it stay a pattern. `text` is the word when nothing matches.
+    // Pattern text: what the script quoted arrives escaped and matches itself (null pattern when no active glob char
+    // remains), while the value and unquoted text beside it stay active. `Text` is the word when nothing matches.
     [Theory]
-    [InlineData(@"a\[b\]", "", "", "a[b]", @"a\[b\]")]                  // "a[b]"$e
-    [InlineData(@"\*", "", "", "*", @"\*")]                             // '*'$e
-    [InlineData(@"photo\[1\]", "", ".jpg", "photo[1].jpg", @"photo\[1\].jpg")]
+    [InlineData(@"a\[b\]", "", "", "a[b]", null)]                       // "a[b]"$e
+    [InlineData(@"\*", "", "", "*", null)]                              // '*'$e
+    [InlineData(@"photo\[1\]", "", ".jpg", "photo[1].jpg", null)]
     [InlineData(@"\*", "", "*.txt", "**.txt", @"\**.txt")]              // '*'$pat
     [InlineData("[", "]", "ab", "[ab]", "[ab]")]                        // [$set]
-    [InlineData("", @"\*", @"a\", @"a\*", @"a\\\*")]                    // a value that ends in a backslash escapes nothing quoted
+    [InlineData("", @"\*", @"a\", @"a\*", null)]                        // a value that ends in a backslash escapes nothing quoted
     [InlineData("", "", @"a\*b", @"a\*b", @"a\*b")]                     // inside a value it escapes, as in bash
-    [InlineData("", "", @"a\", @"a\", @"a\\")]
-    public void AffixFields_QuotedTextMatchesItself(string prefix, string suffix, string value, string text, string pattern)
+    [InlineData("", "", @"a\", @"a\", null)]
+    public void AffixFields_QuotedTextMatchesItself(string prefix, string suffix, string value, string text, string? pattern)
     {
-        var field = Assert.Single(BashWordSplitter.AffixFields(prefix, suffix, new[] { value }, null));
+        var field = Assert.Single(BashWordFields.Expand(
+            BashWordSplitter.AffixParts(prefix, suffix, new object?[] { value }, false, false), null, extglob: false));
 
         Assert.Equal(text, field.Text);
         Assert.Equal(pattern, field.Pattern);
     }
 
     // Windows: in a path that starts with a drive every backslash separates, whoever wrote it.
-    [InlineData(@"C:\\dir\\", @"*.txt", @"C:\dir\*.txt", "C:/dir/*.txt")]
-    [InlineData(@"C:\\d\[1\]\\", "*", @"C:\d[1]\*", @"C:/d\[1\]/*")]
+    [InlineData(@"C:\dir\", @"*.txt", @"C:\dir\*.txt", "C:/dir/*.txt")]
+    [InlineData(@"C:\d[1]\", "*", @"C:\d[1]\*", @"C:/d\[1\]/*")]
     [InlineData("", @"C:\dir\*", @"C:\dir\*", "C:/dir/*")]
     [SkippableTheory]
     [Trait("Platform", "Windows")]
     public void AffixFields_WindowsDrivePath_KeepsItsSeparators(string prefix, string value, string text, string pattern)
     {
         Skip.IfNot(OperatingSystem.IsWindows(), "a backslash is a file name character elsewhere");
-        var field = Assert.Single(BashWordSplitter.AffixFields(prefix, "", new[] { value }, null));
+        object?[] parts = prefix.Length > 0
+            ? new object?[] { BashWordFields.Quoted, prefix, BashWordFields.Split, value }
+            : new object?[] { BashWordFields.Split, value };
+        var field = Assert.Single(BashWordFields.Expand(parts, null, extglob: false));
 
         Assert.Equal(text, field.Text);
         Assert.Equal(pattern, field.Pattern);
