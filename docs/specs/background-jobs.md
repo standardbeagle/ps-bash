@@ -818,7 +818,7 @@ and its arrays are globals of its own runspace, so an assignment, `FOO=1 prog`, 
 `$((n++))`, `(( ))` and `let` stay in-process. The classifier was written before that copy existed (it isolated
 assignments, loops and assigning expansions) and was not narrowed when the copy arrived.
 
-**Measured** (beagle-ab, Windows, idle, `tman dev`, so the host is fresh per run; `&` → next statement, from
+**Measured** (Windows, idle, fresh host per run; `&` → next statement, from
 `$EPOCHREALTIME`):
 
 | Job | Before | After |

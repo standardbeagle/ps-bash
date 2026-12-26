@@ -10,7 +10,7 @@ namespace PsBash.Core.Tests.Parser;
 /// On Windows a job host costs seconds to start against milliseconds for a job runspace, so a job goes there only when it
 /// can change what an in-process job shares with the shell. Writing a scalar or an array is not such a change: the job's
 /// scalars are its own copy (ScalarOverlay) and its arrays live in its own runspace. Loops and <c>${x=..}</c> went to a
-/// job host before that copy existed, and <c>for i in 1 2 3; do echo $i; done &amp;</c> took 5 s to start (beagle-ab).
+/// job host before that copy existed, and <c>for i in 1 2 3; do echo $i; done &amp;</c> took 5 s to start on Windows.
 /// </summary>
 public class JobProcessChoiceEmitterTests
 {
