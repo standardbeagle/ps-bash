@@ -147,7 +147,8 @@ private static readonly object DumpLock = new();
                 if (c.Xfail is not null) continue;
                 var viaLauncher = SpecRunner.Judge(c, await new PsBashExecutor().RunAsync(c.Script, SpecRunner.TimeoutFor(c), default));
                 Assert.True(viaLauncher.Verdict == results[i].Verdict,
-                    $"fast path and launcher disagree on '{c.Name}': in-host {results[i].Verdict}, launcher {viaLauncher.Verdict}");
+                    $"fast path and launcher disagree on '{c.Name}': in-host {results[i].Verdict}, launcher {viaLauncher.Verdict}\n"
+                    + $"--- in-host\n{results[i].Diff}\n--- launcher\n{viaLauncher.Diff}");
             }
         }
         // Triage aid: PSBASH_SPEC_DUMP_XFAIL=<file> appends every known gap with its expected and actual output.
