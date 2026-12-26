@@ -199,6 +199,7 @@ resolved by `PsBashRuntimeDirectory`:
 
 - **Windows**: `%TEMP%\ps-bash`. `%TEMP%` is already per-user and ACL-protected,
   so the fixed name is not attacker-reachable.
+  A process with administrator rights uses `%TEMP%\psb-admin` instead: a host is kept per user **and per rights**.
 - **POSIX**: `$XDG_RUNTIME_DIR/ps-bash` when `XDG_RUNTIME_DIR` is a non-blank
   absolute path, else `$TMPDIR/ps-bash-<uid>`. `$TMPDIR` (usually `/tmp`) is
   world-writable, so a fixed `ps-bash` name would let another local user
@@ -212,6 +213,24 @@ to use the path. Sockets are bound only after this check, inside the 0700
 directory, then narrowed to 0600. The sidecar kill gate additionally probes the
 recorded PID's live uid (`/proc/<pid>/status` on Linux) so a planted
 `owner=<victim>` record cannot authorize killing another user's process.
+
+### A host is kept per user and per rights (Windows)
+
+A host runs a launcher's command with its own rights, and one user has processes with and without administrator rights.
+So the two kinds have a runtime directory each, and `ProcessRights` + `UnixSocketTransport` check every connection by
+asking Windows for the process at the other end and its token; the name of the socket, its sidecar and the environment
+prove nothing, because the user can write to both directories.
+
+| End | Rule | When Windows does not say who the other is |
+| --- | --- | --- |
+| Host with administrator rights | serves only launchers that have them | the connection is closed |
+| Host without | serves any launcher of the user | served |
+| Launcher with administrator rights | gives commands only to a host that has them; may signal and retire (`host drain`, `kill`) any host of the user | refused |
+| Launcher without | never uses a host that has them | allowed; such a host closes the connection itself |
+
+"Administrator rights" is an enabled membership in `BUILTIN\Administrators`. A launcher that is refused (only possible with
+an explicit `PSBASH_IPC_ENDPOINT`) ends with status 125 and says why; it never replaces that host. `host list`, `host gc`
+and `kill` know the hosts of both directories (`IpcTransportFactory.AllHostSidecars`).
 
 ## Metadata Record
 

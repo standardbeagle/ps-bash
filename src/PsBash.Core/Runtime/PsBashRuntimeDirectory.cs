@@ -4,7 +4,8 @@ namespace PsBash.Core.Runtime;
 /// The per-user ps-bash runtime directory: module extraction, IPC sockets,
 /// sidecars and spawn locks all live here. On Windows it is
 /// <c>%TEMP%\ps-bash</c> — <c>%TEMP%</c> is already per-user and its ACL is the
-/// security boundary. On POSIX <c>%TEMP%</c> (usually <c>/tmp</c>) is
+/// security boundary — or <c>%TEMP%\psb-admin</c> for a process with administrator
+/// rights, so that a host is kept per user and per rights (<see cref="Ipc.ProcessRights"/>). On POSIX <c>%TEMP%</c> (usually <c>/tmp</c>) is
 /// world-writable, so a fixed <c>ps-bash</c> name is attacker-controlled: the
 /// directory is instead <c>$XDG_RUNTIME_DIR/ps-bash</c> when set, else
 /// <c>$TMPDIR/ps-bash-{uid}</c>, created 0700. Every use re-verifies that the
@@ -38,21 +39,28 @@ public static class PsBashRuntimeDirectory
     /// <summary>
     /// Pure path resolution. POSIX: <c>{xdg}/ps-bash</c> when
     /// <paramref name="xdgRuntimeDir"/> is a non-blank absolute path, else
-    /// <c>{temp}/ps-bash-{uid}</c>. Windows: <c>{temp}/ps-bash</c>.
+    /// <c>{temp}/ps-bash-{uid}</c>. Windows: <c>{temp}/ps-bash</c>, or <c>{temp}/psb-admin</c> with administrator rights.
     /// </summary>
-    internal static string ResolvePath(string? xdgRuntimeDir, string tempPath, uint uid, bool isPosix)
+    internal static string ResolvePath(string? xdgRuntimeDir, string tempPath, uint uid, bool isPosix, bool administrator = false)
     {
-        if (!isPosix) return Path.Combine(tempPath, "ps-bash");
+        if (!isPosix) return Path.Combine(tempPath, WindowsName(administrator));
         if (!string.IsNullOrWhiteSpace(xdgRuntimeDir) && Path.IsPathRooted(xdgRuntimeDir))
             return Path.Combine(xdgRuntimeDir, "ps-bash");
         return Path.Combine(tempPath, $"ps-bash-{uid}");
     }
 
+    // The folder keeps the hosts of the two kinds of process apart; that no launcher crosses over is checked on the
+    // connection (UnixSocketTransport), since the user can write to both folders. Short: a socket name must fit after it.
+    private static string WindowsName(bool administrator) => administrator ? "psb-admin" : "ps-bash";
+
     /// <summary>Resolve the runtime directory path without touching the filesystem.</summary>
-    public static string GetPath()
+    public static string GetPath() => GetPath(Ipc.ProcessRights.Administrator);
+
+    /// <summary><see cref="GetPath()"/> of this user's processes with or without administrator rights (Windows).</summary>
+    private static string GetPath(bool administrator)
     {
         if (OperatingSystem.IsWindows())
-            return Path.Combine(TempPath(), "ps-bash");
+            return ResolvePath(null, TempPath(), uid: 0, isPosix: false, administrator);
 
         // The test seam also suppresses $XDG_RUNTIME_DIR: otherwise a Linux box with XDG set
         // ignores the synthetic root, and tests that chmod "their" directory hit the REAL one.
@@ -69,12 +77,15 @@ public static class PsBashRuntimeDirectory
     /// (<c>/tmp/ps-bash-{uid}</c>, validated like any other; Windows <c>%LOCALAPPDATA%\ps-bash</c>). Only the sockets
     /// move: module copies and scratch files stay where the temp setting points and go when it is cleaned.
     /// </summary>
-    internal static string GetSocketPath(int maxLength)
+    internal static string GetSocketPath(int maxLength) => GetSocketPath(maxLength, Ipc.ProcessRights.Administrator);
+
+    /// <summary><see cref="GetSocketPath(int)"/> of this user's processes with or without administrator rights (Windows).</summary>
+    internal static string GetSocketPath(int maxLength, bool administrator)
     {
-        var path = GetPath();
+        var path = GetPath(administrator);
         if (path.Length <= maxLength) return path;
         var local = OperatingSystem.IsWindows()
-            ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ps-bash")
+            ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), WindowsName(administrator))
             : ResolvePath(null, "/tmp", PosixIdentity.CurrentUid(), isPosix: true);
         return Path.IsPathRooted(local) && local.Length <= maxLength ? local : path;
     }

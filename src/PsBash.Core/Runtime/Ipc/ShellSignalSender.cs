@@ -45,7 +45,7 @@ public static class ShellSignalSender
         }
         catch (Exception) { return null; }
         return IpcTransportFactory.EnclosingHostOwnEndpoint(new ProcessIdentity(pid, startTicks),
-            IpcTransportFactory.ReachableHostSidecars());
+            IpcTransportFactory.AllHostSidecars());
     }
 
     /// <summary>Send <paramref name="signal"/> to the host serving <paramref name="endpoint"/> (bounded; NotAShell on any failure).</summary>
@@ -96,7 +96,7 @@ public static class ShellSignalSender
     internal static async Task<ShellSignals.Outcome> SendAsync(string endpoint, int signal)
     {
         using var cts = new CancellationTokenSource(Timeout);
-        await using var transport = new UnixSocketTransport(endpoint);
+        await using var transport = new UnixSocketTransport(endpoint, controlOnly: true);
         using var stream = await transport.ConnectAsync(cts.Token).ConfigureAwait(false);
         await HostProtocol.WriteRequestAsync(stream, new Mode.Signal(signal), cts.Token).ConfigureAwait(false);
         string? answer = null;

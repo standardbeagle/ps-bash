@@ -147,6 +147,7 @@ public static class HostRetire
 
     private static bool IsUnreachable(Exception ex, CancellationToken ct)
         => ex is SocketException or IOException or TimeoutException or UnauthorizedAccessException
+               or HostUnavailableException   // it has other rights (UnixSocketTransport): not ours to retire
            || (ex is OperationCanceledException && !ct.IsCancellationRequested);
 
     private static IReadOnlyList<KeyValuePair<string, string>> CurrentEnvironment()

@@ -272,9 +272,22 @@ public static class IpcTransportFactory
     /// endpoint and its executor slots (<c>…-x{k}</c>), which every host writes beside its socket. Only files named after
     /// the configured endpoint are read there: that directory may be shared (<c>/tmp</c>), the runtime directory is
     /// owner-only. The one source for "which host is pid N" (a nested launcher's enclosing host, <c>kill</c>'s target).
+    /// A host with other rights is not among them (Windows): no launcher joins it. See <see cref="AllHostSidecars"/>.
     /// </summary>
     internal static List<HostMetadata> ReachableHostSidecars()
         => ReachableHostSidecars(SocketDirectory(), Environment.GetEnvironmentVariable(EndpointEnvVar));
+
+    /// <summary>
+    /// The sidecars of all of this user's registered hosts, those with other rights included (Windows): what
+    /// <c>host list</c>, <c>host gc</c> and <c>kill</c> must know a host by. REGRESSION guard: a host left out here is an
+    /// orphan to <c>host gc</c>, which an administrator can stop.
+    /// </summary>
+    public static List<HostMetadata> AllHostSidecars()
+    {
+        var all = ReachableHostSidecars();
+        if (OperatingSystem.IsWindows()) all.AddRange(HostMetadata.ReadAll(SocketDirectory(!ProcessRights.Administrator)));
+        return all;
+    }
 
     /// <summary><see cref="ReachableHostSidecars()"/> for a given runtime directory and <c>PSBASH_IPC_ENDPOINT</c> value.</summary>
     internal static List<HostMetadata> ReachableHostSidecars(string dir, string? endpointSpec)
@@ -437,11 +450,14 @@ public static class IpcTransportFactory
     /// shortest automatic session name plus a slot suffix fits under it. One answer per user and temp setting, so the
     /// launcher, the host, <c>kill</c> and <c>host list</c> agree.
     /// </summary>
-    internal static string SocketDirectory()
+    internal static string SocketDirectory() => SocketDirectory(ProcessRights.Administrator);
+
+    /// <summary><see cref="SocketDirectory()"/> of this user's processes with or without administrator rights (Windows).</summary>
+    private static string SocketDirectory(bool administrator)
     {
         // separator, "host-", hashed user, "-s", longest pid, '-', short start time, ".sock"
         int name = 1 + 5 + 8 + 2 + MaxPidDigits + 1 + 10 + 5;
-        return PsBashRuntimeDirectory.GetSocketPath(UnixSocketPathBudget() - name - SlotSuffixRoom);
+        return PsBashRuntimeDirectory.GetSocketPath(UnixSocketPathBudget() - name - SlotSuffixRoom, administrator);
     }
 
     /// <summary>True when the sockets are not in the runtime directory, because its path is too long for them.</summary>
