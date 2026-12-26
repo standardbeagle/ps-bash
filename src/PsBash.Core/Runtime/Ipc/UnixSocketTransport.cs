@@ -139,7 +139,7 @@ public sealed class UnixSocketTransport : IIpcTransport
     }
 
     /// <summary>
-    /// Refuses a host with other rights than this launcher's. Not an IOException: those mean "no host there", and the
+    /// Refuses a host with other rights than this launcher's. A proven mismatch is not an IOException: those mean "no host there", and the
     /// launcher would then replace a host that is alive and not its own.
     /// </summary>
     private void RequireSameRights(Socket host)
@@ -147,7 +147,10 @@ public sealed class UnixSocketTransport : IIpcTransport
         if (!OperatingSystem.IsWindows()) return;
         bool self = ProcessRights.Administrator;
         if (_controlOnly && self) return;
-        if (ProcessRights.LauncherMayUse(self, ProcessRights.OfPeer(host))) return;
+        bool? peer = ProcessRights.OfPeer(host);
+        if (ProcessRights.LauncherMayUse(self, peer)) return;
+        // Not proven either way: usually a host that ended just now, which the launcher recovers from by itself.
+        if (peer is null) throw new IOException($"the host at unix:{_socketPath} did not stay to say which rights it has");
         throw new HostUnavailableException(
             $"the host at unix:{_socketPath} runs {(self ? "without" : "with")} administrator rights and this ps-bash runs " +
             $"{(self ? "with" : "without")} them. Use another {IpcTransportFactory.EndpointEnvVar}, or leave it unset.");

@@ -567,6 +567,7 @@ public sealed class IpcWorker : IWorker
         catch (ArgumentException) { return true; }            // exited between probe and kill
         catch (InvalidOperationException) { return true; }    // same
         catch (System.ComponentModel.Win32Exception) { return false; } // permission denied; still alive
+        catch (AggregateException) { return false; }          // the same, for part of its tree
     }
 
     /// <summary>

@@ -58,6 +58,18 @@ public sealed class HostPerRightsTests : IDisposable
         Assert.Equal(host, HostPid(await RunAsync(administratorsHost, setting)));
     }
 
+    [SkippableFact]
+    public async Task HostStatus_AtAnEndpointOfTheOtherRights_SaysSoInOneLine()
+    {
+        SkipUnlessAdministrator();
+        var setting = (IpcTransportFactory.EndpointEnvVar, "unix:" + Path.Combine(_dir, "s.sock"));
+        HostPid(await RunAsync(administrator: false, setting));
+        var status = await RunAsync(administrator: true, setting, "host status");
+        Assert.EndsWith("rc=125", status.TrimEnd());
+        Assert.Contains("administrator rights", status);
+        Assert.DoesNotContain("Unhandled", status);
+    }
+
     private static void SkipUnlessAdministrator()
     {
         Skip.IfNot(OperatingSystem.IsWindows(), "Windows-only");
@@ -77,7 +89,7 @@ public sealed class HostPerRightsTests : IDisposable
     }
 
     /// <summary>One launcher with or without administrator rights, through the same batch file; its output and <c>rc=N</c>.</summary>
-    private async Task<string> RunAsync(bool administrator, (string Name, string Value) setting)
+    private async Task<string> RunAsync(bool administrator, (string Name, string Value) setting, string arguments = "-c \"echo $$\"")
     {
         var name = Path.Combine(_dir, Guid.NewGuid().ToString("N")[..8]);
         string script = name + ".cmd", output = name + ".out", done = name + ".done";
@@ -89,9 +101,9 @@ public sealed class HostPerRightsTests : IDisposable
             $"set \"TEMP={_dir}\"", $"set \"TMP={_dir}\"",
             "set PSBASH_PER_INVOCATION=0", "set PSBASH_HOST_IDLE_SECS=60", "set PSBASH_NO_WARN=1",
             $"set \"{setting.Name}={setting.Value}\"",
-            $"\"{exe}\" -c \"echo $$\" > \"{output}\" 2>&1 < nul",
-            $"echo rc=%ERRORLEVEL%>> \"{output}\"",
-            $"echo done> \"{done}\"",
+            $"\"{exe}\" {arguments} > \"{output}\" 2>&1 < nul",
+            $">> \"{output}\" echo rc=%ERRORLEVEL%",   // the redirection first: `=0>>` would redirect handle 0
+            $"> \"{done}\" echo done",
         ]);
         var psi = new ProcessStartInfo { UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = _dir };
         if (administrator)

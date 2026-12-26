@@ -43,6 +43,13 @@ public static class IpcTransportFactory
     /// </summary>
     public const string StatefulEnvVar = "PSBASH_SESSION_STATEFUL";
 
+    /// <summary>
+    /// How the socket of a user's or a session's host begins. On Windows not <c>host-</c>, the name up to 0.15.15: a
+    /// host of such a version may have administrator rights, says nothing about it and checks no launcher
+    /// (<see cref="ProcessRights"/>), so no launcher of this version looks for it. As long as the old one: names must fit.
+    /// </summary>
+    public static readonly string SessionSocketPrefix = OperatingSystem.IsWindows() ? "user-" : "host-";
+
     /// <summary>Executor slots per endpoint: slot 0 is the endpoint itself, slots 1..N spill (docs/specs/executor-slots.md).</summary>
     public const int MaxExecSlots = 6;
 
@@ -194,15 +201,15 @@ public static class IpcTransportFactory
         if (sessionAnchor is { } auto && RuntimeDirectoryIsLong())
         {
             suffix = $"-s{auto.Pid}-{ShortStartTime(auto.StartTimeUtcTicks)}";
-            if (Path.Combine(sockDir, $"host-{user}{suffix}.sock").Length + SlotSuffixRoom > UnixSocketPathBudget())
+            if (Path.Combine(sockDir, $"{SessionSocketPrefix}{user}{suffix}.sock").Length + SlotSuffixRoom > UnixSocketPathBudget())
                 user = ShortHash(user, 8);
         }
-        var candidate = Path.Combine(sockDir, $"host-{user}{suffix}.sock");
+        var candidate = Path.Combine(sockDir, $"{SessionSocketPrefix}{user}{suffix}.sock");
         // A long user name can overflow sun_path; hash it (the session token stays
         // readable so `ps-bash session list` still names the session). Deterministic
         // for the same inputs, so launcher and host agree.
         if (candidate.Length > UnixSocketPathBudget())
-            candidate = Path.Combine(sockDir, $"host-{ShortHash(user, 8)}{suffix}.sock");
+            candidate = Path.Combine(sockDir, $"{SessionSocketPrefix}{ShortHash(user, 8)}{suffix}.sock");
         return ("unix", RequireFits(candidate));
     }
 
@@ -216,7 +223,7 @@ public static class IpcTransportFactory
     /// launcher of a user agrees. Reported to the user as <see cref="SystemWarnings.LongTempPath"/>.
     /// </summary>
     internal static bool RuntimeDirectoryIsLong()
-        => Path.Combine(SocketDirectory(), $"host-{SanitizeUser(Environment.UserName)}-s-.sock").Length
+        => Path.Combine(SocketDirectory(), $"{SessionSocketPrefix}{SanitizeUser(Environment.UserName)}-s-.sock").Length
             + MaxPidDigits + 18
             + SlotSuffixRoom > UnixSocketPathBudget();
 
@@ -246,6 +253,8 @@ public static class IpcTransportFactory
         hostEndpoint = null;
         var host = EnclosingHostOverride is { } seam ? seam() : ProcessAncestry.FindEnclosingHost();
         if (host is not { } id) return false;
+        // One with other rights is not joined: this launcher gets a host of its own kind.
+        if (OperatingSystem.IsWindows() && ProcessRights.OfProcess(id.Pid) == !ProcessRights.Administrator) return false;
         var sidecars = ReachableHostSidecars();
         if (EnclosingHostSidecar(id, sidecars) is not { } own) return false;
         endpoint = ("unix", BaseOfSlotEndpoint(own.Endpoint));
@@ -446,7 +455,7 @@ public static class IpcTransportFactory
     internal static int UnixSocketPathBudget() => PsBash.Core.Platform.UnixSocketPath.MaxChars;
 
     /// <summary>
-    /// Where the sockets live (<see cref="PsBashRuntimeDirectory.GetSocketPath"/>): the runtime directory while the
+    /// Where the sockets live (<see cref="PsBashRuntimeDirectory.GetSocketPath(int, bool)"/>): the runtime directory while the
     /// shortest automatic session name plus a slot suffix fits under it. One answer per user and temp setting, so the
     /// launcher, the host, <c>kill</c> and <c>host list</c> agree.
     /// </summary>

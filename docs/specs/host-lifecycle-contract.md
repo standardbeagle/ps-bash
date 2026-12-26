@@ -228,6 +228,10 @@ prove nothing, because the user can write to both directories.
 | Launcher with administrator rights | gives commands only to a host that has them; may signal and retire (`host drain`, `kill`) any host of the user | refused |
 | Launcher without | never uses a host that has them | allowed; such a host closes the connection itself |
 
+A host of 0.15.15 or older makes no such check. On Windows the sockets of users and sessions are therefore named `user-…`, not
+`host-…` as before, so no launcher of a newer version finds one; it ends by itself once idle. The peer is known by its
+process id: an id used again within the instant between connecting and the check would be judged by its new owner.
+
 "Administrator rights" is an enabled membership in `BUILTIN\Administrators`. A launcher that is refused (only possible with
 an explicit `PSBASH_IPC_ENDPOINT`) ends with status 125 and says why; it never replaces that host. `host list`, `host gc`
 and `kill` know the hosts of both directories (`IpcTransportFactory.AllHostSidecars`).

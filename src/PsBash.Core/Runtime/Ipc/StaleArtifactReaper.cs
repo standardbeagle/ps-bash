@@ -76,7 +76,12 @@ public static class StaleArtifactReaper
     {
         int removed = 0;
         string[] files;
-        try { files = Directory.GetFiles(dir, "host-*.sock*"); }
+        // Private hosts and those of earlier versions are `host-…` everywhere.
+        try
+        {
+            files = new[] { "host-", IpcTransportFactory.SessionSocketPrefix }.Distinct()
+                .SelectMany(prefix => Directory.GetFiles(dir, prefix + "*.sock*")).ToArray();
+        }
         catch { return 0; }
 
         var cutoff = DateTime.UtcNow - minAge;

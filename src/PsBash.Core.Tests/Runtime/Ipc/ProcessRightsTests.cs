@@ -74,6 +74,14 @@ public sealed class ProcessRightsTests : IDisposable
         finally { if (Directory.Exists(root)) Directory.Delete(root, recursive: true); }
     }
 
+    // A host of 0.15.15 or older may have administrator rights and checks nobody: this version must not look for it.
+    [SkippableFact]
+    public void OnWindows_TheSocketName_IsNotThatOfAnOlderVersion()
+    {
+        Skip.IfNot(OperatingSystem.IsWindows(), "Windows-only");
+        Assert.DoesNotMatch("^host-", Path.GetFileName(IpcTransportFactory.ResolveEndpoint().Endpoint));
+    }
+
     // The process at the other end is this test process: its real rights against the ones it claims to have.
     [SkippableTheory]
     [InlineData(false)]
