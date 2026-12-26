@@ -85,4 +85,18 @@ public class ArrayKindDifferentialTests
         f8() { local -A m; local -a m; m=(k v); echo "8 ${m[k]}|${#m[@]}"; }; f8 2>/dev/null
         f9() { (local -A u; u=(a b); echo "9 ${u[a]}"); local -a u=(1); u=(y z); echo "9 ${u[*]}|${#u[@]}"; }; f9
         """);
+
+    // A declaration in a branch that is not taken, in a $( ) or of a nameref settles nothing for the rest of the body.
+    [SkippableFact]
+    public Task ALocalThatDoesNotHold_LeavesTheKindToTheRunTime() => AssertOracle.EqualAsync(
+        """
+        declare -A m1; f1() { if [ "$1" = l ]; then local -a m1; fi; m1=(k v); echo "1 ${m1[k]}|${#m1[@]}"; }; f1 g
+        declare -A m2; f2() { if [ "$1" = l ]; then local m2; fi; m2=(k v); echo "2 ${m2[k]}|${#m2[@]}"; }; f2 g
+        f3() { local -A m3; g3; echo "3 ${m3[k]}|${#m3[@]}"; }
+        g3() { n=$(local m3=1; echo $m3); m3=(k v); }; f3
+        declare -A r4; declare -A x4; f4() { local -n r4=x4; r4=(k v); }; f4; echo "4 ${x4[k]}|${#x4[@]}"
+        f5() { if [ "$1" = l ]; then local -A m5; fi; m5=(k v); echo "5 ${m5[*]}|${#m5[@]}"; }; f5 g
+        i6() { declare -gA x6; }; i6; f6() { local -a x6; h6() { :; }; x6=(y z); echo "6 ${x6[*]}|${#x6[@]}"; }; f6
+        declare -A m7; f7() { [ "$1" = l ] && local m7; m7=(k v); echo "7 ${m7[k]}|${#m7[@]}"; }; f7 g
+        """);
 }

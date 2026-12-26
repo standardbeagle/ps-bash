@@ -1,0 +1,26 @@
+PSBASH-ORACLE-CASSETTE v1
+bash-version: 5.3.9(1)-release
+exit-code: 0
+script-length: 711
+stdout-length: 46
+stderr-length: 0
+==== SCRIPT ====
+declare -A m1; f1() { if [ "$1" = l ]; then local -a m1; fi; m1=(k v); echo "1 ${m1[k]}|${#m1[@]}"; }; f1 g
+declare -A m2; f2() { if [ "$1" = l ]; then local m2; fi; m2=(k v); echo "2 ${m2[k]}|${#m2[@]}"; }; f2 g
+f3() { local -A m3; g3; echo "3 ${m3[k]}|${#m3[@]}"; }
+g3() { n=$(local m3=1; echo $m3); m3=(k v); }; f3
+declare -A r4; declare -A x4; f4() { local -n r4=x4; r4=(k v); }; f4; echo "4 ${x4[k]}|${#x4[@]}"
+f5() { if [ "$1" = l ]; then local -A m5; fi; m5=(k v); echo "5 ${m5[*]}|${#m5[@]}"; }; f5 g
+i6() { declare -gA x6; }; i6; f6() { local -a x6; h6() { :; }; x6=(y z); echo "6 ${x6[*]}|${#x6[@]}"; }; f6
+declare -A m7; f7() { [ "$1" = l ] && local m7; m7=(k v); echo "7 ${m7[k]}|${#m7[@]}"; }; f7 g
+==== STDOUT ====
+1 v|1
+2 v|1
+3 v|1
+4 v|1
+5 k v|2
+6 y z|2
+7 v|1
+
+==== STDERR ====
+
