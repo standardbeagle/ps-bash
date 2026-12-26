@@ -88,7 +88,9 @@ public abstract record Command : BashNode
         bool IsGlobal = false,
         // `declare -g a=(…)` (not `readonly`): the whole array is the shell's global even when a running function holds
         // a local array of the name (bash; `readonly` and a subscripted pair write the one in sight).
-        bool RequestsGlobal = false) : Command;
+        bool RequestsGlobal = false,
+        // `export -f NAME`: the names are functions (one that is not is refused: `export: NAME: not a function`, status 1).
+        bool IsFunctionExport = false) : Command;
 
     /// <summary>
     /// An if/elif/else statement.

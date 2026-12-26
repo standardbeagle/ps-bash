@@ -1,0 +1,69 @@
+PSBASH-ORACLE-CASSETTE v1
+bash-version: 5.2.21(1)-release
+exit-code: 0
+script-length: 786
+stdout-length: 223
+stderr-length: 0
+==== SCRIPT ====
+exec 2>/dev/null
+t() { echo "$1=$2"; }
+cd "$(mktemp -d)" || exit 1
+history -d 99; t hist_d $?
+history -z; t hist_z $?
+c=history; $c -d 99; t dyn_hist $?
+cd /nonexistent_zz; t cd $?
+c=cd; $c /nonexistent_zz; t dyn_cd $?
+popd; t popd $?
+shift 5; t shift $?
+type nosuch_zz; t type $?
+hash nosuch_zz; t hash $?
+alias nosuch_zz; t alias $?
+unalias nosuch_zz; t unalias $?
+kill %9; t kill $?
+disown %3; t disown $?
+getopts; t getopts $?
+trap 'x' NOSIG_ZZ; t trap $?
+umask 999; t umask $?
+enable nosuch_zz; t enable $?
+export -f nosuch_zz; t exportf $?
+declare -p nosuch_zz; t declarep $?
+local x; t local $?
+set -o nosuch_zz; t seto $?
+shopt nosuch_zz; t shopt $?
+source /nonexistent_zz; t source $?
+. /nonexistent_zz; t dot $?
+let 0; t let $?
+read -u 9 v; t readu $?
+[ 1 -gt ]; t bracket $?
+
+==== STDOUT ====
+hist_d=1
+hist_z=2
+dyn_hist=1
+cd=1
+dyn_cd=1
+popd=1
+shift=1
+type=1
+hash=1
+alias=1
+unalias=1
+kill=1
+disown=1
+getopts=2
+trap=1
+umask=1
+enable=1
+exportf=1
+declarep=1
+local=1
+seto=2
+shopt=1
+source=1
+dot=1
+let=1
+readu=1
+bracket=2
+
+==== STDERR ====
+

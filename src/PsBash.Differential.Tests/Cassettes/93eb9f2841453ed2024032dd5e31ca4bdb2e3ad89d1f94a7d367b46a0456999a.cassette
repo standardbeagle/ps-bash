@@ -1,0 +1,31 @@
+PSBASH-ORACLE-CASSETTE v1
+bash-version: 5.2.21(1)-release
+exit-code: 0
+script-length: 451
+stdout-length: 52
+stderr-length: 0
+==== SCRIPT ====
+cd "$(mktemp -d)" || exit
+cat > t.sh <<'EOF'
+printf 'FROM-FILE\n' > d
+echo "1:$(echo stdin-text | cat 7< d)"
+echo "2:$(echo q | cat {fd}< d)"
+echo "3:$(echo q | { cat 7< d; })"
+echo "4:$(printf 'a\nb\n' | { read -r l; cat 7< d; echo "l=$l"; } | tr '\n' ' ')"
+echo "5:$(echo q | cat 3>&1)"
+echo "6:$(echo low | tr a-z A-Z 7< d)"
+echo "7:$(while read -r l; do echo "r=$l"; cat 7< d; done <<< $'x\ny' | tr '\n' ' ')"
+EOF
+{ bash t.sh; echo "rc=$?"; } 2>&1
+==== STDOUT ====
+1:stdin-text
+2:q
+3:q
+4:b l=a
+5:q
+6:LOW
+7:r=x y
+rc=0
+
+==== STDERR ====
+
