@@ -412,7 +412,9 @@ function Resolve-BashCommand {
         }
         # -Fed: the block feeds the command, and starts a program the same way.
         $body = if ($ForRunner -and $Fed) { $script:BashDynamicCommandBody.Replace('& $__bc @__bargs', 'Invoke-BashNative -ExactOutput -- $__bc @__bargs') } else { $script:BashDynamicCommandBody }
-        $pre = foreach ($x in $w) { "'" + ([string]$x).Replace("'", "''") + "'" }
+        # The words are bash DATA: each is a PowerShell literal made by PsBuild.SingleQuote, the one quoting primitive (it
+        # doubles U+2018-U+201B too; doubling only ' let `c='a’;Write-Host x;’b'; echo | "$c"` run Write-Host).
+        $pre = foreach ($x in $w) { [PsBash.Core.Parser.PsBuild, PsBash.Transpiler]::SingleQuote([string]$x) }
         return [scriptblock]::Create('$__bw = @(' + ($pre -join ', ') + ') + @($args); $__blm = ' + $LoopMode + '; $__bfed = ' + $(if ($Fed) { '$true' } else { '$false' }) + "`n" + $body)
     }
     if ($Name -eq '') {
@@ -430,10 +432,14 @@ function Resolve-BashCommand {
     # A command word that came from an expansion (`$cmd`) is never alias-expanded in bash, and an alias runs here
     # as a global function of its name: skip that function, so `cmd=myalias; $cmd` is the command, or not found.
     $isAlias = $global:BashUserAliases -and $global:BashUserAliases.ContainsKey($Name)
-    # PowerShell's own function of a bash builtin's name (`help`) is not a bash function: `c=help; $c cd` ran PowerShell's
-    # help. A bash function always enters its variable frame (PsBuild.FunctionPrologue).
-    if (-not $isAlias -and ($__fn = Get-Command -Name ([WildcardPattern]::Escape($Name)) -CommandType Function -ErrorAction Ignore) -and
-        -not ([PsBash.Core.Parser.BashBuiltins, PsBash.Transpiler]::Names.Contains($Name) -and -not $__fn.Definition.Contains('[PsBash.Cmdlets.VarFrameStack]::EnterFunction()'))) { return $Name }
+    if (-not $isAlias -and ($__fn = Get-Command -Name ([WildcardPattern]::Escape($Name)) -CommandType Function -ErrorAction Ignore)) {
+        # A bash function starts with PsBuild.FunctionPrologue (the rule DeclarePrinter.IsBashFunction applies): return the
+        # function itself. By name, `&` takes a PowerShell alias first, so `ls() {...}; f=ls; "$f"` and `"ls"` ran
+        # Invoke-BashLs; and the old marker test never matched, so `cd() {...}; f=cd; $f` ran the cd builtin.
+        if ($__fn.Definition -and $__fn.Definition.StartsWith([PsBash.Core.Parser.PsBuild, PsBash.Transpiler]::FunctionPrologue, [StringComparison]::Ordinal)) { return $__fn }
+        # PowerShell's own function of a bash builtin or ps-bash command name (`help`, Windows `mkdir`) is not a bash function: `c=help; $c cd` ran PowerShell's help and `c=mkdir; echo x | $c d` piped into PowerShell's mkdir.
+        if (-not [PsBash.Core.Parser.BashBuiltins, PsBash.Transpiler]::Names.Contains($Name) -and -not (Get-Command -Name ('Invoke-Bash' + [WildcardPattern]::Escape($Name)) -CommandType Cmdlet, Function -ErrorAction Ignore)) { return $Name }
+    }
     # A builtin the emitter implements (`eval`, `.`, `set`, `exec`, `local`, `exit`, ...; BashBuiltins.RunAsSource, the one
     # table): run as the static command `NAME 'op'...`, transpiled and run here, so `c=eval; $c 'x=1'` is `eval 'x=1'`.
     # The lookup by Get-Command alone said "eval: command not found" (and `set` reached PowerShell's Set-Variable).
@@ -480,7 +486,7 @@ function Resolve-BashCommand {
         $app = Get-Command -Name ([WildcardPattern]::Escape($Name)) -CommandType Application -ErrorAction Ignore | Select-Object -First 1
         if ($app) { return $app.Source }
         return {
-            Write-Error -Message ([PsBash.Cmdlets.ShellDiagnostic]::Prefix($global:BASH_SOURCE, $global:BashPositional0) + "${Name}: command not found") -Category ObjectNotFound -TargetObject $Name -ErrorAction Continue
+            Write-Error -Message ([PsBash.Cmdlets.ShellDiagnostic]::Prefix($global:BASH_SOURCE, $global:BashPositional0) + [PsBash.Cmdlets.CommandNotFoundReport]::NotFoundMessage($Name)) -Category ObjectNotFound -TargetObject $Name -ErrorAction Continue
             $global:LASTEXITCODE = 127
         }.GetNewClosure()
     }
@@ -551,20 +557,28 @@ $__bn = [string]$__bw[0]
 $__bc = Resolve-BashCommand -Name $__bn -LoopMode $__blm
 $__bargs = @($__bw | Select-Object -Skip 1)
 if ($__bc -is [string]) { $__bc = Resolve-BashProgram $__bc $__bargs }
-if ($__bfed -and $__bc -is [string] -and $__bc -ceq $__bn -and $__bn -ne '' -and
-        (Get-Command -Name ([WildcardPattern]::Escape($__bn)) -CommandType Function -ErrorAction Ignore)) {
+$__bfn = $__bc -is [System.Management.Automation.FunctionInfo] -or ($__bc -is [string] -and $__bc -ceq $__bn -and $__bn -ne '' -and
+        (Get-Command -Name ([WildcardPattern]::Escape($__bn)) -CommandType Function -ErrorAction Ignore))
+if ($__bfed -and $__bfn) {
     # A function is not piped to: its readers take from the scope's cursor themselves, a line at a time, as when it is
     # called by name. Piped, it was handed EVERYTHING left (`c=f; { $c; $c; } < in` gave the second call nothing).
     & $__bc @__bargs
 } elseif ($__bfed) {
-    $__bread = $(if ($__bsr = 'PsBash.Core.Parser.StdinReaders' -as [type]) { $__bsr::ShouldFeed($__bn, [string[]]$__bargs) } else { $true })
-    if ($__bread) {
+    # StdinReaders.Plan, the one decision a literal name gets too (PsEmitter.EmitSimpleFed): a program (or a name not
+    # found) has the stdin as its process stdin, never a feed piped in, which waited for a first record - `$PY -c ...`
+    # hung under an open, silent launcher stdin.
+    $__bplan = $(if ($__bsr = 'PsBash.Core.Parser.StdinReaders' -as [type]) { [string]$__bsr::Plan($__bn, [string[]]$__bargs) } else { 'ProcessStdin' })
+    if ($__bplan -eq 'Pipe') {
         & { $__psbash_q = $global:__BashStdIn; $__psbash_r = $null; while ($__psbash_q -and $__psbash_q.TryDequeue([ref]$__psbash_r)) { $__psbash_r } } | Invoke-BashNative -PipedInput -- $__bc @__bargs
+    } elseif ($__bplan -eq 'ProcessStdin' -and $__bn -ne '') {
+        $__psbash_native_stdin = Enter-BashNativeStdin $__bn
+        try { & $__bc @__bargs } finally { Exit-BashNativeStdin $__psbash_native_stdin }
     } else { & $__bc @__bargs }
 } elseif ($MyInvocation.ExpectingInput) {
     # Piped (`echo x | $c`): the same StdinReaders rule. A command that does not read stdin drains it and runs; piped a
     # record, a cmdlet with no pipeline-input parameter failed to bind it and never ran (`c="seq 2"; echo x | $c`).
-    $__bread = $(if ($__bsr = 'PsBash.Core.Parser.StdinReaders' -as [type]) { $__bsr::ShouldFeed($__bn, [string[]]$__bargs) } else { $true })
+    # A function reads stdin like a program, whatever its name (`cat() {...}; echo x | "cat"`).
+    $__bread = $__bfn -or $(if ($__bsr = 'PsBash.Core.Parser.StdinReaders' -as [type]) { $__bsr::ShouldFeed($__bn, [string[]]$__bargs) } else { $true })
     if ($__bread) { $input | & $__bc @__bargs } else { $null = @($input); & $__bc @__bargs }
 }
 else { & $__bc @__bargs }
@@ -3450,7 +3464,9 @@ function Start-BashBgProcessJob {
     param([Parameter(Mandatory)][scriptblock]$Command, [hashtable]$Vars, $Mux, [string]$Text)
     $__bgMux = $Mux
     if ($Vars -and $Vars.Count) {
-        $__bgPrefix = ($Vars.GetEnumerator() | ForEach-Object { '$' + $_.Key + " = '" + ("$($_.Value)" -replace "'", "''") + "'" }) -join '; '
+        # Names and values are data: both are literals made by PsBuild.SingleQuote (the one quoting primitive), never
+        # spliced as code (`-replace "'", "''"` missed U+2018-U+201B, which also end a PowerShell string).
+        $__bgPrefix = ($Vars.GetEnumerator() | ForEach-Object { 'Set-Variable -Name ' + [PsBash.Core.Parser.PsBuild, PsBash.Transpiler]::SingleQuote([string]$_.Key) + ' -Value ' + [PsBash.Core.Parser.PsBuild, PsBash.Transpiler]::SingleQuote("$($_.Value)") }) -join '; '
         $Command = [scriptblock]::Create($__bgPrefix + "`n" + $Command.ToString())
     }
     $prelude = [PsBash.Cmdlets.BashStateSnapshot]::BuildPrelude($ExecutionContext.SessionState)

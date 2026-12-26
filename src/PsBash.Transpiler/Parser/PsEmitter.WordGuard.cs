@@ -58,7 +58,7 @@ public static partial class PsEmitter
         _splitWord = cmd.SplitWord;
         try
         {
-            string text = EmitSimpleCore(cmd);
+            string text = EmitSimpleWithRedirectName(cmd);
             return _splitWord is { } split && MayOverwrite(cmd) ? RefuseSplitWord(cmd, split) : text;
         }
         finally { _splitWord = outer; }

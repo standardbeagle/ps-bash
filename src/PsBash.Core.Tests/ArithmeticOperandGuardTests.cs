@@ -57,8 +57,7 @@ public class ArithmeticOperandGuardTests
 
     private static readonly Site[] s_csInventory =
     [
-        new("PsEmitter.cs", "int.TryParse(t, out int n) && n >= 3", "a redirection's fd number"),
-        new("PsEmitter.cs", "int.TryParse(target, out var n) && n >= 3", "a duplicated fd number (>&N)"),
+        new("PsEmitter.ExecRedirect.cs", "return int.TryParse(text, System.Globalization.NumberStyles.None", "TryParseDescriptor: a redirection's fd number (>&N, <&N, >&M-), digits only, decimal"),
         new("PsEmitter.cs", "if (word is not null && IsAllDigits(word) && int.TryParse(word, out int n))", "a redirection's fd number"),
         new("PsEmitter.cs", "&& int.TryParse(t, out int n) && n == r.Fd;", "a self-dup redirection check (N>&N)"),
         new("PsEmitter.cs", "int.TryParse(countText,","break / continue N (a loop count, not arithmetic in bash)"),

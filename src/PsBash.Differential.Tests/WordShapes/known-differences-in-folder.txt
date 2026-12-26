@@ -1,6 +1,2 @@
 # Words in a folder with files that ps-bash does not give a command as bash does (WordShapeTests.InFolder). The rules of
 # known-differences.txt hold here too.
-
-# An unquoted variable in a brace item is one argument, neither split nor expanded.
-both text "{$pat,\u0022$s\u0022}"
-both text "\u0022$d\u0022/{$pat,\u0022$s\u0022}"

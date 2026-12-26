@@ -17,9 +17,9 @@ public class QuotedTestOperandTests
         => Assert.Contains(expected, PsEmitter.Transpile(bash));
 
     [Theory]
-    [InlineData("[[ $x =~ a\\bc ]]", "'abc'")]
-    [InlineData("[[ $x =~ a\\.c ]]", "'a\\.c'")]
-    [InlineData("[[ $x =~ ^\\d$ ]]", "'^d$'")]
+    [InlineData("[[ $x =~ a\\bc ]]", "('a' + [PsBash.Cmdlets.BashPatternMatch]::EreQuote('b') + 'c')")]
+    [InlineData("[[ $x =~ a\\.c ]]", "('a' + [PsBash.Cmdlets.BashPatternMatch]::EreQuote('.') + 'c')")]
+    [InlineData("[[ $x =~ ^\\d$ ]]", "('^' + [PsBash.Cmdlets.BashPatternMatch]::EreQuote('d') + '$')")]
     public void Transpile_RegexBackslash_QuotesALetterAndKeepsSyntax(string bash, string pattern)
         => Assert.Contains(pattern, PsEmitter.Transpile(bash));
 }

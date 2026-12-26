@@ -12,7 +12,8 @@ namespace PsBash.Differential.Tests;
 /// </summary>
 public class QuotedPartsAreTextTests
 {
-    private static Task Eq(string script) => AssertOracle.EqualAsync(script, timeout: TimeSpan.FromSeconds(60));
+    private static Task Eq(string script, bool allowNonWindowsNames = false)
+        => AssertOracle.EqualAsync(script, timeout: TimeSpan.FromSeconds(60), allowNonWindowsNames: allowNonWindowsNames);
 
     /// <summary>The words of <see cref="WordShapeTests"/>, wherever bash expands a word: a list, an array, a function's arguments, the positional parameters.</summary>
     [SkippableFact]
@@ -87,7 +88,7 @@ public class QuotedPartsAreTextTests
             + "[ -n *.log ]; s $?; [ -z *.log ]; s $?; [ *.log ]; s $?; [ *.none ]; s $?; [ *.txt ]; s $?; [ *.log = one.log ]; s $?; [ one.log = *.log ]; s $?; [ one.log != *.log ]; s $?; [ '*.log' = *.log ]; s $?; [ '*.none' = *.none ]; s $?; echo\n"
             + "[ -e *.log -a -f a.txt ]; s $?; [ -d *.log -o -d fold* ]; s $?; [ -e *.log ] && s and; [ -e *.none ] || s or; [ \\( -e *.log \\) ]; s $?; [ ! \\( -e *.log \\) ]; s $?; while [ -d fold* ]; do s loop; break; done; echo\n"
             + "p='*.log'; [ -e $p ]; s $?; [ -e \"$p\" ]; s $?; [ -e '*.log' ]; s $?; [ -e \\*.log ]; s $?; [ \"$d\"/*.log = sub/m.log ]; s $?; set -f; [ -e *.log ]; s $?; set +f; echo\n"
-            + "} 2>/dev/null");
+            + "} 2>/dev/null", allowNonWindowsNames: true);
 
     /// <summary><c>pushd 'd[1]'</c> entered <c>d1</c>.</summary>
     [SkippableFact]
@@ -123,6 +124,6 @@ public class QuotedPartsAreTextTests
     public Task ColonNames_AreFiles()
     {
         Skip.If(OperatingSystem.IsWindows(), "a colon is no file name character on Windows");
-        return Eq("cd \"$(mktemp -d)\" || exit 1; LC_ALL=C; echo one > Temp:x; echo two > 'Env:PATH'; touch a:b; mkdir Temp:d; echo three | tee Temp:d/y; printf '%s\\n' *; cat Temp:x Env:PATH Temp:d/y; wc -c Env:PATH; stat -c '%n %s' Temp:x; grep one Temp:x; find Temp:d; ls Temp:d; cat a:b/../../../../../../../../../../nosuch 2>/dev/null || echo none");
+        return Eq("cd \"$(mktemp -d)\" || exit 1; LC_ALL=C; echo one > Temp:x; echo two > 'Env:PATH'; touch a:b; mkdir Temp:d; echo three | tee Temp:d/y; printf '%s\\n' *; cat Temp:x Env:PATH Temp:d/y; wc -c Env:PATH; stat -c '%n %s' Temp:x; grep one Temp:x; find Temp:d; ls Temp:d; cat a:b/../../../../../../../../../../nosuch 2>/dev/null || echo none", allowNonWindowsNames: true);
     }
 }

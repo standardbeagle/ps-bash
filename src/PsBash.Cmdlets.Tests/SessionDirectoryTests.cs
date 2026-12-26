@@ -631,6 +631,7 @@ public sealed class SessionDirectoryTests : IClassFixture<TwoSessionsFixture>, I
     [InlineData("cat < zf; echo $(< zf); mapfile -t m < zf; echo ${m[0]}", "from-odd\nfrom-odd\nfrom-odd\n")]
     [InlineData("grep -h from zf; head -n 1 zf; tail -n 1 zf; sort zf; sed -n p zf; awk '{ print }' zf; gzip -c zf | gzip -dc", "from-odd\nfrom-odd\nfrom-odd\nfrom-odd\nfrom-odd\nfrom-odd\nfrom-odd\n")]
     [InlineData("ls zonlya 2>/dev/null; cat zonlya 2>/dev/null; echo $?; echo zonl*", "1\nzonly\n")]
+    [InlineData("e=''; echo zonl*$e", "zonly\n")]
     public void InAFolderNamedWithABackslash_TheFolderBeforeIsNotRead(string bash, string expected)
     {
         EnterOdd(fromA: true);
