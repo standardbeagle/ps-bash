@@ -99,4 +99,22 @@ public class ArrayKindDifferentialTests
         i6() { declare -gA x6; }; i6; f6() { local -a x6; h6() { :; }; x6=(y z); echo "6 ${x6[*]}|${#x6[@]}"; }; f6
         declare -A m7; f7() { [ "$1" = l ] && local m7; m7=(k v); echo "7 ${m7[k]}|${#m7[@]}"; }; f7 g
         """);
+
+    // A `local` that ran hides the outer array, one that did not run leaves it the target; a nameref's kind is its target's.
+    [SkippableFact]
+    public Task AnArrayWrite_GoesWhereTheLocalThatRanPutsIt() => AssertOracle.EqualAsync(
+        """
+        declare -A w1=([k]=v); f1() { local w1; w1=(a b); echo "1 ${w1[*]}|${#w1[@]}"; }; f1; echo "1 ${w1[k]}|${#w1[@]}"
+        declare -A w2=([k]=v); f2() { local w2=1; w2=(a b); echo "2 ${w2[*]}|${#w2[@]}"; }; f2; echo "2 ${w2[k]}|${#w2[@]}"
+        g3() { local m3; m3=(a b); echo "3 ${m3[*]}|${#m3[@]}"; }; f3() { local -A m3=([k]=v); h3; g3; echo "3 ${m3[k]}|${#m3[@]}"; }
+        h3() { local m3; m3=(c d); echo "3 ${m3[*]}|${#m3[@]}"; }; f3
+        declare -A r4; x4=(1); f4() { local -n r4=x4; r4=(k v); }; f4; echo "4 ${x4[*]}|${#x4[@]}|${#r4[@]}"
+        declare -A m5; f5() { if [ "$1" = l ]; then local m5; fi; m5=(k v); echo "5 ${m5[*]}|${#m5[@]}"; }; f5 g; echo "5 ${m5[k]}|${#m5[@]}"; f5 l; echo "5 ${m5[k]}|${#m5[@]}"
+        f6() { local -a x6; h6() { declare -gA x6; }; x6=(y z); echo "6 ${x6[*]}|${#x6[@]}"; }; f6; echo "6 ${#x6[@]}"
+        declare -A w7=([k]=v); f7() { local w7=${w7[k]}; echo "7 $w7|${w7[k]}"; w7+=(b); echo "7 ${w7[*]}|${#w7[@]}"; }; f7; echo "7 ${w7[k]}|${#w7[@]}"
+        declare -A w8=([k]=v); f8() { local -a w8=(1 2); local w8; w8+=(3); echo "8 ${w8[*]}|${#w8[@]}"; }; f8; echo "8 ${w8[k]}|${#w8[@]}"
+        declare -A w9=([k]=v); f9() { local w9; w9[1+1]=c; echo "9 ${!w9[*]}|${w9[*]}"; (w9=(d e); echo "9 ${w9[*]}"); echo "9 ${w9[*]}"; }; f9; echo "9 ${w9[k]}|${#w9[@]}"
+        declare -A wa=([k]=v); fa() { local wa; for i in 1 2; do local wa; wa+=($i); done; echo "10 ${wa[*]}|${#wa[@]}"; }; fa; echo "10 ${wa[k]}|${#wa[@]}"
+        fb() { declare -gA xb; }; xb=(p q); echo "11 ${xb[*]}|${#xb[@]}"
+        """);
 }
