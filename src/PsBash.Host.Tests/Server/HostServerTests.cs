@@ -16,7 +16,7 @@ namespace PsBash.Host.Tests.Server;
 public sealed class HostServerTests : IAsyncLifetime
 {
     private WorkerPool<SdkWorker> _pool = null!;
-    private UnixSocketTransport _serverTransport = null!;
+    private AcceptTimes _serverTransport = null!;
     private HostServer _server = null!;
     private CancellationTokenSource _cts = null!;
     private Task _serverTask = null!;
@@ -28,7 +28,7 @@ public sealed class HostServerTests : IAsyncLifetime
         // test's runspace count minimal, matching the old single-worker cost.
         _pool = new WorkerPool<SdkWorker>(warmTarget: 0, max: 2, SdkWorker.Create);
         _socketPath = TestSockets.New("test");
-        _serverTransport = new UnixSocketTransport(_socketPath);
+        _serverTransport = new AcceptTimes(new UnixSocketTransport(_socketPath));
         _server = new HostServer(_serverTransport, _pool);
         _cts = new CancellationTokenSource();
         _serverTask = _server.RunAsync(_cts.Token);
@@ -82,16 +82,18 @@ public sealed class HostServerTests : IAsyncLifetime
     }
 
     private async Task<(int ExitCode, bool Started, string Output)> SendFramedAsync(
-        string command, Action? onStarted = null, CancellationToken ct = default)
+        string command, Action? onStarted = null, CancellationToken ct = default, Action<string>? mark = null)
     {
         await using var client = new UnixSocketTransport(_socketPath);
         using var stream = await client.ConnectAsync(ct);
         await HostProtocol.WriteRequestAsync(
             stream, new Mode.Command(command, SessionMode.Framed, LauncherEnvironment()), ct);
+        mark?.Invoke("sent");
         bool started = false;
         var sb = new System.Text.StringBuilder();
         var exit = await HostProtocol.ReadResponseAsync(
-            stream, (line, _) => sb.Append(line), () => { started = true; onStarted?.Invoke(); }, ct);
+            stream, (line, _) => sb.Append(line), () => { started = true; mark?.Invoke("started"); onStarted?.Invoke(); }, ct);
+        mark?.Invoke($"ended with {exit}");
         return (exit, started, sb.ToString());
     }
 
@@ -100,13 +102,20 @@ public sealed class HostServerTests : IAsyncLifetime
     {
         using var cts = new CancellationTokenSource(HangGuard.Limit);
         var firstRunning = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var times = _serverTransport.Times;
         var first = SendFramedAsync("Start-Sleep -Milliseconds 1500; Invoke-BashEcho first",
-            () => firstRunning.TrySetResult(), cts.Token);
+            () => firstRunning.TrySetResult(), cts.Token, what => times.Mark($"first {what}"));
         await firstRunning.Task.WaitAsync(cts.Token);
 
-        var second = await SendFramedAsync("Invoke-BashEcho second", ct: cts.Token);
+        var second = await SendFramedAsync("Invoke-BashEcho second", ct: cts.Token, mark: what => times.Mark($"second {what}"));
 
-        Assert.Equal(HostProtocol.ExecBusyExitCode, second.ExitCode);
+        // Seen once on a hosted Windows machine: 0 instead of "busy", the second command handled only after the first had
+        // ended. The times tell where it waited: before the server took the connection, or after.
+        if (second.ExitCode != HostProtocol.ExecBusyExitCode)
+        {
+            await first;
+            Assert.Fail($"The second command ended with {second.ExitCode}, not {HostProtocol.ExecBusyExitCode} (busy).\n{times}");
+        }
         Assert.False(second.Started);
         Assert.Equal("", second.Output);
         var done = await first;
@@ -435,5 +444,41 @@ public sealed class HostServerTests : IAsyncLifetime
         // Each result must contain exactly its own marker — no cross-stream mixing.
         for (int i = 0; i < n; i++)
             Assert.Contains($"conn-{i}", results[i].output);
+    }
+
+    /// <summary>What happened when, with the state of the thread pool, for the message of a failed test.</summary>
+    private sealed class Timeline
+    {
+        private readonly System.Diagnostics.Stopwatch _clock = System.Diagnostics.Stopwatch.StartNew();
+        private readonly System.Collections.Concurrent.ConcurrentQueue<string> _lines = new();
+
+        public void Mark(string what)
+        {
+            var at = _clock.ElapsedMilliseconds;
+            ThreadPool.GetMinThreads(out var min, out _);
+            ThreadPool.GetMaxThreads(out var max, out _);
+            ThreadPool.GetAvailableThreads(out var available, out _);
+            _lines.Enqueue($"{at,6} ms  {what} (pool: {max - available} busy, {ThreadPool.PendingWorkItemCount} waiting, floor {min})");
+        }
+
+        public override string ToString() => string.Join("\n", _lines);
+    }
+
+    /// <summary>The server's transport, noting when the server took each connection. The streams stay untouched.</summary>
+    private sealed class AcceptTimes(UnixSocketTransport inner) : IIpcTransport
+    {
+        public Timeline Times { get; } = new();
+        public string Endpoint => inner.Endpoint;
+        public string Scheme => inner.Scheme;
+        public Task ListenAsync(CancellationToken ct = default) => inner.ListenAsync(ct);
+        public Task<Stream> ConnectAsync(CancellationToken ct = default) => inner.ConnectAsync(ct);
+        public ValueTask DisposeAsync() => inner.DisposeAsync();
+
+        public async Task<Stream> AcceptAsync(CancellationToken ct = default)
+        {
+            var stream = await inner.AcceptAsync(ct);
+            Times.Mark("server took a connection");
+            return stream;
+        }
     }
 }
