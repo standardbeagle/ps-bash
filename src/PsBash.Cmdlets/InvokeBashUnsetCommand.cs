@@ -256,13 +256,18 @@ public sealed class InvokeBashUnsetCommand : BashCmdlet
                 // caller).
                 // Bash: with neither -f nor -v, a name that is no variable at all unsets the function of that name.
                 object? arrayBefore = BashVariableLookup.ArrayHolder(SessionState, store);
+                // A local array of the function running the unset stays its local (UnsetSurvivingArray empties it). In a
+                // compiled scope PowerShell cannot remove it; while the debugger is on (`set -x`) a function's locals are
+                // ordinary variables, and it could. REGRESSION: `f() { local -a a=(x); unset a; echo "[${a[*]}]"; }` then
+                // showed the shell's a, and a second unset removed that one.
+                bool ownLocal = VarFrameStack.Current.OwnsLocalArray(store);
                 InvokeCommand.InvokeScript(
-                    "param($n, $explicitVar, $fn) $isVar = (Get-Variable -Name $n -Scope 1 -ErrorAction SilentlyContinue) -or (Test-Path ('Env:\\' + $n)); " +
-                    "Remove-Variable -Name $n -Scope 1 -ErrorAction SilentlyContinue; " +
+                    "param($n, $explicitVar, $fn, $ownLocal) $isVar = (Get-Variable -Name $n -Scope 1 -ErrorAction SilentlyContinue) -or (Test-Path ('Env:\\' + $n)); " +
+                    "if (-not $ownLocal) { Remove-Variable -Name $n -Scope 1 -ErrorAction SilentlyContinue }; " +
                     "if (Test-Path ('Env:\\' + $n)) { Remove-Item -Path ('Env:\\' + $n) -Force -ErrorAction SilentlyContinue } " +
                     "elseif (-not $isVar -and -not $explicitVar -and -not $fn.Contains('[')) { Remove-Item -Path ('Function:\\' + $fn) -Force -ErrorAction SilentlyContinue }",
                     // `declare c; unset c`: a declared name is a variable even with no value yet (no function is unset).
-                    store, explicitVar || BashShellState.HasAttributes(store), name);
+                    store, explicitVar || BashShellState.HasAttributes(store), name, ownLocal);
                 // An array further out than the caller's scope (a subshell's array is written in place) is unset too.
                 BashVariableLookup.UnsetSurvivingArray(SessionState, store, arrayBefore);
                 // SHELL has a startup value even when the environment lacks it (PsBuild maps a read of it to
