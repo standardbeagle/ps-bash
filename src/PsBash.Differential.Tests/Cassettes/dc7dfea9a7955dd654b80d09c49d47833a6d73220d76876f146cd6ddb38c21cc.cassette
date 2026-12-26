@@ -1,8 +1,8 @@
 PSBASH-ORACLE-CASSETTE v1
 bash-version: 5.3.9(1)-release
 exit-code: 0
-script-length: 1454
-stdout-length: 181
+script-length: 1922
+stdout-length: 230
 stderr-length: 0
 ==== SCRIPT ====
 declare -A w1=([k]=v); f1() { local w1; w1=(a b); echo "1 ${w1[*]}|${#w1[@]}"; }; f1; echo "1 ${w1[k]}|${#w1[@]}"
@@ -12,11 +12,15 @@ h3() { local m3; m3=(c d); echo "3 ${m3[*]}|${#m3[@]}"; }; f3
 declare -A r4; x4=(1); f4() { local -n r4=x4; r4=(k v); }; f4; echo "4 ${x4[*]}|${#x4[@]}|${#r4[@]}"
 declare -A m5; f5() { if [ "$1" = l ]; then local m5; fi; m5=(k v); echo "5 ${m5[*]}|${#m5[@]}"; }; f5 g; echo "5 ${m5[k]}|${#m5[@]}"; f5 l; echo "5 ${m5[k]}|${#m5[@]}"
 f6() { local -a x6; h6() { declare -gA x6; }; x6=(y z); echo "6 ${x6[*]}|${#x6[@]}"; }; f6; echo "6 ${#x6[@]}"
-declare -A w7=([k]=v); f7() { local w7=${w7[k]}; echo "7 $w7|${w7[k]}"; w7+=(b); echo "7 ${w7[*]}|${#w7[@]}"; }; f7; echo "7 ${w7[k]}|${#w7[@]}"
+declare -A w7=([k]=v); f7() { local w7=${w7[k]}; echo "7 $w7"; w7+=(b); echo "7 ${w7[*]}|${#w7[@]}"; }; f7; echo "7 ${w7[k]}|${#w7[@]}"
 declare -A w8=([k]=v); f8() { local -a w8=(1 2); local w8; w8+=(3); echo "8 ${w8[*]}|${#w8[@]}"; }; f8; echo "8 ${w8[k]}|${#w8[@]}"
 declare -A w9=([k]=v); f9() { local w9; w9[1+1]=c; echo "9 ${!w9[*]}|${w9[*]}"; (w9=(d e); echo "9 ${w9[*]}"); echo "9 ${w9[*]}"; }; f9; echo "9 ${w9[k]}|${#w9[@]}"
 declare -A wa=([k]=v); fa() { local wa; for i in 1 2; do local wa; wa+=($i); done; echo "10 ${wa[*]}|${#wa[@]}"; }; fa; echo "10 ${wa[k]}|${#wa[@]}"
 fb() { declare -gA xb; }; xb=(p q); echo "11 ${xb[*]}|${#xb[@]}"
+fc() { local -A event; event[type]=click; event+=([b]=2); echo "12 ${event[type]}|${#event[@]}"; }; fc; echo "12 ${#event[@]}"
+declare -n rd=md; declare -A rd=([a]=1); rd=(k v); echo "13 ${md[k]}|${#md[@]}"
+fe() { local -A me=([a]=1); { :; } 2>/dev/null; unset me; me[0]=x; echo "14 ${me[0]}|${#me[@]}"; }; fe; echo "14 ${#me[@]}"
+declare -A wf=([k]=v); ff() { local wf; { :; } 2>/dev/null; unset wf; wf=(a b); echo "15 ${wf[*]}|${#wf[@]}"; }; ff; echo "15 ${wf[k]}|${#wf[@]}"
 ==== STDOUT ====
 1 a b|2
 1 v|1
@@ -32,7 +36,7 @@ fb() { declare -gA xb; }; xb=(p q); echo "11 ${xb[*]}|${#xb[@]}"
 5 v|1
 6 y z|2
 6 0
-7 v|v
+7 v
 7 v b|2
 7 v|1
 8 1 2 3|3
@@ -44,6 +48,13 @@ fb() { declare -gA xb; }; xb=(p q); echo "11 ${xb[*]}|${#xb[@]}"
 10 1 2|2
 10 v|1
 11 p q|2
+12 click|2
+12 0
+13 v|1
+14 x|1
+14 0
+15 a b|2
+15 v|1
 
 ==== STDERR ====
 

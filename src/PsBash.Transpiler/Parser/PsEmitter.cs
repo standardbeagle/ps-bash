@@ -286,9 +286,11 @@ public static partial class PsEmitter
     /// The text calls <paramref name="name"/> this function's local, but its kind is unsure, so the <c>local</c> may stand in
     /// a branch that was not taken. Each one that ran made the function an array variable of its own, so the write looks for
     /// the nearest one when it runs (PsBuild.ArraySlot). REGRESSION: <c>declare -A m; f() { if false; then local m; fi;
-    /// m=(k v); }; f</c> wrote an array that ended with f.
+    /// m=(k v); }; f</c> wrote an array that ended with f. Not for a name PowerShell owns (<c>local -A event</c>): the
+    /// lookup never takes one for a function's local.
     /// </summary>
-    private static bool LocalMayNotHold(string name) => KindIsUnsure(name) && _localsWithoutArray?.Contains(name) != true;
+    private static bool LocalMayNotHold(string name) =>
+        KindIsUnsure(name) && _localsWithoutArray?.Contains(name) != true && !PowerShellOwnedVariables.Contains(name);
 
     /// <summary>NAME (through a nameref) has the integer attribute: an element write evaluates its value (<see cref="ElementValues"/>).</summary>
     private static bool IsIntegerArray(string name) => _intVars?.Contains(ResolveNameref(name)) == true;
@@ -5555,7 +5557,8 @@ public static partial class PsEmitter
                 if (cmd.IsAssoc)
                 {
                     _assocVars?.Add(pair.Name);
-                    if (!cmd.IsLocal) NoteGlobalAttr(pair.Name, 'A');
+                    // `declare -n r=m; declare -A r=(...)`: the array is m, and a later write asks for m's kind.
+                    if (!cmd.IsLocal) { _assocVars?.Add(ResolveNameref(pair.Name)); NoteGlobalAttr(pair.Name, 'A'); }
                 }
                 // The kind is the written array's: through a nameref, its target's. REGRESSION: `declare -A r; f() { local -n r=x;
                 // r=(k v); }` stored a pair in the indexed x.
@@ -7084,7 +7087,7 @@ public static partial class PsEmitter
         {
             string? assocName = exprName ?? (varName is null ? null : DeclaredName(varName));
             // `declare -A m; m[0]=x; echo $m`: a bare `$m` reads the element keyed 0.
-            if (assocName is not null && IsValidVarName(assocName)) { _assocVars.Add(assocName); _arrayVars?.Add(assocName); NoteGlobalAttr(assocName, 'A'); }
+            if (assocName is not null && IsValidVarName(assocName)) { _assocVars.Add(assocName); _assocVars.Add(ResolveNameref(assocName)); _arrayVars?.Add(assocName); NoteGlobalAttr(assocName, 'A'); }
         }
         if (!isPrint && _intVars is not null && HasDeclareFlag(cmd, 'i'))
         {
