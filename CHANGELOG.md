@@ -48,6 +48,27 @@ error ends the command, as in bash.
 **Words are split as in bash.** This concerns the end of `${...}`, nested and stepped sequences such as `{x,{1..10..3}}`, `~` after a `:` in an
 assignment, and `~user` on Linux and macOS.
 
+**One pattern compiler for every place.** `case`, `[[ == ]]`, `${x#...}`, `${x/.../...}` and file names now read brackets, `+(...)` and quoted
+characters by the same rules. `[[ s =~ re ]]` takes the longest match on the left, as bash does. No pattern makes ps-bash hang.
+
+**A word is expanded in one pass.** With `x='a b'`, the words `$x$x`, `$x*` and `"$@"$x` are split as in bash; they stayed one word. Every
+quoted `*` form, such as `"${*:2}"` and `"${a[*]:1}"`, joins with the first character of `IFS`. `"${z[@]}"` of an unset array is no word at all.
+A quoted word keeps its value, whatever characters are in it.
+
+**`exec > file` holds until the script changes it.** In a function, a loop, an `if` or sourced text it ended with that part. File descriptors are
+kept in one table, so `exec 5>&1; exec >log; exec >&5` restores the output, and `3>&1 1>&2 2>&3` swaps the two. A command's redirects are made
+from left to right; when one fails, the command does not run, and the message goes where standard error points at that moment.
+
+**`cat` and `grep` refuse to read the file they are writing.** They read it without an end. `echo` to a closed output is an error, status 1.
+
+**`set -e` ends a script where bash ends it.** Whether a failure counts is decided once after each command. A redirect that cannot be opened
+counts too, for every kind of command.
+
+**Commands in a group, their programs and their jobs read one input.** Each goes on where the one before it stopped, also when a background
+job is among them.
+
+**`nohup command &` is a job of the shell.** `jobs`, `wait`, `kill %1` and `$!` know it.
+
 **`mapfile`, `unset -v` and `trap -p` refuse wrong options and names.** They ignored some of them.
 
 **`unset` of a function's own array leaves the shell's array alone while `set -x` is on.** `f() { local -a a=(x); unset a; }` showed the
