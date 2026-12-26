@@ -22,6 +22,9 @@ another program. Both were found by reading the code; earlier versions have them
 never returned, because it kept its own terminal open and waited for that terminal's output to end. If a program the shell started still
 holds the terminal, ps-bash waits two seconds for the last output and then returns.
 
+**An associative array that is local to a function ends with it.** After `f() { local -A u; }`, `u=(y z)` in any later function stored one
+pair, `y` with the value `z`, instead of two elements, with no error.
+
 ## v0.15.15
 
 **Quoted text beside a variable is text.** `"$x"$e` with `x='a[b]'` was taken for a pattern and gave the file `ab`; `'*'$e` and `{'*',c}`

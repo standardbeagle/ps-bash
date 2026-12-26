@@ -34,4 +34,37 @@ public class ArrayKindDifferentialTests
         "declare -A f; declare -p f\ndeclare -A g; g=(); declare -p g\ndeclare -A d; d[k]=1; unset 'd[k]'; declare -p d\n"
         + "declare -A e=(); declare -p e\ndeclare -A h; declare -A h; declare -p h\nx=1; declare -A x; declare -p x\n"
         + "fn() { declare -A l; declare -p l; }; fn");
+
+    // `local -A u` ends with its function. REGRESSION: u stayed associative for the rest of the script, so another
+    // function's `local -a u; u=(y z)` stored one pair, y -> z, with no error.
+    [SkippableFact]
+    public Task LocalAssoc_EndsWithItsFunction() => AssertOracle.EqualAsync(
+        """
+        f2() { local -A u=([k]=v); echo "${u[k]}"; }; f2
+        f5() { local -a u=(1 2); u=(y z); echo "5 ${u[*]}|${#u[@]}"; }; f5
+        f6() { local u; u=(y z); echo "6 ${u[*]}|${#u[@]}"; }; f6
+        u=(y z); echo "7 ${u[*]}|${#u[@]}"
+        declare -A w=([k]=v); f8() { local -a w; w=(a b); echo "8 ${w[*]}|${#w[@]}"; }; f8
+        w=(a b); echo "9 ${w[a]}|${#w[@]}"
+        f10() { w=(c d); }; f10; echo "10 ${w[c]}|${#w[@]}"
+        f11() { declare -gA x; }; f11; x=(p q); echo "11 ${x[p]}|${#x[@]}"
+        f12() { declare -gA y=([k]=v); }; f12; y=(p q); echo "12 ${y[p]}|${#y[@]}"
+        f13() { (local -A z; z=(a b); echo "13 ${z[a]}|${#z[@]}"); z=(a b); echo "13 ${z[*]}|${#z[@]}"; }; f13
+        f14() { local -a u=(1); eval 'u=(y z)'; echo "14 ${u[*]}|${#u[@]}"; }; f14
+        f15() { local -A u; eval 'u=(y z)'; echo "15 ${u[y]}|${#u[@]}"; }; f15
+        """);
+
+    // A function writes the caller's local array in the kind the caller gave it.
+    [SkippableFact]
+    public Task ACalleesWrite_TakesTheKindOfTheCallersArray() => AssertOracle.EqualAsync(
+        """
+        f1() { local -A m; m[a]=1; g1; echo "1 ${m[k]}|${#m[@]}"; }
+        g1() { m=(k v); }; f1
+        f2() { local -A m; g2; echo "2 ${m[2]}|${m[05]}|${#m[@]}"; }
+        g2() { m=([2]=x [05]=y); }; f2
+        f3() { local -a m=(1); g1; echo "3 ${m[*]}|${#m[@]}"; }; f3
+        f4() { local -a m=(1); g2; echo "4 ${!m[*]}|${m[*]}"; }; f4
+        g3() { m+=([n]=w); }; f5() { local -A m=([k]=v); g3; echo "5 ${m[n]}|${#m[@]}"; }; f5
+        g4() { m[x]=z; }; f6() { local -A m=([k]=v); g4; echo "6 ${m[x]}|${#m[@]}"; }; f6
+        """);
 }

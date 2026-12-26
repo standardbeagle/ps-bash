@@ -206,6 +206,13 @@ public static partial class PsEmitter
     /// <summary>Names declared <c>declare -A</c> in the script being emitted: a later <c>a=(k v ...)</c> is key/value pairs (bash 5.1+).</summary>
     [ThreadStatic]
     private static HashSet<string>? _assocVars;
+
+    /// <summary>
+    /// Names some function of this script declares <c>local -A</c>. A function they are not local to may be one it calls
+    /// (<c>g() { m=(k v); }; f() { local -A m; g; }</c>): there the array's kind is asked at run time.
+    /// </summary>
+    [ThreadStatic]
+    private static HashSet<string>? _assocLocals;
     // Names assigned an array/assoc literal earlier in this unit: a bare `$a` / `${a}` then reads element 0, as in bash.
     // Per thread like the rest of the emitter state: concurrent transpiles (the test host) saw each other's names.
     [ThreadStatic]
@@ -220,7 +227,7 @@ public static partial class PsEmitter
     private static HashSet<string>? _localAttrNames;
 
     /// <summary>
-    /// Attributes a <c>declare -g</c> in a function set (letter i, l or u): they outlive the function, whose own local
+    /// Attributes a <c>declare -g</c> in a function set (letter i, l, u, or A for associative): they outlive the function, whose own local
     /// attribute changes are undone when its body ends (EmitFunction).
     /// </summary>
     [ThreadStatic]
@@ -230,11 +237,18 @@ public static partial class PsEmitter
     /// A local declaration of <paramref name="name"/> in a function: the compile-time attribute sets follow it for the rest
     /// of the body. Its own <paramref name="attrs"/> (letters of "ilu") apply; the first declaration in this function
     /// without them hides the caller's (bash: <c>declare -i n; f() { local n; n=2+2; }</c> stores "2+2"), and a later one
-    /// keeps what the local has. EmitFunction puts the sets back when the body ends.
+    /// keeps what the local has. EmitFunction puts the sets back when the body ends. The kind follows it too: <c>-A</c>
+    /// makes it associative, <c>-a</c> or a first declaration without either does not leave it so.
     /// </summary>
-    private static void ScopeLocalAttributes(string name, string? attrs)
+    private static void ScopeLocalAttributes(string name, string? attrs, bool assoc, bool indexed)
     {
         bool first = (_localAttrNames ??= new HashSet<string>(VarNameKeys)).Add(name);
+        if (assoc)
+        {
+            _assocVars?.Add(name);
+            (_assocLocals ??= new HashSet<string>(StringComparer.Ordinal)).Add(name);
+        }
+        else if (first || indexed) _assocVars?.Remove(name);
         if (_intVars is not null)
         {
             if (attrs?.Contains('i') == true) _intVars.Add(name);
@@ -253,6 +267,14 @@ public static partial class PsEmitter
     {
         if (_functionDepth > 0) (_globalAttrsInFunctions ??= new()).Add((name, letter));
     }
+
+    /// <summary>
+    /// The function being emitted writes a <paramref name="name"/> that is not its own, and some function has an associative
+    /// local of that name: whether this is that array is known only when it runs.
+    /// </summary>
+    private static bool MayBeACallersAssoc(string name) =>
+        _functionDepth > 0 && _assocLocals?.Contains(name) == true && _assocVars?.Contains(name) != true
+        && _localAttrNames?.Contains(name) != true;
 
     /// <summary>NAME (through a nameref) has the integer attribute: an element write evaluates its value (<see cref="ElementValues"/>).</summary>
     private static bool IsIntegerArray(string name) => _intVars?.Contains(ResolveNameref(name)) == true;
@@ -1783,6 +1805,7 @@ public static partial class PsEmitter
             _caseVars = new Dictionary<string, bool>(VarNameKeys);
             _intVars = new HashSet<string>(VarNameKeys);
             _globalAttrsInFunctions = null;
+            _assocLocals = null;
         }
         var priorRunTimeAttrs = _runTimeAttrs;
         var priorReadsLastArg = _scriptReadsLastArg;
@@ -1995,7 +2018,7 @@ public static partial class PsEmitter
         _pipefailMode = false; _lineAbandonMode = false; _rootCommand = null; _execRestRoot = null; _discardInteractive = false;
         _pipeStatusMode = false; _xtraceMode = false; _trapMode = false; _debugTrapMode = false; _declarePrintMode = false;
         _nounsetMode = false; _loopDepth = 0; _stderrMergeDepth = 0; _exactOutputDepth = 0; _processSubAsText = false;
-        _intVars = null; _assocVars = null; _arrayVars = null; _caseVars = null; _localAttrNames = null; _globalAttrsInFunctions = null; _functionBodyList = null;
+        _intVars = null; _assocVars = null; _arrayVars = null; _caseVars = null; _localAttrNames = null; _globalAttrsInFunctions = null; _assocLocals = null; _functionBodyList = null;
         _readonlyVars = null; _readonlyViolation = false; _runtimeReadonly = false;
         _scriptReadsLastArg = false; _scriptPosix = false; _posixSplitNode = null;
         _inheritErrexitMode = false; _scriptLastpipe = false;
@@ -3201,6 +3224,8 @@ public static partial class PsEmitter
         var priorFunctionReadonly = _readonlyVars is null ? null : new HashSet<string>(_readonlyVars, VarNameKeys);
         // A local's attributes (`local -i n`, or a plain `local n` hiding the caller's -i) hold in this body only.
         var priorIntVars = _intVars is null ? null : new HashSet<string>(_intVars, VarNameKeys);
+        // REGRESSION: `local -A u` made u associative in every later function, so `local -a u; u=(y z)` stored the pair y -> z.
+        var priorAssocVars = _assocVars is null ? null : new HashSet<string>(_assocVars, StringComparer.Ordinal);
         var priorCaseVars = _caseVars is null ? null : new Dictionary<string, bool>(_caseVars, VarNameKeys);
         var priorLocalAttrNames = _localAttrNames;
         _localAttrNames = null;
@@ -3255,6 +3280,7 @@ public static partial class PsEmitter
                 if (priorFunctionReadonly is not null) _readonlyVars = new HashSet<string>(priorFunctionReadonly, VarNameKeys);
                 // Likewise the integer attributes: an `unset n` in the body dropped n's for the rest of the FIRST emission.
                 if (priorIntVars is not null && _intVars is not null) { _intVars.Clear(); _intVars.UnionWith(priorIntVars); }
+                if (priorAssocVars is not null && _assocVars is not null) { _assocVars.Clear(); _assocVars.UnionWith(priorAssocVars); }
                 _localAttrNames = null;
                 return EmitBody(func.Body);
             }
@@ -3319,6 +3345,7 @@ public static partial class PsEmitter
             _functionLocalNames = priorFunctionLocals;
             if (priorFunctionReadonly is not null) _readonlyVars = priorFunctionReadonly;
             if (priorIntVars is not null && _intVars is not null) { _intVars.Clear(); _intVars.UnionWith(priorIntVars); }
+            if (priorAssocVars is not null && _assocVars is not null) { _assocVars.Clear(); _assocVars.UnionWith(priorAssocVars); }
             if (priorCaseVars is not null && _caseVars is not null)
             {
                 _caseVars.Clear();
@@ -3327,6 +3354,7 @@ public static partial class PsEmitter
             if (_globalAttrsInFunctions is not null)
                 foreach (var (gName, gLetter) in _globalAttrsInFunctions)
                     if (gLetter == 'i') _intVars?.Add(gName);
+                    else if (gLetter == 'A') _assocVars?.Add(gName);
                     else if (_caseVars is not null) _caseVars[gName] = gLetter == 'u';
             _localAttrNames = priorLocalAttrNames;
             _functionBodyList = priorBodyList;
@@ -5225,7 +5253,7 @@ public static partial class PsEmitter
             // In eval text at its top too: `eval "local -i n=1+1"` stores 2 (the text's own sets; the run-time mark is emitted below).
             // An array declaration too (`local -ai l=(1+2)`): its elements then take the attribute (ElementValues).
             if (cmd.IsLocal && (_functionDepth > 0 || EvalTextAtTop) && IsValidVarName(pair.Name))
-                ScopeLocalAttributes(pair.Name, cmd.Attrs);
+                ScopeLocalAttributes(pair.Name, cmd.Attrs, cmd.IsAssoc, cmd.IsIndexed);
             // `declare -ai a=(1+1 x*2)`: the integer attribute is the array's from here on (ElementValues). REGRESSION: it
             // was dropped, so the elements were stored as written.
             else if (cmd.IsDeclare && cmd.Attrs?.Contains('i') == true && IsValidVarName(pair.Name) && _intVars is not null)
@@ -5489,15 +5517,20 @@ public static partial class PsEmitter
                     sb.Append(PsBuild.ArrayAssignToNameref(pair.Name)).Append("; ");
                     if (_pendingNamerefs?.Remove(pair.Name) == true) (_runtimeNamerefs ??= new HashSet<string>(VarNameKeys)).Add(pair.Name);
                 }
-                if (cmd.IsAssoc) _assocVars?.Add(pair.Name);
+                if (cmd.IsAssoc)
+                {
+                    _assocVars?.Add(pair.Name);
+                    if (!cmd.IsLocal) NoteGlobalAttr(pair.Name, 'A');
+                }
+                bool callersKind = !cmd.IsLocal && !cmd.IsDeclare && MayBeACallersAssoc(pair.Name);
                 MarkArrayVar(pair.Name);
                 bool knownAssoc = cmd.IsAssoc || _assocVars?.Contains(pair.Name) == true;
                 // `a=([k]=-{a,b}-)` on an array that is not associative: bash brace-expands the element first, and the
                 // words it makes (`[k]=-a-` `[k]=-b-`) are plain values, not subscripted ones.
-                if (!knownAssoc && BraceExpandedKeyedElements(pair.ArrayValue) is { } plainElements)
+                if (!knownAssoc && !callersKind && BraceExpandedKeyedElements(pair.ArrayValue) is { } plainElements)
                     pair = pair with { ArrayValue = plainElements };
                 // A mixed `b=([n]=x [0]=z)` has a numeric key too: it takes this path (all-numeric ones the sparse literal below).
-                bool keyedNumericOk = knownAssoc || pair.Op == AssignOp.Equal && HasNonNumericSubscript(pair.ArrayValue);
+                bool keyedNumericOk = knownAssoc || callersKind || pair.Op == AssignOp.Equal && HasNonNumericSubscript(pair.ArrayValue);
                 string arrTarget = BindArrayTarget(sb, GlobalDeclarationTarget(cmd, pair.Name) ?? ArrayWriteTarget(pair.Name));
                 if (pair.Op is AssignOp.Equal or AssignOp.PlusEqual && TryEmitAssocLiteral(pair.ArrayValue, out var assoc, out var assocAsIndexed, keyedNumericOk))
                 {
@@ -5511,7 +5544,7 @@ public static partial class PsEmitter
                     continue;
                 }
                 // `a=([2]=p [5]=q)`: explicit numeric subscripts; the gaps stay UNSET (a sparse array), as in bash.
-                if (pair.Op == AssignOp.Equal && !cmd.IsAssoc && _assocVars?.Contains(pair.Name) != true && TryEmitIndexedLiteral(pair.ArrayValue, out var indexedEntries))
+                if (pair.Op == AssignOp.Equal && !cmd.IsAssoc && !callersKind && _assocVars?.Contains(pair.Name) != true && TryEmitIndexedLiteral(pair.ArrayValue, out var indexedEntries))
                 {
                     // An integer array stores the elements one at a time, in written order (PsBuild.IntegerEntriesStore).
                     sb.Append(IsIntegerArray(pair.Name) ? PsBuild.IntegerEntriesStore(arrTarget, indexedEntries, _nounsetMode)
@@ -5527,9 +5560,10 @@ public static partial class PsEmitter
                 // `declare -A a; a=(k v k2 v2)` (bash 5.1+): bare words are key/value pairs, a lone last key gets "".
                 // An explicit `-a` (`local -a m=(1 2)`) is indexed whatever else m is declared as.
                 bool wordsArePairs = pair.Op == AssignOp.Equal && !cmd.IsIndexed && _assocVars?.Contains(pair.Name) == true;
-                // eval'd text cannot see the caller's `declare -A a`: the run time picks pairs or list by a's kind.
+                // eval'd text cannot see the caller's `declare -A a`, nor a function the `local -A a` of the one that calls it:
+                // the run time picks pairs or list by a's kind.
                 bool kindAtRunTime = pair.Op == AssignOp.Equal && !wordsArePairs && !cmd.IsAssoc && !cmd.IsDeclare
-                    && _context == TranspileContext.Eval;
+                    && (_context == TranspileContext.Eval || callersKind);
                 // The elements as one list (`@(a, b)`), which an integer array's write evaluates (IntegerListStore).
                 var elements = new StringBuilder("@(");
                 // A glob element (`arr=(*.txt)`) expands to ZERO or more elements, which the comma
@@ -7012,7 +7046,7 @@ public static partial class PsEmitter
         {
             string? assocName = exprName ?? (varName is null ? null : DeclaredName(varName));
             // `declare -A m; m[0]=x; echo $m`: a bare `$m` reads the element keyed 0.
-            if (assocName is not null && IsValidVarName(assocName)) { _assocVars.Add(assocName); _arrayVars?.Add(assocName); }
+            if (assocName is not null && IsValidVarName(assocName)) { _assocVars.Add(assocName); _arrayVars?.Add(assocName); NoteGlobalAttr(assocName, 'A'); }
         }
         if (!isPrint && _intVars is not null && HasDeclareFlag(cmd, 'i'))
         {
