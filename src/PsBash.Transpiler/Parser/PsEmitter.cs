@@ -14321,11 +14321,9 @@ public static partial class PsEmitter
                 // branch) — evaluate that escaped bareword as an argument (its backticks are escapes, so
                 // re-quoting the text as a string kept them), not an invalid bareword (`$__psbash_cd_target = ~user`).
                 targetExpr = "$(& { [string]$args[0] } " + emitted + ")";
-            else if (args[0].Parts.Length > 1 && !TryGetPureLiteralText(args[0].Parts, out _))
-                // A glued multi-part word is ARGUMENT-mode text (`$env:d/sub`): an assignment RHS is
-                // expression mode, where that `/` DIVIDES — `cd $d/sub` failed outright. Evaluate it
-                // as an argument. A single part (`$HOME`, `$env:x`, `"…"`) is already a value.
-                targetExpr = "$(& { [string]$args[0] } " + emitted + ")";
+            else if (args[0].Parts is [WordPart.SimpleVarSub or WordPart.BracedVarSub or WordPart.CommandSub or WordPart.ArithSub
+                     or WordPart.DoubleQuoted or WordPart.TildeSub])
+                targetExpr = emitted;   // one part of these kinds is a value (`$HOME`, `$env:x`, `"…"`)
             else
                 // Anything else is ARGUMENT-mode text (`$env:d/sub`, `a*`): an assignment's right side is expression
                 // mode, where a `/` divides and a bare word is a command to run. Evaluate it as an argument.

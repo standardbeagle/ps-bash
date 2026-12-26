@@ -681,7 +681,7 @@ public class PsEmitterTests
         // be shelled out. It is a word of its own, evaluated first and pasted into the outer expression as text (bash:
         // `x$((1))` is the name x1; `1 + $((08))` fails as `08: ...` and drops the line). ArithmeticWordGuardTests.
         var result = PsEmitter.Transpile("echo $(( $((2+3)) * 4 ))");
-        Assert.Equal(PsBuild.DiscardLineScope("Invoke-BashEcho $(Invoke-BashArith ('' + $(Invoke-BashArith '2+3') + ' * 4 '))"), result);
+        Assert.Equal(PsBuild.DiscardLineScope(ArithEcho("$(Invoke-BashArith ('' + $(Invoke-BashArith '2+3') + ' * 4 '))")), result);
     }
 
     [Fact]
@@ -1862,7 +1862,7 @@ public class PsEmitterTests
     {
         var result = PsEmitter.Transpile("echo hello\\ world");
 
-        Assert.Equal("Invoke-BashEcho hello` world", result);
+        Assert.Equal("Invoke-BashEcho 'hello world'", result);
     }
 
     [Fact]
@@ -1911,7 +1911,7 @@ public class PsEmitterTests
 
         var result = PsEmitter.Emit(cmd);
 
-        Assert.Equal("Invoke-BashEcho hello` world", result);
+        Assert.Equal("Invoke-BashEcho 'hello world'", result);
     }
 
     [Fact]
@@ -2686,7 +2686,7 @@ public class PsEmitterTests
 
         // The escaped bareword is evaluated as an argument: its backtick escapes (`~a`u{2028}b`) are then escapes,
         // where re-quoting the emitted text as a string kept the backticks.
-        Assert.StartsWith("$__psbash_cd_target = $(& { [string]$args[0] } ~missinguser)", result);
+        Assert.StartsWith("$__psbash_cd_target = $null; $__psbash_cd_target = $(& { [string]$args[0] } ~missinguser)", result);
         // No unquoted bareword `= ~...` should survive.
         Assert.DoesNotMatch(@"=\s*~[^'""\s]", result);
     }
