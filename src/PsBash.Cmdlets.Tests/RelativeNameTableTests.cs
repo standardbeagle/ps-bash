@@ -22,7 +22,8 @@ public class RelativeNameTableTests
     [
         ("takes no path", """
             Clear-BashFd ConvertTo-BashCapture ConvertTo-PowerShell Enter-BashNativeStdin Exit-BashNativeStdin
-            Format-Compact Get-BashHook New-BashFdStdin Read-BashFd Test-BashSyntax Write-BashFd
+            Format-Compact Get-BashHook Invoke-BashFdRoute New-BashFdStdin Read-BashFd Restore-BashFd Save-BashFd
+            Test-BashFd Test-BashSyntax Write-BashFd
             Register-BashChpwdHook Register-BashPromptHook Unregister-BashChpwdHook Unregister-BashPromptHook
             Invoke-BashAlias Invoke-BashArith Invoke-BashBind Invoke-BashBrowse Invoke-BashCaller Invoke-BashComplete
             Invoke-BashCompopt Invoke-BashDeclare Invoke-BashDisown Invoke-BashEnable Invoke-BashExpr
@@ -50,6 +51,7 @@ public class RelativeNameTableTests
             Write-BashFileRaw Write-BashFileText
             """),
         ("called by a command that has a case, with the path it resolved", "Get-BashItem Get-BashLsProviderEntries"),
+        ("expands word-field globs through SessionDirectory.StartOf; its segments arrive in a variable, covered by `e=''; echo zonl*$e` in SessionDirectoryTests", "ConvertTo-BashWords"),
     ];
 
     /// <summary>These are given names in cases and stay without one of their own: a name is a word to them.</summary>

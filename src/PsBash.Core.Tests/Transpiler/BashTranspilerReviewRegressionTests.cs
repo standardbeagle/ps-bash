@@ -117,15 +117,18 @@ public class BashTranspilerReviewRegressionTests
     // The find was always matched as literal text, so globs never matched and the anchors were literal `#`/`%`.
 
     [Theory]
-    [InlineData("echo ${v/c*/XX}", "(?s)c.*")]
-    [InlineData("echo ${s/#xx/yy}", "(?s)^xx")]
-    [InlineData("echo ${s/%xx/yy}", "(?s)xx$")]
-    [InlineData("echo ${s//[.]/_}", "(?s)[.]")]
-    public void Transpile_PatternSubstitutionFind_IsAGlobWithAnchors(string bash, string regexStart)
+    [InlineData("echo ${v/c*/XX}", "Substitute($env:v, 'c*', 'XX', 0)")]
+    [InlineData("echo ${s/#xx/yy}", "Substitute($env:s, 'xx', 'yy', 2)")]
+    [InlineData("echo ${s/%xx/yy}", "Substitute($env:s, 'xx', 'yy', 3)")]
+    [InlineData("echo ${s//[.]/_}", "Substitute($env:s, '[.]', '_', 1)")]
+    // The anchor is the operator, not pattern text: a quoted or escaped pattern keeps it (bash: v='*x'; ${v/#\*/X} is Xx).
+    [InlineData("echo ${v/#\\*/X}", "Substitute($env:v, '\\*', 'X', 2)")]
+    [InlineData("echo ${v/%\"x\"/Y}", "Substitute($env:v, 'x', 'Y', 3)")]
+    public void Transpile_PatternSubstitutionFind_IsAGlobWithAnchors(string bash, string call)
     {
         var ps = BashTranspiler.Transpile(bash);
-        Assert.Contains("'" + regexStart, ps);
-        Assert.DoesNotContain("[regex]::Escape", ps);
+        Assert.Contains("[PsBash.Cmdlets.BashPatternMatch]::" + call, ps);
+        Assert.DoesNotContain("[regex]", ps);
     }
 
     // Oracle: bash `echo {a..e..2}` -> a c e (the step was dropped for letter ranges: a b c d e).
@@ -211,7 +214,7 @@ public class BashTranspilerReviewRegressionTests
     public void Transpile_ExecFdHereString_OpensTheDescriptorOnTheText()
     {
         var ps = BashTranspiler.Transpile("exec 4<<<\"fdline\"; read -r -u 4 v");
-        Assert.StartsWith("Invoke-BashExecFd 4 '<' (Invoke-ProcessSub", ps);
+        Assert.StartsWith("Invoke-BashExecFd 4 '<<<' (", ps);   // the text itself (PsEmitter.FdOpenStep), no temp file
         Assert.Contains("fdline", ps);
     }
 
@@ -292,7 +295,7 @@ public class BashTranspilerReviewRegressionTests
     public void Transpile_SubstituteQuotedOrVariableOperand_MatchesTheValue(string bash)
     {
         string ps = BashTranspiler.Transpile(bash);
-        Assert.Contains("[regex]::Escape(", ps);
+        Assert.Contains("[PsBash.Cmdlets.BashPatternMatch]::Substitute($env:x, ", ps);
         Assert.DoesNotContain("$'", ps);
     }
 
@@ -302,9 +305,9 @@ public class BashTranspilerReviewRegressionTests
     public void Transpile_SubstituteUnquotedVariablePattern_IsConvertedAsAGlobAtRunTime()
     {
         string ps = BashTranspiler.Transpile("echo \"${x//$g/,}\"");
-        Assert.Contains("BashPattern]::ToRegex(", ps);
+        Assert.Contains("Substitute($env:x, ($env:g), ',', 1)", ps);
         string quoted = BashTranspiler.Transpile("echo \"${x//\"$g\"/,}\"");
-        Assert.Contains("[regex]::Escape(", quoted);
+        Assert.Contains("Substitute($env:x, ([PsBash.Cmdlets.BashGlobText]::Escape(\"$env:g\")), ',', 1)", quoted);
     }
 
     // Oracle: the delimiter `/` is the first UNQUOTED one after the first character: `${p////\\/}` replaces `/`
@@ -317,7 +320,7 @@ public class BashTranspilerReviewRegressionTests
     {
         string ps = BashTranspiler.Transpile(bash);
         Assert.DoesNotContain("/\\\\//", ps);
-        Assert.Contains("[regex]::Escape(", ps);
+        Assert.Contains("Substitute($env:p, '/', ", ps);
     }
 
     // Oracle: quotes inside a bracket expression come off and the quoted characters stay literal.
@@ -344,9 +347,10 @@ public class BashTranspilerReviewRegressionTests
     // Oracle: `f() { trap 'echo ret' RETURN; echo in; }; f` prints in then ret - a RETURN trap runs when the
 
     // Oracle: an empty pattern (`${x//$unset/r}`) replaces nothing; an empty regex would match between every character.
+    // The pattern's run-time value goes to Substitute, which treats an empty one as no match (BashPatternTests).
     [Fact]
     public void Transpile_SubstituteVariablePattern_EmptyValueMatchesNothing()
-        => Assert.Contains("(?!)", BashTranspiler.Transpile("x=ab; echo ${x//$foo/r}"));
+        => Assert.Contains("Substitute($env:x, ($env:foo), 'r', 1)", BashTranspiler.Transpile("x=ab; echo ${x//$foo/r}"));
 
     // Oracle: the trim idiom `${s#"${s%%[![:space:]]*}"}`: a quoted / expanded strip pattern is the quote-removed value,
     // matched literally. The pattern text was regex-escaped as source (`"${s%%...}"` never matched).
@@ -355,13 +359,14 @@ public class BashTranspilerReviewRegressionTests
     [InlineData("s=\"a  \"; echo \"${s%\"${s##*[![:space:]]}\"}\"")]
     [InlineData("f=a.txt; e=.txt; echo \"${f%\"$e\"}\"")]
     public void Transpile_StripQuotedExpansionPattern_IsMatchedAsTheValue(string bash)
-        => Assert.Contains("[regex]::Escape(", BashTranspiler.Transpile(bash));
+        => Assert.Contains("[PsBash.Cmdlets.BashGlobText]::Escape(", BashTranspiler.Transpile(bash));
 
     // Oracle: `[!x]` negates and `[[:space:]]` is a POSIX class in a strip pattern; the first `]` is not the close.
+    // The bracket reaches the one compiler intact (its meaning: BashPatternTests.Compile_Brackets).
     [Theory]
-    [InlineData("echo ${s%%[![:space:]]*}", "[^\\s]")]
-    [InlineData("echo ${s#[[:digit:]]}", "[0-9]")]
-    [InlineData("echo ${s#[!a]}", "[^a]")]
+    [InlineData("echo ${s%%[![:space:]]*}", "Remove($env:s, '[![:space:]]*', $true, $true)")]
+    [InlineData("echo ${s#[[:digit:]]}", "Remove($env:s, '[[:digit:]]', $false, $false)")]
+    [InlineData("echo ${s#[!a]}", "Remove($env:s, '[!a]', $false, $false)")]
     public void Transpile_StripGlobBracketExpression_IsTranslatedToARegexClass(string bash, string expectedClass)
         => Assert.Contains(expectedClass, BashTranspiler.Transpile(bash));
 
@@ -551,10 +556,10 @@ public class BashTranspilerReviewRegressionTests
     // and an empty name with no operands runs nothing (status 0). Before, the unsplit value was the name: empty leaked
     // PowerShell's "expression after '&'" error, and `x="echo a"; $x b` looked up the command `echo a`.
     [Theory]
-    [InlineData("$x echo hi", "& (Resolve-BashCommand -Words @(ConvertTo-BashWords $env:x)) echo hi")]
-    [InlineData("${x} echo hi", "& (Resolve-BashCommand -Words @(ConvertTo-BashWords $env:x)) echo hi")]
-    public void Transpile_UnquotedRunTimeCommandName_IsSplitAtRunTime(string bash, string expected)
-        => Assert.Contains(expected, BashTranspiler.Transpile(bash));
+    [InlineData("$x echo hi")]
+    [InlineData("${x} echo hi")]
+    public void Transpile_UnquotedRunTimeCommandName_IsSplitAtRunTime(string bash)
+        => Assert.Contains("& (Resolve-BashCommand -Words " + PsBuild.WordSplitArray("$env:x") + ") echo hi", BashTranspiler.Transpile(bash));
 
     // Oracle: `"$x" echo hi` with x empty is `bash: : command not found` (127): a quoted name stays one word.
     [Fact]
@@ -583,7 +588,7 @@ public class BashTranspilerReviewRegressionTests
     public void Transpile_RunTimeCommandNameInStdinScope_LetsTheRuntimeDecideTheFeed()
     {
         var ps = BashTranspiler.Transpile("printf 'a\\n' | { p=printf; $p 'X\\n'; c=cat; \"$c\"; }");
-        Assert.Contains("& (Resolve-BashCommand -Fed -Words @(ConvertTo-BashWords $env:p))", ps);
+        Assert.Contains("& (Resolve-BashCommand -Fed -Words " + PsBuild.WordSplitArray("$env:p") + ")", ps);
         Assert.Contains("& (Resolve-BashCommand -Fed \"$env:c\")", ps);
         Assert.DoesNotContain("} | & (Resolve-BashCommand", ps);
     }
@@ -666,7 +671,12 @@ public class BashTranspilerReviewRegressionTests
 
     [Fact]
     public void Transpile_ComparisonInArithmetic_IsNotTreatedAsAssignment()
-        => Assert.DoesNotContain("$__bashsplat1 =", BashTranspiler.Transpile("echo $((n==2)) $n"));
+    {
+        string ps = BashTranspiler.Transpile("echo $((n==2)) $n");
+        Assert.Contains("[PsBash.Cmdlets.BashWordFields]::SplitNumber($(Invoke-BashArith 'n==2'))", ps);
+        Assert.DoesNotContain("$env:n =", ps);
+        Assert.DoesNotContain("BashVariableStore]::Set('n'", ps);
+    }
 
     // Oracle: `for i in 1 2 3; do :; done; i=0; until [ $i -ge 3 ]; do i=$((i+1)); done; echo $i` prints 3. A
     // PowerShell loop variable lingered with its last value and arithmetic read it before the shell variable (it
@@ -1057,7 +1067,7 @@ public class BashTranspilerReviewRegressionTests
 
     [Fact]
     public void Transpile_PatsubWithUnquotedVarBracketClass_UsesTheGlobEngine()
-        => Assert.Contains("BashPattern]::ToRegex(", BashTranspiler.Transpile("p='[z-a]'; t=foo; echo ${t//$p/z}"));
+        => Assert.Contains("Substitute($env:t, ($env:p), 'z', 1)", BashTranspiler.Transpile("p='[z-a]'; t=foo; echo ${t//$p/z}"));
 
     // Oracle: bash expands the text first, then evaluates (`zero=0; echo $(( ${zero}11 ))` is octal 011 = 9).
     [Fact]
@@ -1095,7 +1105,7 @@ public class BashTranspilerReviewRegressionTests
     // Oracle: unquoted $@ / $* split each parameter on IFS (IFS='' keeps "b c" whole) — never a bare array argument.
     [Fact]
     public void Transpile_UnquotedPositionalList_IsSplitPerParameter()
-        => Assert.Contains("ConvertTo-BashWords -Prefix '' -Suffix '' -Fields @(", BashTranspiler.Transpile("printf '[%s]\\n' $@"));
+        => Assert.Contains("$__psbash_wp = @(4, (@(", BashTranspiler.Transpile("printf '[%s]\\n' $@"));
 
     // Oracle: `echo -"$v"-` is ONE argument (-abc-); wrapping the dash-led word in more quotes split it into three.
     [Fact]
@@ -1110,7 +1120,7 @@ public class BashTranspilerReviewRegressionTests
     // Oracle: ${x%$'b'*} removes from the quoted b on — the quoted part is literal, the * still a glob.
     [Fact]
     public void Transpile_PatternStripWithQuotedPartAndGlob_KeepsTheGlob()
-        => Assert.Contains("b.*", BashTranspiler.Transpile("x=abc; echo ${x%$'b'*}"));
+        => Assert.Contains("Remove($env:x, 'b*', $true, $false)", BashTranspiler.Transpile("x=abc; echo ${x%$'b'*}"));
 
     // Oracle: `echo empty=${empty,}` — an unset variable converts to "" (no null-method call) beside a literal prefix.
     [Theory]
@@ -1490,8 +1500,10 @@ public class BashTranspilerReviewRegressionTests
     public void Transpile_DoubleBracketBadRegexInChain_IsStatus2()
     {
         var ps = BashTranspiler.Transpile("[[ foo.py =~ * ]] && echo true");
-        Assert.Contains("catch [System.ArgumentException]", ps);
+        // The ERE engine reports regcomp's REG_BADRPT as status 2 (no exception to catch).
+        Assert.Contains("if ($__psbash_ere.Status -eq 2) { $global:__BashTestBad = $true }", ps);
         Assert.Contains("$global:__BashTestBad) { 2 }", ps);
+        Assert.Equal(2, PsBash.Core.Parser.BashEre.Match(PsBash.Core.Parser.BashEre.WordToRegex("*"), false, "foo.py").Status);
     }
 
     // A /tmp/... command word is emitted as the quoted TempPath string; without the call operator
