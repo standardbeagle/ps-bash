@@ -18,6 +18,7 @@ public class ProgramArgumentsTests
     [InlineData("prog --% \"$v\"", "Invoke-BashNative -- prog '--%' ")]
     [InlineData("$cmd $v", "& (Resolve-BashProgram $__bashhead $__bashsplat0) @__bashsplat0")]
     [InlineData("\"$@\"", "& (Resolve-BashProgram (Resolve-BashCommand $__dyn[0]")]
+    [InlineData("prog $((0))\"$s\"", "& (Resolve-BashProgram prog $__bashsplat0) @__bashsplat0")]
     public void SplattedOperandsOfAProgram_ChooseItsLauncherAtRunTime(string bash, string expected)
         => Assert.Contains(expected, PsEmitter.Transpile(bash));
 
@@ -33,7 +34,6 @@ public class ProgramArgumentsTests
     // `prog ~"$e"`: one value, so quotes are enough.
     [Theory]
     [InlineData("prog ~\"$e\"")]
-    [InlineData("prog $((0))\"$s\"")]
     [InlineData("prog <(:)'*'")]
     [InlineData("prog ~-")]
     public void OneWordOperandThatMayHoldAPattern_IsInQuotes(string bash)
@@ -45,7 +45,7 @@ public class ProgramArgumentsTests
     [InlineData("echo $v")]
     [InlineData("Get-Thing $v")]
     [InlineData("./x.sh \"$@\"")]
-    [InlineData("prog a \"$x\" 'b*' -c $((1+2)) $?")]
+    [InlineData("prog a \"$x\" 'b*' -c \"$((1+2))\" \"$?\"")]
     public void OtherCommands_AreCalledAsBefore(string bash)
     {
         var ps = PsEmitter.Transpile(bash)!;

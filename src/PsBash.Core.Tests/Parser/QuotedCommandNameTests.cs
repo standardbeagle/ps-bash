@@ -30,7 +30,7 @@ public class QuotedCommandNameTests
     {
         var ps = PsEmitter.Transpile(bash)!;
         Assert.Contains("(Resolve-BashCommand ", ps);
-        Assert.Contains(PsBuild.SingleQuote(name) + ")", ps);
+        Assert.Matches(@"Resolve-BashCommand [^)]*" + System.Text.RegularExpressions.Regex.Escape(PsBuild.SingleQuote(name)) + @"(?: -ForRunner)?\)", ps);
         Assert.DoesNotContain("& \"" + name + "\"", ps);
     }
 

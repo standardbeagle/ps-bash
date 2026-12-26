@@ -127,15 +127,16 @@ public class UnpipeableFedStageGuardTests
     /// <c>set -u; head -n $((n+1)) &lt; f</c> and <c>grep -Fxf &lt;(git ls-files) &lt; f</c> printed nothing.
     /// </summary>
     [Theory]
-    [InlineData("set -u; n=1; head -n $((n+1)) < f", "-RawStdinBytes | Invoke-BashHead")]
-    [InlineData("n=1; head -n $((n+1)) < f", "-RawStdinBytes | Invoke-BashHead")]
-    [InlineData("grep -Fxf <(git ls-files) < f", "-RawStdinBytes | Invoke-BashGrep")]
-    [InlineData("set -u; x=-; cat \"$x\" < f", "-RawStdinBytes | Invoke-BashCat")]
-    [InlineData("set -u; cat \"${x:-}\" < f", "-RawStdinBytes | Invoke-BashCat")]
-    public void Transpile_SingleReaderWithNestedSeparator_IsAPlainFedStage(string script, string expected)
+    [InlineData("set -u; n=1; head -n $((n+1)) < f", "-RawStdinBytes | & { $__bashsplat0 =", "Invoke-BashHead")]
+    [InlineData("n=1; head -n $((n+1)) < f", "-RawStdinBytes | & { $__bashsplat0 =", "Invoke-BashHead")]
+    [InlineData("grep -Fxf <(git ls-files) < f", "-RawStdinBytes | Invoke-BashGrep", "Invoke-BashGrep")]
+    [InlineData("set -u; x=-; cat \"$x\" < f", "-RawStdinBytes | Invoke-BashCat", "Invoke-BashCat")]
+    [InlineData("set -u; cat \"${x:-}\" < f", "-RawStdinBytes | Invoke-BashCat", "Invoke-BashCat")]
+    public void Transpile_SingleReaderWithNestedSeparator_IsAPlainFedStage(string script, string expected, string cmdlet)
     {
         var ps = PsEmitter.Transpile(script)!;
         Assert.Contains(expected, ps);
+        Assert.Contains(cmdlet, ps);
         Assert.DoesNotContain("New-BashFileStdin", ps);
     }
 
@@ -157,7 +158,9 @@ public class UnpipeableFedStageGuardTests
         var ps = PsEmitter.Transpile(script)!;
         int scope = ps.IndexOf("New-BashFileStdin", StringComparison.Ordinal);
         Assert.True(scope >= 0, ps);
-        Assert.True(ps.IndexOf(PsBuild.StdinFeed + " | Invoke-Bash", scope, StringComparison.Ordinal) > scope, ps);
+        int feed = ps.IndexOf(PsBuild.StdinFeed + " | ", scope, StringComparison.Ordinal);
+        Assert.True(feed > scope, ps);
+        Assert.True(ps.IndexOf("Invoke-Bash", feed, StringComparison.Ordinal) > feed, ps);
         Assert.DoesNotContain("-RawStdinBytes | . {", ps);
     }
 

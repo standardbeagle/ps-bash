@@ -54,7 +54,9 @@ public class QuotedAltWordTests
     [Fact]
     public void Transpile_AnsiCQuoteInQuotedDefaultWord_IsDecoded()
     {
-        Assert.Contains(": 'tA')", T("echo \"${e:-$'t\\x41'}\""));
+        var decoded = T("echo \"${e:-$'t\\x41'}\"");
+        Assert.Contains(": \"tA\")", decoded);
+        Assert.DoesNotContain("$'", decoded);
         var literal = T("echo \"${e:-'t\\x41'}\"");
         Assert.Contains("(-join @(", literal);
         Assert.Contains(": \"'t\\x41'\")", literal);

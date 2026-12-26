@@ -3574,7 +3574,7 @@ public static partial class PsEmitter
             || simple.Words.IsDefaultOrEmpty
             || StdinOperands(simple) is not ({ } name, var args)
             || !PsBuild.IsPipeElement(text)
-            || text.StartsWith("& {", StringComparison.Ordinal))
+            || (text.StartsWith("& {", StringComparison.Ordinal) && !text.StartsWith("& { $__bashsplat", StringComparison.Ordinal)))
             return text;
 
         // The one decision (StdinReaders.Plan; a run-time name gets it in the psm1 BashDynamicCommandBody). `command cat` /
@@ -3583,7 +3583,11 @@ public static partial class PsEmitter
         if (plan == StdinPlan.None)
             return text;
         if (plan == StdinPlan.Pipe)
+        {
+            if (text.StartsWith("& { $__bashsplat", StringComparison.Ordinal))
+                text = WithPipeStageFeed(true, () => EmitSimple(simple));
             return PsBuild.StdinFeed + " | " + text;
+        }
 
         // Not `feed | prog`: probing the shared stdin before the program starts BLOCKED until a record
         // arrived or the stdin ended, so under a launcher whose stdin is an open, silent pipe (an agent's
