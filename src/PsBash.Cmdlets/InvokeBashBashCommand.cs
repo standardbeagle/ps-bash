@@ -81,6 +81,7 @@ public sealed class InvokeBashBashCommand : BashCmdlet
 
     protected override void BeginProcessing()
     {
+        base.BeginProcessing();
         // Reconstruct the argument vector exactly as the oracle saw it. The
         // binder may have consumed the bare token "-c <value>" into the C
         // property; if so, splice the equivalent ["-c", value] tokens back

@@ -1,5 +1,17 @@
 ﻿#Requires -Version 7.0
 
+# ps-bash follows the computer's script policy (AppLocker, App Control): in a limited PowerShell session it does not load,
+# rather than work in part (docs/specs/host-lifecycle-contract.md, "Script policy"; PsBash.Cmdlets.ScriptPolicy). First, and
+# without a command: nothing the session defined takes part in the answer. An answer that cannot be had counts as limited:
+# in a limited session the question itself is refused. PowerShell has the policy type on Windows only.
+if (-not $(try {
+            if ($IsWindows) { [string][System.Management.Automation.Security.SystemPolicy]::GetSystemLockdownPolicy() -in 'None', 'Audit' }
+            else { $ExecutionContext.SessionState.LanguageMode -eq 'FullLanguage' }
+        } catch { $false })) {
+    throw "PsBash: this PowerShell session is limited, by the computer's script policy or by the program that opened it. ps-bash needs full PowerShell, so it does not load here. If you need it, ask whoever manages the computer."
+    return # a session whose errors are silent goes on after a throw
+}
+
 # NOTE: StrictMode is intentionally NOT set at file scope (REFACTOR-6).
 # File-scope `Set-StrictMode -Version Latest` is hazardous in a ~98-function
 # library module:

@@ -256,14 +256,14 @@ public sealed class InvokeBashUnsetCommand : BashCmdlet
                 // caller).
                 // Bash: with neither -f nor -v, a name that is no variable at all unsets the function of that name.
                 object? arrayBefore = BashVariableLookup.ArrayHolder(SessionState, store);
-                // An unset local stays the function's (bash): its array variable is left empty, not removed, or a later write
-                // would find the caller's or the shell's array (VarFrameStack.ArraySlot).
-                VarFrameStack.Current.LocalArrayDepths(store, out int localDepth, out _);
-                bool ownLocal = localDepth > 0 && localDepth == VarFrameStack.Current.Depth;
+                // A local array of the function running the unset stays its local (UnsetSurvivingArray empties it). In a
+                // compiled scope PowerShell cannot remove it; while the debugger is on (`set -x`) a function's locals are
+                // ordinary variables, and it could. REGRESSION: `f() { local -a a=(x); unset a; echo "[${a[*]}]"; }` then
+                // showed the shell's a, and a second unset removed that one.
+                bool ownLocal = VarFrameStack.Current.OwnsLocalArray(store);
                 InvokeCommand.InvokeScript(
-                    "param($n, $explicitVar, $fn, $ownLocal) $held = Get-Variable -Name $n -Scope 1 -ErrorAction SilentlyContinue; $isVar = $held -or (Test-Path ('Env:\\' + $n)); " +
-                    "Remove-Variable -Name $n -Scope 1 -ErrorAction SilentlyContinue; " +
-                    "if ($ownLocal -and $held) { Set-Variable -Name $n -Value $null -Scope 1 -ErrorAction SilentlyContinue }; " +
+                    "param($n, $explicitVar, $fn, $ownLocal) $isVar = (Get-Variable -Name $n -Scope 1 -ErrorAction SilentlyContinue) -or (Test-Path ('Env:\\' + $n)); " +
+                    "if (-not $ownLocal) { Remove-Variable -Name $n -Scope 1 -ErrorAction SilentlyContinue }; " +
                     "if (Test-Path ('Env:\\' + $n)) { Remove-Item -Path ('Env:\\' + $n) -Force -ErrorAction SilentlyContinue } " +
                     "elseif (-not $isVar -and -not $explicitVar -and -not $fn.Contains('[')) { Remove-Item -Path ('Function:\\' + $fn) -Force -ErrorAction SilentlyContinue }",
                     // `declare c; unset c`: a declared name is a variable even with no value yet (no function is unset).

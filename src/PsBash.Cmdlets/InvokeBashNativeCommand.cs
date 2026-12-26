@@ -93,6 +93,7 @@ public sealed class InvokeBashNativeCommand : BashCmdlet
 
     protected override void BeginProcessing()
     {
+        base.BeginProcessing();
         var command = Command is PSObject wrapped ? wrapped.BaseObject : Command;
         var args = new List<string>();
         if (command is not (string or ScriptBlock) && command is IEnumerable words)

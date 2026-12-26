@@ -14,7 +14,7 @@ namespace PsBash.Host.Runtime;
 /// <para>
 /// It changes nothing a command sees: a constant script in a runspace that is disposed at once. The process execution
 /// policy is already pinned (<see cref="SdkRunspace.PinProcessExecutionPolicy"/>) before it opens, and the script is
-/// scanned like any other.
+/// scanned like any other. Where the computer's script policy keeps ps-bash from running, it runs nothing.
 /// </para>
 /// </summary>
 internal static class EnginePrimer
@@ -35,9 +35,8 @@ internal static class EnginePrimer
         {
             StartupTrace.Mark("primer begin");
             var iss = InitialSessionState.Create();
-            iss.LanguageMode = PSLanguageMode.FullLanguage;
             SdkRunspace.RemoveForeignAliases(iss); // none in an empty state; every builder strips them (PowerShellAliasGuardTests)
-            using var runspace = RunspaceFactory.CreateRunspace(iss);
+            using var runspace = PsBash.Cmdlets.ScriptPolicy.CreateScriptRunspace(iss);
             runspace.Open();
             using var ps = PowerShell.Create();
             ps.Runspace = runspace;

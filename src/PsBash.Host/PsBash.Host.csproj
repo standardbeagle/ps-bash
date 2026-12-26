@@ -39,6 +39,10 @@
     <RuntimeHostConfigurationOption Include="System.GC.LOHThreshold" Value="8388608" />
   </ItemGroup>
   <ItemGroup>
+    <!-- The one owner of every runspace. The host has no build-time reference to PsBash.Cmdlets, and no assembly both share knows PowerShell. -->
+    <Compile Include="..\PsBash.Cmdlets\ScriptPolicy.cs" Link="Runtime\ScriptPolicy.cs" />
+  </ItemGroup>
+  <ItemGroup>
     <InternalsVisibleTo Include="PsBash.Host.Tests" />
     <InternalsVisibleTo Include="PsBash.Shell.Tests" />
     <InternalsVisibleTo Include="PsBash.Escalation.Tests" />

@@ -187,6 +187,13 @@ public sealed class VarFrameStack
         return false;
     }
 
+    /// <summary>True while the function running now names <paramref name="name"/> as a local array (its prologue does).</summary>
+    public bool OwnsLocalArray(string name)
+    {
+        LocalArrayDepths(name, out int innermost, out _);
+        return innermost >= 0 && innermost == Depth;
+    }
+
     /// <summary>
     /// The depths of the innermost and outermost active functions that name <paramref name="name"/> as a local array
     /// (their prologue does, whether or not the <c>local</c> ran); both -1 when none does.

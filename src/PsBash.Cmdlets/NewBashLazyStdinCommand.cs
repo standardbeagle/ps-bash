@@ -32,7 +32,7 @@ public sealed class NewBashLazyStdinCommand : BashCmdlet
 #pragma warning disable IL3000 // runs only in the (non-single-file) host runspace, where the cmdlet assembly has a real path
         iss.ImportPSModule(new[] { typeof(NewBashLazyStdinCommand).Assembly.Location });
 #pragma warning restore IL3000
-        var runspace = RunspaceFactory.CreateRunspace(iss);
+        var runspace = ScriptPolicy.CreateRunspace(iss);
         runspace.Open();
         BashFdTable.ShareWith(runspace);
 

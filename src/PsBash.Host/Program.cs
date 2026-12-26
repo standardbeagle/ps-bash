@@ -110,6 +110,14 @@ internal sealed class Program
             return 0;
         }
 
+        // Said before a prompt is drawn or a command is read. The server answers each command with it (Connection).
+        if ((args.Contains(TerminalCommand.Argument) || args.Contains("--interactive"))
+            && PsBash.Cmdlets.ScriptPolicy.Refusal() is { } refusal)
+        {
+            Console.Error.WriteLine("ps-bash: " + refusal);
+            return PsBash.Cmdlets.ScriptPolicy.RefusedExitCode;
+        }
+
         // `ps-bash -c CMD` on a terminal whose CMD is a full-screen viewer (gtui, Show-Styled, …): the launcher spawns us
         // on its own stdio, as for the REPL, to run that one command and exit with its status (TerminalCommand).
         if (args.Contains(TerminalCommand.Argument))

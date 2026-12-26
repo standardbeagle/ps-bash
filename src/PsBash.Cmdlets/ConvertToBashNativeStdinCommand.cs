@@ -47,6 +47,7 @@ public sealed class ConvertToBashNativeStdinCommand : BashCmdlet
 
     protected override void BeginProcessing()
     {
+        base.BeginProcessing();
         _native = EnterBashNativeStdinCommand.ResolvesToApplication(this, Name);
         if (_native) return;
         using var probe = PsBash.Core.CommandHashTable.Probe();

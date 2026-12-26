@@ -43,6 +43,15 @@ public abstract class BashCmdlet : PSCmdlet, IDisposable
         set { _ownStatus = value; if (value is not null) t_lastSetter = this; }
     }
 
+    /// <summary>
+    /// ps-bash does not run in a limited session (<see cref="ScriptPolicy"/>). An override calls this first (guard
+    /// <c>ScriptPolicyGuardTests</c>). In a full session, every transpiled command's, it reads one property.
+    /// </summary>
+    protected override void BeginProcessing()
+    {
+        if (SessionState.LanguageMode != PSLanguageMode.FullLanguage) ScriptPolicy.ThrowIfRefused(SessionState);
+    }
+
     /// <summary>Releases what the cmdlet holds (a child process, an open file). Runs after the status re-assert.</summary>
     protected virtual void DisposeResources() { }
 

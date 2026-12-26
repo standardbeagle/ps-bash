@@ -80,6 +80,7 @@ public sealed class InvokeBashPipeStageCommand : BashCmdlet
 
     protected override void BeginProcessing()
     {
+        base.BeginProcessing();
         // Every stage starts with the status from before the pipeline (bash: a subshell of the shell as it was), so the
         // words its commands expand as it starts see it: `false; echo $? | cat` prints 1. The reset below hid it (0).
         int entry;

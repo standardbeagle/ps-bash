@@ -139,7 +139,8 @@ internal sealed class Connection
         {
             StartupTrace.MarkFirstCommand(_pool.IsReady ? "health ready" : "health starting");
             // Health must not consume a pool slot — it only inspects warm state.
-            if (_pool.IsReady)
+            // A host the computer's script policy keeps from running commands is healthy too: it answers each with the reason.
+            if (_pool.IsReady || PsBash.Cmdlets.ScriptPolicy.Refusal() is not null)
             {
                 await HostProtocol.WriteResponseLineAsync(_stream, HostProtocol.HealthPayload, ct);
                 await HostProtocol.WriteExitAsync(_stream, 0, ct);
@@ -352,13 +353,14 @@ internal sealed class Connection
             var detail = string.IsNullOrWhiteSpace(ex.Message)
                 ? ex.GetType().Name
                 : ex.Message;
+            bool refused = ex is PsBash.Cmdlets.ScriptPolicyException;
             // STDERR frames are exact bytes (the launcher writes them raw), so a line carries its LF.
             await HostProtocol.WriteResponseLineAsync(
                 _stream,
-                $"ps-bash-host worker failure: {detail}\n",
+                $"{(refused ? "ps-bash" : "ps-bash-host worker failure")}: {detail}\n",
                 StreamTag.Stderr,
                 ct).ConfigureAwait(false);
-            await HostProtocol.WriteExitAsync(_stream, 1, ct).ConfigureAwait(false);
+            await HostProtocol.WriteExitAsync(_stream, refused ? PsBash.Cmdlets.ScriptPolicy.RefusedExitCode : 1, ct).ConfigureAwait(false);
             WorkerPool<SdkWorker>.DiagLog($"Connection: worker failure: {detail}");
             return;
         }

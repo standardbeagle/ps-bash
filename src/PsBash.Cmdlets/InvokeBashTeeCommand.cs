@@ -114,6 +114,7 @@ public sealed class InvokeBashTeeCommand : BashCmdlet
 
     protected override void BeginProcessing()
     {
+        base.BeginProcessing();
         // Re-inject the decoy-bound flags (a DIRECT call such as `Invoke-BashTee -a f` binds A/P
         // instead of reaching Arguments; the transpiler force-quotes them so they arrive in
         // Arguments in order). The decoys are prepended, which is fine: tee's options are
