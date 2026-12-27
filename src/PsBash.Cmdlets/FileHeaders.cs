@@ -11,6 +11,12 @@ namespace PsBash.Cmdlets;
 /// </summary>
 internal static class FileHeaders
 {
+    /// <summary>GNU head's and tail's line for a file they could not read: a directory opens and its read fails.</summary>
+    internal static string ReadError(string command, string path, Exception ex) =>
+        ex is BashFileSystem.IsDirectoryException
+            ? $"{command}: error reading '{PsBash.Core.BashPath.ToShell(path)}': {ex.Message}"
+            : $"{command}: cannot open '{PsBash.Core.BashPath.ToShell(path)}' for reading: {FileSystemHelpers.ReadErrorMessage(ex, path)}";
+
     internal enum Mode { Default, Always, Never }
 
     internal const string StandardInput = "standard input";
