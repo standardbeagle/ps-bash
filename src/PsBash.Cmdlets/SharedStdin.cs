@@ -249,7 +249,7 @@ public static class SharedStdinLine
     /// is null too: bash's <c>read</c> fails on it, so the loop body never sees it.
     /// </summary>
     public static string? Next(object? stdin) =>
-        SharedStdin.TryDequeueLine(stdin, out var line, out bool terminated) && terminated ? ReadFields.WithoutNul(line) : null;
+        SharedStdin.TryDequeueLine(stdin, out var line, out bool terminated) && terminated && line is not null ? ReadFields.WithoutNul(line) : null;
 
     /// <summary>
     /// <see cref="Next"/> for a <c>read</c> without <c>-r</c>: a line that ends in a backslash is joined with the one after
