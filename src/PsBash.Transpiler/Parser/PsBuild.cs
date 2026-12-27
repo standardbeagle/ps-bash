@@ -691,11 +691,12 @@ public static class PsBuild
     /// body command's, or 0. A pass that does not finish its record (<c>break</c>, <c>exit</c>, a parameter error) leaves
     /// <paramref name="gateVar"/><c>.Done</c> set: later records are dropped and <see cref="PipeGate"/> stops the producer.
     /// <paramref name="perRecord"/> handles <c>$_</c> and clears <c>Done</c> when it has handled the whole record.
+    /// <paramref name="begin"/>: statements run once, before the first record.
     /// </summary>
-    public static string StreamingReadLoopStage(string gateVar, string statusVar, string perRecord)
+    public static string StreamingReadLoopStage(string gateVar, string statusVar, string perRecord, string begin = "")
     {
         string entryVar = statusVar + "in";
-        return "& { begin { " + gateVar + " = [PsBash.Cmdlets.BashPipeGate]::Claim(); " + statusVar + " = 0; " + ShellStateSave + " } "
+        return "& { begin { " + gateVar + " = [PsBash.Cmdlets.BashPipeGate]::Claim(); " + statusVar + " = 0; " + begin + ShellStateSave + " } "
             + "process { if (" + gateVar + ".Done) { return }; " + entryVar + " = $global:LASTEXITCODE; $global:LASTEXITCODE = 0; "
             + gateVar + ".Done = $true; try { " + perRecord + " }" + ParamErrorCatch + NoMatchCatch + SubshellExitCatch
             + " finally { " + statusVar + " = $global:LASTEXITCODE; $global:LASTEXITCODE = " + entryVar + " } } "
@@ -2836,6 +2837,26 @@ public static class PsBuild
     /// </summary>
     public const string SharedStdinNextLine = "[PsBash.Cmdlets.SharedStdinLine]::Next($global:__BashStdIn)";
 
+    /// <summary><see cref="SharedStdinNextLine"/> for a <c>read</c> without <c>-r</c>: continued lines joined, quoted characters protected (<c>ReadFields.Escape</c>).</summary>
+    public const string SharedStdinNextEscapedLine = "[PsBash.Cmdlets.SharedStdinLine]::NextEscaped($global:__BashStdIn)";
+
+    /// <summary>The object that joins the continued lines of a read loop over records (<c>ReadLoopJoiner</c>).</summary>
+    public const string NewReadLoopJoiner = "[PsBash.Cmdlets.ReadLoopJoiner]::new()";
+
+    /// <summary>
+    /// The value(s) a <c>read</c> takes from the line <c>$_</c> (<c>ReadFields</c>): one string, or with
+    /// <paramref name="count"/> above 1 an array. <paramref name="ifs"/> is the expression of an <c>IFS=</c> prefix, null
+    /// for the shell's own <c>$IFS</c>.
+    /// </summary>
+    public static string ReadFields(int count, bool escaped, string? ifs)
+    {
+        string flag = escaped ? "$true" : "$false";
+        string tail = ifs is null ? ")" : ", " + ifs + ")";
+        return count == 1
+            ? "[PsBash.Cmdlets.ReadFields]::One($_, " + flag + tail
+            : "[PsBash.Cmdlets.ReadFields]::Split($_, " + count + ", " + flag + tail;
+    }
+
     /// <summary>
     /// The first statement of a background job run in a host process of its own whose shell offered it the compound's
     /// stdin: the job's stdin is that pipe (<c>BackgroundJobStdin.Adopt</c>; <paramref name="token"/> from
@@ -3185,11 +3206,10 @@ public static class PsBuild
 
     /// <summary>
     /// PowerShell expression for the separator `"$*"` / `"${a[*]}"` join with: the first character of IFS, a space
-    /// when IFS is unset (bash). A `local IFS=...` is a lexical `$IFS`, which wins over the shell variable and may be
-    /// empty (join with nothing); an empty `$env:IFS` cannot be told from unset (setting it removes it).
+    /// when IFS is unset, nothing when it is empty (bash). `local IFS=...` is the shell variable too, as any scalar local.
     /// </summary>
     public const string IfsJoinSeparator =
-        "$(& { $__psbash_ifs = if ($null -ne $IFS) { [string]$IFS } else { $env:IFS }; "
+        "$(& { $__psbash_ifs = $env:IFS; "
         + "if ($null -eq $__psbash_ifs) { ' ' } elseif ($__psbash_ifs.Length -eq 0) { '' } else { [PsBash.Cmdlets.BashWordFields]::FirstIfsCharacter($__psbash_ifs) } })";
 
     // ───────────────────────────── Special-variable mapping ────────────────────────────

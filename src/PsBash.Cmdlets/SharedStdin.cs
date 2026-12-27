@@ -250,4 +250,16 @@ public static class SharedStdinLine
     /// </summary>
     public static string? Next(object? stdin) =>
         SharedStdin.TryDequeueLine(stdin, out var line, out bool terminated) && terminated ? line : null;
+
+    /// <summary>
+    /// <see cref="Next"/> for a <c>read</c> without <c>-r</c>: a line that ends in a backslash is joined with the one after
+    /// it, and the result is <see cref="ReadFields.Escape"/>d.
+    /// </summary>
+    public static string? NextEscaped(object? stdin)
+    {
+        string? line = Next(stdin);
+        while (line is not null && ReadFields.Continues(line))
+            line = Next(stdin) is { } more ? line[..^1] + more : null;
+        return line is null ? null : ReadFields.Escape(line);
+    }
 }

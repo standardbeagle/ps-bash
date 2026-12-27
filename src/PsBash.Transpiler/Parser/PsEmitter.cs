@@ -152,7 +152,7 @@ public static partial class PsEmitter
     private static HashSet<string>? _collectScalarLocals;
 
     private static bool IsDynamicLocalName(string name)
-        => name != "IFS" && PsBuild.TryMapSpecialVar(name, braced: false, inDoubleQuote: false) is null
+        => PsBuild.TryMapSpecialVar(name, braced: false, inDoubleQuote: false) is null
            && !(_lexicalLocals?.Contains(name) ?? false);
     private const string EnvShadowPrefix = "__psbash_ea_";
 
@@ -2809,7 +2809,7 @@ public static partial class PsEmitter
         // Special case: while read VAR -> a labelled PowerShell loop over the lines (EmitWhileRead). It reads the shared
         // stdin cursor line by line (emitter-strategy.md "Stage stdin"), the same cursor `read`, `cat` and the other
         // readers in its body consume; only its own `< file` with a body that reads nothing iterates the records directly.
-        if (IsWhileRead(whileCmd.Cond, out var readVar, out var readIfs))
+        if (IsWhileRead(whileCmd.Cond, out var readVar, out var readOptions))
         {
             // Its ONLY redirect is its own input (`done < f`, `<<< "$s"`, a heredoc): read the source
             // straight into the loop header. bash runs this loop in the CURRENT shell (only a pipe makes
@@ -2823,7 +2823,7 @@ public static partial class PsEmitter
             {
                 string source = ReadLoopSource(only);
                 bool bodyReads = false;
-                string readLoop = EmitWhileRead(readVar, readIfs,
+                string readLoop = EmitWhileRead(readVar, readOptions,
                     () => { var b = EmitReadLoopBody(whileCmd.Body); bodyReads = b.Reads; return b.Text; },
                     () => bodyReads ? ReadLoopFeed.Shared : new ReadLoopFeed(ReadLoopFeedKind.Records, source));
                 // Inline (not a script block), so a `return` in a function's read loop still leaves the function.
@@ -2836,7 +2836,7 @@ public static partial class PsEmitter
             }
 
             // Otherwise as any compound: its own input (`done < in > out`) becomes the stdin scope its lines come from.
-            string loop = EmitCompoundBody(whileCmd.Redirects, () => EmitWhileRead(readVar, readIfs, whileCmd.Body));
+            string loop = EmitCompoundBody(whileCmd.Redirects, () => EmitWhileRead(readVar, readOptions, whileCmd.Body));
             return WithProcessSubAsText(true, () => ApplyCompoundRedirects(loop, whileCmd.Redirects));
         }
 
@@ -3884,10 +3884,12 @@ public static partial class PsEmitter
         s.Words.Length is 1 or 2 && GetLiteralValue(s.Words[0]) == "builtin" && _definedFunctions?.Contains("builtin") != true
         && (s.Words.Length == 1 || GetLiteralValue(s.Words[1]) == "--");
 
-    private static bool IsWhileRead(Command cond, out List<string> varNames, out string? ifs)
+    private static bool IsWhileRead(Command cond, out List<string> varNames, out ReadLoopOptions options)
     {
         varNames = new List<string>();
-        ifs = null;
+        options = default;
+        string? ifs = null;
+        bool raw = false;
         if (cond is not Command.Simple simple)
             return false;
         if (simple.Words.Length < 2)
@@ -3900,7 +3902,7 @@ public static partial class PsEmitter
         foreach (var pair in simple.EnvPairs)
         {
             if (pair.Name == "IFS")
-                ifs = pair.Value is null ? "" : GetLiteralValue(pair.Value) ?? (pair.Value.Parts.IsDefaultOrEmpty ? "" : null);   // `IFS= read`: an empty IFS
+                ifs = EmitAssignmentValue(pair.Value);
         }
         // Accept: read VAR  or  read -r VAR  or  read -r a b c.
         // EVERY non-flag word is a target variable — `read a b` splits the line
@@ -3917,8 +3919,19 @@ public static partial class PsEmitter
                 return false;
             if (val is not null && !val.StartsWith('-'))
                 varNames.Add(val);
+            else if (val is not null && val.Contains('r') && !val.StartsWith("--"))
+                raw = true;
         }
+        options = new ReadLoopOptions(ifs, raw);
         return varNames.Count > 0;
+    }
+
+    /// <summary>What a read loop's <c>read</c> asks for.</summary>
+    /// <param name="Ifs">The PowerShell expression of its <c>IFS=</c> prefix, or null for the shell's own <c>$IFS</c>.</param>
+    /// <param name="Raw"><c>-r</c>: a backslash is an ordinary character.</param>
+    private readonly record struct ReadLoopOptions(string? Ifs, bool Raw)
+    {
+        public bool KeepsWholeLine => Raw && Ifs is "''" or "\"\"";
     }
 
     /// <summary>The records of a read loop's own input redirect, as an array expression: the file's
@@ -3941,14 +3954,14 @@ public static partial class PsEmitter
     }
 
     /// <param name="varNames">The <c>read</c> variables, bound per line as loop variables.</param>
-    /// <param name="ifs">The loop's <c>IFS=</c> prefix value, or null for the default field split.</param>
+    /// <param name="options">The <c>read</c>'s <c>IFS=</c> prefix and <c>-r</c>.</param>
     /// <param name="body">The loop body.</param>
     /// <param name="sourceExpr">The records to iterate when the loop has its own input redirect
     /// (<see cref="ReadLoopSource"/>); null = the shared stdin cursor.</param>
     /// <param name="recordTail">With <paramref name="sourceExpr"/>: a statement run after each record's lines are all done
     /// (skipped by a <c>break</c> or <c>return</c> out of the record).</param>
-    private static string EmitWhileRead(List<string> varNames, string? ifs, Command body, string? sourceExpr = null, string? recordTail = null) =>
-        EmitWhileRead(varNames, ifs, () => EmitBody(body),
+    private static string EmitWhileRead(List<string> varNames, ReadLoopOptions options, Command body, string? sourceExpr = null, string? recordTail = null) =>
+        EmitWhileRead(varNames, options, () => EmitBody(body),
             () => sourceExpr is not null ? new ReadLoopFeed(ReadLoopFeedKind.Records, sourceExpr, recordTail) : ReadLoopFeed.Shared);
 
     /// <summary>Where a read loop takes its input from.</summary>
@@ -3981,10 +3994,10 @@ public static partial class PsEmitter
     }
 
     /// <param name="varNames">The <c>read</c> variables, bound per line as loop variables.</param>
-    /// <param name="ifs">The loop's <c>IFS=</c> prefix value, or null for the default field split.</param>
+    /// <param name="options">The <c>read</c>'s <c>IFS=</c> prefix and <c>-r</c>.</param>
     /// <param name="emitBody">Emits the loop body (run inside the loop's labels and bindings).</param>
     /// <param name="feedFor">The loop's input, decided once the body has been emitted.</param>
-    private static string EmitWhileRead(List<string> varNames, string? ifs, Func<string> emitBody, Func<ReadLoopFeed> feedFor)
+    private static string EmitWhileRead(List<string> varNames, ReadLoopOptions options, Func<string> emitBody, Func<ReadLoopFeed> feedFor)
     {
         // The `read` variables are this loop's bindings. Like every shell variable they live in the store, where the
         // body and the functions it calls read them; noted as loop variables, RC-7 word-splitting does not splat them
@@ -4020,20 +4033,19 @@ public static partial class PsEmitter
         // old approach text-rewrote every `$VAR` in the emitted body to `$_`, which
         // clobbered occurrences of the name inside single-quoted PS literals (e.g. a
         // bash `'has $line literal'` that must stay literal), corrupting output.
-        // A lone variable still has the IFS whitespace (space, tab) trimmed from both ends; `IFS= read` keeps the line.
-        var trimChars = new List<string>();
-        if (ifs is null || ifs.Contains(' ')) trimChars.Add("32");
-        if (ifs is null || ifs.Contains('\t')) trimChars.Add("9");
-        string bind = varNames.Count == 1
-            ? trimChars.Count == 0
-                ? BindLoopVariable(varNames[0], "$_")
-                : BindLoopVariable(varNames[0], $"$_.Trim([char[]]@({string.Join(",", trimChars)}))")
-            : BuildReadFieldBindings(varNames, ifs);
+        // The fields are cut at run time by the splitter the `read` builtin uses (ReadFields): the shell's $IFS is known only then.
+        string bind = options.KeepsWholeLine && varNames.Count == 1
+            ? BindLoopVariable(varNames[0], "$_")
+            : varNames.Count == 1
+                ? BindLoopVariable(varNames[0], PsBuild.ReadFields(1, escaped: !options.Raw, options.Ifs))
+                : "$__psbash_readf = " + PsBuild.ReadFields(varNames.Count, escaped: !options.Raw, options.Ifs) + "; "
+                    + string.Concat(varNames.Select((v, i) => BindLoopVariable(v, $"$__psbash_readf[{i}]")));
 
         // The lines of one record (BashRuntime.ReadLoopLines): its text, the trailing newline dropped, split, and the CR of
         // a CRLF ending dropped (PsBash.Core.CrLf: `while read -r l; do …; done < f` of a Windows file kept a CR per line).
         string rec = "$__psbash_rec" + depth;
-        string lines = $"[PsBash.Cmdlets.BashRuntime]::ReadLoopLines({rec})";
+        string joiner = ReadLoopJoinerVar(depth);
+        string lines = options.Raw ? $"[PsBash.Cmdlets.BashRuntime]::ReadLoopLines({rec})" : $"{joiner}.Lines({rec})";
         // Each pass starts after `read` succeeded: the body's `$?` is 0 (not the previous pass's last status).
         string inner = $":{lineLabel} foreach ($_ in {lines}) {{ {PsBuild.SetStatus(0)}; {bind}{bodyText} }}";
 
@@ -4047,93 +4059,16 @@ public static partial class PsEmitter
         string atEof = string.Concat(varNames.Select(v => BindLoopVariable(v, "''")));
         string loop;
         if (feed.Kind == ReadLoopFeedKind.Shared)
-            loop = $":{recLabel}r while ($null -ne ({rec} = {PsBuild.SharedStdinNextLine})) {{ :{lineLabel} foreach ($_ in @({rec})) {{ {PsBuild.SetStatus(0)}; {bind}{bodyText} }} }}";
+            loop = $":{recLabel}r while ($null -ne ({rec} = {(options.Raw ? PsBuild.SharedStdinNextLine : PsBuild.SharedStdinNextEscapedLine)})) {{ :{lineLabel} foreach ($_ in @({rec})) {{ {PsBuild.SetStatus(0)}; {bind}{bodyText} }} }}";
         else
             loop = feed.RecordTail is null
-                ? $":{recLabel}r foreach ({rec} in {feed.Records}) {{ {inner} }}"
+                ? $"{(options.Raw ? "" : $"{joiner} = {PsBuild.NewReadLoopJoiner}; ")}:{recLabel}r foreach ({rec} in {feed.Records}) {{ {inner} }}"
                 : $":{recLabel}r foreach ({rec} in {feed.Records}) {{ {inner}; {feed.RecordTail} }}";
         return $":{recLabel} do {{ {loop}; {atEof}}} while ($false)";
     }
 
-    /// <summary>
-    /// Bind one input line across the several variables of `read a b c`. Bash splits
-    /// the line on IFS after stripping leading/trailing whitespace, gives one field to
-    /// each variable in turn, and the LAST variable absorbs everything remaining
-    /// (separators included). Variables past the end of the field list get "".
-    /// `-split &lt;ifs&gt;, N` reproduces exactly that remainder rule with its limit
-    /// argument; the pre-trim is what stops a leading space from producing a spurious
-    /// empty first field.
-    ///
-    /// <paramref name="ifs"/> is the literal separator from the `IFS=` prefix on the
-    /// read command (`null` when absent → default whitespace splitting). A
-    /// non-whitespace IFS is compiled into the same delimiter regex the runtime read
-    /// cmdlet builds (<c>InvokeBashReadCommand.SplitByIfsForRead</c>), so the fast
-    /// path and the `read` builtin cannot drift.
-    /// </summary>
-    private static string BuildReadFieldBindings(List<string> varNames, string? ifs)
-    {
-        var sb = new StringBuilder();
-        sb.Append("$__psbash_readline = ($_ -replace '^\\s+|\\s+$',''); ");
-        if (string.IsNullOrEmpty(ifs) || IsAllWhitespaceIfs(ifs))
-        {
-            // Default (or all-whitespace) IFS: fold runs of whitespace, trim ends.
-            // `@(...)`, never `$(...)`: a subexpression collapses a ONE-element result
-            // to a scalar string, and `$str[0]` is then its first CHARACTER — a line
-            // with a single field bound `a` to "s" instead of "solo". The array
-            // subexpression also keeps the empty branch an empty array rather than $null.
-            sb.Append("$__psbash_readf = @(if ($__psbash_readline -eq '') { @() } else { ");
-            sb.Append($"$__psbash_readline -split '\\s+', {varNames.Count} }}); ");
-        }
-        else
-        {
-            // Custom (non-whitespace) IFS: build the same delimiter regex the
-            // runtime read cmdlet uses (`SplitByIfsForRead`) and split with a count
-            // limit so the LAST variable keeps every remaining character,
-            // separators included — bash `IFS=, read a b` on `1,2,3` gives b="2,3".
-            // A whitespace IFS char folds runs; a non-whitespace IFS char is its own
-            // delimiter (empty fields preserved between adjacent ones).
-            sb.Append("$__psbash_readf = @(if ($__psbash_readline -eq '') { @() } else { ");
-            sb.Append($"$__psbash_readline -split {PsBuild.SingleQuote(BuildIfsReadDelimiterRegex(ifs))}, {varNames.Count} }}); ");
-        }
-        for (int i = 0; i < varNames.Count; i++)
-        {
-            sb.Append(BindLoopVariable(varNames[i], $"$(if ($__psbash_readf.Count -gt {i}) {{ $__psbash_readf[{i}] }} else {{ '' }})"));
-        }
-        return sb.ToString();
-    }
-
-    /// <summary>
-    /// The PowerShell regex that splits a line on a custom (non-whitespace) IFS,
-    /// mirroring the runtime <c>InvokeBashReadCommand.SplitByIfsForRead</c>
-    /// delimiter construction. Whitespace IFS chars come through as a character
-    /// class with run-folding (<c>[ \t]+</c>); each non-whitespace IFS char is a
-    /// single-character delimiter that may be padded by whitespace IFS.
-    /// </summary>
-    private static string BuildIfsReadDelimiterRegex(string ifs)
-    {
-        var ws = new StringBuilder();
-        var nonWs = new StringBuilder();
-        foreach (var c in ifs)
-        {
-            if (char.IsWhiteSpace(c)) ws.Append(System.Text.RegularExpressions.Regex.Escape(c.ToString()));
-            else nonWs.Append(System.Text.RegularExpressions.Regex.Escape(c.ToString()));
-        }
-        string? wsCls = ws.Length > 0 ? "[" + ws + "]" : null;
-        string nonWsCls = "[" + nonWs + "]";
-        if (wsCls is null)
-            return nonWsCls;
-        if (nonWs.Length == 0)
-            return wsCls + "+";
-        return $"{wsCls}*{nonWsCls}{wsCls}*|{wsCls}+";
-    }
-
-    /// <summary>True when every char of <paramref name="ifs"/> is whitespace.</summary>
-    private static bool IsAllWhitespaceIfs(string ifs)
-    {
-        foreach (var c in ifs)
-            if (!char.IsWhiteSpace(c)) return false;
-        return ifs.Length > 0;
-    }
+    /// <summary>The variable that holds a read loop's line joiner (no <c>-r</c>); a streamed stage makes it before the first record.</summary>
+    private static string ReadLoopJoinerVar(int depth) => "$__psbash_rj" + depth;
 
     private static string? ExtractArithVar(ArithmeticSyntax? init) =>
         init?.Root is ArithmeticExpr.Assignment assignment ? assignment.Name : null;
@@ -5537,7 +5472,7 @@ public static partial class PsEmitter
                 continue;
             }
 
-            // A scalar is the shell variable unless the function holds the name as a lexical local (IFS, a local array):
+            // A scalar is the shell variable unless the function holds the name as a lexical local (a local array):
             // a top-level `local` (no function to scope it) is not a PowerShell variable either.
             string varPrefix = cmd.IsLocal && (_lexicalLocals?.Contains(pair.Name) ?? false) ? "$" : "$env:";
 
@@ -11222,7 +11157,7 @@ public static partial class PsEmitter
             // Glued to a literal (`ref=$ref`) a bare `$a['2']` would expand only `$a`.
             return !inDoubleQuote && elem.StartsWith('$') && !elem.StartsWith("$(") ? "$(" + elem + ")" : elem;
         }
-        // A function's lexical local (a local array, IFS) is its PowerShell variable; in a background job's body a loop
+        // A function's lexical local (a local array) is its PowerShell variable; in a background job's body a loop
         // variable is the job's copy. Any other variable, a loop variable included, is the shell variable.
         if (IsJobCaptured(name) || (_lexicalLocals is not null && _lexicalLocals.Contains(name)))
             return $"${name}";
@@ -14057,7 +13992,7 @@ public static partial class PsEmitter
 
         // `producer | while read l; do ...; done` (no input redirect of its own, which would replace the pipe).
         if (cmd is Command.While { IsUntil: false } readStage && !HasOwnStdin(readStage.Redirects)
-            && IsWhileRead(readStage.Cond, out var readVars, out var readIfs))
+            && IsWhileRead(readStage.Cond, out var readVars, out var readOptions))
         {
             // A body that reads nothing: the loop handles each record as it arrives (a process block), not the collected
             // input after the producer has finished, behind the gate that stops the producer once the loop is done
@@ -14072,7 +14007,7 @@ public static partial class PsEmitter
             bool stream = false;
             string loop = Body(() =>
             {
-                string text = EmitWhileRead(readVars, readIfs,
+                string text = EmitWhileRead(readVars, readOptions,
                     () =>
                     {
                         if (!canStream) return WithStdinScope(true, () => Emit(readStage.Body));
@@ -14088,7 +14023,8 @@ public static partial class PsEmitter
             if (stream)
             {
                 gated = true;
-                var streamed = new StringBuilder(PsBuild.StreamingReadLoopStage(gate, "$__psbash_ws" + depth, loop));
+                var streamed = new StringBuilder(PsBuild.StreamingReadLoopStage(gate, "$__psbash_ws" + depth, loop,
+                    begin: readOptions.Raw ? "" : ReadLoopJoinerVar(depth) + " = " + PsBuild.NewReadLoopJoiner + "; "));
                 AppendRedirectTail(streamed, readStage.Redirects);
                 return streamed.ToString();
             }

@@ -3497,22 +3497,20 @@ public class PsEmitterTests
         // b="beta gamma".
         var result = PsEmitter.Transpile("while read -r a b; do echo \"$a\"; done < f");
 
-        Assert.Contains("BashVariableStore]::Set('a', [string]($(if ($__psbash_readf.Count -gt 0) { $__psbash_readf[0] } else { '' })))", result);
-        Assert.Contains("BashVariableStore]::Set('b', [string]($(if ($__psbash_readf.Count -gt 1) { $__psbash_readf[1] } else { '' })))", result);
-        // The limit argument is what gives the LAST variable the remainder.
-        Assert.Contains("-split '\\s+', 2", result);
+        Assert.Contains("$__psbash_readf = [PsBash.Cmdlets.ReadFields]::Split($_, 2, $false); ", result);
+        Assert.Contains("BashVariableStore]::Set('a', [string]($__psbash_readf[0]))", result);
+        Assert.Contains("BashVariableStore]::Set('b', [string]($__psbash_readf[1]))", result);
     }
 
-    [Fact]
-    public void Transpile_WhileReadMultipleVars_UsesArraySubexpressionNotDollar()
+    [Theory]
+    [InlineData("while IFS='|' read -r a b; do echo; done < f", "::Split($_, 2, $false, '|')")]
+    [InlineData("while IFS=: read -r a b; do echo; done < f", "::Split($_, 2, $false, ")]
+    [InlineData("while IFS=$sep read -r a b; do echo; done < f", "::Split($_, 2, $false, \"$env:sep\")")]
+    [InlineData("while read a b; do echo; done < f", "::Split($_, 2, $true)")]
+    public void Transpile_WhileRead_HandsItsIfsPrefixToTheSplitter(string bash, string expected)
     {
-        // `$( … )` collapses a ONE-element split to a scalar string, and `$str[0]`
-        // is then its first CHARACTER — a single-field line bound `a` to "s"
-        // instead of "solo". Must be the array subexpression `@( … )`.
-        var result = PsEmitter.Transpile("while read -r a b; do echo \"$a\"; done < f");
-
-        Assert.Contains("$__psbash_readf = @(", result);
-        Assert.DoesNotContain("$__psbash_readf = $(", result);
+        // REGRESSION: a quoted or expanded separator was not a literal word and fell back to splitting on blanks.
+        Assert.Contains(expected, PsEmitter.Transpile(bash));
     }
 
     [Fact]
@@ -3521,7 +3519,7 @@ public class PsEmitterTests
         // Guard the narrow claim: the one-variable form is unchanged (no split).
         var result = PsEmitter.Transpile("while read -r l; do echo \"$l\"; done < f");
 
-        Assert.Contains("BashVariableStore]::Set('l', [string]($_.Trim([char[]]@(32,9))))", result);
+        Assert.Contains("BashVariableStore]::Set('l', [string]([PsBash.Cmdlets.ReadFields]::One($_, $false)))", result);
         Assert.DoesNotContain("__psbash_readf", result);
     }
 
@@ -3825,7 +3823,7 @@ public class PsEmitterTests
         // literals); at end of input it is set to "" as bash's failing `read` does, which a `break` (to the outer
         // label) skips.
         Assert.Equal(
-            ":__psbash_l0 do { :__psbash_l0r while ($null -ne ($__psbash_rec0 = [PsBash.Cmdlets.SharedStdinLine]::Next($global:__BashStdIn))) { :__psbash_lc0 foreach ($_ in @($__psbash_rec0)) { $global:LASTEXITCODE = 0; [PsBash.Cmdlets.BashVariableStore]::Set('line', [string]($_.Trim([char[]]@(32,9)))); Invoke-BashEcho $env:line } }; [PsBash.Cmdlets.BashVariableStore]::Set('line', [string]('')); } while ($false)",
+            ":__psbash_l0 do { :__psbash_l0r while ($null -ne ($__psbash_rec0 = [PsBash.Cmdlets.SharedStdinLine]::NextEscaped($global:__BashStdIn))) { :__psbash_lc0 foreach ($_ in @($__psbash_rec0)) { $global:LASTEXITCODE = 0; [PsBash.Cmdlets.BashVariableStore]::Set('line', [string]([PsBash.Cmdlets.ReadFields]::One($_, $true))); Invoke-BashEcho $env:line } }; [PsBash.Cmdlets.BashVariableStore]::Set('line', [string]('')); } while ($false)",
             result);
     }
 
@@ -3845,7 +3843,7 @@ public class PsEmitterTests
         // prints it verbatim), so the emitted single-quoted string must be untouched.
         var result = PsEmitter.Transpile("while read line; do echo 'lit=$line'; done");
 
-        Assert.Contains("BashVariableStore]::Set('line', [string]($_.Trim([char[]]@(32,9))));", result);
+        Assert.Contains("BashVariableStore]::Set('line', [string]([PsBash.Cmdlets.ReadFields]::One($_, $true)));", result);
         Assert.Contains("'lit=$line'", result);   // literal preserved, NOT rewritten to $_
         Assert.DoesNotContain("'lit=$_'", result);
     }
@@ -5905,7 +5903,7 @@ public class PsEmitterTests
     {
         var result = PsEmitter.Transpile("while read -r line; do echo $line; done");
         Assert.Contains(":__psbash_l0r while ($null -ne ($__psbash_rec0 = " + PsBuild.SharedStdinNextLine + "))", result);
-        Assert.Contains("BashVariableStore]::Set('line', [string]($_", result);
+        Assert.Contains("BashVariableStore]::Set('line', [string]([PsBash.Cmdlets.ReadFields]::One($_, $false)))", result);
     }
 
     // read -p "prompt" VAR -> Invoke-BashRead -p "prompt" VAR
@@ -6988,8 +6986,10 @@ public class PsEmitterTests
         // A loop over its own input's records (a body that reads nothing) splits each record into lines in the runtime
         // (BashRuntime.ReadLoopLines: one final newline dropped, a CRLF's CR dropped), never in emitted text: the
         // emitted `-split "`n"` kept a CR at the end of every line of a Windows file.
-        var result = PsEmitter.Transpile("while read x; do echo $x; done < f");
+        var result = PsEmitter.Transpile("while read -r x; do echo $x; done < f");
         Assert.Contains("foreach ($_ in [PsBash.Cmdlets.BashRuntime]::ReadLoopLines($__psbash_rec", result);
+        // Without -r a backslash may join a line to the next one, so the lines come from the joiner.
+        Assert.Contains(".Lines($__psbash_rec", PsEmitter.Transpile("while read x; do echo $x; done < f"));
         Assert.DoesNotContain(@"-split ""`n""", result);
     }
 
@@ -8480,8 +8480,7 @@ public class PsEmitterTests
         // gave the whole line to the first variable.
         var result = PsEmitter.Transpile("while IFS=: read -r a b; do echo $a; done")!;
 
-        Assert.Contains("-split '[:]'", result);
-        Assert.DoesNotContain("-split '\\s+', 2", result);
+        Assert.Contains("[PsBash.Cmdlets.ReadFields]::Split($_, 2, $false, \":\")", result);
     }
 
     [Fact]

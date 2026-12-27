@@ -582,20 +582,13 @@ targets, here-strings. An unquoted `$x` / `$(cmd)` result is split and expanded 
 
 - `read [-r] [-p "prompt"] VAR` -> `Invoke-BashRead [-p "prompt"] VAR` (the
   runtime cmdlet sets `$VAR` in the caller's scope via `Set-Variable -Scope 1`).
-- **`while read a b …` binds EVERY name**, not just the last. The line is trimmed and
-  split with a count limit, whose last field reproduces bash's rule that the LAST
-  variable absorbs the remainder; names past the end of the field list get `''`.
-  The splitter is built from the command's `IFS=` prefix: `null` or an all-whitespace
-  IFS folds runs of whitespace (`-split '\s+', N`); a custom IFS becomes the same
-  delimiter regex the runtime read cmdlet builds (`InvokeBashReadCommand.SplitByIfsForRead`),
-  so `while IFS=: read -r a b` splits on `:` and the fast path cannot drift from the
-  `read` builtin. The field array must be built with `@( … )` — a `$( … )`
-  subexpression collapses a one-element split to a scalar string, and `$str[0]` is
-  then its first *character*. The single-variable form keeps the direct
-  `${VAR} = $_` binding.
-- A bare `IFS=, read -r a b c` (not a loop) is a normal simple command; the
-  `IFS=` env pair wraps it, and the runtime cmdlet reads `$IFS` and applies
-  `SplitByIfsForRead` for the multi-variable remainder rule.
+- **Fields are cut in one place**, `ReadFields` (Cmdlets), at run time: the `read` builtin and the `while read` loop
+  both call it, so they cannot drift. It gets the command's `IFS=` prefix as an expression (`IFS='|'`, `IFS=$sep`),
+  else it reads the shell's `$IFS`. The last variable takes the rest of the line with its separators, less one
+  separator that ends a single last field (`IFS=: read a b` on `1:2:` is `1`, `2`); names past the end get `''`.
+  `while IFS= read -r l` needs no cutting and binds `$_` as it is.
+- **Without `-r`** a backslash quotes the next character (it is no separator and is not trimmed) and joins a line with
+  the next one: `ReadFields.Escape`, `SharedStdinLine.NextEscaped`, and `ReadLoopJoiner` for a loop over records.
 - A **compound used as a pipe target** (`echo hi | { read y; …; }`) opens a *stdin scope*
   — see "Compound-command stdin" below — so the body runs ONCE with the piped records
   available to `read` AND to every other stdin-reading command (bash's fd-0 semantics).

@@ -88,7 +88,7 @@ public class StageStdinMatrixTests
         {
             Assert.DoesNotContain(PsBuild.PipeGate, ps);
             Assert.Contains("& { " + ScopeOpen, ps);
-            Assert.Contains(PsBuild.SharedStdinNextLine, ps);
+            Assert.Contains(PsBuild.SharedStdinNextEscapedLine, ps);
         }
         else
         {
@@ -121,7 +121,7 @@ public class StageStdinMatrixTests
     {
         var ps = T(bash);
 
-        Assert.Contains(PsBuild.SharedStdinNextLine, ps);
+        Assert.Contains(PsBuild.SharedStdinNextEscapedLine, ps);
         Assert.DoesNotContain(PsBuild.PipeGate, ps);
         AssertEveryInputIsAPrimitive(bash, ps);
     }
@@ -197,7 +197,7 @@ public class StageStdinMatrixTests
         Assert.False(ps.Contains(PsBuild.PipeGate, System.StringComparison.Ordinal),
             $"`{reader}` may read the loop's stdin, but the loop streams per record (its reader would see none of it):\n{ps}");
         Assert.Contains("& { " + ScopeOpen, ps);
-        Assert.Contains(PsBuild.SharedStdinNextLine, ps);
+        Assert.Contains(PsBuild.SharedStdinNextEscapedLine, ps);
         AssertEveryInputIsAPrimitive(bash, ps);
     }
 
@@ -208,7 +208,7 @@ public class StageStdinMatrixTests
     {
         var ps = T(ReaderPrelude + "while read l; do " + reader + "; echo \"$l\"; done < in.txt");
 
-        Assert.True(ps.Contains(PsBuild.SharedStdinNextLine, System.StringComparison.Ordinal),
+        Assert.True(ps.Contains(PsBuild.SharedStdinNextEscapedLine, System.StringComparison.Ordinal),
             $"`{reader}` may read the loop's input, but the loop iterates the file's records inline:\n{ps}");
     }
 
@@ -280,7 +280,7 @@ public class StageStdinMatrixTests
         var ps = T(bash);
 
         Assert.DoesNotContain(PsBuild.PipeGate, ps);
-        Assert.Contains(PsBuild.SharedStdinNextLine, ps);
+        Assert.Contains(PsBuild.SharedStdinNextEscapedLine, ps);
     }
 
     /// <summary>
