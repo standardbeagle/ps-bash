@@ -4197,7 +4197,7 @@ public class PsEmitterTests
         Assert.Contains("try { $($__psbash_cd_target = '/tmp'", result);
         Assert.Contains("&& Invoke-BashPwd } catch [PsBash.Cmdlets.BashParamErrorException] { ", result);
         Assert.EndsWith("Set-PSDebug -Off } }"
-            + " } }); $(if (-not $? -or $global:LASTEXITCODE -ne 0) { Write-Error '' -ErrorAction SilentlyContinue }) && Invoke-BashPwd", result);
+            + " } }); " + PsBuild.SignalFailIfNonZero() + " && Invoke-BashPwd", result);
     }
 
     [Theory]

@@ -13313,8 +13313,9 @@ public static partial class PsEmitter
                     ? PsBuild.Subexpr(compoundText)
                     : compoundText);
                 // A `$( … )` operand never propagates $? (see the pipeline case), so `(exit 4) ||
-                // echo fb` never fell back: bridge the exit code.
-                if (!isFinal) sb.Append("; " + PsBuild.SignalFailIfFailed());
+                // echo fb` never fell back: bridge the exit code. Only the exit code: $? may still hold the error of an
+                // earlier stage of the pipeline the body ends in (`{ cat nofile 2>/dev/null | head; } || echo X`).
+                if (!isFinal) sb.Append("; " + PsBuild.SignalFailIfNonZero());
             }
             }
             finally
