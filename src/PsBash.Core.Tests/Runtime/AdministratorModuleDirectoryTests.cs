@@ -43,6 +43,7 @@ public sealed class AdministratorModuleDirectoryTests : IDisposable
 
     [SkippableTheory]
     [InlineData(FileSystemRights.WriteData)]
+    [InlineData(FileSystemRights.AppendData)]
     [InlineData(FileSystemRights.Delete)]
     [InlineData(FileSystemRights.ChangePermissions)]
     public void ADirectorySomebodyElseCanChange_IsRefused(FileSystemRights right)

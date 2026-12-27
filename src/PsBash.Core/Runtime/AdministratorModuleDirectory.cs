@@ -20,8 +20,7 @@ internal static class AdministratorModuleDirectory
 
     // Generic write and generic all have no name in FileSystemRights.
     private const FileSystemRights Changes = (FileSystemRights)0x50000000
-        | FileSystemRights.WriteData | FileSystemRights.AppendData | FileSystemRights.WriteAttributes
-        | FileSystemRights.WriteExtendedAttributes | FileSystemRights.Delete | FileSystemRights.DeleteSubdirectoriesAndFiles
+        | FileSystemRights.Write | FileSystemRights.Delete | FileSystemRights.DeleteSubdirectoriesAndFiles
         | FileSystemRights.ChangePermissions | FileSystemRights.TakeOwnership;
 
     /// <summary>The path, from Windows itself: the <c>ProgramFiles</c> variable is not asked.</summary>
