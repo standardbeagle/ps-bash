@@ -119,8 +119,9 @@ jobs:
       # Who sends which signal, uploaded only when this job fails or its agent disappears; the action says why.
       - uses: ./.github/actions/signal-recorder
         if: >-
-          matrix.suite == 'Shell' && runner.os == 'macOS' &&
+          matrix.suite != 'Units' && runner.os == 'macOS' &&
           (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        with: { suite: '${{ matrix.suite }}' }
         continue-on-error: true # Not blocking because the recorder is evidence about the machine, not a test.
         timeout-minutes: 1
 
