@@ -13,7 +13,8 @@ Uses the Bash calls of recorded Claude Code sessions as a test set for ps-bash. 
 
 `--layers read,compact` runs some of them; `--commands-only MODEL` takes a model's commands without its sessions' text.
 Instead of the transcripts the first argument can be a folder `extract.py` has filled, so that extracting and replaying can happen
-on different machines. `corpus-replay show <set> <id>` prints a recorded call. `CORPUS_REPO_REV` pins the repository copy, so that
+on different machines. `corpus-replay show <set> <id>` prints a recorded call; `corpus-replay one` explains how layer 1
+reads the command on its stdin. `CORPUS_REPO_REV` pins the repository copy, so that
 the same calls give the same cases while ps-bash changes. Needs the .NET SDK, Python 3, and for `live` also docker and clang.
 
 ## Safety

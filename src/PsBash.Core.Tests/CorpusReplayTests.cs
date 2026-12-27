@@ -20,6 +20,9 @@ public class CorpusReplayTests
     [InlineData("show() { head -n \"$1\" a.txt; }; show 3")]
     [InlineData("git ls-files | xargs -n 1 basename")]
     [InlineData("awk '$1 > 3 {print $2}' a.txt")]
+    [InlineData("sed -n '10,20p;/foo/,+3{s|a/b|c|gp;d}' a.txt")]
+    [InlineData("sed -E -e 's/(a|b)+/\\1/' -e '$d' a.txt")]
+    [InlineData("a[1]=2; b=$((a[1] * (3 + 1))); echo $b")]
     public void ReadingCommand_MayRun(string command) => Assert.Null(Refusal(command));
 
     [Theory]
@@ -66,6 +69,28 @@ public class CorpusReplayTests
     [InlineData("git -c core.pager=x log")]
     [InlineData("git diff --output=x")]
     [InlineData("PATH=. cat a")]
+    [InlineData("PATH=.; cat a")]
+    [InlineData("export PATH=.; cat a")]
+    [InlineData("read PATH < a; cat a")]
+    [InlineData("a[$(rm a)]=1")]
+    [InlineData("cat <<X\n$((1+1)) $(rm a)\nX")]
+    [InlineData("echo $(( $((1)) + $(rm a) ))")]
+    [InlineData("echo ${x/$((1))/$(rm a)}")]
+    [InlineData("case $x in $((1))$(rm a)) ;; esac")]
+    [InlineData("echo {a,$((1))$(rm a)}")]
+    [InlineData("find . -exec test -f {} \\; -exec rm {} +")]
+    [InlineData("rm() { :; }; find . -exec rm {} +")]
+    [InlineData("rm() { :; }; command rm a")]
+    [InlineData("sed -n -e 1p -e \"$script\" a.txt")]
+    [InlineData("sed 's|a|date|e' a.txt")]
+    [InlineData("sed 's|a|b|w out' a.txt")]
+    [InlineData("sed 'e id' a.txt")]
+    [InlineData("sed '1{e id\n}' a.txt")]
+    [InlineData("sed -s -i.bak p a.txt")]
+    [InlineData("git -ccore.pager=x log")]
+    [InlineData("git --config-env=core.pager=X log")]
+    [InlineData("git --exec-path=/tmp/case log")]
+    [InlineData("git --git-dir=/tmp/case log")]
     [InlineData("cat < /dev/tcp/localhost/80")]
     [InlineData("tail -f a.log")]
     [InlineData("f() { rm a; }; f")]
@@ -100,6 +125,9 @@ public class CorpusReplayTests
                 new { type = "system", subtype = "compact_boundary" },
                 Call("m2", "t2", "new-model", "rm -rf /home/someone/project"), // logged again
                 Call("m3", "t3", "old-model", "ls"),
+                Call("m4", "t4", "new-model", "cat \"$dir/secret/plan.md\"; exit 1"),
+                Result("t4", string.Concat(Enumerable.Range(0, 400).Select(i => $"plain row {i} holds word{i}x\n")), failed: true),
+                Call("m5", "t5", "new-model", "grep word150x a"), // a line that was left out
             };
             var text = string.Join('\n', lines.Select(l => JsonSerializer.Serialize(l))) + "\n";
             File.WriteAllText(Path.Combine(transcripts, "a.jsonl"), text);
@@ -114,10 +142,10 @@ public class CorpusReplayTests
             python.WaitForExit();
 
             Assert.Equal(0, python.ExitCode);
-            Assert.Contains("calls of new-model: 2", printed);
-            Assert.Contains("repeats of new-model: 4", printed);
+            Assert.Contains("calls of new-model: 4", printed);
+            Assert.Contains("repeats of new-model: 6", printed);
             var events = Event.Read(Path.Combine(set, "events.jsonl.gz")).ToList();
-            Assert.Equal(["t1", "t2"], events.Where(e => e.Kind == "call").Select(e => e.Id));
+            Assert.Equal(["t1", "t2", "t4", "t5"], events.Where(e => e.Kind == "call").Select(e => e.Id));
             var failure = Assert.Single(events, e => e.Kind == "out" && e.Id == "t2");
             Assert.Equal(3, failure.Code);
             Assert.DoesNotContain("hunter2", failure.Text);
@@ -127,12 +155,16 @@ public class CorpusReplayTests
                 File.WriteAllLines(Path.Combine(repository, name), Enumerable.Range(0, 200).Select(i => $"line number {i}"));
             PickLayer.Run(Path.Combine(set, "events.jsonl.gz"), work, repository);
 
-            var chosen = Assert.Single(File.ReadAllLines(Path.Combine(work, "cases.jsonl")));
-            Assert.Equal("cat /repo/a.md | head -5", JsonDocument.Parse(chosen).RootElement.GetProperty("cmd").GetString());
+            var chosen = File.ReadAllLines(Path.Combine(work, "cases.jsonl")).Select(l => JsonDocument.Parse(l).RootElement.GetProperty("cmd").GetString()!).ToList();
+            Assert.Equal("cat /repo/a.md | head -5", chosen[0]);
+            Assert.DoesNotContain(chosen, c => c.Contains("secret"));
             Assert.Contains("program rm", File.ReadAllText(Path.Combine(work, "pick.txt")));
 
             CompactLayer.Run(Path.Combine(set, "events.jsonl.gz"), work);
             Assert.Contains("## new-model", File.ReadAllText(Path.Combine(work, "compact.txt")));
+            var loss = Assert.Single(File.ReadAllLines(Path.Combine(work, "compact-losses.tsv")));
+            Assert.StartsWith("t4\t", loss);
+            Assert.EndsWith("\tname\tword150x", loss);
         }
         finally { Directory.Delete(work, recursive: true); }
     }

@@ -32,14 +32,31 @@ def sorted_copy(source, target):
     grep -r and find print names as the file system lists them, ps-bash sorts; both are right, and with `| head` the results
     share no line. A memory file system lists the newest name first, so names are made in reverse.
     """
-    os.mkdir(target)
-    for name in sorted(os.listdir(source), key=os.fsencode, reverse=True):
-        a, b = os.path.join(source, name), os.path.join(target, name)
-        if os.path.isdir(a) and not os.path.islink(a):
-            sorted_copy(a, b)
+    os.makedirs(target, exist_ok=True)
+    names = sorted(os.listdir(source), key=os.fsencode, reverse=True)
+    folders = [n for n in names if os.path.isdir(os.path.join(source, n)) and not os.path.islink(os.path.join(source, n))]
+    for name in names:  # every name of this folder, before anything is put below them
+        if name in folders:
+            os.mkdir(os.path.join(target, name))
         else:
-            shutil.copy2(a, b, follow_symlinks=False)
+            shutil.copy2(os.path.join(source, name), os.path.join(target, name), follow_symlinks=False)
+    for name in folders:
+        sorted_copy(os.path.join(source, name), os.path.join(target, name))
     shutil.copystat(source, target)
+
+
+# Programs a difference can be put down to, for naming its cause.
+TOOLS = set("""awk basename cat cmp column comm cut diff dirname du expand file find fmt fold git grep head jq join ls md5sum nl od
+paste printf read readlink realpath rev rg sed seq sha256sum sort stat strings tac tail tr tree uniq wc xargs xxd""".split())
+
+
+DOCUMENTED = "same but for a documented difference"
+
+
+def without_documented(text):
+    """What docs/specs/intentional-differences.md lists: a line's CR, a mark at the start of a file, the name of <( )."""
+    text = text.replace("\r\n", "\n").replace("\ufeff", "")
+    return re.sub(r"/dev/fd/\d+|\S*/proc-sub/psub-[\w-]+", "/dev/fd/N", text)
 
 
 def shape(line):
@@ -49,7 +66,7 @@ def shape(line):
 
 def cause(result):
     """A short name for the kind of fault: which results differ, and how."""
-    if "bash" not in result:
+    if "bash" not in result or result["verdict"] == DOCUMENTED:
         return result["verdict"]
     if result["got"] is None:
         return "ps-bash hangs"
@@ -71,10 +88,20 @@ def cause(result):
             ways.append(f"stdout: {way}")
     if result["bash"][2] != result["got"][2]:
         ways.append(f"exit {result['bash'][2]} -> {result['got'][2]}")
-    # The programs of the command, for a difference on stdout: the text itself says little.
-    names = re.findall(r"(?:^|[|;&({]|\$\(|\bdo|\bthen)\s*([a-z][\w-]*)", result["cmd"]) if ways and ways[0].startswith("stdout: ") else []
-    names = sorted(set(names) - {"cd", "echo", "for", "while", "if", "do", "done", "then", "fi", "true", "printf", "head"})
-    return (" + ".join(ways) or "bytes that are not text") + (" | " + " ".join(names[:3]) if names else "")
+    # The last program that can have made the text, for a difference on stdout: the text itself says little.
+    names = [n for n in re.findall(r"[a-z][\w-]*", result["cmd"]) if n in TOOLS] if ways and ways[0].startswith("stdout: ") else []
+    return (" + ".join(ways) or "bytes that are not text") + (" | " + names[-1] if names else "")
+
+
+def complete(output):
+    """The results up to the first line that is not one: a container that is killed can end in the middle of a line."""
+    got = []
+    for line in output.splitlines():
+        try:
+            got.append(json.loads(line))
+        except ValueError:
+            break
+    return got
 
 
 def main():
@@ -88,14 +115,9 @@ def main():
     args = ap.parse_args()
     os.umask(0o077)
     image = f"ps-bash-corpus-replay:{os.getpid()}"
-    build(image, args.bin)
-    shelf = tempfile.mkdtemp(prefix="ps-bash-corpus-", dir="/dev/shm")
-    os.chmod(shelf, 0o755)
-    os.umask(0o022)
-    sorted_copy(args.repo, os.path.join(shelf, "repo"))
-    os.umask(0o077)
     with open(args.cases, encoding="utf-8") as f:
         cases = f.read().splitlines()
+    shelf = tempfile.mkdtemp(prefix="ps-bash-corpus-", dir="/dev/shm")
     todo, lock, results = iter(enumerate(cases)), threading.Lock(), {}
     kinds, quiet, stop, broken = set(), [0], threading.Event(), []
 
@@ -105,26 +127,31 @@ def main():
 
     def work():
         while batch := take(50):
-            command = ["docker", "run", "--rm", "-i", "--network", "none", "--read-only", "--cap-drop", "ALL",
+            name = f"ps-bash-corpus-{os.getpid()}-{batch[0][0]}"
+            command = ["docker", "run", "--name", name, "--rm", "-i", "--network", "none", "--read-only", "--cap-drop", "ALL",
                        "--security-opt", "no-new-privileges", "--memory", "2g", "--memory-swap", "2g", "--cpus", "2",
                        "--pids-limit", "300", "-v", f"{shelf}/repo:/repo:ro", "--tmpfs", "/tmp:rw,size=512m,mode=1777", image]
             sent = "".join(c + "\n" for _, c in batch)
             try:
                 p = subprocess.run(command, input=sent, capture_output=True, text=True, timeout=50 * 60, check=False)
-                got = [json.loads(line) for line in p.stdout.splitlines()]
+                got = complete(p.stdout)
                 if len(got) < len(batch):
                     print(f"container ended after {len(got)} of {len(batch)} cases, exit {p.returncode}: {p.stderr[-600:]}", file=sys.stderr)
                     if not got and not results:
                         broken.append("the first container ran no case")
                         stop.set()
                         return
-            except subprocess.TimeoutExpired:
+            except subprocess.TimeoutExpired:  # ends the client only
+                subprocess.run(["docker", "rm", "-f", name], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
                 got = []
             with lock:
                 for (index, _), result in zip(batch, got):
                     results[index] = result
+                    if result.get("got") and [without_documented(t) for t in result["bash"][:2]] == [without_documented(t) for t in result["got"][:2]] \
+                            and result["bash"][2] == result["got"][2]:
+                        result["verdict"] = DOCUMENTED
                     result["cause"] = cause(result)
-                    known = result["verdict"] in ("same", "bash too slow", "bash differs from itself", "too much output")
+                    known = result["verdict"] in ("same", DOCUMENTED, "bash too slow", "bash differs from itself", "too much output")
                     quiet[0] = quiet[0] + 1 if known or result["cause"] in kinds else 0
                     kinds.add(result["cause"])
                 for index, case in batch[len(got):]:
@@ -133,6 +160,11 @@ def main():
                     stop.set()
 
     try:
+        build(image, args.bin)
+        os.chmod(shelf, 0o755)
+        os.umask(0o022)
+        sorted_copy(args.repo, os.path.join(shelf, "repo"))
+        os.umask(0o077)
         threads = [threading.Thread(target=work) for _ in range(args.jobs)]
         for t in threads:
             t.start()

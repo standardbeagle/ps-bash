@@ -37,8 +37,7 @@ def text(b):
 def main():
     for d in ("/tmp/home", "/tmp/t"):
         os.makedirs(d, exist_ok=True)
-    subprocess.run(["ps-bash", "-c", "true"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                   stderr=subprocess.DEVNULL, check=False)
+    run(["ps-bash", "-c", "true"], 90)  # starts the host the cases then use
     for line in sys.stdin:
         case = json.loads(line)
         first = run(["bash", "--noprofile", "--norc", "-c", case["cmd"]], 20)

@@ -4,7 +4,7 @@
 # The work folder gets the recorded text: keep it outside the repository and delete it when done.
 set -euo pipefail
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-root=$(cd "$here/../.." && pwd)
+root=$(cd "$here/../.." && pwd -P)
 [ $# -ge 2 ] || { sed -n '2,4p' "${BASH_SOURCE[0]}" >&2; exit 2; }
 from=$1 work=$2; shift 2
 layers=read,compact,live choose=()
@@ -16,8 +16,9 @@ while [ $# -gt 0 ]; do
     esac
 done
 umask 077
-mkdir -p "$work"; chmod 700 "$work"; work=$(cd "$work" && pwd)
+work=$(realpath -m -- "$work")
 case $work/ in "$root"/*) echo "replay.sh: the work folder must be outside the repository" >&2; exit 2 ;; esac
+mkdir -p "$work"; chmod 700 "$work"
 
 if [ -f "$from/events.jsonl.gz" ]; then set_folder=$from
 else

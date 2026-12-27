@@ -53,7 +53,8 @@ internal static class PickLayer
         }
         var adding = chosen.Count;
         // not the older model's repeats: it is there for parts the others lack
-        chosen.AddRange(rest.Where(c => Rank(c.Model) == 0).OrderBy(c => Hash(c.Id)).Take(Extra));
+        var newest = candidates.Count == 0 ? 0 : candidates.Min(c => Rank(c.Model));
+        chosen.AddRange(rest.Where(c => Rank(c.Model) == newest).OrderBy(c => Hash(c.Id)).Take(Extra));
 
         using (var cases = new StreamWriter(Path.Combine(output, "cases.jsonl")))
             foreach (var c in chosen) cases.WriteLine(JsonSerializer.Serialize(new { id = c.Id, model = c.Model, cmd = c.Command }));
@@ -185,11 +186,14 @@ internal static class PickLayer
             if (Syntax.StaticText(word) is { } text) { One(text, role, map); return; }
             // "$dir/src/a.ts": the text after the variable; `src/**/*.ts`: the folder before the pattern
             var parts = word.Parts is [WordPart.DoubleQuoted d] ? d.Parts : word.Parts;
-            if (parts is [WordPart.SimpleVarSub or WordPart.BracedVarSub, WordPart.Literal { Value: ['/', ..] tail }])
+            if (parts is [WordPart.SimpleVarSub or WordPart.BracedVarSub { Suffix: null }, WordPart.Literal { Value: ['/', ..] tail }])
             {
                 var relative = tail[1..];
                 if (Known(relative) || !PathLike.IsMatch(relative)) return;
-                map.TryAdd(relative, Replacement(relative, Role.Any));
+                // With the variable, because the text is only replaced where a path begins.
+                foreach (var variable in parts[0] is WordPart.SimpleVarSub s ? new[] { "$" + s.Name } : [ "${" + ((WordPart.BracedVarSub)parts[0]).Name + "}" ])
+                    foreach (var quote in new[] { "", "\"" }) // $dir/x, "$dir/x" and "$dir"/x
+                        map.TryAdd(variable + quote + tail, variable + quote + "/" + Replacement(relative, Role.Any));
             }
             else if (parts is [WordPart.Literal { Value: { } lead }, WordPart.GlobPart, ..] && lead.LastIndexOf('/') is > 0 and var cut)
                 One(lead[..cut], Role.Any, map);

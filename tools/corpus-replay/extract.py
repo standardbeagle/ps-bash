@@ -76,6 +76,7 @@ def sight(messages, text):
 def session_events(path, models, brief, seen, stats):
     """The events of one transcript, or [] when no call of the chosen models starts in it."""
     events, waiting, messages, chosen = [], set(), set(), False
+    here = set()  # what this transcript has logged: a resumed session's copy of its history is news to its own agent
     with open(path, encoding="utf-8", errors="replace") as f:
         for line in f:
             if '"message"' not in line and "compact_boundary" not in line:
@@ -96,8 +97,9 @@ def session_events(path, models, brief, seen, stats):
             if record.get("type") == "assistant" and message.get("id"):
                 messages.add(message["id"])
             content = message.get("content")
-            fresh = record.get("uuid") not in seen  # a compaction logs messages again
-            seen.add(record.get("uuid"))
+            uuid = record.get("uuid")
+            fresh = uuid is None or uuid not in here  # a compaction logs messages again
+            here.add(uuid)
             if isinstance(content, str) and fresh:
                 events.append(sight(messages, content))
             if not isinstance(content, list):
@@ -111,12 +113,17 @@ def session_events(path, models, brief, seen, stats):
                         continue
                     model = message.get("model") or "?"
                     bash = block.get("name") == "Bash" and isinstance(given.get("command"), str)
-                    if key in seen:
-                        if bash:
-                            stats["repeats of " + model] += 1
+                    if bash and key in seen:
+                        stats["repeats of " + model] += 1
+                        if key not in here:  # counted in another transcript, but this agent knows it and its output
+                            here.add(key)
+                            events.append({"k": "see", "n": len(messages), "text": scrub(given["command"])})
                         continue
-                    seen.add(key)
+                    if key in here:
+                        continue
+                    here.add(key)
                     if bash:
+                        seen.add(key)
                         stats["calls of " + model] += 1
                     if bash and model in models:
                         chosen = True
