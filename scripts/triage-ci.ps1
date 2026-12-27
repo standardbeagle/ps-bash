@@ -15,20 +15,20 @@
     FQN against the known catalog, and emits a markdown bucket list ready for action.
 
     Use as: ./scripts/triage-ci.ps1 [-RunId 1234]
-    Defaults to the most recent failed build.yml run.
+    Defaults to the most recent failed merge.yml run.
 
 .PARAMETER RunId
-    Optional. gh run ID to triage. If omitted, picks the latest failed Build run.
+    Optional. gh run ID to triage. If omitted, picks the latest failed Merge run.
 
 .PARAMETER Workflow
-    Optional. Workflow name. Default: build.yml.
+    Optional. Workflow name. Default: merge.yml (the long jobs of a pull request).
 
 .PARAMETER Verbose
     Show per-test details, not just the bucket summary.
 
 .EXAMPLE
     ./scripts/triage-ci.ps1
-    Triages the latest failing Build workflow run.
+    Triages the latest failing Merge workflow run.
 
 .EXAMPLE
     ./scripts/triage-ci.ps1 -RunId 26088912345
@@ -41,7 +41,7 @@
 [CmdletBinding()]
 param(
     [long]$RunId = 0,
-    [string]$Workflow = 'build.yml',
+    [string]$Workflow = 'merge.yml',
     [switch]$VerboseOutput
 )
 
