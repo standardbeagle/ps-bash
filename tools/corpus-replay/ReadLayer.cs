@@ -73,12 +73,11 @@ internal static class ReadLayer
 
     private static bool BashReads(string command)
     {
-        using var bash = Process.Start(new ProcessStartInfo("bash", ["--noprofile", "--norc", "-n"])
-        { RedirectStandardInput = true, RedirectStandardError = true, RedirectStandardOutput = true, StandardInputEncoding = new UTF8Encoding(false), StandardErrorEncoding = Encoding.UTF8, StandardOutputEncoding = Encoding.UTF8 })!;
-        // No asynchronous read here: its thread comes from the pool that the parallel loop has filled.
+        using var bash = Process.Start(new ProcessStartInfo("bash", ["--noprofile", "--norc", "-c", "exec bash --noprofile --norc -n 2>/dev/null"])
+        { RedirectStandardInput = true, StandardInputEncoding = new UTF8Encoding(false) })!;
+        // Its messages are not read: a pipe for them could fill while the command is still being written.
         try { bash.StandardInput.Write(command); bash.StandardInput.Write('\n'); bash.StandardInput.Close(); }
         catch (IOException) { } // bash stopped reading at the error
-        bash.StandardError.ReadToEnd();
         bash.WaitForExit();
         return bash.ExitCode == 0;
     }

@@ -37,9 +37,10 @@ internal static class AllowList
     {
         if (source.Contains("/dev/tcp") || source.Contains("/dev/udp")) return "network device";
         if (Regex.IsMatch(source, @"/(?:proc|sys|dev/(?!null|stdin|stdout|stderr|fd))")) return "reads the system";
-        var functions = Syntax.Nodes(command).OfType<Command.ShFunction>().Select(f => f.Name).ToHashSet();
+        var functions = new HashSet<string>(StringComparer.Ordinal); // those defined above the node, as the walk goes in source order
         foreach (var node in Syntax.Nodes(command))
         {
+            if (node is Command.ShFunction f) functions.Add(f.Name);
             var refusal = node switch
             {
                 Command.Background => "background job",
@@ -49,8 +50,11 @@ internal static class AllowList
                 Redirect r => Target(r),
                 Assignment a when SearchPath(a.Name) => "changes the program search",
                 Assignment a when Opaque(a.Name) => "nested command in a subscript",
+                // Arithmetic runs a command in the subscript of a name that a value holds: x='a[$(cmd)]'; $((x)).
+                Assignment a when Texts(a).Any(t => t.Contains('[') && Opaque(t)) => "nested command in a value",
+                Command.BoolExpr b when Texts(b).Any(Opaque) => "nested command in a test",
                 CaseArm a when a.Patterns.Any(Opaque) => "nested command in a pattern",
-                WordPart.BracedVarSub v when v.Suffix is { } x && Opaque(x) => "nested command in ${…}",
+                WordPart.BracedVarSub v when Opaque(v.Name) || v.Suffix is { } x && Opaque(x) => "nested command in ${…}",
                 WordPart.BracedVarSub v when Changing(v.Name) => "value that changes",
                 WordPart.SimpleVarSub v when Changing(v.Name) => "value that changes",
                 WordPart.ArithSub a when Opaque(a.Expr.Source) => "nested command in $((…))",
@@ -68,15 +72,31 @@ internal static class AllowList
     private static bool Changing(string name) => name is "$" or "!" or "PPID" or "RANDOM" or "SRANDOM" or "SECONDS" or "BASHPID"
         or "EPOCHSECONDS" or "EPOCHREALTIME" or "HOSTNAME";
 
-    /// <summary>Text the parser keeps as text, which holds a command. An arithmetic <c>$((</c> can hold one too, so it is judged by its inside.</summary>
-    private static bool Opaque(string text) => Regex.IsMatch(text, @"\$\((?!\()|`|[<>]\(");
+    private static readonly Regex PlainArithmetic = new(
+        @"\$\(\((?:[^()`'""\\$]|\$(?!\()|\((?:[^()`'""\\$]|\$(?!\())*\))*\)\)", RegexOptions.Compiled, TimeSpan.FromSeconds(1));
+
+    /// <summary>
+    /// Text the parser keeps as text, which holds a command. Of the <c>$((</c> only one that closes with <c>))</c> and
+    /// holds plain arithmetic is none: <c>$((cmd) )</c> is a command.
+    /// </summary>
+    private static bool Opaque(string text) => Regex.IsMatch(PlainArithmetic.Replace(text, ""), @"\$\(|`|[<>]\(");
+
+    /// <summary>The unexpanded text below a node.</summary>
+    private static IEnumerable<string> Texts(BashNode node) => Syntax.Nodes(node).Select(n => n switch
+    {
+        WordPart.Literal l => l.Value,
+        WordPart.SingleQuoted l => l.Value,
+        WordPart.AnsiCQuoted l => l.Value,
+        _ => "",
+    });
 
     private static bool SearchPath(string name) => name is "PATH" or "BASH_ENV" or "ENV" or "PAGER" || name.StartsWith("LD_") || name.StartsWith("GIT_");
 
     private static string? Target(Redirect r)
     {
         if (r.Here is not null || r.Op is "<" or "<<<" or "<<" or "<<-" && !r.ReadWrite) return null;
-        return Syntax.StaticText(r.Target) is { } t && (Regex.IsMatch(t, @"^&?\d+-?$|^/dev/(null|stdout|stderr)$|^-$") || PickLayer.IsCaseFile(t))
+        return Syntax.StaticText(r.Target) is { } t
+            && (Regex.IsMatch(t, r.Op is ">&" or "<&" ? @"^(\d+-?|-)$" : "^/dev/(null|stdout|stderr)$") || PickLayer.IsCaseFile(t))
             ? null : "writes a file";
     }
 
@@ -103,8 +123,7 @@ internal static class AllowList
             "[" or "[[" or "test" or "let" or "declare" or "typeset" or "local" or "export" or "readonly" or "unset" or "read" or "printf"
                 when rest.Any(w => w is not null && Opaque(w)) => "nested command in a word",
             "sed" => Sed(rest),
-            "awk" or "gawk" when Has(@"system\s*\(|\|\s*(getline|&|""|')|getline\s*<|>\s*[""\w$(]+.*[""]|^-f|^-i|--file|print[^;}]*\|") => "awk that writes or runs",
-            "awk" or "gawk" when rest.Any(w => w is null) && rest.FirstOrDefault(w => w is null || !w.StartsWith('-')) is null => "awk that writes or runs",
+            "awk" or "gawk" => Awk(rest),
             "sort" when Has("^(-o|--output|-R|--random)") => "sort that writes",
             "find" when rest.Any(w => w is not null && FindWrites.Contains(w)) => "find that writes",
             "find" => Enumerable.Range(0, rest.Length).Where(i => rest[i] is "-exec" or "-execdir")
@@ -148,6 +167,30 @@ internal static class AllowList
         }
         if (scripts.Count == 0) scripts.AddRange(files.Take(1));
         try { return scripts.Count > 0 && scripts.All(s => s is not null && SedReads.IsMatch(s)) ? null : no; }
+        catch (RegexMatchTimeoutException) { return no; }
+    }
+
+    // Strings first: `print "a;b" > f` is one statement.
+    private static readonly Regex AwkText = new(@"""(?:[^""\\]|\\.)*""", RegexOptions.Compiled | RegexOptions.Singleline, TimeSpan.FromSeconds(1));
+    private static readonly Regex AwkActs = new(
+        @"\bsystem\s*\(|\|\s*(?:getline|&)|getline[^;}\n]*<|\bprintf?\b[^;}\n]*(?:>|\|(?!\|))|@\s*\w", RegexOptions.Compiled, TimeSpan.FromSeconds(1));
+
+    /// <summary>An awk script passes when it is known text without a way to write, to read another file or to run a program.</summary>
+    private static string? Awk(string?[] rest)
+    {
+        const string no = "awk that writes, runs or is unknown";
+        var scripts = new List<string?>();
+        var i = 0;
+        for (; i < rest.Length && (rest[i] is not { } w || w.StartsWith('-') && w.Length > 1); i++)
+        {
+            if (rest[i] is not { } option) return no;
+            if (option == "--") { i++; break; }
+            if (option is "-F" or "-v") i++;
+            else if (option is "-e" or "--source") scripts.Add(++i < rest.Length ? rest[i] : null);
+            else if (!Regex.IsMatch(option, "^-[Fv].|^--(posix|re-interval|field-separator=.*|assign=.*)$")) return no;
+        }
+        if (scripts.Count == 0) scripts.Add(i < rest.Length ? rest[i] : null);
+        try { return scripts.All(s => s is not null && !AwkActs.IsMatch(AwkText.Replace(s, "\"\"").Replace("\\\n", " "))) ? null : no; }
         catch (RegexMatchTimeoutException) { return no; }
     }
 

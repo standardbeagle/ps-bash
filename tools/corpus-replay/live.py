@@ -119,7 +119,7 @@ def main():
         cases = f.read().splitlines()
     shelf = tempfile.mkdtemp(prefix="ps-bash-corpus-", dir="/dev/shm")
     todo, lock, results = iter(enumerate(cases)), threading.Lock(), {}
-    kinds, quiet, stop, broken = set(), [0], threading.Event(), []
+    kinds, quiet, stop, ran, idle = set(), [0], threading.Event(), [0], [0]
 
     def take(count):
         with lock:
@@ -137,17 +137,17 @@ def main():
                 got = complete(p.stdout)
                 if len(got) < len(batch):
                     print(f"container ended after {len(got)} of {len(batch)} cases, exit {p.returncode}: {p.stderr[-600:]}", file=sys.stderr)
-                    if not got and not results:
-                        broken.append("the first container ran no case")
-                        stop.set()
-                        return
             except subprocess.TimeoutExpired:  # ends the client only
                 subprocess.run(["docker", "rm", "-f", name], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
                 got = []
             with lock:
+                ran[0] += len(got)
+                idle[0] = 0 if got else idle[0] + 1
+                if not ran[0] and idle[0] >= args.jobs:  # none works: do not go through every case
+                    stop.set()
                 for (index, _), result in zip(batch, got):
                     results[index] = result
-                    if result.get("got") and [without_documented(t) for t in result["bash"][:2]] == [without_documented(t) for t in result["got"][:2]] \
+                    if result.get("got") and result["bash"] != result["got"] and [without_documented(t) for t in result["bash"][:2]] == [without_documented(t) for t in result["got"][:2]] \
                             and result["bash"][2] == result["got"][2]:
                         result["verdict"] = DOCUMENTED
                     result["cause"] = cause(result)
@@ -174,8 +174,8 @@ def main():
         shutil.rmtree(shelf)
         subprocess.run(["docker", "image", "rm", "-f", image], stdout=subprocess.DEVNULL, check=False)
 
-    if broken:
-        sys.exit(f"live.py: {broken[0]}; nothing was compared")
+    if cases and not ran[0]:
+        sys.exit("live.py: no container ran a case; nothing was compared")
     done = [results[i] for i in sorted(results)]
     with open(os.path.join(args.out, "live.jsonl"), "w", encoding="utf-8") as f:
         f.writelines(json.dumps(r) + "\n" for r in done)

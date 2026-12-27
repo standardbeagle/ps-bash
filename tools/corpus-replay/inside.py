@@ -15,7 +15,7 @@ LIMIT = 400_000
 
 def run(argv, seconds):
     shutil.rmtree(CASE, ignore_errors=True)
-    os.makedirs(CASE)
+    os.makedirs(CASE, exist_ok=True)  # a program that outlived its case may have made it again
     env = {"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": "/tmp/home", "LANG": "C.UTF-8", "LC_ALL": "C.UTF-8",
            "TERM": "dumb", "USER": "runner", "TMPDIR": "/tmp/t", "PSBASH_NO_WARN": "1", "GIT_PAGER": "cat",
            "GIT_OPTIONAL_LOCKS": "0", "DOTNET_gcServer": "0"}
@@ -45,7 +45,7 @@ def main():
         result = {"id": case["id"], "model": case["model"], "cmd": case["cmd"]}
         if first is None or first != again:
             result["verdict"] = "bash too slow" if first is None else "bash differs from itself"
-        elif len(first[0]) > LIMIT:
+        elif max(len(first[0]), len(first[1])) > LIMIT:
             result["verdict"] = "too much output"
         else:
             got = run(["ps-bash", "-c", case["cmd"]], 90)

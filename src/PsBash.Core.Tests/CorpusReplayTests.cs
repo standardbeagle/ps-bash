@@ -23,6 +23,9 @@ public class CorpusReplayTests
     [InlineData("sed -n '10,20p;/foo/,+3{s|a/b|c|gp;d}' a.txt")]
     [InlineData("sed -E -e 's/(a|b)+/\\1/' -e '$d' a.txt")]
     [InlineData("a[1]=2; b=$((a[1] * (3 + 1))); echo $b")]
+    [InlineData("cat <<X\n$(( (1 + 2) * 3 ))\nX")]
+    [InlineData("awk -F: -v n=3 '$2 > n || /a|b/ {print $1, \"a > b\"}' a.txt 2>&1")]
+    [InlineData("[[ $x =~ ^(a|b)$ ]] && f() { echo a; }; f")]
     public void ReadingCommand_MayRun(string command) => Assert.Null(Refusal(command));
 
     [Theory]
@@ -94,6 +97,23 @@ public class CorpusReplayTests
     [InlineData("cat < /dev/tcp/localhost/80")]
     [InlineData("tail -f a.log")]
     [InlineData("f() { rm a; }; f")]
+    [InlineData("rm a; rm() { :; }")]
+    [InlineData("cat <<X\n$((rm a) )\nX")]
+    [InlineData("echo ${x/$((rm a) )/y}")]
+    [InlineData("a[$((rm a) )]=1")]
+    [InlineData("[[ 'a[$(rm a)]' -eq 0 ]]")]
+    [InlineData("[[ x =~ `rm a` ]]")]
+    [InlineData("x='a[$(rm a)]'; echo $((x))")]
+    [InlineData("echo \"${!a[$(rm a)]}\"")]
+    [InlineData("awk -v n=1 \"$script\" a.txt")]
+    [InlineData("awk -F : \"$script\" a.txt")]
+    [InlineData("awk -v f=/tmp/x '{print > f}' a.txt")]
+    [InlineData("awk '{f=\"/tmp/x\"; print \"a;b\" > f}' a.txt")]
+    [InlineData("awk '{print | c}' a.txt")]
+    [InlineData("awk -f p.awk a.txt")]
+    [InlineData("echo hi > 1")]
+    [InlineData("cat a.txt >> 2")]
+    [InlineData("echo hi > -")]
     public void AnythingElse_IsRefused(string command) => Assert.NotNull(Refusal(command));
 
     private static string? Refusal(string command) => AllowList.Refusal(BashParser.Parse(command)!, command);

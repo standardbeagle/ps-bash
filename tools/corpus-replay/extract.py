@@ -59,7 +59,7 @@ def read_result(block, record):
     if block.get("is_error"):
         m = EXIT.match(text)
         # An error without an exit code is a refusal or a time limit, not output of the command.
-        return (text[m.end():], int(m.group(1)), len(text) >= 29000) if m else None
+        return (text[m.end():], int(m.group(1)), len(text) >= 29000 or "<persisted-output>" in text[:200]) if m else None
     cut = "<persisted-output>" in text[:200]
     if "stdout" in extra:
         out, err = extra.get("stdout") or "", extra.get("stderr") or ""
