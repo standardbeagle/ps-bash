@@ -466,7 +466,7 @@ public sealed class InvokeBashHeadCommand : BashCmdlet
                 continue;
             }
             // A directory opens and only its read fails, so GNU has printed the header by then.
-            if (headers && (File.Exists(filePath) || Directory.Exists(filePath))) WriteHeader(operand.Display);
+            if (headers && BashFileSystem.Opens(filePath)) WriteHeader(operand.Display);
             if (_zero && byteCount == null)
             {
                 try

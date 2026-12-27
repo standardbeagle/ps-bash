@@ -25,11 +25,14 @@ public static class BashLocale
     /// set to C, POSIX or C.UTF-8; otherwise without regard to case, near to what a language's locale gives.
     /// </summary>
     public static StringComparer NameOrder() =>
-        (First("LC_ALL") ?? First("LC_COLLATE") ?? First("LANG"))?.ToUpperInvariant() is "C" or "POSIX" or "C.UTF-8" or "C.UTF8"
+        (Exported("LC_ALL") ?? Exported("LC_COLLATE") ?? Exported("LANG"))?.ToUpperInvariant() is "C" or "POSIX" or "C.UTF-8" or "C.UTF8"
             ? StringComparer.Ordinal
             : StringComparer.OrdinalIgnoreCase;
 
     private static string? First(string name) => BashVariableStore.Get(name) is { Length: > 0 } s ? s : null;
+
+    /// <summary>What a program sees: <c>LC_ALL=C; ls</c> without <c>export</c> does not change <c>ls</c>.</summary>
+    private static string? Exported(string name) => BashVariableStore.GetExported(name) is { Length: > 0 } s ? s : null;
 
     /// <summary>
     /// <c>${#VAR}</c>: the length of a value in characters, or in bytes in the C locale. A list (what the PowerShell

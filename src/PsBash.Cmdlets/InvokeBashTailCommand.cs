@@ -594,7 +594,7 @@ public sealed class InvokeBashTailCommand : BashCmdlet
             long? openedAt = null;
             if (exists)
             {
-                if (headers) WriteHeader(target.Display);
+                if (headers && BashFileSystem.Opens(filePath)) WriteHeader(target.Display);
                 try { openedAt = new FileInfo(filePath).Length; } catch { /* reported by the reader below */ }
                 if (!EmitFile(filePath, plan)) openedAt = null;
             }
@@ -602,10 +602,10 @@ public sealed class InvokeBashTailCommand : BashCmdlet
             {
                 // GNU prints the diagnostic at the failed open, in operand order. A directory opens and only its read
                 // fails, so its header comes first.
-                bool isDirectory = Directory.Exists(filePath);
-                if (isDirectory && headers) WriteHeader(target.Display);
-                WriteFileReadError(filePath, "tail",
-                    isDirectory ? new BashFileSystem.IsDirectoryException(new IOException()) : new FileNotFoundException());
+                bool isDirectory = Directory.Exists(filePath), opens = BashFileSystem.IsReadableDirectory(filePath);
+                if (opens && headers) WriteHeader(target.Display);
+                WriteFileReadError(filePath, "tail", opens ? new BashFileSystem.IsDirectoryException(new IOException())
+                    : isDirectory ? new UnauthorizedAccessException() : new FileNotFoundException());
             }
             targets.Add(target);
             if (plan.Follow) target.Pos = openedAt ?? 0;

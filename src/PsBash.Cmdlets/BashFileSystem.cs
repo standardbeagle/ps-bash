@@ -74,10 +74,29 @@ public static class BashFileSystem
             return new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, BinaryProbeBytes,
                 FileOptions.SequentialScan);
         }
-        catch (UnauthorizedAccessException ex) when (Directory.Exists(path))
+        catch (UnauthorizedAccessException ex) when (IsReadableDirectory(path))
         {
             throw new IsDirectoryException(ex); // .NET opens no directory and calls that "access denied"
         }
+    }
+
+    /// <summary>Whether open(2) would succeed on the directory <paramref name="path"/>, so that only the read says EISDIR.</summary>
+    internal static bool IsReadableDirectory(string path)
+    {
+        if (!Directory.Exists(path)) return false;
+        try { using var entries = Directory.EnumerateFileSystemEntries(path).GetEnumerator(); return true; }
+        catch (UnauthorizedAccessException) { return false; }
+    }
+
+    /// <summary>A file or directory that open(2) refuses (no permission) gets no header from <c>head</c> and <c>tail</c>.</summary>
+    internal static bool Opens(string path)
+    {
+        if (Directory.Exists(path)) return IsReadableDirectory(path);
+        if (!File.Exists(path)) return false;
+        // Opening a pipe to look would take it from its writer.
+        if (!IsPlainFile(path)) return true;
+        try { using var file = OpenRead(path); return true; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; }
     }
 
     /// <summary>A directory was opened as a file (EISDIR); the message is the system's own text for it.</summary>
