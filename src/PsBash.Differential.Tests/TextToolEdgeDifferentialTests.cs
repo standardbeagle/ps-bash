@@ -141,6 +141,12 @@ public class TextToolEdgeDifferentialTests
     [InlineData("ls dir; echo -; ls -F dir; echo -; ls -d dir; echo -; ls -p dir none; echo -; ls -1 dir/")]
     [InlineData("ls -ld dir/ dir | awk '{ print substr($1, 1, 1), $9, $10, $11 }'")]
     [InlineData("ls none; echo $?; ls nothing 2>/dev/null; echo $?; ls -R")]
+    [InlineData("cd dir; ls -l | wc -l; ls -F .; ls -ld . | cut -c1; ls -lF ../dir/. | awk '{ print $9, $10 }'; ls -ld ../dir/. | cut -c1")]
+    [InlineData("touch -d '2020-01-01' plain; touch -h -d '2021-02-03' file; ls -l file | awk '{ print $6, $7, $8 }'; ls -t plain file")]
+    [InlineData("ls -d none/ 2>/dev/null; echo $?; ls -l none/ 2>/dev/null; echo $?; chmod +x plain; ln -s file two; ls -lF two | awk '{ print $9, $10, $11 }'")]
+    [InlineData("ln -s loop loop; ls loop; ls -l loop | awk '{ print $9, $10, $11 }'; ls -l --group-directories-first plain dir | awk '{ print $9 }'")]
+    [InlineData("mkdir real/sub; ls -ap dir; ls -aF dir/sub; ls -la dir/sub | awk 'NR > 1 { print substr($1, 1, 1), $9, $10 }'; cd dir; ls -aF; ls -la | awk 'NR > 1 { print substr($1, 1, 1), $9, $10 }'")]
+    [InlineData("ln -s 'a b' space; ls -l space | cut -c1; ls -l space | awk '{ print $9, $10, $11, $12 }'; ls -s dir; ls -R dir; ls -lR . | grep -c in")]
     public Task Ls_ShowsLinksAsLinks(string list)
     {
         Skip.If(OperatingSystem.IsWindows(), "making a symbolic link needs a privilege on Windows");
