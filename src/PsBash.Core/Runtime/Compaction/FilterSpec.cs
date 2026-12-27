@@ -2,7 +2,7 @@ namespace PsBash.Core.Runtime.Compaction;
 
 /// <summary>
 /// One command-aware output filter. The reduction pipeline applies stages in a fixed
-/// order (matchOutput short-circuit → replace → strip/trim → skip/keep → dedup →
+/// order (strip/trim → matchOutput short-circuit → replace → keep/skip → dedup →
 /// success/failure template) — see <see cref="FilterStage"/>. Specs are plain data:
 /// hand-built in tests, or loaded from JSON via <see cref="FilterJson"/>.
 /// </summary>

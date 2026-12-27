@@ -1,16 +1,18 @@
 {
   "name": "dotnet/build",
-  "match": { "command": "dotnet", "args": ["build"] },
-  "matchOutput": [
-    { "contains": "Build succeeded", "emit": "Build succeeded ✓" }
-  ],
-  "keep": [
-    ": error ",
-    ": warning ",
-    "\\bCS\\d{3,}\\b",
-    "Build FAILED",
-    "\\d+ Error\\(s\\)",
-    "\\d+ Warning\\(s\\)"
-  ],
-  "dedup": true
+  "match": {
+    "command": "dotnet",
+    "args": [
+      "build"
+    ]
+  },
+  "skip": [
+    "^\\s*$",
+    "^MSBuild version ",
+    "^\\s*Determining projects to restore",
+    "^\\s*All projects are up-to-date for restore",
+    "^\\s*Restored .+ \\(in ",
+    "^\\s*\\S+ -> .+\\.(dll|exe)$",
+    "^Time Elapsed "
+  ]
 }

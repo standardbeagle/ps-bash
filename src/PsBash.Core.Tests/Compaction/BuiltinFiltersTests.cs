@@ -14,6 +14,10 @@ public class BuiltinFiltersTests
 {
     private static OutputFrame Out(string text) => new(StreamTag.Stdout, text);
 
+    private static string Apply(string command, int exitCode, bool timedOut, IReadOnlyList<OutputFrame> frames,
+        IReadOnlyList<FilterSpec>? filters = null, string? routeKey = null) =>
+        FilterEngine.Apply(command, exitCode, timedOut, frames, filters, routeKey: routeKey).Text;
+
     // Embedded built-ins only (no user/project dirs).
     private static readonly IReadOnlyList<FilterSpec> Builtins = FilterLibrary.Load(null, null);
 
@@ -22,52 +26,45 @@ public class BuiltinFiltersTests
     {
         string[] expected =
         [
-            "git/status", "git/log", "git/diff", "git/push", "git/commit", "git/add",
+            "git/status", "git/push", "git/commit",
             "dotnet/build", "dotnet/test", "npm/test", "npm/run",
             "cargo/test", "cargo/build", "pytest", "docker/ps", "kubectl/get-pods",
         ];
         foreach (var name in expected)
             Assert.Contains(Builtins, f => f.Name == name);
 
-        Assert.True(Builtins.Count >= 15, $"expected >=15 built-ins, got {Builtins.Count}");
+        // What was asked for is never reduced: `git diff` once became `git diff --stat`, `git log` twenty lines.
+        Assert.DoesNotContain(Builtins, f => f.Name is "git/diff" or "git/log");
     }
 
     [Fact]
-    public void GitStatus_Clean_ShortCircuitsToCleanMarker()
+    public void GitStatus_DropsHintsKeepsState()
     {
-        var r = FilterEngine.Apply("git status", 0, false,
-            [Out("On branch main\n"), Out("nothing to commit, working tree clean\n")], Builtins);
+        var r = Apply("git status -uall", 0, false,
+            [Out("On branch main\nYour branch is ahead of 'origin/main' by 2 commits.\n  (use \"git push\" to publish your local commits)\n\nnothing to commit, working tree clean\n")], Builtins);
 
-        Assert.Contains("clean ✓", r);
-        Assert.DoesNotContain("On branch main", r);
+        Assert.Equal("On branch main\nYour branch is ahead of 'origin/main' by 2 commits.\nnothing to commit, working tree clean\n", r);
     }
 
     [Fact]
-    public void GitPush_Success_EmitsTerseConfirmation()
+    public void GitPush_KeepsWhereItWentAndTheServersLink()
     {
-        var r = FilterEngine.Apply("git push", 0, false,
+        var r = Apply("git push", 0, false,
         [
-            Out("Enumerating objects: 5, done.\n"),
-            Out("Counting objects: 100% (5/5), done.\n"),
-            Out("Writing objects: 100% (3/3), 312 bytes, done.\n"),
-            Out("To github.com:user/repo.git\n"),
+            new(StreamTag.Stderr, "Enumerating objects: 5, done.\nCounting objects: 100% (5/5), done.\n"),
+            new(StreamTag.Stderr, "Writing objects: 100% (3/3), 312 bytes, done.\nremote: \n"),
+            new(StreamTag.Stderr, "remote: Create a pull request for 'b' by visiting:\nremote:   https://example.org/pull/new/b\nremote: \n"),
+            new(StreamTag.Stderr, "To example.org:user/repo.git\n * [new branch]      b -> b\n"),
         ], Builtins);
 
-        Assert.Contains("ok ✓ pushed", r);
-        Assert.DoesNotContain("Enumerating objects", r);
+        Assert.Equal("remote: Create a pull request for 'b' by visiting:\nremote:   https://example.org/pull/new/b\n"
+            + "To example.org:user/repo.git\n * [new branch]      b -> b\n", r);
     }
 
     [Fact]
-    public void GitAdd_Success_EmitsOk()
+    public void GitCommit_DropsModeLines_KeepsHeadlineAndCount()
     {
-        var r = FilterEngine.Apply("git add", 0, false, [Out("")], Builtins);
-        Assert.Contains("ok ✓", r);
-    }
-
-    [Fact]
-    public void GitCommit_DropsFileStats_KeepsHeadline()
-    {
-        var r = FilterEngine.Apply("git commit", 0, false,
+        var r = Apply("git commit", 0, false,
         [
             Out("[main a1b2c3d] my commit message\n"),
             Out(" 3 files changed, 10 insertions(+), 2 deletions(-)\n"),
@@ -75,22 +72,20 @@ public class BuiltinFiltersTests
         ], Builtins);
 
         Assert.Contains("my commit message", r);
-        Assert.DoesNotContain("files changed", r);
+        Assert.Contains("3 files changed", r);
         Assert.DoesNotContain("create mode", r);
     }
 
     [Fact]
-    public void DotnetBuild_Success_ShortCircuits()
+    public void DotnetBuild_Success_KeepsResultAndWarnings()
     {
-        var r = FilterEngine.Apply("dotnet build", 0, false,
+        var r = Apply("dotnet build", 0, false,
         [
-            Out("Determining projects to restore...\n"),
-            Out("Build succeeded.\n"),
-            Out("    0 Warning(s)\n"),
+            Out("  Determining projects to restore...\n  Restored /r/a.csproj (in 1.2 sec).\n  a -> /r/bin/a.dll\n"),
+            Out("/r/a.cs(3,5): warning CS0168: unused [/r/a.csproj]\n\nBuild succeeded.\n    1 Warning(s)\n    0 Error(s)\n\nTime Elapsed 00:00:03.10\n"),
         ], Builtins);
 
-        Assert.Contains("Build succeeded ✓", r);
-        Assert.DoesNotContain("Determining projects", r);
+        Assert.Equal("/r/a.cs(3,5): warning CS0168: unused [/r/a.csproj]\nBuild succeeded.\n    1 Warning(s)\n    0 Error(s)\n", r);
     }
 
     [Fact]
@@ -101,7 +96,7 @@ public class BuiltinFiltersTests
         frames.Add(Out("src/App.cs(42,5): error CS1002: ; expected\n"));
         frames.Add(Out("Build FAILED.\n"));
 
-        var r = FilterEngine.Apply("dotnet build", 1, false, frames, Builtins);
+        var r = Apply("dotnet build", 1, false, frames, Builtins);
 
         Assert.Contains("error CS1002", r);
         Assert.Contains("Build FAILED", r);
@@ -111,9 +106,9 @@ public class BuiltinFiltersTests
     [Fact]
     public void DotnetTest_KeepsFailuresAndSummary()
     {
-        var r = FilterEngine.Apply("dotnet test", 1, false,
+        var r = Apply("dotnet test", 1, false,
         [
-            Out("  Passed Foo.Bar.Test1 [2 ms]\n"),
+            Out(string.Concat(Enumerable.Range(0, 20).Select(i => $"  Passed Foo.Bar.Test1{i} [2 ms]\n"))),
             Out("  Failed Foo.Bar.Test2 [5 ms]\n"),
             Out("  Assert.Equal() Failure\n"),
             Out("Failed!  - Failed: 1, Passed: 1, Total: 2\n"),
@@ -127,10 +122,9 @@ public class BuiltinFiltersTests
     [Fact]
     public void CargoTest_KeepsFailuresDropsCompiling()
     {
-        var r = FilterEngine.Apply("cargo test", 1, false,
+        var r = Apply("cargo test", 1, false,
         [
-            Out("   Compiling proc-macro2 v1.0.92\n"),
-            Out("   Compiling serde v1.0.217\n"),
+            Out(string.Concat(Enumerable.Range(0, 20).Select(i => $"   Compiling crate{i} v1.0.92\n"))),
             Out("thread 'tests::it' panicked at src/lib.rs:18\n"),
             Out("test result: FAILED. 14 passed; 1 failed\n"),
         ], Builtins);
@@ -143,9 +137,10 @@ public class BuiltinFiltersTests
     [Fact]
     public void Pytest_KeepsFailuresDropsHeader()
     {
-        var r = FilterEngine.Apply("pytest", 1, false,
+        var r = Apply("pytest", 1, false,
         [
             Out("platform linux -- Python 3.11\n"),
+            Out(string.Concat(Enumerable.Range(0, 20).Select(i => $"test_math.py::test_sub{i} PASSED\n"))),
             Out("collected 5 items\n"),
             Out("test_math.py::test_add FAILED\n"),
             Out("E   assert 1 == 2\n"),
@@ -160,9 +155,9 @@ public class BuiltinFiltersTests
     [Fact]
     public void NpmTest_KeepsFailingDropsPassing()
     {
-        var r = FilterEngine.Apply("npm test", 1, false,
+        var r = Apply("npm test", 1, false,
         [
-            Out("✓ adds numbers\n"),
+            Out(string.Concat(Enumerable.Range(0, 20).Select(i => $"✓ adds numbers {i}\n"))),
             Out("✕ subtracts numbers\n"),
             Out("Tests: 1 failed, 1 passed\n"),
         ], Builtins);
@@ -170,12 +165,14 @@ public class BuiltinFiltersTests
         Assert.Contains("✕ subtracts numbers", r);
         Assert.Contains("Tests: 1 failed", r);
         Assert.DoesNotContain("adds numbers", r);
+        Assert.Equal(-1, Apply("npm run list", 0, false, [Out("> app@1 list\n\none\ntwo\n")], Builtins).IndexOf('>'));
+        Assert.Contains("one\ntwo\n", Apply("npm run list", 0, false, [Out("> app@1 list\n\none\ntwo\n")], Builtins));
     }
 
     [Fact]
     public void DockerPs_DropsHeaderRow()
     {
-        var r = FilterEngine.Apply("docker ps", 0, false,
+        var r = Apply("docker ps", 0, false,
         [
             Out("CONTAINER ID   IMAGE     STATUS\n"),
             Out("abc123         nginx     Up 2 hours\n"),
@@ -183,16 +180,5 @@ public class BuiltinFiltersTests
 
         Assert.DoesNotContain("CONTAINER ID", r);
         Assert.Contains("nginx", r);
-    }
-
-    [Fact]
-    public void UnmatchedCommand_FallsBackToGenericDigest()
-    {
-        // A command with no built-in filter still gets the plain digest (no exception).
-        var frames = new[] { Out("hello\n") };
-        var viaEngine = FilterEngine.Apply("some-unknown-tool arg", 0, false, frames, Builtins);
-        var viaCompactor = OutputCompactor.CompactCommandOutput("some-unknown-tool arg", 0, false, frames);
-
-        Assert.Equal(viaCompactor, viaEngine);
     }
 }

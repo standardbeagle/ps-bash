@@ -113,38 +113,27 @@ rules.
 
 ## Compact output for agents and CI
 
-Compact output summarizes what a command printed, for an AI agent or a CI log where every line
-costs tokens. It is off by default. Turn it on per invocation with `--compact-output`, or for every
-invocation with `PSBASH_COMPACT_OUTPUT=1`; `--no-compact-output` turns it off even when the
-variable is set.
+Compact output leaves out text that tells an AI agent or a CI log nothing. It is off by default.
+Turn it on per invocation with `--compact-output`, or for every invocation with
+`PSBASH_COMPACT_OUTPUT=1`; `--no-compact-output` turns it off even when the variable is set.
 
 ```bash
-ps-bash --compact-output -c 'for i in 1 2 3 4 5; do echo same line; done
+ps-bash --compact-output -c 'for i in 1 2 3 4 5; do echo waiting for the server; done
   echo "src/a.cs(3,5): error CS1002: ; expected" >&2; exit 3'
 ```
 
 ```text
-ps-bash compact-output: exit=3 stdout_lines=5 stderr_lines=1 command="for i in 1 2 3 4 5; do echo same line; done; echo "src/a.cs(3,5): error CS1002: ; expected" >&2; exit 3"
-[err] src/a.cs(3,5): error CS1002: ; expected
-[full output: /run/user/1000/ps-bash/tee/…_for.log]
+waiting for the server
+[the line above 4 more times]
+src/a.cs(3,5): error CS1002: ; expected
 ```
 
-The summary line carries the exit code and line counts. Diagnostics such as `file(line,col):
-error` lines are kept and labeled by stream; repeated lines and progress or listing noise are
-collapsed; and the full, unabridged output is saved to the file named on the last line. Short
-output passes through with its stream label:
-
-```bash
-PSBASH_COMPACT_OUTPUT=1 ps-bash -c 'echo one; echo two'
-PSBASH_COMPACT_OUTPUT=1 ps-bash --no-compact-output -c 'echo one; echo two'
-```
-
-```text
-[out] one
-[out] two
-one
-two
-```
+- A command that succeeds keeps every line, except progress and similar noise of programs it knows
+  (`dotnet build`, `npm test`, `cargo`, `pytest`, `git push` and others).
+- A command that fails keeps its error text. If it printed more than 120 lines, its beginning, its
+  end and its error lines are shown, each gap says how many lines it left out, and the last line
+  names a file with the full output.
+- The result is never longer than the output itself, and stdout and stderr stay separate.
 
 Compact mode also shortens status commands such as `ps-bash host status` to one summary line.
 Leave it off for interactive use, and whenever a later step needs the exact stdout and stderr

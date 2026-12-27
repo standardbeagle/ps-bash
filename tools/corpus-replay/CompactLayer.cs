@@ -13,7 +13,7 @@ namespace PsBash.CorpusReplay;
 /// </summary>
 internal static class CompactLayer
 {
-    // A failure's text is written to a file and named in the digest; the line it adds is about this long.
+    // The whole text of a failure that was cut is written to a file; the line it adds is about this long.
     private const string TeeLine = "[full output: /home/user/.cache/ps-bash/tee/20260101-000000-000-00000000.log]\n";
 
     private static readonly Regex Tokens = new(
@@ -149,7 +149,7 @@ internal static class CompactLayer
     private static bool DropsErrorText(string text, string compacted) =>
         text.Split('\n').Any(l => l.Trim().Length > 0 && ErrorText.IsMatch(l) && !compacted.Contains(l.TrimEnd('\r').Trim()));
 
-    /// <summary>The digest exactly as the launcher makes it: same route, filters and fallback.</summary>
+    /// <summary>The digest exactly as the launcher makes it: same route and filters.</summary>
     private static (string Text, string Route, string Kind) Compact(string command, Event result, IReadOnlyList<FilterSpec> filters)
     {
         string? route = null;
@@ -161,11 +161,11 @@ internal static class CompactLayer
             if (parsed is Command.AndOrList chain && CompactCommandChain.TryClassify(chain, out var c)) route = c!.RouteKey;
         }
         catch (ParseException) { }
-        var text = FilterEngine.Apply(command, result.Code, false, [new OutputFrame(StreamTag.Stdout, result.Text)],
-            filters, fallback: GenericFallback.ErrorExtract, routeKey: route);
-        if (result.Code != 0) text += TeeLine;
-        var by = route ?? (FilterEngine.Apply(command, result.Code, false, [new OutputFrame(StreamTag.Stdout, result.Text)],
-            fallback: GenericFallback.ErrorExtract) + (result.Code != 0 ? TeeLine : "") == text ? "plain digest" : "filter");
+        OutputFrame[] frames = [new(StreamTag.Stdout, result.Text)];
+        var compacted = FilterEngine.Apply(command, result.Code, false, frames, filters, routeKey: route);
+        var text = compacted.Text + (compacted.FailureCut ? TeeLine : "");
+        var by = text == result.Text ? "unchanged" : route
+            ?? (FilterEngine.Apply(command, result.Code, false, frames).Text == compacted.Text ? "any command" : "filter");
         return (text, by + (result.Code != 0 ? ", failed" : ""), kind);
     }
 }
