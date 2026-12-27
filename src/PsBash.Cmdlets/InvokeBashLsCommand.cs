@@ -990,10 +990,11 @@ public sealed class InvokeBashLsCommand : BashCmdlet
     /// <summary>
     /// Allocated size in 1 KiB units, the way <c>ls -s</c> / the <c>total</c> line count it:
     /// whole 4 KiB allocation units (a 5000-byte file is 8, an empty file 0, a directory 4).
-    /// The true figure is filesystem-specific (st_blocks); 4 KiB is what ext4/NTFS give in practice.
+    /// The true figure is filesystem-specific (st_blocks) and used where stat gave it; 4 KiB is what NTFS gives in practice.
     /// </summary>
     internal static long BlocksK(PSObject entry)
     {
+        if (entry.Properties["BlocksK"]?.Value is long known) return known;
         if (GetBool(entry, "IsSymlink")) return 0;
         if (GetBool(entry, "IsDirectory")) return 4;
         long size = GetLong(entry, "SizeBytes");
@@ -1058,11 +1059,12 @@ public sealed class InvokeBashLsCommand : BashCmdlet
     /// asks the <c>stat</c> tool as before. An id with no passwd/group entry is shown as the number, as GNU ls does.
     /// </summary>
     private static bool TryNativeOwner(FileSystemInfo item, bool isDir, bool isLink, char typeChar, ref string perm,
-        ref int linkCount, out string? uid, out string? gid, out string owner, out string group)
+        ref int linkCount, out string? uid, out string? gid, out string owner, out string group,
+        out PsBash.Core.Platform.PosixStatInfo st)
     {
         uid = gid = null;
         owner = group = string.Empty;
-        if (!PsBash.Core.Platform.PosixStat.TryLStat(item.FullName, out var st)) return false;
+        if (!PsBash.Core.Platform.PosixStat.TryLStat(item.FullName, out st)) return false;
         bool userKnown = PsBash.Core.Platform.AccountNames.TryUserName(st.Uid, out var userName);
         bool groupKnown = PsBash.Core.Platform.AccountNames.TryGroupName(st.Gid, out var groupName);
         if (!PsBash.Core.Platform.AccountNames.Supported) return false;
@@ -1094,6 +1096,7 @@ public sealed class InvokeBashLsCommand : BashCmdlet
         string group;
         int linkCount = 1;
         string? uid = null, gid = null;
+        PsBash.Core.Platform.PosixStatInfo stat = default; // all zero where the system gave none
 
         if (IsWindows())
         {
@@ -1119,7 +1122,7 @@ public sealed class InvokeBashLsCommand : BashCmdlet
             // The stat child only where no struct stat layout or name lookup exists: with them, a failed lstat
             // means the entry vanished or cannot be inspected, and a child per such entry would fail the same way.
             if (!TryNativeOwner(item, isDir, isLink, typeChar, ref perm, ref linkCount, out uid, out gid,
-                    out owner, out group)
+                    out owner, out group, out stat)
                 && (PsBash.Core.Platform.PosixStat.Current == PsBash.Core.Platform.StatLayout.Unsupported
                     || !PsBash.Core.Platform.AccountNames.Supported))
             try
@@ -1171,7 +1174,8 @@ public sealed class InvokeBashLsCommand : BashCmdlet
         long sizeBytes;
         if (isDir)
         {
-            sizeBytes = 4096L;
+            // A directory's size is a fact of its filesystem (ext4 4096 and more, tmpfs 40, APFS 64).
+            sizeBytes = stat.IsDirectory ? stat.Size : 4096L;
         }
         else
         {
@@ -1187,6 +1191,7 @@ public sealed class InvokeBashLsCommand : BashCmdlet
         obj.Properties.Add(new PSNoteProperty("IsDirectory", isDir));
         obj.Properties.Add(new PSNoteProperty("IsSymlink", isLink));
         obj.Properties.Add(new PSNoteProperty("SizeBytes", sizeBytes));
+        if (stat.Mode != 0) obj.Properties.Add(new PSNoteProperty("BlocksK", (stat.Blocks512 + 1) / 2));
         obj.Properties.Add(new PSNoteProperty("Permissions", perm));
         obj.Properties.Add(new PSNoteProperty("LinkCount", linkCount));
         obj.Properties.Add(new PSNoteProperty("Owner", owner));
