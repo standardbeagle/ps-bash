@@ -141,4 +141,26 @@ public class TextToolEdgeDifferentialTests
     [SkippableFact]
     public Task FileCommand_KeepsAnAbsolutePatternsNames() => Eq(
         "d=$(mktemp -d); cd \"$d\"; echo hi > a.txt; file \"$d\"/*.txt \"$d\"/zz*.png | sed \"s#$d#D#g\"; file *.txt zz*.png");
+
+    /// <summary>After a group too, only the exit status decides.</summary>
+    [SkippableTheory]
+    [InlineData("{ cat nofile 2>/dev/null | head -5; } || echo X; echo $?")]
+    [InlineData("if true; then cat nofile 2>/dev/null | head -5; else echo b; fi && echo ok")]
+    [InlineData("for f in a; do cat nofile 2>/dev/null | head -5; done || echo X")]
+    [InlineData("case a in a) cat nofile 2>/dev/null | head -5;; esac || echo X")]
+    [InlineData("{ x=$(cat nofile 2>/dev/null | head -1); } || echo X")]
+    [InlineData("{ echo a | grep -q b; } || echo X; { false; } || echo Y; (exit 3) || echo $?")]
+    [InlineData("f() { local IFS=; v='a b'; set -- $v x; echo \"$#$*\"; read -r a b <<< 'a b'; echo \"[$a][$b]\"; }; f")]
+    public Task GroupStatus_IgnoresAnEarlierStagesError(string command) => Eq(command);
+
+    /// <summary>A file or folder without read permission is not opened: no header, and the next one is read.</summary>
+    [SkippableTheory]
+    [InlineData("echo x > f; chmod 000 f; head -n 1 f a; tail -n 1 f a")]
+    [InlineData("mkdir f; chmod 000 f; sed p f a; echo $?; cat f; head -n 1 a f; tail -n 1 a f")]
+    public Task AFileThatMayNotBeRead_HasNoHeader(string command)
+    {
+        Skip.If(OperatingSystem.IsWindows(), "chmod takes no read permission away on Windows");
+        Skip.If(Environment.IsPrivilegedProcess, "root reads everything");
+        return Eq("cd \"$(mktemp -d)\"; echo ok > a; " + command);
+    }
 }

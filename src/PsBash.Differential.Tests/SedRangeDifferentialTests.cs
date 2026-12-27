@@ -95,4 +95,10 @@ public class SedRangeDifferentialTests
     [InlineData("sed 'G;h' f1 f2")]
     [InlineData("sed -s -n 'H;${x;s/\\n/,/g;p}' f1 f2")]
     public Task FilesOnTheirOwn_ShareNoHoldSpace(string command) => Eq("cd \"$(mktemp -d)\"; echo 1 > f1; echo 2 > f2; " + command);
+
+    /// <summary><c>//</c> with no earlier regex is an error where it is tested; the command it guards does not run.</summary>
+    [SkippableTheory]
+    [InlineData("printf '1\\n2\\n3\\n' | sed -n '2,//p'")]
+    [InlineData("printf '1\\n' | sed -n '//!p'")]
+    public Task AnAddressThatFails_RunsNoCommand(string command) => Eq(command);
 }

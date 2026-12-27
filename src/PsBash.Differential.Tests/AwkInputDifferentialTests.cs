@@ -92,4 +92,10 @@ public class AwkInputDifferentialTests
     [InlineData("printf 'a\\r\\nb\\r\\n' > f; awk -v 'RS=\\r\\n' '{print NR\": \"$0}' f")]
     [InlineData("printf 'a\\r\\nb\\r\\n\\r\\nc\\r\\n' > f; awk -v 'RS=\\r?\\n' '{print NR\": \"$0}' f")]
     public Task ACrLfSeparator_CutsCrLfInput(string command) => Eq("cd \"$(mktemp -d)\"; " + command);
+
+    /// <summary>An empty operand is skipped, so with no other one stdin is read.</summary>
+    [SkippableTheory]
+    [InlineData("echo hi | awk '{print}' ''")]
+    [InlineData("echo hi | awk '{print v $0}' v=1 ''")]
+    public Task AnEmptyOperand_LeavesStdin(string command) => Eq(command);
 }

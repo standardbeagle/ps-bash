@@ -59,4 +59,11 @@ public class ReadFieldsDifferentialTests
 
     [SkippableFact]
     public Task ArrayWords_KeepAQuotedBlank() => Eq(@"read -a r <<< 'a\ b c\\d'; echo ""${#r[@]} ${r[0]} ${r[1]}""");
+
+    /// <summary>bash's <c>read</c> skips NUL bytes; a loop's line ended at the first one.</summary>
+    [SkippableTheory]
+    [InlineData("printf 'a\\0b c\\n' | while read -r x; do echo \"$x\"; done")]
+    [InlineData("printf 'a\\0b c\\n' | while read x y; do echo \"$x,$y\"; done")]
+    [InlineData("cd \"$(mktemp -d)\"; printf 'a\\0b\\nc\\n' > f; while IFS= read -r x; do echo \"$x\"; done < f; while read x; do read y; echo \"$x$y\"; done < f")]
+    public Task ANulByte_IsSkipped(string script) => AssertOracle.EqualAsync(script, timeout: TimeSpan.FromSeconds(60));
 }
