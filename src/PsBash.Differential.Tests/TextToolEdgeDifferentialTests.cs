@@ -146,6 +146,9 @@ public class TextToolEdgeDifferentialTests
     [InlineData("ls -d none/ 2>/dev/null; echo $?; ls -l none/ 2>/dev/null; echo $?; chmod +x plain; ln -s file two; ls -lF two | awk '{ print $9, $10, $11 }'")]
     [InlineData("ln -s loop loop; ls loop; ls -l loop | awk '{ print $9, $10, $11 }'; ls -l --group-directories-first plain dir | awk '{ print $9 }'")]
     [InlineData("mkdir real/sub; ls -ap dir; ls -aF dir/sub; ls -la dir/sub | awk 'NR > 1 { print substr($1, 1, 1), $9, $10 }'; cd dir; ls -aF; ls -la | awk 'NR > 1 { print substr($1, 1, 1), $9, $10 }'")]
+    [InlineData("mkdir -p far/away; chmod 700 far; ln -s far/away near; ls -la near/ | awk 'NR > 1 { print $1, $9 }' | cut -c1-10,11-; cd near; ls -ld .. | cut -c1-10; ls -la ./ | awk 'NR == 3 { print $1 }' | cut -c1-10")]
+    [InlineData("i() { ls -di \"$1\" | awk '{ print $1 }'; }; [ $(i dir) = $(i real) ] || echo own; [ $(i dir/) = $(i real) ] && echo same; [ $(ls -ai dir | awk 'NR == 1 { print $1 }') = $(i real) ] && echo dot; ls -i dir/ | awk '{ print $2 }'")]
+    [InlineData("touch -h -d 2021-02-03 dir; [ \"$(ls -ldc --full-time dir/ | cut -d' ' -f6,7)\" = \"$(ls -ldc --full-time real | cut -d' ' -f6,7)\" ] && echo same; ls file/. plain/. plain/ 2>&1; echo $?")]
     [InlineData("ln -s 'a b' space; ls -l space | cut -c1; ls -l space | awk '{ print $9, $10, $11, $12 }'; ls -s dir; ls -R dir; ls -lR . | grep -c in")]
     public Task Ls_ShowsLinksAsLinks(string list)
     {

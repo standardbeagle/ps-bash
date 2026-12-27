@@ -563,10 +563,18 @@ public sealed class InvokeBashLsCommand : BashCmdlet
             }
 
             // A link whose target is gone is still listed, as itself.
-            if (resolvedPath != null
-                && (File.Exists(resolvedPath) || (!namesDirectory && LinkTargetOf(new FileInfo(resolvedPath)) is not null)))
+            if (resolvedPath != null && !namesDirectory
+                && (File.Exists(resolvedPath) || LinkTargetOf(new FileInfo(resolvedPath)) is not null))
             {
                 fileBlock.Add(WithOperandDisplayName(BuildEntryFromFsi(new FileInfo(resolvedPath)), typedOperand));
+                continue;
+            }
+
+            // `file/` and `file/.`: the provider below would find the file.
+            if (resolvedPath != null && namesDirectory && File.Exists(Path.TrimEndingDirectorySeparator(resolvedPath)))
+            {
+                FileSystemHelpers.WriteBashError(this, $"ls: cannot access '{typedOperand ?? target}': Not a directory");
+                hadError = true;
                 continue;
             }
 
@@ -642,7 +650,7 @@ public sealed class InvokeBashLsCommand : BashCmdlet
                     ctime = listed.ToLocalTime();
                 else
                 {
-                    FileSystemInfo fsi = GetBool(e, "IsDirectory") ? new DirectoryInfo(full) : new FileInfo(full);
+                    FileSystemInfo fsi = GetBool(e, "IsDirectory") ? new DirectoryInfo(StatPath(e)) : new FileInfo(full);
                     try { ctime = FindStat.Read(fsi, fsi, following: false).Ctime; }
                     catch { ctime = GetDate(e, "LastModified"); }
                 }
@@ -968,7 +976,7 @@ public sealed class InvokeBashLsCommand : BashCmdlet
     private static DateTime SafeChangeTime(string dir)
     {
         var info = new DirectoryInfo(dir);
-        try { return FindStat.Read(info, info, following: false).Ctime; }
+        try { return FindStat.Read(info, info, following: true).Ctime; }
         catch { return info.LastWriteTime; }
     }
 
@@ -1011,10 +1019,19 @@ public sealed class InvokeBashLsCommand : BashCmdlet
         return (size + 4095) / 4096 * 4;
     }
 
-    private static string InodeText(PSObject entry)
+    /// <summary>The path to ask the system about an entry: <c>FullPath</c> alone does not tell <c>link</c> from <c>link/</c>.</summary>
+    /// <param name="entry">The entry; a link stands for itself, a directory reached through one for the directory.</param>
+    private static string StatPath(PSObject entry)
     {
         var path = GetString(entry, "FullPath");
-        return FileIdentity.TryGetInode(path, out var inode)
+        return !OperatingSystem.IsWindows() && GetBool(entry, "IsDirectory") && !GetBool(entry, "IsSymlink")
+            ? Path.Join(path, "/")
+            : path;
+    }
+
+    private static string InodeText(PSObject entry)
+    {
+        return FileIdentity.TryGetInode(StatPath(entry), out var inode)
             ? inode.ToString(CultureInfo.InvariantCulture)
             : "?";
     }
@@ -1378,6 +1395,7 @@ public sealed class InvokeBashLsCommand : BashCmdlet
     /// <param name="directory">A directory, or a link to one.</param>
     private static DirectoryInfo ParentOf(DirectoryInfo directory)
     {
+        directory = new DirectoryInfo(Path.TrimEndingDirectorySeparator(directory.FullName));
         var real = LinkTargetOf(directory) is null
             ? directory
             : directory.ResolveLinkTarget(returnFinalTarget: true) as DirectoryInfo ?? directory;
