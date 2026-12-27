@@ -55,8 +55,7 @@ inside a long-lived host process, instead of forking a process for each command
   process cannot be stopped ([kill](/ps-bash/commands/processes-and-jobs/#kill)).
 - **On Windows**: no `/bin`, synthesized permission bits, case-insensitive file and
   variable names, `C:/x` paths. On Linux and macOS these follow the system, with exceptions:
-  array names are case-insensitive on every OS, signal numbers are Linux's on macOS too, and a byte stored in a variable that is
-  not valid UTF-8 becomes U+FFFD
+  array names are case-insensitive on every OS, and signal numbers are Linux's on macOS too
   ([Known issues](/ps-bash/reference/known-issues/)).
 - **Linux administration**: on Linux, bash is the native shell; ps-bash adds a layer
   between you and the system.

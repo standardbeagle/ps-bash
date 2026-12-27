@@ -273,16 +273,6 @@ SIGUSR1 is caught. `kill -USR1` from a ps-bash shell reaches the trap on every O
 not an OS signal. **Workaround:** have the other program send USR2. Who can reach a trap on each OS:
 [Cross-platform behavior](/ps-bash/reference/cross-platform/#signals).
 
-#### A raw byte in a variable becomes U+FFFD on Linux and macOS
-
-```bash
-x=$(printf '\xe9'); printf %s "$x" | od -An -tx1
-```
-
-On Linux and macOS ps-bash prints ` ef bf bd` (U+FFFD); bash prints ` e9`. Windows keeps the byte. Variables live
-in the process environment, and .NET re-encodes it as UTF-8 on Unix. **Workaround:** keep binary data in files or
-pipes, not variables.
-
 ### Running in a shared host
 
 - **No SIGPIPE status.** `yes | head -n 1; echo ${PIPESTATUS[*]}` prints `0 0`; bash prints `141 0`. The output is
@@ -290,8 +280,9 @@ pipes, not variables.
 - **`$$` is the host's pid.** It is shared by every command of the session. A signal sent to it from a ps-bash shell
   is delivered as a message to your script, not as an OS signal (see [Named sessions](/ps-bash/agents/sessions/#signals)).
   `$BASHPID` in a subshell is a synthetic id, not a process.
-- **A native program's stdout is line-decoded.** PowerShell drops a CR before an LF and adds a missing final
-  newline, so `ssh host cat f > f` is not byte-exact for such a file. Its stdin is exact.
+- **A program's output read as text loses the CR of a line end.** `$(prog)` and `prog | while read` leave out the CR
+  before an LF, and so does the redirected output of a function or of `bash -c` that runs a program. `prog > f`,
+  `prog | tee f` and `prog | prog2` keep every byte.
 - **`> file` output in a fast burst is buffered for up to 50 ms.** Any ps-bash command that reads the file sees all
   of it; a native program or a size check (`test -s`, `stat`, `ls -l`) run right after the burst inside the same
   redirected group may not.

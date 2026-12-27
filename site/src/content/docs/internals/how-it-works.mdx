@@ -285,7 +285,7 @@ The design rules out some bash behavior. Where ps-bash differs from bash on purp
 
 - **No fork.** Subshells and pipeline stages run inside the shared host, not in child processes. `$BASHPID` in a subshell is a synthetic number, not a process ID, and a signal sent to `$$` is delivered as a message to your script rather than killing a host that other scripts are using.
 - **No SIGPIPE status**, as described above.
-- **Native programs' output is line-decoded by PowerShell.** Bytes you pipe into a native program arrive exactly as bash would write them, but a native program's stdout loses a carriage return before a line feed and gains a missing final newline.
+- **A program's output read as text loses the carriage return of a line end.** `$(prog)` and `prog | while read` leave it out, and so does the redirected output of a function or of `bash -c` that runs a program. `prog > f` and `prog | prog2` keep every byte.
 - **Unsupported features are refused, not ignored.** `select` and `coproc` print a "not supported by ps-bash" error with status 2, and the rest of the script continues. A real GNU option that a command has not implemented fails with a message saying so (`cp: option '--copy-contents' is recognized but not supported by ps-bash`) instead of being ignored. [Known issues](/ps-bash/reference/known-issues/#deliberate-choices) gives the exit statuses and the few options that are accepted and ignored.
 - **Bounds that bash does not have**: 1000 levels of nesting, 256 pipeline stages, 4096 `&&`/`||` operators in one list, a one-million-word cap on brace expansion, and regex match timeouts, all because the host is shared. [Limits](/ps-bash/reference/shell-language/#limits) lists each bound and its error.
 

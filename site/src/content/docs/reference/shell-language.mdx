@@ -236,8 +236,6 @@ Differences:
 - An array with the integer attribute does not evaluate its elements: `declare -ai n=(1+1 2*3)` stores `1+1` and
   `2*3`. Bash stores `2` and `6`. Integer scalars (`declare -i n=5+5`) evaluate as in bash.
 - `declare -A m=([a]b]=3)`: [known issue](/ps-bash/reference/known-issues/#declare--a-mab3-reads-the-key-as-ab).
-- On Linux and macOS a variable cannot hold an invalid UTF-8 byte: [known
-  issue](/ps-bash/reference/known-issues/#a-raw-byte-in-a-variable-becomes-ufffd-on-linux-and-macos).
 
 ### Special parameters
 
