@@ -113,6 +113,13 @@ ONE table per shell, fds 0..N, as bash has one per process (`Cmdlets/BashFdTable
 - A subshell gets a COPY (`BashShellState.Save` / `Restore` carry `BashFdTable.Save` / `Restore`): `( exec 3>g )` leaves
   the parent's 3 alone; what the subshell opened is closed when it ends. An in-process background job gets a copy at the
   `&` (`BashFdTable.AttachCopy`, `BashJobRunspaces`) and lets it go when it ends.
+- A nested shell (`bash -c`, `bash FILE` in the host) has a table of its own, as a child process does
+  (`BashFdTable.AttachNested`): the caller's descriptors from 3 up as they are when it starts, and an fd 1 / 2 that are its
+  command's output (`Table.Own`), wherever the caller's pipeline takes that. It runs beside the stages of that pipeline, so
+  one table for both let a `$( )` in it put an older fd 1 back over the caller's `> f`. An `exec >f` it reaches through `.`
+  or `eval` moves its later output (`BashFdTable.TryDivertNested`). A job's or nested shell's table closes when that shell
+  ends (`Table.Owner`), not when a lazy producer that shares it does. Model:
+  `models/races/nested-descriptors.kdl`. Guards: `BashFdTableTests.AttachNested_*`, `FdTableDifferentialTests.NestedShell_*`.
 - Keyed by runspace (the running shell): a job and the shell, or two runspaces, never see each other's entries or
   registrations. `Clear-BashFd` (each new invocation) empties every shell's table and the host's divert.
 - A command's tail is modelled in the emitter (`PsEmitter.TryAppendModelledRedirectTail`, the fd model) with the command's

@@ -220,15 +220,7 @@ public class ProcessLifecycleTests
 
             // A host logs its start before it serves, so the line is there once the command is done. Without the
             // line nobody knows what is left running: that is a failure, not "nothing".
-            var log = await ReadHostLogAsync(hostLog);
-            var started = System.Text.RegularExpressions.Regex.Matches(log, @"^(\S+) pid=(\d+) .* start launcher-pid=",
-                System.Text.RegularExpressions.RegexOptions.Multiline);
-            Assert.True(started.Count > 0, $"no host logged its start for ps-bash -c 'exit 0'. The log:\n{log}");
-            foreach (System.Text.RegularExpressions.Match line in started)
-            {
-                var logged = DateTime.Parse(line.Groups[1].Value, null, System.Globalization.DateTimeStyles.RoundtripKind);
-                if (OpenIfStartedBefore(int.Parse(line.Groups[2].Value), logged) is { } host) running.Add(host);
-            }
+            await OpenLoggedHostsAsync(hostLog, running);
 
             // The 1 s idle window ends it; the limit is only a hang guard.
             foreach (var host in running)
@@ -249,6 +241,24 @@ public class ProcessLifecycleTests
             }
             DeleteLogDir(logDir, passed);
         }
+    }
+
+    /// <summary>The pids of all hosts that logged their start in <paramref name="hostLog"/>, at least one. Those that
+    /// still run are added to <paramref name="running"/>, their handles open.</summary>
+    private static async Task<List<int>> OpenLoggedHostsAsync(string hostLog, List<Process> running)
+    {
+        var log = await ReadHostLogAsync(hostLog);
+        var pids = new List<int>();
+        foreach (System.Text.RegularExpressions.Match line in System.Text.RegularExpressions.Regex.Matches(
+            log, @"^(\S+) pid=(\d+) .* start launcher-pid=", System.Text.RegularExpressions.RegexOptions.Multiline))
+        {
+            var pid = int.Parse(line.Groups[2].Value);
+            pids.Add(pid);
+            var logged = DateTime.Parse(line.Groups[1].Value, null, System.Globalization.DateTimeStyles.RoundtripKind);
+            if (OpenIfStartedBefore(pid, logged) is { } host) running.Add(host);
+        }
+        Assert.True(pids.Count > 0, $"no host logged its start. The log:\n{log}");
+        return pids;
     }
 
     /// <summary>The process <paramref name="pid"/> that wrote a log line at <paramref name="logged"/> (UTC), its handle
@@ -420,65 +430,40 @@ public class ProcessLifecycleTests
         var hostLog = Path.Combine(logDir.FullName, "host.log");
         psi.Environment["PSBASH_HOST_IDLE_SECS"] = "2";
         psi.Environment["PSBASH_PER_INVOCATION"] = "0";
-        // The sidecar below is named after THIS endpoint, which only a top-level launcher binds.
+        // Only a top-level launcher binds THIS endpoint.
         PsBashTestProcess.ClearInheritedNesting(psi);
 
-        var colon = endpoint.IndexOf(':');
-        var scheme = endpoint[..colon];
-        var name = endpoint[(colon + 1)..];
-        int? hostPid = null;
+        var running = new List<Process>();
         var passed = false;
         try
         {
-            using (var run = new PsBashRun(psi, hostLog))
-            {
-                var launcher = run.Process;
-                // The sidecar exists only while the host serves; read the pid now.
-                var pidDeadline = DateTime.UtcNow + HangGuard.Limit;
-                while (hostPid is null && DateTime.UtcNow < pidDeadline && !launcher.HasExited)
-                {
-                    hostPid = HostMetadata.TryRead(scheme, name)?.Pid;
-                    if (hostPid is null) await Task.Delay(50);
-                }
-                // Under load this loop has paused for five seconds, past the launcher's exit. The host keeps the
-                // sidecar for its idle window after that, so one more look tells "looked too late" from "never written".
-                hostPid ??= HostMetadata.TryRead(scheme, name)?.Pid;
-                await run.AssertSucceedsAsync("bgdone");
-            }
-            Assert.NotNull(hostPid);
+            using var run = new PsBashRun(psi, hostLog);
+            await run.AssertSucceedsAsync("bgdone");
 
-            // Idle window is 2 s; the deadline is only a hang guard.
-            var deadline = DateTime.UtcNow + HangGuard.Limit;
-            bool exited = false;
-            while (DateTime.UtcNow < deadline)
-            {
-                try
-                {
-                    using var host = Process.GetProcessById(hostPid!.Value);
-                    if (host.HasExited) { exited = true; break; }
-                }
-                catch (ArgumentException) { exited = true; break; }
-                await Task.Delay(200);
-            }
-            Assert.True(exited, $"ps-bash-host (pid {hostPid}) still alive {HangGuard.Limit.TotalMinutes:0} min after a background job, with a 2 s idle window");
+            // The pid comes from the host's log, which stays. The sidecar goes with the host: when this process stood
+            // still for longer than the idle window, the host had ended as it should and the test found no pid.
+            var pids = await OpenLoggedHostsAsync(hostLog, running);
+
+            // Idle window is 2 s; the limit is only a hang guard.
+            foreach (var host in running)
+                Assert.True(host.WaitForExit(HangGuard.LimitMs),
+                    $"ps-bash-host (pid {host.Id}) still alive {HangGuard.Limit.TotalMinutes:0} min after a background job, with a 2 s idle window");
 
             // Gone is not enough: a host that lingers is killed by its own ShutdownBackstop 30 s later, well inside the
             // hang guard. That one logs "forced exit"; only a host that ended by itself logs its exit code.
-            var log = File.Exists(hostLog) ? await File.ReadAllLinesAsync(hostLog) : [];
-            Assert.True(log.Any(l => l.Contains($" pid={hostPid} ") && l.Contains(" exit code=0 reason=idle timeout")),
-                $"ps-bash-host (pid {hostPid}) did not end by itself after its idle window. Its log:\n{string.Join('\n', log)}");
+            var log = (await ReadHostLogAsync(hostLog)).Split('\n');
+            foreach (var pid in pids)
+                Assert.True(log.Any(l => l.Contains($" pid={pid} ") && l.Contains(" exit code=0 reason=idle timeout")),
+                    $"ps-bash-host (pid {pid}) did not end by itself after its idle window. Its log:\n{string.Join('\n', log)}");
             passed = true;
         }
         finally
         {
-            if (hostPid is not null)
+            foreach (var host in running)
             {
-                try
-                {
-                    using var leftover = Process.GetProcessById(hostPid.Value);
-                    leftover.Kill(entireProcessTree: true);
-                }
-                catch { }
+                try { if (!host.HasExited) host.Kill(entireProcessTree: true); } catch { }
+                host.WaitForExit(5000); // it holds its log until it is gone
+                host.Dispose();
             }
             DeleteLogDir(logDir, passed);
         }

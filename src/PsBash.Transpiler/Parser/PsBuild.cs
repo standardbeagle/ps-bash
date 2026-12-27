@@ -2352,6 +2352,15 @@ public static class PsBuild
         + (keepsValue ? "[void]" + DeclareLocal(name) : "$env:" + name + " = " + DeclareLocal(name));
 
     /// <summary>
+    /// A scalar <c>local NAME</c> where NAME may be an array of a caller or of the shell: this call's own array variable, empty,
+    /// unless it has one already (<c>local -a a=(1); local a</c> keeps it). Reads then no longer see the outer array and a
+    /// write finds this one (<see cref="ArraySlot"/>). REGRESSION: <c>declare -A w=([k]=v); f() { local w; w=(a b); }</c>
+    /// asked the shell's w for the kind and stored the pair a -> b.
+    /// </summary>
+    public static string OwnArrayVariable(string name) =>
+        "if ($null -eq (Get-Variable -Name " + SingleQuote(name) + " -Scope 0 -ErrorAction Ignore)) { $" + name + " = $null }";
+
+    /// <summary>
     /// "This call has not parked NAME yet". A written function sets its <c>$__lsd_NAME</c> to $null on entry, so the plain
     /// read sees its own slot. Text built at run time has no such entry: PowerShell's dynamic scope would show it the
     /// CALLING function's slot, so it looks in its own scope only. REGRESSION: <c>d3(){ declare "$1"; d4 "$2"; }; d4(){

@@ -348,18 +348,18 @@ internal static class FileSystemHelpers
     public static void WriteStderrBytes(PSCmdlet cmdlet, string text)
     {
         if (string.IsNullOrEmpty(text)) return;
-        WriteStderrRecord(cmdlet, text, text.EndsWith('\n') ? null : PsBash.Core.StderrRecord.NoTrailingNewlineMarker);
+        WriteErrorRecord(cmdlet, StderrBytesRecord(text));
     }
 
-    private static void WriteStderrRecord(PSCmdlet cmdlet, string message, object? targetObject)
-    {
-        var record = new ErrorRecord(
-            new System.IO.IOException(message),
-            "BashError",
-            ErrorCategory.NotSpecified,
-            targetObject);
-        WriteErrorRecord(cmdlet, record);
-    }
+    /// <summary>The record <see cref="WriteStderrBytes"/> writes, for a stream that is not a cmdlet's (<see cref="NestedShell"/>).</summary>
+    internal static ErrorRecord StderrBytesRecord(string text) =>
+        StderrTextRecord(text, text.EndsWith('\n') ? null : PsBash.Core.StderrRecord.NoTrailingNewlineMarker);
+
+    private static void WriteStderrRecord(PSCmdlet cmdlet, string message, object? targetObject) =>
+        WriteErrorRecord(cmdlet, StderrTextRecord(message, targetObject));
+
+    private static ErrorRecord StderrTextRecord(string message, object? targetObject) =>
+        new(new System.IO.IOException(message), "BashError", ErrorCategory.NotSpecified, targetObject);
 
     /// <summary>
     /// <paramref name="record"/> on the cmdlet's error stream, never terminating: bash stderr does not stop a command,

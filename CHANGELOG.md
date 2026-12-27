@@ -6,7 +6,9 @@ the most recent releases to stay under the PSGallery ReleaseNotes size cap; this
 file is the complete history. See also the GitHub releases:
 https://github.com/standardbeagle/ps-bash/releases
 
-## v0.15.16
+## v0.15.18
+
+0.15.16 and 0.15.17 were tagged but never published; their changes are the ones listed here.
 
 **ps-bash follows the computer's script policy.** Where AppLocker or App Control limits PowerShell on Windows, ps-bash does not run: a
 command ends with the reason and status 126, and `Import-Module PsBash` stops with the reason. The same holds in a PowerShell session
@@ -70,6 +72,9 @@ job is among them.
 **`nohup command &` is a job of the shell.** `jobs`, `wait`, `kill %1` and `$!` know it.
 
 **`mapfile`, `unset -v` and `trap -p` refuse wrong options and names.** They ignored some of them.
+
+**An associative array that is local to a function ends with it.** After `f() { local -A u; }`, `u=(y z)` in any later function stored one
+pair, `y` with the value `z`, instead of two elements, with no error.
 
 **`unset` of a function's own array leaves the shell's array alone while `set -x` is on.** `f() { local -a a=(x); unset a; }` showed the
 shell's `a` afterwards, and a second `unset a` removed it.
