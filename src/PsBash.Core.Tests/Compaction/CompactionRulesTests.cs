@@ -9,6 +9,7 @@ namespace PsBash.Core.Tests.Compaction;
 /// the old digest dropped lines the agent used later in 12% of the calls, dropped error text of a third of the
 /// failures, and made two outputs of three longer (a header, a <c>[out] </c> before every line).
 /// </summary>
+[Collection(FilterLibraryCacheCollection.Name)]
 public class CompactionRulesTests
 {
     private static OutputFrame Out(string text) => new(StreamTag.Stdout, text);
@@ -71,6 +72,8 @@ public class CompactionRulesTests
     [InlineData("! [rejected] main -> main (fetch first)")]
     [InlineData("error TS2304: Cannot find name 'x'.")]
     [InlineData("3 passed, 1 skipped")]
+    [InlineData("test a::broken ... \u001b[31mFAILED\u001b[0m")]
+    [InlineData("\u001b[1m\u001b[31mE       + where 3 = f()\u001b[0m")]
     public void ErrorText_IsNeverLeftOutOfAFailure(string line)
     {
         // Not even by a filter that keeps nothing.
@@ -188,7 +191,8 @@ public class CompactionRulesTests
     public void Npm_DropsItsBanner_NotTheSourceLineOfAFailure()
     {
         string banner = "\n> app@1.0.0 test\n> jest\n\n", frame = "  12 | const sum = add(1, 2);\n> 13 | check(sum).is(4);\n";
-        string left = FilterEngine.Apply("npm test", 1, false, [Out(banner + Lines(1, 90) + frame)], FilterLibrary.ResolveActive()).Text;
-        Assert.Contains(frame, left);
+        string passed = string.Concat(Enumerable.Range(1, 40).Select(i => $"  ✓ adds numbers {i}\n"));
+        string left = FilterEngine.Apply("npm test", 1, false, [Out(banner + passed + frame)], FilterLibrary.Load(null, null)).Text;
+        Assert.Equal("> jest\n" + frame, left);
     }
 }

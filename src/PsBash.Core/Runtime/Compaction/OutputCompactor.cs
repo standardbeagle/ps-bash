@@ -20,7 +20,7 @@ internal static class OutputCompactor
         RegexOptions.Compiled);
 
     /// <summary>True for a line that may say why a command failed: never left out of a failure's output.</summary>
-    internal static bool IsErrorText(string line) => ErrorPattern.IsMatch(line);
+    internal static bool IsErrorText(string line) => ErrorPattern.IsMatch(StripAnsi(line)); // the `m` that ends a colour would join the word after it
 
     /// <summary>
     /// A failure's lines, at most about <paramref name="maxLines"/> beside its error text: the first quarter, the last
