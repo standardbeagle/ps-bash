@@ -48,11 +48,7 @@ internal static class InnerCommand
             // re-written: the nested script's error stream is not this cmdlet's, so `command . 2>/dev/null` printed anyway.
             const string asSource = "$__psbash_cr = $args[0]; $__psbash_ca = @($args | Select-Object -Skip 1); ";
             var runner = ScriptBlock.Create(asSource + (stdin.Count > 0 ? "$input | " : "") + ". $__psbash_cr @__psbash_ca" + capture);
-            foreach (var o in invoke.InvokeScript(false, runner, stdin.Count > 0 ? stdin : null, callArgs))
-            {
-                if (o?.BaseObject is ErrorRecord er) FileSystemHelpers.WriteErrorRecord(cmdlet, er);
-                else cmdlet.WriteObject(o);
-            }
+            Forward(cmdlet, invoke.InvokeScript(false, runner, stdin.Count > 0 ? stdin : null, callArgs));
             FileSystemHelpers.AdoptLastExitCode(cmdlet);
             return;
         }
@@ -163,11 +159,7 @@ internal static class InnerCommand
             var output = stdin.Count > 0
                 ? invoke.InvokeScript(invokeBody, false, PipelineResultTypes.None, input, invokeArgs)
                 : invoke.InvokeScript(invokeBody, invokeArgs);
-            foreach (var item in output)
-            {
-                if (item?.BaseObject is ErrorRecord er) FileSystemHelpers.WriteErrorRecord(cmdlet, er);
-                else cmdlet.WriteObject(item);
-            }
+            Forward(cmdlet, output);
             FileSystemHelpers.AdoptLastExitCode(cmdlet);
         }
         catch (Exception ex)
@@ -202,6 +194,20 @@ internal static class InnerCommand
     /// </summary>
     internal static string ErrorCapture(PSCmdlet cmdlet) =>
         StderrMerge.JoinsStdout(cmdlet) ? " 2>&1" : " 2>&1 | Invoke-BashKeepStderr";
+
+    /// <summary>
+    /// Writes a nested script's records, run with <see cref="ErrorCapture"/>, on <paramref name="cmdlet"/>'s own streams.
+    /// Also for <c>xargs</c> and <c>find -exec</c>: <c>... | xargs grep x 2&gt;/dev/null</c> printed grep's errors, and
+    /// <c>2&gt;f</c> left f empty.
+    /// </summary>
+    internal static void Forward(PSCmdlet cmdlet, IEnumerable<PSObject?> records)
+    {
+        foreach (var record in records)
+        {
+            if (record?.BaseObject is ErrorRecord error) FileSystemHelpers.WriteErrorRecord(cmdlet, error);
+            else cmdlet.WriteObject(record);
+        }
+    }
 
     /// <summary>The records as the bytes a program reads (<see cref="NativeStdinBridge.RecordBytes"/>), one byte[] each.</summary>
     internal static List<object> NativeStdinBytes(List<object> records)

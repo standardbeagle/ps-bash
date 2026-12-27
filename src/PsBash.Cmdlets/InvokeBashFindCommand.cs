@@ -967,7 +967,8 @@ public sealed class InvokeBashFindCommand : BashCmdlet
         if (argv.Count == 0) return true;
         const string body =
             "$rest = @(); if ($args.Count -gt 1) { $rest = $args[1..($args.Count-1)] }; " +
-            "& $args[0] @rest; if (-not $?) { if (-not $global:LASTEXITCODE) { $global:LASTEXITCODE = 1 } }";
+            "& $args[0] @rest";
+        const string status = "; if (-not $?) { if (-not $global:LASTEXITCODE) { $global:LASTEXITCODE = 1 } }";
         var boxed = new object[argv.Count];
         for (int k = 0; k < argv.Count; k++) boxed[k] = argv[k];
 
@@ -988,7 +989,7 @@ public sealed class InvokeBashFindCommand : BashCmdlet
                 FileSystemHelpers.SetLastExitCode(this, exit);
                 return exit == 0;
             }
-            foreach (var o in InvokeCommand.InvokeScript(body, boxed)) WriteObject(o);
+            InnerCommand.Forward(this, InvokeCommand.InvokeScript(body + InnerCommand.ErrorCapture(this) + status, boxed));
             var code = SessionState.PSVariable.GetValue("LASTEXITCODE");
             return code is null || (code is int ci && ci == 0) || (code is long cl && cl == 0);
         }
