@@ -1,7 +1,7 @@
 name: Suites
 
 # Every xUnit suite, to its end, once, on every system, in a blocking step of its own. Build (a pull request at
-# its merge, main) and Publish (releases) both call this file. A push to a pull request runs quick.yml.
+# its merge, or a push to main that no gate tested) and Publish (releases) both call this file. A push to a pull request runs quick.yml.
 #
 # A suite never gets a time limit that a healthy run can reach: a suite that is cut off reports nothing about the tests
 # it did not get to. The limits below are at least twice the slowest run seen (2026-12-22: Differential 20 min and Shell

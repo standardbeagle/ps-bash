@@ -52,7 +52,7 @@ jobs:
         run: |
           set -euo pipefail
           files=$(git diff --no-renames --name-only HEAD^1 HEAD) # a file moved into docs/ is also a file gone from the code
-          # The same paths start nothing on main (paths-ignore in build.yml, ci.yml and canary.yml).
+          # The same paths start nothing on main (paths-ignore in main.yml).
           if grep -qvE '\.md$|^\.worktrack/|^docs/spikes/|^docs/solutions/|^site/' <<<"$files"; then code=true; else code=false; fi
           echo "code=$code" >> "$GITHUB_OUTPUT"
 
