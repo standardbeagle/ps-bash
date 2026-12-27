@@ -199,7 +199,7 @@ public class FilterLibraryTests
 
             var filters = FilterLibrary.Load(null, dir);
             var result = FilterEngine.Apply("git push", 0, false,
-                [new OutputFrame(StreamTag.Stdout, "noise\n")], filters);
+                [new OutputFrame(StreamTag.Stdout, "noise on several\nlines\n")], filters).Text;
 
             Assert.Contains("ok pushed", result);
         }

@@ -145,9 +145,9 @@ public class CorpusReplayTests
                 new { type = "system", subtype = "compact_boundary" },
                 Call("m2", "t2", "new-model", "rm -rf /home/someone/project"), // logged again
                 Call("m3", "t3", "old-model", "ls"),
-                Call("m4", "t4", "new-model", "cat \"$dir/secret/plan.md\"; exit 1"),
+                Call("m4", "t4", "new-model", "dotnet test"),
                 Result("t4", string.Concat(Enumerable.Range(0, 400).Select(i => $"plain row {i} holds word{i}x\n")), failed: true),
-                Call("m5", "t5", "new-model", "grep word150x a"), // a line that was left out
+                Call("m5", "t5", "new-model", "grep word150x \"$dir/secret/plan.md\""), // a line that was left out
             };
             var text = string.Join('\n', lines.Select(l => JsonSerializer.Serialize(l))) + "\n";
             File.WriteAllText(Path.Combine(transcripts, "a.jsonl"), text);
