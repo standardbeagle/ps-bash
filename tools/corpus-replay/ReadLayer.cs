@@ -13,10 +13,12 @@ internal static class ReadLayer
     public static void Run(string events, string output)
     {
         var rows = new ConcurrentBag<(string Id, string Model, string Verdict, string Cause)>();
-        Parallel.ForEach(Event.Read(events).Where(e => e.Kind == "call"), e =>
+        var done = 0;
+        Parallel.ForEach(Event.Read(events).Where(e => e.Kind == "call"), new ParallelOptions { MaxDegreeOfParallelism = Environment.ProcessorCount }, e =>
         {
             var (verdict, cause) = Judge(e.Text);
             rows.Add((e.Id, e.Model, verdict, cause));
+            if (Interlocked.Increment(ref done) % 20000 == 0) Console.Error.WriteLine($"read: {done} calls");
         });
 
         using (var tsv = new StreamWriter(Path.Combine(output, "read.tsv")))
@@ -63,10 +65,10 @@ internal static class ReadLayer
     {
         using var bash = Process.Start(new ProcessStartInfo("bash", ["--noprofile", "--norc", "-n"])
         { RedirectStandardInput = true, RedirectStandardError = true, RedirectStandardOutput = true, StandardInputEncoding = new UTF8Encoding(false) })!;
-        var errors = bash.StandardError.ReadToEndAsync();
+        // No asynchronous read here: its thread comes from the pool that the parallel loop has filled.
         try { bash.StandardInput.Write(command); bash.StandardInput.Write('\n'); bash.StandardInput.Close(); }
         catch (IOException) { } // bash stopped reading at the error
-        errors.Wait();
+        bash.StandardError.ReadToEnd();
         bash.WaitForExit();
         return bash.ExitCode == 0;
     }
