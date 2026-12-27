@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Layer 3: run the chosen cases in bash and in ps-bash, side by side, in throwaway containers.
 
-A container has no network, no home folder, no capabilities, a read-only file system with the repository copy in it, a small
+A container has no network, no home folder, no capabilities, a read-only file system, a read-only copy of the repository, a small
 /tmp in memory, and limits on time, memory and processes. The recorded output is never compared: both results are live.
 """
 import argparse
@@ -16,25 +16,65 @@ import tempfile
 import threading
 
 
-def build(image, bin_folder, repo):
-    """The image holds only this tool's runner, the ps-bash build and a clean clone of the repository."""
+def build(image, bin_folder):
+    """The image holds only this tool's runner and the ps-bash build."""
     here = os.path.dirname(os.path.abspath(__file__))
     with tempfile.TemporaryDirectory(dir=os.path.dirname(os.path.abspath(bin_folder))) as context:
         for name in ("Dockerfile", "inside.py"):
             shutil.copy(os.path.join(here, name), context)
         shutil.copytree(bin_folder, os.path.join(context, "bin"))
-        shutil.copytree(repo, os.path.join(context, "repo"), symlinks=True)
         subprocess.run(["docker", "build", "-q", "-t", image, context], check=True, stdout=subprocess.DEVNULL)
 
 
+def sorted_copy(source, target):
+    """Copy a tree so that listing a folder gives its names in byte order.
+
+    grep -r and find print names as the file system lists them, ps-bash sorts; both are right, and with `| head` the results
+    share no line. A memory file system lists the newest name first, so names are made in reverse.
+    """
+    os.mkdir(target)
+    for name in sorted(os.listdir(source), key=os.fsencode, reverse=True):
+        a, b = os.path.join(source, name), os.path.join(target, name)
+        if os.path.isdir(a) and not os.path.islink(a):
+            sorted_copy(a, b)
+        else:
+            shutil.copy2(a, b, follow_symlinks=False)
+    shutil.copystat(source, target)
+
+
+def shape(line):
+    """A line without what it is about: names, paths, numbers and quoted text."""
+    return re.sub(r"'[^']*'|\"[^\"]*\"|\S*/\S*|\S*\.\w+|\d+", "…", line)[:90]
+
+
 def cause(result):
-    """A short name for the kind of fault: which results differ, in which program, with which message."""
+    """A short name for the kind of fault: which results differ, and how."""
     if "bash" not in result:
         return result["verdict"]
-    error = (result.get("got") or ["", "", 0])[1].strip().split("\n")[-1]
-    error = re.sub(r"'[^']*'|\"[^\"]*\"|/\S+|\d+", "…", error)[:100]
-    first = next((w for w in re.findall(r"[a-z][\w-]*", result["cmd"]) if w not in ("cd", "echo", "repo", "src", "for", "f")), "?")
-    return f"{result['verdict']} | {first} | {error}"
+    if result["got"] is None:
+        return "ps-bash hangs"
+    says = [line for line in result["got"][1].split("\n") if "not supported by ps-bash" in line]
+    if says:
+        return "unsupported | " + re.sub(r"=\S+?'", "=…'", says[0])[:90]
+    ways = []
+    for name, index in (("stdout", 0), ("stderr", 1)):
+        a, b = (result[side][index].split("\n") for side in ("bash", "got"))
+        if a == b:
+            continue
+        if sorted(a) == sorted(b):
+            ways.append(f"{name}: other order")
+        elif index == 1:
+            ways.append("stderr: " + next((f"{shape(x)} -> {shape(y)}" for x, y in zip(a, b) if x != y), "more or fewer lines"))
+        else:
+            missing, extra = collections.Counter(a) - collections.Counter(b), collections.Counter(b) - collections.Counter(a)
+            way = "lines missing" if not extra else "lines too many" if not missing else "other text"
+            ways.append(f"stdout: {way}")
+    if result["bash"][2] != result["got"][2]:
+        ways.append(f"exit {result['bash'][2]} -> {result['got'][2]}")
+    # The programs of the command, for a difference on stdout: the text itself says little.
+    names = re.findall(r"(?:^|[|;&({]|\$\(|\bdo|\bthen)\s*([a-z][\w-]*)", result["cmd"]) if ways and ways[0].startswith("stdout: ") else []
+    names = sorted(set(names) - {"cd", "echo", "for", "while", "if", "do", "done", "then", "fi", "true", "printf", "head"})
+    return (" + ".join(ways) or "bytes that are not text") + (" | " + " ".join(names[:3]) if names else "")
 
 
 def main():
@@ -48,7 +88,12 @@ def main():
     args = ap.parse_args()
     os.umask(0o077)
     image = f"ps-bash-corpus-replay:{os.getpid()}"
-    build(image, args.bin, args.repo)
+    build(image, args.bin)
+    shelf = tempfile.mkdtemp(prefix="ps-bash-corpus-", dir="/dev/shm")
+    os.chmod(shelf, 0o755)
+    os.umask(0o022)
+    sorted_copy(args.repo, os.path.join(shelf, "repo"))
+    os.umask(0o077)
     with open(args.cases, encoding="utf-8") as f:
         cases = f.read().splitlines()
     todo, lock, results = iter(enumerate(cases)), threading.Lock(), {}
@@ -62,7 +107,7 @@ def main():
         while batch := take(50):
             command = ["docker", "run", "--rm", "-i", "--network", "none", "--read-only", "--cap-drop", "ALL",
                        "--security-opt", "no-new-privileges", "--memory", "2g", "--memory-swap", "2g", "--cpus", "2",
-                       "--pids-limit", "300", "--tmpfs", "/tmp:rw,size=512m,mode=1777", image]
+                       "--pids-limit", "300", "-v", f"{shelf}/repo:/repo:ro", "--tmpfs", "/tmp:rw,size=512m,mode=1777", image]
             sent = "".join(c + "\n" for _, c in batch)
             try:
                 p = subprocess.run(command, input=sent, capture_output=True, text=True, timeout=50 * 60, check=False)
@@ -94,6 +139,7 @@ def main():
         for t in threads:
             t.join()
     finally:
+        shutil.rmtree(shelf)
         subprocess.run(["docker", "image", "rm", "-f", image], stdout=subprocess.DEVNULL, check=False)
 
     if broken:

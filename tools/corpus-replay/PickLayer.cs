@@ -77,8 +77,13 @@ internal static class PickLayer
         return h;
     }
 
+    /// <summary>What a path in a command stands for; <c>Any</c> goes by its extension.</summary>
+    private enum Role { Any, Folder, File }
+
     private sealed class Rewriter
     {
+        private static readonly HashSet<string> Readers =
+            ["cat", "head", "tail", "sed", "awk", "gawk", "wc", "jq", "cut", "sort", "uniq", "nl", "tac", "od", "xxd", "strings", "cmp", "grep", "egrep", "fgrep"];
         private static readonly Regex PathLike = new(@"^(?:~|\.{1,2})?/?[\w.@+-]+(?:/[\w.@+-]+)*/?$", RegexOptions.Compiled);
         private static readonly Regex HasExtension = new(@"\.[a-z][a-z0-9]{0,6}$", RegexOptions.Compiled);
         private static readonly Regex Word = new(@"[A-Za-z_][A-Za-z0-9_]{3,}", RegexOptions.Compiled);
@@ -122,10 +127,10 @@ internal static class PickLayer
                 switch (node)
                 {
                     case Command.Simple s when !s.Words.IsDefaultOrEmpty: Operands(s, map); break;
-                    case Command.ForIn f: foreach (var w in f.List) Operand(w, folder: false, map); break;
-                    case Assignment { Value: { } v }: Operand(v, folder: true, map); break;
-                    case EnvPair { Value: { } v }: Operand(v, folder: true, map); break;
-                    case Redirect { Op: "<" } r: Operand(r.Target, folder: false, map); break;
+                    case Command.ForIn f: foreach (var w in f.List) Operand(w, Role.Any, map); break;
+                    case Assignment { Value: { } v } a: Operand(v, RoleOf(a.Name, source), map); break;
+                    case EnvPair { Value: { } v }: Operand(v, Role.Folder, map); break;
+                    case Redirect { Op: "<" } r: Operand(r.Target, Role.File, map); break;
                 }
             }
             if (map.Count == 0) return source;
@@ -138,16 +143,18 @@ internal static class PickLayer
         {
             var name = Syntax.NameOf(s);
             var words = s.Words.Skip(1).ToList();
-            if (name is "cd" or "pushd") { foreach (var w in words) Operand(w, folder: true, map); return; }
+            if (name is "cd" or "pushd") { foreach (var w in words) Operand(w, Role.Folder, map); return; }
             if (name is "echo" or "printf" or "read" or "set" or "test" or "tr" or "seq") { if (name != "test") return; }
             if (name is "git")
             {
                 for (var i = 0; i < words.Count; i++)
-                    Operand(words[i], folder: i > 0 && Syntax.StaticText(words[i - 1]) == "-C", map);
+                    Operand(words[i], i > 0 && Syntax.StaticText(words[i - 1]) == "-C" ? Role.Folder : Role.Any, map);
                 return;
             }
             // the first operand of a searching program is its pattern, not a file
             var script = name is "grep" or "egrep" or "fgrep" or "rg" or "sed" or "awk" or "gawk" or "jq";
+            var tree = words.Any(w => Syntax.StaticText(w) is { } o && (o is "--recursive" || Regex.IsMatch(o, "^-[a-zA-Z]*[rR]")));
+            var role = name is not null && Readers.Contains(name) && !(tree && name.EndsWith("grep")) ? Role.File : Role.Any;
             foreach (var w in words)
             {
                 var text = Syntax.StaticText(w);
@@ -158,9 +165,13 @@ internal static class PickLayer
                     if (text is not null && name is not "jq") Pattern(text, map);
                     continue;
                 }
-                Operand(w, folder: false, map);
+                Operand(w, role, map);
             }
         }
+
+        /// <summary>A variable's path is a folder when the command goes into it or names something under it, else a file.</summary>
+        private static Role RoleOf(string name, string source) =>
+            Regex.IsMatch(source, $@"\$\{{?{Regex.Escape(name)}\}}?""?/|(?<!\S)(?:cd|ls|find|pushd|-C|-[a-zA-Z]*r[a-zA-Z]*)\b[^|;&\n]*\$\{{?{Regex.Escape(name)}\b") ? Role.Folder : Role.File;
 
         private void Pattern(string text, Dictionary<string, string> map)
         {
@@ -169,37 +180,38 @@ internal static class PickLayer
                     map[word] = _common[Hash(word) % _common.Length];
         }
 
-        private void Operand(CompoundWord word, bool folder, Dictionary<string, string> map)
+        private void Operand(CompoundWord word, Role role, Dictionary<string, string> map)
         {
-            if (Syntax.StaticText(word) is { } text) { One(text, folder, map); return; }
+            if (Syntax.StaticText(word) is { } text) { One(text, role, map); return; }
             // "$dir/src/a.ts": the text after the variable; `src/**/*.ts`: the folder before the pattern
             var parts = word.Parts is [WordPart.DoubleQuoted d] ? d.Parts : word.Parts;
             if (parts is [WordPart.SimpleVarSub or WordPart.BracedVarSub, WordPart.Literal { Value: ['/', ..] tail }])
             {
                 var relative = tail[1..];
                 if (Known(relative) || !PathLike.IsMatch(relative)) return;
-                map.TryAdd(relative, Replacement(relative, folder: false));
+                map.TryAdd(relative, Replacement(relative, Role.Any));
             }
             else if (parts is [WordPart.Literal { Value: { } lead }, WordPart.GlobPart, ..] && lead.LastIndexOf('/') is > 0 and var cut)
-                One(lead[..cut], folder: false, map);
+                One(lead[..cut], Role.Any, map);
         }
 
-        private void One(string text, bool folder, Dictionary<string, string> map)
+        private void One(string text, Role role, Dictionary<string, string> map)
         {
             if (map.ContainsKey(text) || text.Length < 2 || Known(text) || !PathLike.IsMatch(text) || text.StartsWith("/dev/")) return;
             if (!text.Contains('/') && !HasExtension.IsMatch(text)) return;
             if (Regex.IsMatch(text, @"^[\d.]+$")) return;
-            map[text] = folder && !HasExtension.IsMatch(text) ? Repository : Replacement(text, folder);
+            map[text] = role is Role.Folder && !HasExtension.IsMatch(text) ? Repository : Replacement(text, role);
         }
 
         private bool Known(string path) => _files.Contains(path) || _folders.Contains(path.TrimEnd('/')) || path is "." or "..";
         private static bool IsTemp(string path) => path.StartsWith("/tmp/") || path.StartsWith("/var/tmp/");
 
-        private string Replacement(string text, bool folder)
+        private string Replacement(string text, Role role)
         {
             var extension = Path.GetExtension(text);
             var prefix = text.StartsWith('/') || text.StartsWith('~') ? Repository + "/" : "";
-            if (folder || !HasExtension.IsMatch(text))
+            if (role is Role.File && !HasExtension.IsMatch(text)) extension = ".md";
+            else if (role is Role.Folder || !HasExtension.IsMatch(text))
                 return text.StartsWith('/') && text.Count(c => c == '/') < 7 && IsHomeLike(text) ? Repository : prefix + _folderList[Hash(text) % _folderList.Length];
             var list = _byExtension.TryGetValue(extension, out var same) ? same : _byExtension[".cs"];
             return prefix + list[(int)(Hash(text) % list.Count)];
