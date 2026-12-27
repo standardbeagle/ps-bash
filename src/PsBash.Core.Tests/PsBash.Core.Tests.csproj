@@ -28,6 +28,12 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- tools/corpus-replay is not in the solution; its safety rule (which recorded commands may run) is tested here. -->
+    <Compile Include="..\..\tools\corpus-replay\Event.cs;..\..\tools\corpus-replay\Syntax.cs;..\..\tools\corpus-replay\AllowList.cs;..\..\tools\corpus-replay\PickLayer.cs;..\..\tools\corpus-replay\CompactLayer.cs"
+             LinkBase="CorpusReplay" />
+  </ItemGroup>
+
+  <ItemGroup>
     <None Include="fixtures\**\*" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
