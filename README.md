@@ -9,7 +9,7 @@ substitution, background jobs — and implements the common Unix commands (`ls`,
 PowerShell session those commands return typed objects; at a terminal they print the text
 GNU coreutils would.
 
-[![CI](https://github.com/standardbeagle/ps-bash/actions/workflows/ci.yml/badge.svg)](https://github.com/standardbeagle/ps-bash/actions/workflows/ci.yml)
+[![CI](https://github.com/standardbeagle/ps-bash/actions/workflows/main.yml/badge.svg)](https://github.com/standardbeagle/ps-bash/actions/workflows/main.yml)
 [![PSGallery](https://img.shields.io/powershellgallery/v/PsBash.svg?label=PSGallery)](https://www.powershellgallery.com/packages/PsBash)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 

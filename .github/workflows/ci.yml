@@ -1,16 +1,8 @@
 name: CI
 
 on:
-  push:
-    branches: [main]
-    paths-ignore:
-      - '.worktrack/**'
-      - 'docs/spikes/**'
-      - 'docs/solutions/**'
-      - '**/*.md'
-      - 'site/**'
   workflow_dispatch:
-  workflow_call: # quick.yml on every push to a pull request, merge.yml at the merge
+  workflow_call: # quick.yml on every push to a pull request, merge.yml at the merge, main.yml
     inputs:
       systems:
         description: 'JSON array of runner names; empty: all three'

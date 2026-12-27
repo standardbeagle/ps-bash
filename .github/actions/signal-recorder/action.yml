@@ -9,6 +9,10 @@ description: >-
   token through stdin: it is in no argument, no environment a process starts with, no log and not in the record.
   Not for pull requests from forks (the step's condition).
   It cannot fail the job. A machine that dies as a whole uploads nothing. To remove it: this folder and its one step in suites.yml.
+inputs:
+  suite:
+    description: Suite this job runs, for the name of the record; the jobs of one run must not share a name
+    required: true
 runs:
   using: node24
   main: start.js
