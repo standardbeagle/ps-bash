@@ -520,6 +520,9 @@ public sealed class InvokeBashLsCommand : BashCmdlet
             _ => Directory.GetLastWriteTime(path),
         };
 
+        // GNU follows a link to a directory on the command line only without -l, -d and -F; `link/` is the directory.
+        bool listsLinkItself = longMode || dirOnly || classifyF;
+
         foreach (var (target, typedOperand) in targets)
         {
             string? resolvedPath = null;
@@ -542,11 +545,13 @@ public sealed class InvokeBashLsCommand : BashCmdlet
             }
 
             // Tier 2: real filesystem — System.IO streaming.
+            bool namesDirectory = (typedOperand ?? target) is [.., '/'] || (OperatingSystem.IsWindows() && target is [.., '\\']);
             if (resolvedPath != null && Directory.Exists(resolvedPath))
             {
-                if (dirOnly)
+                if (dirOnly || (listsLinkItself && !namesDirectory && LinkTargetOf(new DirectoryInfo(resolvedPath)) is not null))
                 {
-                    fileBlock.Add(WithOperandDisplayName(BuildEntryFromFsi(new DirectoryInfo(resolvedPath)), typedOperand));
+                    fileBlock.Add(WithOperandDisplayName(
+                        BuildEntryFromFsi(new DirectoryInfo(resolvedPath), followLink: namesDirectory), typedOperand));
                 }
                 else
                 {
@@ -555,7 +560,9 @@ public sealed class InvokeBashLsCommand : BashCmdlet
                 continue;
             }
 
-            if (resolvedPath != null && File.Exists(resolvedPath))
+            // A link whose target is gone is still listed, as itself.
+            if (resolvedPath != null
+                && (File.Exists(resolvedPath) || (!namesDirectory && LinkTargetOf(new FileInfo(resolvedPath)) is not null)))
             {
                 fileBlock.Add(WithOperandDisplayName(BuildEntryFromFsi(new FileInfo(resolvedPath)), typedOperand));
                 continue;
@@ -750,15 +757,16 @@ public sealed class InvokeBashLsCommand : BashCmdlet
                 bool isSymlink = GetBool(entry, "IsSymlink");
 
                 string indicator = string.Empty;
-                if (classifyF)
+                if (isSymlink)
+                {
+                    // `ls -F` marks the link; `ls -lF` shows its target and marks that. -p marks neither.
+                    if (classifyF) indicator = longMode ? TargetIndicator(entry) : "@";
+                }
+                else if (classifyF)
                 {
                     if (isDir)
                     {
                         indicator = "/";
-                    }
-                    else if (isSymlink)
-                    {
-                        indicator = "@";
                     }
                     else if (IsExecutable(entry))
                     {
@@ -786,8 +794,8 @@ public sealed class InvokeBashLsCommand : BashCmdlet
                     string shown = rawName;
                     if (colorize)
                     {
-                        if (isDir) shown = $"{blue}{bold}{rawName}{reset}";
-                        else if (isSymlink) shown = $"{cyan}{rawName}{reset}";
+                        if (isSymlink) shown = $"{cyan}{rawName}{reset}";
+                        else if (isDir) shown = $"{blue}{bold}{rawName}{reset}";
                         else if (IsExecutable(entry)) shown = $"{green}{rawName}{reset}";
                     }
                     cells!.Add(new LsCell(prefix + shown + indicator,
@@ -810,13 +818,13 @@ public sealed class InvokeBashLsCommand : BashCmdlet
                     string name = GetDisplayName(entry);
                     if (colorize)
                     {
-                        if (isDir)
-                        {
-                            name = $"{blue}{bold}{name}{reset}";
-                        }
-                        else if (isSymlink)
+                        if (isSymlink)
                         {
                             name = $"{cyan}{name}{reset}";
+                        }
+                        else if (isDir)
+                        {
+                            name = $"{blue}{bold}{name}{reset}";
                         }
                         else if (IsExecutable(entry))
                         {
@@ -1084,12 +1092,16 @@ public sealed class InvokeBashLsCommand : BashCmdlet
     /// Windows (no <c>Get-Acl</c>) and, on POSIX, the Unix file mode plus owner/group/links from
     /// <see cref="TryNativeOwner"/> (a <c>stat</c> shell-out only where that cannot answer).
     /// </summary>
-    private static PSObject BuildEntryFromFsi(FileSystemInfo item)
+    /// <param name="item">The entry. A link to a directory comes as a <see cref="DirectoryInfo"/>, one to a file or to nothing as a <see cref="FileInfo"/>.</param>
+    /// <param name="followLink">Describe the directory a link leads to instead of the link (the operand <c>link/</c>).</param>
+    private static PSObject BuildEntryFromFsi(FileSystemInfo item, bool followLink = false)
     {
         var attrs = item.Attributes;
         bool isDir = item is DirectoryInfo;
-        bool isLink = (attrs & FileAttributes.ReparsePoint) != 0;
-        char typeChar = isDir ? 'd' : (isLink ? 'l' : '-');
+        string? linkTarget = followLink ? null : LinkTargetOf(item);
+        // A reparse point without a target (a cloud placeholder on NTFS) is the file or directory it stands for.
+        bool isLink = linkTarget is not null;
+        char typeChar = isLink ? 'l' : isDir ? 'd' : '-';
 
         string perm;
         string owner;
@@ -1168,11 +1180,15 @@ public sealed class InvokeBashLsCommand : BashCmdlet
             }
         }
 
-        // FileInfo.Length throws (FileNotFoundException) on a dangling symlink —
-        // the target is gone. bash `ls -l` still lists such an entry (with the
-        // link's own size), so fall back to 0 rather than crashing the listing.
         long sizeBytes;
-        if (isDir)
+        if (isLink)
+        {
+            // A link's own size is the length of its target's name, and its mode is 0777 whatever the target's is.
+            // macOS gives a link a mode of its own.
+            sizeBytes = stat.Mode != 0 ? stat.Size : linkTarget!.Length;
+            if (!OperatingSystem.IsMacOS()) perm = "lrwxrwxrwx";
+        }
+        else if (isDir)
         {
             // A directory's size is a fact of its filesystem (ext4 4096 and more, tmpfs 40, APFS 64).
             sizeBytes = stat.IsDirectory ? stat.Size : 4096L;
@@ -1190,6 +1206,7 @@ public sealed class InvokeBashLsCommand : BashCmdlet
         obj.Properties.Add(new PSNoteProperty("FullPath", item.FullName));
         obj.Properties.Add(new PSNoteProperty("IsDirectory", isDir));
         obj.Properties.Add(new PSNoteProperty("IsSymlink", isLink));
+        if (isLink) obj.Properties.Add(new PSNoteProperty("LinkTarget", linkTarget));
         obj.Properties.Add(new PSNoteProperty("SizeBytes", sizeBytes));
         if (stat.Mode != 0) obj.Properties.Add(new PSNoteProperty("BlocksK", (stat.Blocks512 + 1) / 2));
         obj.Properties.Add(new PSNoteProperty("Permissions", perm));
@@ -1326,7 +1343,31 @@ public sealed class InvokeBashLsCommand : BashCmdlet
             group,
             size,
             LsLongFormat.Date(GetDate(entry, timeProp), now, timeStyle),
-            GetDisplayName(entry));
+            GetString(entry, "LinkTarget") is { Length: > 0 } linkTarget
+                ? GetDisplayName(entry) + " -> " + PsBash.Core.BashPath.ToShell(linkTarget)
+                : GetDisplayName(entry));
+    }
+
+    /// <summary>What a link points at, as it is stored; null for anything that is not a link.</summary>
+    /// <param name="item">The entry to look at; it need not exist.</param>
+    private static string? LinkTargetOf(FileSystemInfo item)
+    {
+        // The attributes come with the listing, so only a real link costs the extra read. -1: no such entry.
+        try { return (item.Attributes & FileAttributes.ReparsePoint) != 0 ? item.LinkTarget : null; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }
+    }
+
+    /// <summary>The <c>-F</c> mark of what a link leads to: <c>/</c>, <c>*</c> or nothing (also when it leads nowhere).</summary>
+    /// <param name="link">The link's entry.</param>
+    private static string TargetIndicator(PSObject link)
+    {
+        if (GetBool(link, "IsDirectory")) return "/";
+        try
+        {
+            var target = File.ResolveLinkTarget(GetString(link, "FullPath"), returnFinalTarget: true);
+            return target is FileInfo { Exists: true } file && IsExecutable(BuildEntryFromFsi(file)) ? "*" : "";
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return ""; }
     }
 
     /// <summary>

@@ -132,6 +132,22 @@ public class TextToolEdgeDifferentialTests
         Eq("cd \"$(mktemp -d)\"; mkdir d; printf '1\\n2\\n' > a; " + command);
 
     /// <summary>A directory's own size, checked inside the script: it depends on the filesystem.</summary>
+    /// <summary>A link is listed as a link, with its target, also one to a directory (it was shown as that directory).</summary>
+    [SkippableTheory]
+    [InlineData("ls -l . | awk 'NR > 1 { print $1, $5, $9, $10, $11 }' | cut -c1,11-")]
+    [InlineData("ls -lF | awk 'NR > 1 { print $9, $10, $11 }'; ls -lp | awk 'NR > 1 { print $9, $10, $11 }'")]
+    [InlineData("ls -l file dir none | awk '{ print substr($1, 1, 1), $9, $10, $11 }'")]
+    [InlineData("ls; ls -F; ls -p; ls --group-directories-first")]
+    [InlineData("ls dir; echo -; ls -F dir; echo -; ls -d dir; echo -; ls -p dir none; echo -; ls -1 dir/")]
+    [InlineData("ls -ld dir/ dir | awk '{ print substr($1, 1, 1), $9, $10, $11 }'")]
+    [InlineData("ls none; echo $?; ls nothing 2>/dev/null; echo $?; ls -R")]
+    public Task Ls_ShowsLinksAsLinks(string list)
+    {
+        Skip.If(OperatingSystem.IsWindows(), "making a symbolic link needs a privilege on Windows");
+        return Eq("cd \"$(mktemp -d)\"; mkdir real; echo text > real/in; printf abc > plain; "
+            + "ln -s real dir; ln -s plain file; ln -s gone none; ln -s real/in deep; " + list);
+    }
+
     [SkippableFact]
     public Task LsDirectorySize_IsTheFilesystems() => Eq(
         "cd \"$(mktemp -d)\"; mkdir d; for i in $(seq 1 300); do : > d/a_long_name_that_fills_the_directory_$i; done; "
