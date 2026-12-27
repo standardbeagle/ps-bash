@@ -20,6 +20,9 @@ public static class ReadFields
     private const char Digit0 = '\uFDD0';
     private const char DigitF = '\uFDDF';
 
+    /// <summary>bash's <c>read</c> skips NUL bytes (<c>printf 'a\0b\n' | read x</c> is <c>ab</c>); kept, one ended the value there.</summary>
+    internal static string WithoutNul(string text) => text.Contains('\0') ? text.Replace("\0", "") : text;
+
     /// <summary>A line read without <c>-r</c> (its continuation lines joined): the backslashes gone, what they quoted protected.</summary>
     public static string Escape(string line)
     {
