@@ -1,0 +1,68 @@
+name: Quick
+
+# What every push to a pull request runs, about 5 minutes: the build, the unit suites that need no host of their own, the
+# Pester tests and the canary. Everything else runs once, at the merge (merge.yml).
+on:
+  pull_request: # on any base: a stack is checked too
+    paths-ignore:
+      - '.worktrack/**'
+      - 'docs/spikes/**'
+      - 'docs/solutions/**'
+      - '**/*.md'
+      - 'site/**'
+
+concurrency:
+  group: quick-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  workflow-rules:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 scripts/check-workflows.py --self-test && python3 scripts/check-workflows.py
+
+  units:
+    name: ${{ matrix.suites }}
+    strategy:
+      fail-fast: false
+      matrix:
+        suites: [Core Escalation, Cmdlets]
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env: # replay the recorded bash oracle, as suites.yml does
+      UPDATE_GOLDENS: '0'
+      PSBASH_ORACLE_LIVE: '0'
+      PSBASH_ORACLE_RECORD: '0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Build
+        run: dotnet build ps-bash.sln -c Release
+      - name: Test
+        run: |
+          set -euo pipefail
+          failed=''
+          for suite in ${{ matrix.suites }}; do ./scripts/ci-suite.sh "$suite" || failed+=" $suite"; done
+          [ -z "$failed" ] || { echo "::error::failed:$failed"; exit 1; }
+      - name: Skip report
+        if: ${{ !cancelled() }}
+        run: python3 scripts/skip-report.py TestResults "${{ matrix.suites }}"
+
+  pester:
+    uses: ./.github/workflows/ci.yml
+    with:
+      systems: '["windows-latest","ubuntu-latest"]'
+
+  canary:
+    uses: ./.github/workflows/canary.yml
+    with:
+      systems: '["windows-latest","ubuntu-latest"]'

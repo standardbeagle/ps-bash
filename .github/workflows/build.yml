@@ -1,5 +1,7 @@
 name: Build
 
+# The packages and every xUnit suite, on all three systems: once per pull request, at the merge (merge.yml), and on main.
+# Start it by hand on a branch to try all of it earlier.
 on:
   push:
     branches: [main]
@@ -8,18 +10,9 @@ on:
       - 'docs/spikes/**'
       - 'docs/solutions/**'
       - '**/*.md'
-  pull_request:
-    branches: [main]
-    paths-ignore:
-      - '.worktrack/**'
-      - 'docs/spikes/**'
-      - 'docs/solutions/**'
-      - '**/*.md'
+      - 'site/**'
   workflow_call:
-    inputs:
-      mac_only: # mac.yml: the macOS part alone, for a pull request that carries the label `mac`
-        type: boolean
-        default: false
+  workflow_dispatch:
 
 # Cancel earlier runs on the same ref/PR when new commits arrive.
 # Avoids wasting CI minutes on superseded loop bookkeeping commits.
@@ -35,23 +28,21 @@ jobs:
   # A step that cannot fail the build hides what it finds: PR 36 was merged on green checks while a test that showed data
   # loss was red inside one. Every exception needs its reason beside it.
   workflow-rules:
-    if: ${{ !inputs.mac_only }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - run: python3 scripts/check-workflows.py --self-test && python3 scripts/check-workflows.py
 
   suites:
-    if: ${{ !inputs.mac_only }}
     uses: ./.github/workflows/suites.yml
     with:
       systems: '["windows-latest","ubuntu-latest"]'
 
   # Hosted macOS machines are few and shared by all our repositories: a run holds two at most, so these wait for the
-  # macOS build. A pull request gets them only through mac.yml.
+  # macOS build.
   suites-mac:
     needs: build
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || inputs.mac_only) }}
+    if: ${{ !cancelled() }}
     uses: ./.github/workflows/suites.yml
     with:
       systems: '["macos-latest"]'
@@ -61,10 +52,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include: >-
-          ${{ fromJSON(inputs.mac_only && '[{"os":"macos-latest","rid":"osx-arm64"}]'
-          || github.event_name == 'pull_request' && '[{"os":"windows-latest","rid":"win-x64"},{"os":"ubuntu-latest","rid":"linux-x64"}]'
-          || '[{"os":"windows-latest","rid":"win-x64"},{"os":"ubuntu-latest","rid":"linux-x64"},{"os":"macos-latest","rid":"osx-arm64"}]') }}
+        include:
+          - { os: windows-latest, rid: win-x64 }
+          - { os: ubuntu-latest, rid: linux-x64 }
+          - { os: macos-latest, rid: osx-arm64 }
 
     runs-on: ${{ matrix.os }}
 
