@@ -1142,14 +1142,7 @@ public sealed partial class BashParser
             Advance(); // consume "in"
             explicitIn = true;
 
-            while (Peek().Kind is BashTokenKind.Word or BashTokenKind.AssignmentWord
-                && Peek().Value != "do"
-                && !IsCompoundDelimiter(Peek().Value))
-            {
-                var token = Advance();
-                var parts = DecomposeWord(token.Value);
-                list.Add(new CompoundWord(parts));
-            }
+            ParseForWords(list);
         }
 
         SkipTerminators();
@@ -1162,6 +1155,14 @@ public sealed partial class BashParser
         if (badName)
             return Parse("printf 'bash: line 1: `%s'\\'': not a valid identifier\n' " + "'" + varName.Replace("'", "'\\''") + "' >&2; false")!;
         return StampEndLine(new Command.ForIn(varName, list.ToImmutable(), body, trailing, explicitIn));
+    }
+
+    /// <summary>The words after <c>in</c>, up to the end of the line or a <c>;</c>. No word is reserved here: bash reads
+    /// <c>for s in todo doing done; do</c> as three words.</summary>
+    private void ParseForWords(ImmutableArray<CompoundWord>.Builder list)
+    {
+        while (Peek().Kind is BashTokenKind.Word or BashTokenKind.AssignmentWord)
+            list.Add(new CompoundWord(DecomposeWord(Advance().Value)));
     }
 
     /// <summary>
@@ -1183,13 +1184,7 @@ public sealed partial class BashParser
         if (Peek().Kind == BashTokenKind.Word && Peek().Value == "in")
         {
             Advance(); // consume "in"
-            while (Peek().Kind is BashTokenKind.Word or BashTokenKind.AssignmentWord
-                && Peek().Value != "do"
-                && !IsCompoundDelimiter(Peek().Value))
-            {
-                var token = Advance();
-                list.Add(new CompoundWord(DecomposeWord(token.Value)));
-            }
+            ParseForWords(list);
         }
 
         SkipTerminators();

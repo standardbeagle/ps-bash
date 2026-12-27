@@ -9919,6 +9919,7 @@ public static partial class PsEmitter
                 case WordPart.ProcessSub when parts.Length > 1: return true;
                 case WordPart.DoubleQuoted dq when EmbedsCommandSubInString(dq.Parts, inDq: true): return true;
                 case WordPart.BracedVarSub bv when inDq && BracedVarLeavesString(bv): return true;
+                case WordPart.ArithSub arith when inDq && ArithLeavesString(arith): return true;
             }
         }
         return false;
@@ -9937,12 +9938,21 @@ public static partial class PsEmitter
     private static bool BracedVarLeavesString(WordPart.BracedVarSub b)
         => (b.ArgWord is { } arg && ContainsCommandSub(arg)) || PsBuild.HostileInStringSubexpression(b.Suffix) || PsBuild.HostileInStringSubexpression(b.Name);
 
-    // A ${...} anywhere in the word (also inside "...") that BracedVarLeavesString.
+    /// <summary>
+    /// A <c>$(( ))</c> that must not be emitted inside a PS string: a command in it has quoted text, which may hold the
+    /// paren that ends the string's <c>$( )</c> early (<c>x=$(( $(grep -c '(' f) + 1 ))</c> failed the whole script).
+    /// </summary>
+    private static bool ArithLeavesString(WordPart.ArithSub arith)
+        => (arith.Expr.Source.Contains("$(", StringComparison.Ordinal) || arith.Expr.Source.Contains('`'))
+           && arith.Expr.Source.AsSpan().IndexOfAny('\'', '"', '\\') >= 0;
+
+    // A ${...} or $(( )) anywhere in the word (also inside "...") that must leave the string.
     private static bool HasStringHostileVar(ImmutableArray<WordPart> parts)
     {
         foreach (var p in parts)
         {
             if (p is WordPart.BracedVarSub b && BracedVarLeavesString(b)) return true;
+            if (p is WordPart.ArithSub arith && ArithLeavesString(arith)) return true;
             if (p is WordPart.DoubleQuoted dq && HasStringHostileVar(dq.Parts)) return true;
         }
         return false;
@@ -10041,6 +10051,10 @@ public static partial class PsEmitter
                 case WordPart.BracedVarSub bvs when inDq && BracedVarLeavesString(bvs):
                     FlushRun();
                     segs.Add(EmitBracedVar(bvs, inDoubleQuote: false));
+                    break;
+                case WordPart.ArithSub arith when inDq && ArithLeavesString(arith):
+                    FlushRun();
+                    segs.Add(EmitArithSub(arith));
                     break;
                 case WordPart.SimpleVarSub or WordPart.BracedVarSub or WordPart.ArithSub:
                     if (inDq) { run.Add(p); break; }
