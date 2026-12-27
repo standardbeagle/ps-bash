@@ -92,7 +92,7 @@ public sealed class HostPerRightsTests : IDisposable
                 Assert.DoesNotContain("rc=0", await RunAsync(administrator: false, setting, $"-c \"echo x > '{file}'\""));
                 Assert.False(File.Exists(file));
             }
-            finally { File.Delete(file); }
+            finally { if (File.Exists(file)) File.Delete(file); } // the folder of an older build may be gone
         }
     }
 

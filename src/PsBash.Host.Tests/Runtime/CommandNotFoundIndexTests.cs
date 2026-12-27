@@ -46,12 +46,15 @@ public sealed class CommandNotFoundIndexTests : IClassFixture<HostWorkerFixture>
     {
         const string Data = "PsBash.AutoloadIndex";
         await MissIn(_fixture.CreateWorker());
+        var hostTemp = AppContext.GetData(PsBash.Core.HostTempPath.AppContextKey);
+        var own = Directory.CreateTempSubdirectory("index-").FullName; // the false index below is no other host's to read
         var made = (PSObject)AppContext.GetData(Data)!;
-        var file = Path.Combine(PsBash.Core.HostTempPath.Get(), "ps-bash", $"autoload-index-{made.Properties["Fingerprint"].Value}.json");
+        var file = Path.Combine(own, "ps-bash", $"autoload-index-{made.Properties["Fingerprint"].Value}.json");
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(file)!);
             await File.WriteAllTextAsync(file, "{}"); // an index that knows no command: seen when it is read
+            AppContext.SetData(PsBash.Core.HostTempPath.AppContextKey, own + Path.DirectorySeparatorChar);
             AppContext.SetData(Data, null);
             await MissIn(_fixture.CreateWorker());
             var index = ((PSObject)AppContext.GetData(Data)!).Properties["Index"].Value;
@@ -60,8 +63,9 @@ public sealed class CommandNotFoundIndexTests : IClassFixture<HostWorkerFixture>
         }
         finally
         {
-            File.Delete(file); // a cache: the next host makes it again
+            AppContext.SetData(PsBash.Core.HostTempPath.AppContextKey, hostTemp);
             AppContext.SetData(Data, made);
+            Directory.Delete(own, recursive: true);
         }
     }
 }
