@@ -777,6 +777,7 @@ public sealed class InvokeBashSedCommand : BashCmdlet
         SedEngine? oneEngine = null;
         bool any = false;
         bool quitAll = false;
+        bool directory = false; // GNU gives up at a directory: no file after it is read, and the status is 4
 
         // Feed one unit's records. A file's last line without a newline is fed as such even mid-stream: GNU writes
         // it without one, and the next write supplies it (so `sed p f f` still has every newline, `sed -n 2p f f`
@@ -806,8 +807,9 @@ public sealed class InvokeBashSedCommand : BashCmdlet
             catch (Exception ex)
             {
                 if (FileSystemHelpers.IsPipelineStop(ex)) throw;
-                EmitError($"sed: can't read {BashPath.ToShell(path ?? "-")}: {FileSystemHelpers.ReadErrorMessage(ex)}");
+                EmitError(ReadError(path, ex));
                 readError = true;
+                if (ex is BashFileSystem.IsDirectoryException) directory = quitAll = true;
                 return false;
             }
         }
@@ -849,8 +851,9 @@ public sealed class InvokeBashSedCommand : BashCmdlet
                 {
                     if (FileSystemHelpers.IsPipelineStop(ex)) throw;
                     // GNU: sed: can't read x: No such file or directory
-                    EmitError($"sed: can't read {BashPath.ToShell(path ?? "-")}: {FileSystemHelpers.ReadErrorMessage(ex)}");
+                    EmitError(ReadError(path, ex));
                     readError = true;
+                    if (ex is BashFileSystem.IsDirectoryException) directory = quitAll = true;
                     continue;
                 }
 
@@ -866,6 +869,8 @@ public sealed class InvokeBashSedCommand : BashCmdlet
                     continue;
                 }
 
+                // Files on their own (-s, -i) share no hold space: GNU 4.9 starts each with an empty one.
+                if (_rt != null) { _rt.Hold = string.Empty; _rt.HoldTerminated = true; }
                 if (plan.InPlace && path != null)
                 {
                     _debugSink = null;
@@ -889,7 +894,8 @@ public sealed class InvokeBashSedCommand : BashCmdlet
             oneSink!.Complete();
         }
 
-        if (_rt is { ExitCode: not 0 }) FileSystemHelpers.SetLastExitCode(this, _rt.ExitCode);
+        if (directory) FileSystemHelpers.SetLastExitCode(this, 4);
+        else if (_rt is { ExitCode: not 0 }) FileSystemHelpers.SetLastExitCode(this, _rt.ExitCode);
         else if (readError) FileSystemHelpers.SetLastExitCode(this, 2);
     }
 
@@ -1891,6 +1897,11 @@ public sealed class InvokeBashSedCommand : BashCmdlet
         }
         }
     }
+
+    // A directory opens and only its read fails.
+    private static string ReadError(string? path, Exception ex) =>
+        (ex is BashFileSystem.IsDirectoryException ? "sed: read error on " : "sed: can't read ")
+        + BashPath.ToShell(path ?? "-") + ": " + FileSystemHelpers.ReadErrorMessage(ex);
 
     private void EmitError(string message)
     {

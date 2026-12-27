@@ -110,6 +110,10 @@ internal sealed class SedRange
                 if (_end.Number == 0) { Close(); return true; }
                 _lastLine = ((long)line / _end.Number + 1) * _end.Number;
                 break;
+            case SedAddressKind.Step:
+                // Unlike a regex, `first~step` may end the range on the line that starts it (`4,0~4p` prints line 4).
+                if (matches(_end, command)) { Close(); return true; }
+                break;
         }
         _state = State.Inside;
         return true;

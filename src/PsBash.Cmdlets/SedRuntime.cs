@@ -7,7 +7,7 @@ namespace PsBash.Cmdlets;
 
 /// <summary>
 /// Everything a <see cref="SedEngine"/> needs from the outside world that is not "records in, records out":
-/// the hold space (shared by every engine of one run, so <c>-s</c>/<c>-i</c> keep it across files like GNU),
+/// the hold space (emptied before each file under <c>-s</c>/<c>-i</c>, as GNU 4.9 does),
 /// the current input file name (<c>F</c>, <c>--debug</c>), the file/command hooks behind
 /// <c>r R w W e</c> and <c>s///w</c>/<c>s///e</c>, the <c>l</c> wrap width, the <c>q</c>/<c>Q</c> exit status, and
 /// the <c>--debug</c> sink. A null runtime (the fused lane) means "legacy commands only, nothing external".

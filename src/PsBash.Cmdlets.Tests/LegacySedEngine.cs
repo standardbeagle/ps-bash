@@ -75,9 +75,10 @@ internal static class LegacySedEngine
                     {
                         break;
                     }
-                    if (quit && cmd.Type != 'q' && cmd.Type != 'Q')
+                    // EDITED to match GNU: nothing runs after q, Q or an N without a next line (`echo a | sed 'N;Q'` is a).
+                    if (quit)
                     {
-                        continue;
+                        break;
                     }
 
                     // Edited to match GNU (and SedEngine): a regex address sees the whole pattern space.
@@ -125,7 +126,8 @@ internal static class LegacySedEngine
                                 deleted = true;
                                 patternSpace = string.Empty;
                             }
-                            if (!deleted && patternSpace.Length > 0)
+                            // EDITED to match GNU: the cycle starts again on an empty pattern space too.
+                            if (!deleted)
                             {
                                 restartCycle = true;
                             }
@@ -146,6 +148,9 @@ internal static class LegacySedEngine
                             li++;
                             if (li < totalLines)
                             {
+                                // EDITED to match GNU: reading a line writes the queued text (`sed -e '1a X' -e N`).
+                                outputLines.AddRange(appendTexts);
+                                appendTexts.Clear();
                                 patternSpace += "\n" + inputLines[li];
                                 lineNum = li + 1;   // EDITED to match GNU (and SedEngine): the line number follows N
                             }

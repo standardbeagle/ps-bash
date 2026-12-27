@@ -318,7 +318,7 @@ internal sealed class SedEngine
             if (_panic) break;
             var cmd = _cmds[_ci];
             if (_deleted) break;
-            if (_quit && cmd.Type != 'q' && cmd.Type != 'Q') { Next(); continue; }
+            if (_quit) break; // q, Q, and n or N without a next line end the script there
 
             if (Dbg && !_announced)
             {
@@ -386,7 +386,7 @@ internal sealed class SedEngine
                         _ps = string.Empty;
                         _noBanner = true;
                     }
-                    if (!_deleted && _ps.Length > 0)
+                    if (!_deleted) // also with nothing left: the cycle starts again on an empty pattern space
                     {
                         _restart = true;
                         if (Dbg) DbgPattern();
@@ -405,6 +405,10 @@ internal sealed class SedEngine
                 case 'N':
                     if (_in.Count > 0)
                     {
+                        // Reading a line writes the queued a/r text and clears the t flag, as at the start of a cycle.
+                        foreach (var a in _append) _emit(a.Text, a.End);
+                        _append = new List<SedOut>();
+                        _tflag = false;
                         var (next, nextTerm, _, _) = _in.Dequeue();
                         _lineNum++;
                         // GNU's line number follows the input: after N it is the pulled line (`1~2N;1p` prints nothing).

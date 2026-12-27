@@ -64,4 +64,35 @@ public class SedRangeDifferentialTests
 
     [SkippableFact]
     public Task Debug_ListsTheAddresses() => Eq("seq 1 | sed --debug -n '/3/,+2p;2,+1p;/3/,~4p;1~2,3p' | head -5");
+
+    /// <summary>N, D and q as GNU runs them: a line read inside the script writes the queued text, D always starts again, and nothing runs after the end.</summary>
+    [SkippableTheory]
+    [InlineData("printf 'a\\n\\n\\nb\\n' | sed '$!N; /^\\(.*\\)\\n\\1$/!P; D'")]
+    [InlineData("printf 'a\\n\\n\\n\\nb\\n' | sed '/^$/N;/\\n$/D'")]
+    [InlineData("printf 'a\\nb\\n' | sed -e '1a X' -e N")]
+    [InlineData("printf 'a\\nb\\nc\\n' | sed -e '1a X' -e '$!N;P;D'")]
+    [InlineData("echo a | sed 'N;Q'; echo a | sed 'N;q5'; echo $?")]
+    [InlineData("echo a | sed 'n;q5'; echo $?; echo a | sed 'q3;q5'; echo $?")]
+    [InlineData("printf 'a\\nb\\n' | sed 's/a/x/;N;t e;s/$/NO/;:e'")]
+    [InlineData("printf 'a\\nb\\nc\\n' | sed ':a;N;$!ba;s/\\n/,/g'")]
+    [InlineData("printf 'a\\nb\\nc\\n' | sed -n '$!{N;D};p'")]
+    [InlineData("printf 'a\\nb\\n' | sed '$!N;s/a/x/;t e;D;:e'")]
+    public Task ReadingTheNextLine_InsideAScript(string command) => Eq(command);
+
+    /// <summary><c>first~step</c> as the end of a range is tested on the start line too, unlike a regex.</summary>
+    [SkippableTheory]
+    [InlineData("seq 6 | sed -n '4,0~4p'")]
+    [InlineData("seq 6 | sed -n '/4/,0~4p'")]
+    [InlineData("seq 6 | sed -n '2,1~2p'")]
+    [InlineData("seq 6 | sed -n '/[24]/,0~2p'")]
+    [InlineData("seq 6 | sed -n '3,1~2p'")]
+    public Task AStepAddress_EndsARangeOnItsStartLine(string command) => Eq(command);
+
+    /// <summary><c>-s</c> and <c>-i</c> start each file with an empty hold space.</summary>
+    [SkippableTheory]
+    [InlineData("sed -s 'G;h' f1 f2")]
+    [InlineData("sed -i 'G;h' f1 f2; cat f1 f2")]
+    [InlineData("sed 'G;h' f1 f2")]
+    [InlineData("sed -s -n 'H;${x;s/\\n/,/g;p}' f1 f2")]
+    public Task FilesOnTheirOwn_ShareNoHoldSpace(string command) => Eq("cd \"$(mktemp -d)\"; echo 1 > f1; echo 2 > f2; " + command);
 }
