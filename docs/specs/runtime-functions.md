@@ -318,9 +318,8 @@ onto text that no longer means "no newline".
 Tests: `PipelineRecordKindTests` (per-command bytes vs GNU, filter keeps `LsEntry`, transformer
 emits text).
 
-The fused lane (`Invoke-BashFusedPipeline`) and `Invoke-ProcessSubPipeline` are unaffected: the
-fused lane only ever carries strings (its allowlist has no typed producer), and the process-sub
-route hands the producer's objects to a consumer that follows the rules above.
+The fused lane (`Invoke-BashFusedPipeline`) is unaffected: it only ever carries strings (its allowlist
+has no typed producer).
 
 ## Word fields (`ConvertTo-BashWords`)
 

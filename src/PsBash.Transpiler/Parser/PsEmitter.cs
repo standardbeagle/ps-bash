@@ -10743,20 +10743,6 @@ public static partial class PsEmitter
          : c is >= 'a' and <= 'f' ? c - 'a' + 10
          : c - 'A' + 10;
 
-    // T10 status (parent BsgwTbCEPoQO):
-    //   step 1+2 (string-capture): DONE — see EmitSimple `source/.` branch
-    //                              that emits Invoke-ProcessSubSource directly.
-    //   step 3+4 (pipeline-object): DONE — EmitPassthrough classifies a single
-    //                               stdin-substitutable mapped-command operand as
-    //                               (Invoke-ProcessSubPipeline { ... }).
-    //   step 5+6 (bridge):          DEFERRED — do not route external consumers
-    //                               through a fake pipe filename. Unknown,
-    //                               seekable, and multi-file consumers stay on
-    //                               the temp-file path until a real stream-path
-    //                               design is added.
-    //   step 7 (trace metric):      DEFERRED until a real bridge branch exists.
-    // Default classifier today: temp-file path via Invoke-ProcessSub. This is the
-    // correctness-first fallback for unknown external, seekable, and multi-file consumers.
     // RC-8d: capture command-substitution output as bash text (see the CommandSub
     // case for the ForEach-Object rationale). A simple command or pipeline is a
     // valid PowerShell pipeline head, so it pipes directly. A COMPOUND body
@@ -10946,9 +10932,6 @@ public static partial class PsEmitter
     private static bool ReadsStdinAsText(Command.Simple cmd)
         => !cmd.Words.IsDefaultOrEmpty && GetLiteralValue(cmd.Words[0]) is { } name
             && !ByteReaders.Contains(name) && StdinReaders.Classify(name) != StdinReaders.Kind.Native;
-
-    private static string EmitProcessSubPipeline(WordPart.ProcessSub ps)
-        => $"(Invoke-ProcessSubPipeline {{ {SubstitutionBody((Command)ps.Body)} }})";
 
     private static string EmitArithSub(WordPart.ArithSub arith)
         => $"$({EmitArithmeticInvocation(arith.Expr)})";
@@ -16014,11 +15997,6 @@ public static partial class PsEmitter
         if (args.IsEmpty)
             return cmdlet + cmdletSwitch;
 
-        var pipelineProcessSubIndex = GetPipelineProcessSubArgIndex(cmdlet, args);
-
-        // Renders operand i as a plain (non-splat) argument: the pipeline
-        // process-sub operand goes through EmitProcessSubPipeline, everything
-        // else through EmitWord with passthrough quoting applied.
         bool orderedArgs = IsOrderedArgCmdlet(cmdlet);
 
         string EmitPlainArg(int i) => GuardArgument(args[i], EmitPlainArgText(i));
@@ -16034,14 +16012,12 @@ public static partial class PsEmitter
             // AS TYPED: the cmdlet maps it itself (FileSystemHelpers.ProviderPath, RuntimePath), as it does with
             // PSBASH_UNIX_PATHS off. Rewritten here to `C:\Windows`, `ls -d /c/Windows` printed the backslash form
             // only in that mode. A bare `/x` is a switch and never a drive operand.
-            if (DriveOperandAsTypedCmdlets.Contains(cmdlet) && i != pipelineProcessSubIndex
+            if (DriveOperandAsTypedCmdlets.Contains(cmdlet)
                 && TryGetPureLiteralText(args[i].Parts, out var driveOperand) && driveOperand.Length > 2
                 && WindowsPath.TryMapUnixDrivePath(driveOperand, out _))
                 return PsBuild.SingleQuote(driveOperand);
 
-            var emitted = i == pipelineProcessSubIndex
-                ? EmitProcessSubPipeline((WordPart.ProcessSub)args[i].Parts[0])
-                : EmitWord(args[i]);
+            var emitted = EmitWord(args[i]);
             // A bare literal with a comma is a PowerShell ARRAY (`xargs -d , echo` -> the
             // parse error "Missing argument"; `a,b` -> @('a','b')). Ordered-parser commands
             // take option VALUES as separate words, so quote those literals as well.
@@ -16083,11 +16059,10 @@ public static partial class PsEmitter
 
         // RC-7: when any operand is a pure unquoted ordinary variable, hoist it
         // to a temp variable and PowerShell-splat it so word-splitting and
-        // empty-word elision match bash. The pipeline process-sub operand is
-        // never a pure variable word, so it is unaffected.
+        // empty-word elision match bash.
         // A lone "$@" / "${a[@]}" splats as well: left as one word it was emitted as a double-quoted string, so `cat "$@"`
         // with two files read one file named "a b", and `f() { grep "$@"; }; f -i x` gave grep the single argument "-i x".
-        if (HasUnquotedVarSplatArg(args, pipelineProcessSubIndex) || args is [var loneArg] && IsQuotedArrayAllWord(loneArg) || args.Any(HasIndirectExpansion))
+        if (HasUnquotedVarSplatArg(args) || args is [var loneArg] && IsQuotedArrayAllWord(loneArg) || args.Any(HasIndirectExpansion))
             return EmitCommandWithSplatArgs(cmdlet + cmdletSwitch, args, EmitPlainArg);
 
         var sb = new StringBuilder(cmdlet).Append(cmdletSwitch);
@@ -16098,42 +16073,6 @@ public static partial class PsEmitter
         }
         return sb.ToString();
     }
-
-    private static int GetPipelineProcessSubArgIndex(string cmdlet, ImmutableArray<CompoundWord> args)
-    {
-        if (!IsStdinSubstitutableProcessSubConsumer(cmdlet))
-            return -1;
-
-        int processSubIndex = -1;
-        for (int i = 0; i < args.Length; i++)
-        {
-            if (IsPureProcessSubWord(args[i]))
-            {
-                if (processSubIndex >= 0)
-                    return -1;
-                processSubIndex = i;
-            }
-        }
-
-        return processSubIndex;
-    }
-
-    private static bool IsPureProcessSubWord(CompoundWord word) =>
-        word.Parts.Length == 1 && word.Parts[0] is WordPart.ProcessSub;
-
-    private static bool IsStdinSubstitutableProcessSubConsumer(string cmdlet) => cmdlet is
-        "Invoke-BashHead" or
-        "Invoke-BashTail" or
-        "Invoke-BashSort" or
-        "Invoke-BashUniq";
-        // RC-8b: Invoke-BashWc intentionally NOT on this allowlist. wc's
-        // output format depends on whether input came from a named file
-        // (echoes the filename: "100 file.txt") versus stdin (count only:
-        // "100"). The "stdin-substitutable" assumption that justifies the
-        // Tier-2 pipeline-object route does not hold for wc — routing it
-        // through the pipeline would silently change its output shape
-        // relative to bash's "<count> /dev/fd/N". Keep wc on the Tier-1
-        // temp-file route so a filename is present (even if path differs).
 
     /// <summary>
     /// Quote a flag-shaped operand on the GENERAL (unmapped / external command)

@@ -4872,31 +4872,31 @@ public class PsEmitterTests
     }
 
     [Fact]
-    public void Transpile_SortWithInputProcessSub_RoutesToPipelineObjectPath()
+    public void Transpile_SortWithInputProcessSub_IsAFileOperand()
     {
         var result = PsEmitter.Transpile("sort -u <(cat foo)");
-        Assert.Equal("Invoke-BashSort '-u' (Invoke-ProcessSubPipeline { Invoke-BashCat foo })", result);
+        Assert.Equal("Invoke-BashSort '-u' (Invoke-ProcessSub { Invoke-BashCat foo })", result);
     }
 
     [Fact]
-    public void Transpile_HeadWithInputProcessSub_RoutesToPipelineObjectPath()
+    public void Transpile_HeadWithInputProcessSub_IsAFileOperand()
     {
         var result = PsEmitter.Transpile("head -n 1 <(seq 1 10)");
-        Assert.Equal("Invoke-BashHead '-n' 1 (Invoke-ProcessSubPipeline { Invoke-BashSeq 1 10 })", result);
+        Assert.Equal("Invoke-BashHead '-n' 1 (Invoke-ProcessSub { Invoke-BashSeq 1 10 })", result);
     }
 
     [Fact]
-    public void Transpile_TailWithInputProcessSub_RoutesToPipelineObjectPath()
+    public void Transpile_TailWithInputProcessSub_IsAFileOperand()
     {
         var result = PsEmitter.Transpile("tail -n 1 <(seq 1 10)");
-        Assert.Equal("Invoke-BashTail '-n' 1 (Invoke-ProcessSubPipeline { Invoke-BashSeq 1 10 })", result);
+        Assert.Equal("Invoke-BashTail '-n' 1 (Invoke-ProcessSub { Invoke-BashSeq 1 10 })", result);
     }
 
     [Fact]
-    public void Transpile_UniqWithInputProcessSub_RoutesToPipelineObjectPath()
+    public void Transpile_UniqWithInputProcessSub_IsAFileOperand()
     {
         var result = PsEmitter.Transpile("uniq <(seq 1 3)");
-        Assert.Equal("Invoke-BashUniq (Invoke-ProcessSubPipeline { Invoke-BashSeq 1 3 })", result);
+        Assert.Equal("Invoke-BashUniq (Invoke-ProcessSub { Invoke-BashSeq 1 3 })", result);
     }
 
     [Fact]
@@ -5137,7 +5137,7 @@ public class PsEmitterTests
     {
         var result = PsEmitter.Transpile("diff <(sort <(cat file1)) <(sort file2)");
         Assert.Equal(
-            "Invoke-BashDiff (Invoke-ProcessSub { Invoke-BashSort (Invoke-ProcessSubPipeline { Invoke-BashCat file1 }) }) (Invoke-ProcessSub { Invoke-BashSort file2 })",
+            "Invoke-BashDiff (Invoke-ProcessSub { Invoke-BashSort (Invoke-ProcessSub { Invoke-BashCat file1 }) }) (Invoke-ProcessSub { Invoke-BashSort file2 })",
             result);
     }
 

@@ -1759,42 +1759,9 @@ buffered, exact bytes) rather than collected first; the consumer still starts on
 after the producer finishes (a live feed needs a FIFO / named pipe, see the deferred
 bullets below).
 
-Some mapped commands can treat a single file operand exactly like stdin. For
-those consumers, the emitter routes one pure process-substitution operand through
-`Invoke-ProcessSubPipeline` so producer objects flow directly into the mapped
-runtime command instead of being serialized to a temp file.
+Every consumer takes this path. A second one gave the producer's objects to `head`, `tail`, `sort` and `uniq` on the
+pipeline; those cmdlets read the text as file names (`tail -c 5 <(printf abc)`: `cannot open 'abc'`), so it is gone.
 
-| Consumer cmdlet | Route for one `<(...)` operand | Reason |
-|-----------------|--------------------------------|--------|
-| `Invoke-BashHead` | `Invoke-ProcessSubPipeline` | stdin-substitutable stream consumer |
-| `Invoke-BashTail` | `Invoke-ProcessSubPipeline` | stdin-substitutable stream consumer |
-| `Invoke-BashSort` | `Invoke-ProcessSubPipeline` | stdin-substitutable stream consumer |
-| `Invoke-BashUniq` | `Invoke-ProcessSubPipeline` | stdin-substitutable stream consumer |
-| `Invoke-BashWc` | `Invoke-ProcessSub` | output format depends on filename presence — not truly stdin-substitutable (RC-8b) |
-| `Invoke-BashDiff` | `Invoke-ProcessSub` | multi-argument, seekable file consumer |
-| `Invoke-BashGrep` with `-f <(...)` | `Invoke-ProcessSub` | process substitution is a pattern file, not stdin |
-| All other mapped commands | `Invoke-ProcessSub` | fallback until explicitly classified |
-
-The pipeline-object route is intentionally narrow: it requires exactly one pure
-process-substitution word for a classified consumer. Multiple process
-substitutions stay on the temp-file path.
-
-Current support is intentionally 80/20:
-
-- Tier 1 is the default temp-file route. Unknown external commands, commands that
-  need multiple file operands, and commands that may require seekable input stay
-  on `Invoke-ProcessSub`. This is usually correct, but it is not streaming.
-- Tier 2 is the pipeline-object route for known mapped commands where a single
-  `<(...)` operand is equivalent to stdin. Today that allowlist is `head`,
-  `tail`, `sort`, and `uniq`. `wc` was removed from this allowlist in RC-8b
-  because `wc`'s output format echoes the operand filename when invoked with a
-  file argument (`100 /dev/fd/63`) but emits count-only output for stdin
-  (`100`). The two shapes are not byte-equivalent, so routing `wc` through the
-  pipeline route would silently change its output relative to bash. `wc` stays
-  on the Tier-1 temp-file route so a filename is present.
-- `diff`, `comm`, `cmp`, `grep -f <(...)`, and similar file-oriented consumers
-  stay on the temp-file route. Their operands are file paths or pattern files,
-  not generic stdin streams.
 - General external command streaming is deferred. The emitter must not guess that
   `external <(producer)` can become `producer | external` or `external -`; that
   requires an explicit allowlist and parity tests.
