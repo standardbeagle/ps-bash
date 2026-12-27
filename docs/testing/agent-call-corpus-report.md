@@ -55,11 +55,12 @@ agent used in a later call.
 The other models are alike: 0.1% to 0.2% saved after, nothing lost, nothing longer.
 
 - **The old saving was the harm.** It came from cutting long successful output, which is what the agent had asked for.
-- **"Used later" is an upper bound.** A word of a cut line often turns up later by chance. In another check of our sessions,
-  words of the cut part came back in 55% of cases, and words of an unrelated session in 42%. So 12% is the most that the old
-  rules can have harmed, not a count of harm.
+- **"Used later" counts too much.** A word of a cut line often turns up later by chance. In another check of our sessions,
+  words of the cut part came back in 55% of cases, and words of an unrelated session in 42%. So 12% is
+  not a count of harm. (It also misses lines the agent used without naming them, which nothing here can measure.)
 - **"After" was tuned on these sessions.** Zero lost says the rules hold here, not that they cannot fail elsewhere.
 - Not judged: 20,340 calls whose output or exit code was not recorded, or was already cut.
+- Not measured: compact output also starts a plain `git status` in its short form. The replay sees only recorded output.
 
 **Verdict: no trial.** The rules are safe enough for one, but there is nothing to gain. Our agents already limit their
 output with `head`, `tail`, `grep` and `sed -n`: 98% of the outputs pass through unchanged, and the other 2%
