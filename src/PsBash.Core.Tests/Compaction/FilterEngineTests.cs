@@ -228,7 +228,7 @@ public class FilterEngineTests
         {
             Name = "t", Match = new FilterMatch { Command = "tool" }, OnFailure = "it failed", Skip = ["^progress"],
         };
-        var result = Apply("tool", 1, false, [Out("progress 1 of 99\n"), .. Enumerable.Repeat(Out("progress\n"), 20), Err("disk full\n")], [filter]);
+        var result = Apply("tool", 1, false, [Out("progress 1 of 99\n"), .. Enumerable.Repeat(Out("progress\n"), 60), Err("disk full\n")], [filter]);
 
         Assert.Equal("it failed\ndisk full\n", result);
     }

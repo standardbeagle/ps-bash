@@ -1802,7 +1802,7 @@ public sealed class IpcWorker : IWorker
         var compacted = FilterEngine.Apply(command, exitCode, timedOut, frames, FilterLibrary.ResolveActive(), routeKey: routeKey);
         foreach (var frame in compacted.Frames) StreamFrame(frame.Text, frame.Stream);
         if (compacted.FailureCut && TryWriteFailureTee(command, frames) is { } teePath)
-            StreamFrame($"[full output: {teePath}]\n", StreamTag.Stdout);
+            StreamFrame(FilterEngine.FullCopyNote(compacted.Frames, teePath), StreamTag.Stdout);
     }
 
     internal static string? TryWriteFailureTee(string command, IReadOnlyList<OutputFrame> frames)

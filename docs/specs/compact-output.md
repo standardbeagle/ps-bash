@@ -48,7 +48,7 @@ Stages:
 - **Runs.** A run of equal lines of one stream becomes the first line and `[the line above N more times]`, where that is
   shorter.
 - **Cut**, only for a failure (status ≠ 0, or the idle timeout) of a program with a filter, of more than 120 lines: the first 30, the last 60, and
-  every distinct error line with 2 lines before and 6 after it, in order. Each gap reads `[N lines left out]`.
+  every error line with 2 lines before and 6 after it, in order. Each gap reads `[N lines left out]`.
 
 A failure of anything else keeps every line: `cat a; grep x b` fails when `x` is not found, and its text is what was
 asked for.
@@ -66,7 +66,8 @@ Built-in filters only have `skip` rules, for progress and restore lines, passed 
 none for `git diff` or `git log`. `git status` without arguments runs as `git status --porcelain=v1 -b`.
 
 A user's filter may also use `keep`, `replace`, `matchOutput` (success only) and templates; rules 2 and 3 still hold.
-`onFailure` without `{{body}}` is printed before the output, not in place of it.
+`onFailure` without `{{body}}` is printed before the output, not in place of it. A pattern that is invalid or runs out of
+time drops no line, and where a filter fails altogether the output is passed on as it was.
 
 The launcher recognizes a literal `git add … && git commit … && git push …` and sets `PSBASH_COMPACT_ROUTE`; its filter
 drops git's progress lines and keeps the commit's name and the server's answer. Expansions, redirects, environment

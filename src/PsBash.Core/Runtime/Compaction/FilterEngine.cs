@@ -21,8 +21,12 @@ public static class FilterEngine
 {
     private const int DefaultMaxLines = 120;
 
-    /// <summary>About the length of the line that names the file with the whole output.</summary>
-    private const int FullCopyNoteLength = 100;
+    /// <summary>What the line that names the file with the whole output may take (a Windows profile path is long).</summary>
+    private const int FullCopyNoteLength = 200;
+
+    /// <summary>The line that names the file with the whole output, on a line of its own after <paramref name="frames"/>.</summary>
+    internal static string FullCopyNote(IReadOnlyList<OutputFrame> frames, string path) =>
+        (frames.Count > 0 && !frames[^1].Text.EndsWith('\n') ? "\n" : "") + $"[full output: {path}]\n";
 
     private static readonly IReadOnlyList<FilterSpec> RouteFilters =
     [
@@ -57,13 +61,22 @@ public static class FilterEngine
     {
         ArgumentNullException.ThrowIfNull(command);
         ArgumentNullException.ThrowIfNull(frames);
+        // The command has run and this is all that is left of its output: a fault in a filter (a user's file may hold a
+        // null where a text belongs) must not lose it.
+        try { return Reduce(command, exitCode, timedOut, frames, filters ?? [], maxLines, routeKey); }
+        catch (Exception) { return new CompactedOutput(frames, false); }
+    }
 
+    private static CompactedOutput Reduce(
+        string command, int exitCode, bool timedOut, IReadOnlyList<OutputFrame> frames, IReadOnlyList<FilterSpec> filters,
+        int maxLines, string? routeKey)
+    {
         bool failed = exitCode != 0 || timedOut;
         var all = CompactionText.SplitFrames(frames);
         var lines = all;
-        var spec = SelectRouteFilter(routeKey) ?? SelectFilter(command, filters ?? []);
+        var spec = SelectRouteFilter(routeKey) ?? SelectFilter(command, filters);
         if (spec is not null) lines = FilterStage.Run(spec, lines, failed);
-        bool cut = failed && lines.Count < all.Count;
+        bool cut = failed && all.Select(Bare).Except(lines.Select(Bare)).Any();
         lines = CompactionText.CollapseRuns(lines);
         // Only a program with a filter: `cat a b; grep x c` fails when x is not found, and its text is what was asked for.
         if (failed && spec is not null && lines.Count > maxLines)
@@ -77,6 +90,9 @@ public static class FilterEngine
             ? new CompactedOutput(result, cut)
             : new CompactedOutput(frames, false);
     }
+
+    /// <summary>A line's text without colours and outer spaces: what taking those away does not change.</summary>
+    private static string Bare(CompactionText.Line line) => CompactionText.StripAnsi(line.Text).Trim();
 
     private static FilterSpec? SelectRouteFilter(string? routeKey)
     {

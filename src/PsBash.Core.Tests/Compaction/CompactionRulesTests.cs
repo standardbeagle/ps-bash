@@ -127,4 +127,68 @@ public class CompactionRulesTests
         Assert.Equal("", FilterEngine.Apply("tool", 0, false, [], [filter]).Text);
         Assert.Equal("ok\n", FilterEngine.Apply("tool", 0, false, [Out("ok\n")], [filter]).Text);
     }
+
+    [Fact]
+    public void EqualErrorLines_EachKeepWhatStandsAroundThem()
+    {
+        string Case(string name, string got) => $"case {name}\nAssertionError\n  {got}\n";
+        string text = Lines(1, 100) + Case("A", "alpha") + Lines(101, 200) + Case("B", "gamma") + Lines(201, 400);
+        string left = FilterEngine.Apply("tool", 1, false, [Out(text)], Known, maxLines: 40).Text;
+        Assert.Contains(Case("A", "alpha"), left);
+        Assert.Contains(Case("B", "gamma"), left);
+    }
+
+    [Fact]
+    public void AReplaceRule_LeavesAnErrorLineAsItWas()
+    {
+        var spec = new FilterSpec
+        {
+            Name = "t", Match = new FilterMatch { Command = "tool" }, Skip = ["^plain"],
+            Replace = [new ReplaceRule { Pattern = "error.*", With = "" }],
+        };
+        string left = FilterEngine.Apply("tool", 1, false, [Out(Lines(1, 50) + "error: disk full\n")], [spec]).Text;
+        Assert.Equal("error: disk full\n", left);
+    }
+
+    [Theory]
+    [InlineData("(")]
+    [InlineData("(a+)+$")]   // runs out of time on the line below
+    public void AKeepPattern_ThatCannotBeTried_DropsNoLine(string pattern)
+    {
+        var spec = new FilterSpec { Name = "t", Match = new FilterMatch { Command = "tool" }, Keep = [pattern] };
+        string text = new string('a', 5000) + "!\n";
+        Assert.Equal(text, FilterEngine.Apply("tool", 0, false, [Out(text)], [spec]).Text);
+    }
+
+    [Fact]
+    public void AFilterThatThrows_PassesTheOutputOn()
+    {
+        var spec = new FilterSpec { Name = "t", Match = new FilterMatch { Command = "tool" }, Skip = [null!] };
+        OutputFrame[] frames = [Out("one\n"), Err("two\n")];
+        Assert.Equal(frames, FilterEngine.Apply("tool", 0, false, frames, [spec]).Frames);
+        spec = new FilterSpec { Name = "t", Match = new FilterMatch { Command = "tool" }, Replace = [null!] };
+        Assert.Equal(frames, FilterEngine.Apply("tool", 0, false, frames, [spec]).Frames);
+    }
+
+    [Fact]
+    public void EqualPiecesOfOneLine_AreNoRun()
+    {
+        var frames = Enumerable.Range(0, 200).SelectMany(_ => new[] { Out("..........."), Err("plain\n") }).ToArray();
+        var spec = new FilterSpec { Name = "t", Match = new FilterMatch { Command = "tool" }, Skip = ["^plain"] };
+        Assert.Equal(new string('.', 2200), FilterEngine.Apply("tool", 0, false, frames, [spec]).Text);
+    }
+
+    [Theory]
+    [InlineData("last\n", "[full output: /t/x.log]\n")]
+    [InlineData("error: no newline", "\n[full output: /t/x.log]\n")]
+    public void TheNoteAboutTheFile_HasItsOwnLine(string last, string note) =>
+        Assert.Equal(note, FilterEngine.FullCopyNote([Out("a\n"), Err(last)], "/t/x.log"));
+
+    [Fact]
+    public void Npm_DropsItsBanner_NotTheSourceLineOfAFailure()
+    {
+        string banner = "\n> app@1.0.0 test\n> jest\n\n", frame = "  12 | const sum = add(1, 2);\n> 13 | check(sum).is(4);\n";
+        string left = FilterEngine.Apply("npm test", 1, false, [Out(banner + Lines(1, 90) + frame)], FilterLibrary.ResolveActive()).Text;
+        Assert.Contains(frame, left);
+    }
 }

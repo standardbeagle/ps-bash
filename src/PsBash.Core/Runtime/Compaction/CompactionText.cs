@@ -52,7 +52,7 @@ internal static class CompactionText
         for (int i = 0; i < lines.Count;)
         {
             int next = i + 1;
-            while (next < lines.Count && lines[next] == lines[i]) next++;
+            while (lines[i].End.Length > 0 && next < lines.Count && lines[next] == lines[i]) next++; // `.` and `.` are no two lines
             result.Add(lines[i]);
             string marker = $"[the line above {next - i - 1} more times]";
             if ((next - i - 1) * (lines[i].Text.Length + 1) > marker.Length + 1)

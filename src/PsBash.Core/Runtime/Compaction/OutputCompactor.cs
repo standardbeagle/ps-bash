@@ -37,9 +37,8 @@ internal static class OutputCompactor
         }
         Keep(0, maxLines / 4);
         Keep(lines.Count - maxLines / 2, lines.Count);
-        var seen = new HashSet<string>(StringComparer.Ordinal);
         for (int i = 0; i < lines.Count; i++)
-            if (IsErrorText(lines[i].Text) && seen.Add(lines[i].Text)) Keep(i - LinesBefore, i + LinesAfter + 1);
+            if (IsErrorText(lines[i].Text)) Keep(i - LinesBefore, i + LinesAfter + 1);
 
         var result = new List<Line>();
         for (int i = 0; i < lines.Count;)

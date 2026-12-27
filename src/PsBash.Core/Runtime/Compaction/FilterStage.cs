@@ -31,11 +31,14 @@ internal static class FilterStage
                     return TextLines(rule.Emit);
         }
 
+        bool Wanted(Line l) => failed && OutputCompactor.IsErrorText(l.Text);
+
         // replace — per-line regex, in order. A timed-out/invalid pattern leaves the line untouched.
         if (spec.Replace.Count > 0)
         {
             lines = lines.Select(l =>
             {
+                if (Wanted(l)) return l;
                 var text = l.Text;
                 foreach (var rule in spec.Replace)
                 {
@@ -47,11 +50,10 @@ internal static class FilterStage
             }).ToList();
         }
 
-        bool Wanted(Line l) => failed && OutputCompactor.IsErrorText(l.Text);
         if (spec.Keep.Count > 0)
-            lines = lines.Where(l => Wanted(l) || failed && l.Stream == StreamTag.Stderr || AnyMatch(spec.Keep, l.Text)).ToList();
+            lines = lines.Where(l => Wanted(l) || failed && l.Stream == StreamTag.Stderr || AnyMatch(spec.Keep, l.Text, unknown: true)).ToList();
         if (spec.Skip.Count > 0)
-            lines = lines.Where(l => Wanted(l) || !AnyMatch(spec.Skip, l.Text)).ToList();
+            lines = lines.Where(l => Wanted(l) || !AnyMatch(spec.Skip, l.Text, unknown: false)).ToList();
         if (spec.Dedup)
             lines = CollapseRuns(lines);
 
@@ -70,14 +72,18 @@ internal static class FilterStage
         return text.Length == 0 ? [] : text.Split('\n').Select(t => new Line(StreamTag.Stdout, t.TrimEnd('\r'))).ToList();
     }
 
-    private static bool AnyMatch(IReadOnlyList<string> patterns, string text)
+    /// <param name="patterns">The filter's patterns.</param>
+    /// <param name="text">The line.</param>
+    /// <param name="unknown">The answer where no pattern matches and one is invalid or ran out of time: the one that keeps the line.</param>
+    private static bool AnyMatch(IReadOnlyList<string> patterns, string text, bool unknown)
     {
+        bool failed = false;
         foreach (var pattern in patterns)
         {
             try { if (Regex.IsMatch(text, pattern, RegexOptions.None, RegexBudget)) return true; }
-            catch (RegexMatchTimeoutException) { /* treat as no-match */ }
-            catch (ArgumentException) { /* invalid pattern — no-match */ }
+            catch (RegexMatchTimeoutException) { failed = true; }
+            catch (ArgumentException) { failed = true; }
         }
-        return false;
+        return failed && unknown;
     }
 }
