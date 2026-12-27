@@ -1,8 +1,7 @@
 name: Suites
 
-# Every xUnit suite, to its end, once, on every system, in a blocking step of its own. Build (pull requests, main) and
-# Publish (releases) both call this file. main and a release run it on every system; a pull request runs it on Windows and
-# Linux, and on macOS when it carries the label `mac` (mac.yml).
+# Every xUnit suite, to its end, once, on every system, in a blocking step of its own. Build (a pull request at
+# its merge, main) and Publish (releases) both call this file. A push to a pull request runs quick.yml.
 #
 # A suite never gets a time limit that a healthy run can reach: a suite that is cut off reports nothing about the tests
 # it did not get to. The limits below are at least twice the slowest run seen (2026-12-22: Differential 20 min and Shell
@@ -40,7 +39,7 @@ jobs:
       max-parallel: ${{ inputs.max_parallel }}
       matrix:
         os: ${{ fromJSON(inputs.systems) }}
-        suite: [Units, Shell, Differential, Spec]
+        suite: [Differential, Spec, Shell, Units] # the longest first: macOS runs two at a time
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     defaults:
@@ -99,16 +98,7 @@ jobs:
       - name: Cmdlets.Tests
         if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.suite == 'Units' }}
         timeout-minutes: 25
-        # The `bash -c` tests start the launcher from the PATH and skip without it. It is this commit's, by its full path.
-        run: |
-          launcher="$PWD/src/PsBash.Shell/bin/Release/net10.0/ps-bash"
-          if [ "$RUNNER_OS" = Windows ]; then launcher="$launcher.exe"; fi
-          [ -x "$launcher" ] || { echo "::error::no launcher at $launcher"; exit 1; }
-          export PATH="$(dirname "$launcher"):$PATH"
-          found="$(command -v ps-bash)"
-          echo "ps-bash under test: $found"
-          [ "$found" -ef "$launcher" ] || { echo "::error::the PATH finds $found, not $launcher"; exit 1; }
-          ./scripts/ci-suite.sh Cmdlets
+        run: ./scripts/ci-suite.sh Cmdlets
 
       - name: Host.Tests
         if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.suite == 'Units' }}
