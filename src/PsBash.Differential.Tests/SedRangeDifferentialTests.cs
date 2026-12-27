@@ -71,6 +71,7 @@ public class SedRangeDifferentialTests
     [InlineData("printf 'a\\n\\n\\n\\nb\\n' | sed '/^$/N;/\\n$/D'")]
     [InlineData("printf 'a\\nb\\n' | sed -e '1a X' -e N")]
     [InlineData("printf 'a\\nb\\nc\\n' | sed -e '1a X' -e '$!N;P;D'")]
+    [InlineData("printf '1\\n2\\n3\\n' | sed -e 'a X' -e N")]
     [InlineData("echo a | sed 'N;Q'; echo a | sed 'N;q5'; echo $?")]
     [InlineData("echo a | sed 'n;q5'; echo $?; echo a | sed 'q3;q5'; echo $?")]
     [InlineData("printf 'a\\nb\\n' | sed 's/a/x/;N;t e;s/$/NO/;:e'")]
@@ -86,6 +87,7 @@ public class SedRangeDifferentialTests
     [InlineData("seq 6 | sed -n '2,1~2p'")]
     [InlineData("seq 6 | sed -n '/[24]/,0~2p'")]
     [InlineData("seq 6 | sed -n '3,1~2p'")]
+    [InlineData("seq 6 | sed -n '5,2~0p;2,4~0p;/2/,0~0p;2~0,4p;3~0p'")]
     public Task AStepAddress_EndsARangeOnItsStartLine(string command) => Eq(command);
 
     /// <summary><c>-s</c> and <c>-i</c> start each file with an empty hold space.</summary>
@@ -100,5 +102,6 @@ public class SedRangeDifferentialTests
     [SkippableTheory]
     [InlineData("printf '1\\n2\\n3\\n' | sed -n '2,//p'")]
     [InlineData("printf '1\\n' | sed -n '//!p'")]
+    [InlineData("printf 'a\\n' | sed -e 'a X' -e '//p'; echo $?")]
     public Task AnAddressThatFails_RunsNoCommand(string command) => Eq(command);
 }

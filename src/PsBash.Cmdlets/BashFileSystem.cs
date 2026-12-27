@@ -85,7 +85,7 @@ public static class BashFileSystem
     {
         if (!Directory.Exists(path)) return false;
         try { using var entries = Directory.EnumerateFileSystemEntries(path).GetEnumerator(); return true; }
-        catch (UnauthorizedAccessException) { return false; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; }
     }
 
     /// <summary>A file or directory that open(2) refuses (no permission) gets no header from <c>head</c> and <c>tail</c>.</summary>

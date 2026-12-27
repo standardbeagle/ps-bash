@@ -603,6 +603,7 @@ internal sealed class SedEngine
         {
             // GNU's panic: output already written stays, the pattern space is not printed, nothing more is read.
             _deleted = true;
+            _append = new List<SedOut>();
             _quit = true;
             Quit = true;
             _noBanner = true;

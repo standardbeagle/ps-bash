@@ -159,7 +159,8 @@ internal readonly record struct SedScannedAddress(SedAddressKind Kind, int Numbe
                     return true;
                 }
                 int step = ReadNumber(s, SkipBlanks(s, tilde + 1), out end);
-                address = new(SedAddressKind.Step, number, step, default, end);
+                // `first~0` is the line `first`, as a range's end too.
+                address = new(step == 0 ? SedAddressKind.Line : SedAddressKind.Step, number, step, default, end);
                 return true;
             default:
                 return false;
