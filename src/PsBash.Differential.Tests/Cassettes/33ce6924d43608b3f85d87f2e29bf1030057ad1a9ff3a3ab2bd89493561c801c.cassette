@@ -1,0 +1,21 @@
+PSBASH-ORACLE-CASSETTE v1
+bash-version: 5.2.21(1)-release
+exit-code: 0
+script-length: 51
+stdout-length: 18
+stderr-length: 0
+==== SCRIPT ====
+seq 6 | sed -n '5,2~0p;2,4~0p;/2/,0~0p;2~0,4p;3~0p'
+==== STDOUT ====
+2
+2
+2
+3
+3
+3
+4
+4
+5
+
+==== STDERR ====
+
