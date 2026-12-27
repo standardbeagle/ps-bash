@@ -109,7 +109,7 @@ public class CorpusReplayTests
             var root = RepositoryRoot();
             using var python = Process.Start(new ProcessStartInfo("python3",
                 ["-I", Path.Combine(root, "tools", "corpus-replay", "extract.py"), Path.Combine(work, "in"), set, "--model", "new-model"])
-            { RedirectStandardOutput = true })!;
+            { RedirectStandardOutput = true, StandardOutputEncoding = System.Text.Encoding.UTF8 })!;
             var printed = python.StandardOutput.ReadToEnd();
             python.WaitForExit();
 

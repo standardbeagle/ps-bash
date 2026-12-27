@@ -74,7 +74,7 @@ internal static class ReadLayer
     private static bool BashReads(string command)
     {
         using var bash = Process.Start(new ProcessStartInfo("bash", ["--noprofile", "--norc", "-n"])
-        { RedirectStandardInput = true, RedirectStandardError = true, RedirectStandardOutput = true, StandardInputEncoding = new UTF8Encoding(false) })!;
+        { RedirectStandardInput = true, RedirectStandardError = true, RedirectStandardOutput = true, StandardInputEncoding = new UTF8Encoding(false), StandardErrorEncoding = Encoding.UTF8, StandardOutputEncoding = Encoding.UTF8 })!;
         // No asynchronous read here: its thread comes from the pool that the parallel loop has filled.
         try { bash.StandardInput.Write(command); bash.StandardInput.Write('\n'); bash.StandardInput.Close(); }
         catch (IOException) { } // bash stopped reading at the error
