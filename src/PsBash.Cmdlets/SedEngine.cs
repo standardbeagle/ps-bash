@@ -330,6 +330,7 @@ internal sealed class SedEngine
             // testing only its first line hid `N;/b/p` and made the M flag meaningless.
             bool matched = _selected ?? TestAddress(_ci, cmd);
             if (_paused) { _paused = false; return false; }
+            if (_panic) break; // the address itself failed (`2,//p` with no earlier regex): its command does not run
             _selected = matched;
             if (cmd.Negate) matched = !matched;
             if (!matched)

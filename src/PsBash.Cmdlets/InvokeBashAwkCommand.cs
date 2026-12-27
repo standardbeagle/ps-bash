@@ -369,7 +369,7 @@ public sealed class InvokeBashAwkCommand : BashCmdlet
 
         bool readsAny = _readsInput || program.UsesMainInput;
         bool editsArgv = program.UsesArgv && readsAny;
-        var inputs = files.FindAll(f => !AwkMachine.IsAssignment(f));
+        var inputs = files.FindAll(f => f.Length > 0 && !AwkMachine.IsAssignment(f)); // an empty operand is skipped
         _stdinMode = !program.UsesMainInput && !editsArgv && (inputs.Count == 0 || (inputs.Count == 1 && IsStdinName(inputs[0])));
         _bufferStdin = !_stdinMode && (program.UsesMainInput || editsArgv || (readsAny && inputs.Exists(IsStdinName)));
 
