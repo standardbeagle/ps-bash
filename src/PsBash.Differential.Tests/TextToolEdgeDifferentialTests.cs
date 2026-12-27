@@ -97,4 +97,48 @@ public class TextToolEdgeDifferentialTests
     public Task Ls_FollowsTheLocale(string locale) =>
         Eq("cd \"$(mktemp -d)\"; touch b A c.x B2 _d a1 Z.a; mkdir q; touch q/r q/S; export LC_ALL=" + locale
             + "; ls; ls -r; ls -X; ls b A c.x B2; ls -d q A; ls q");
+
+    /// <summary>A pipeline's status is its LAST command's: an error of an earlier one, hidden or not, leaves it alone.</summary>
+    [SkippableTheory]
+    [InlineData("cat nofile 2>/dev/null | head -5 || echo fell-back")]
+    [InlineData("ls nofile 2>/dev/null | sort || echo fell-back")]
+    [InlineData("cat nofile 2>/dev/null | cat && echo went-on")]
+    [InlineData("grep q nofile 2>/dev/null | wc -l && echo went-on")]
+    [InlineData("cat nofile 2>/dev/null | grep q || echo fell-back")]
+    [InlineData("! cat nofile 2>/dev/null | head -1 || echo fell-back")]
+    [InlineData("set -o pipefail; cat nofile 2>/dev/null | head -5 || echo fell-back")]
+    public Task PipelineStatus_IgnoresAnEarlierStagesError(string script) =>
+        Eq("cd \"$(mktemp -d)\"; " + script);
+
+    /// <summary>A lone quoted parenthesis in an assignment after an operator: PowerShell counted it.</summary>
+    [SkippableTheory]
+    [InlineData("true && p=\"a ( b\"; echo \"$p\"")]
+    [InlineData("false || p=\")\" && echo \"$p\"")]
+    [InlineData("cd / && p='(' q=\"($HOME\" && echo \"$p${#q}\" | cut -c1")]
+    [InlineData("p=x; true && p+=\") (\"; echo \"$p\"")]
+    public Task AssignmentAfterAnOperator_MayHoldALoneParenthesis(string script) => Eq(script);
+
+    /// <summary>A directory opens and only its read fails, so its header stands before the error.</summary>
+    [SkippableTheory]
+    [InlineData("head -n 1 a d a; echo $?")]
+    [InlineData("tail -n 1 a d a; echo $?")]
+    [InlineData("tail -n 1 a nofile a; echo $?")]
+    [InlineData("head -c 1 a d; echo $?")]
+    [InlineData("cat d a; echo $?")]
+    [InlineData("sed -n 1p d a; echo $?")]
+    [InlineData("sed p a d a; echo $?")]
+    [InlineData("sed -s -n p a d a; echo $?")]
+    public Task DirectoryOperand_HasItsHeaderAndReason(string command) =>
+        Eq("cd \"$(mktemp -d)\"; mkdir d; printf '1\\n2\\n' > a; " + command);
+
+    /// <summary>A directory's own size, checked inside the script: it depends on the filesystem.</summary>
+    [SkippableFact]
+    public Task LsDirectorySize_IsTheFilesystems() => Eq(
+        "cd \"$(mktemp -d)\"; mkdir d; for i in $(seq 1 300); do : > d/a_long_name_that_fills_the_directory_$i; done; "
+        + "[ \"$(ls -ld d | awk '{print $5}')\" = \"$(stat -c %s d)\" ] && echo same");
+
+    /// <summary>An absolute pattern gives absolute names, whether it matched or not.</summary>
+    [SkippableFact]
+    public Task FileCommand_KeepsAnAbsolutePatternsNames() => Eq(
+        "d=$(mktemp -d); cd \"$d\"; echo hi > a.txt; file \"$d\"/*.txt \"$d\"/zz*.png | sed \"s#$d#D#g\"; file *.txt zz*.png");
 }
