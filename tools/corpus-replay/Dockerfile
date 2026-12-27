@@ -2,7 +2,7 @@
 # Ubuntu 24.04 has bash 5.2.21, the version of the repository's oracle recordings.
 FROM ubuntu:24.04
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    bash coreutils diffutils file findutils gawk git grep jq ripgrep sed tree xxd bsdextrautils python3-minimal \
+    bash coreutils diffutils file findutils gawk git grep jq ripgrep sed tree xxd bsdextrautils python3 \
     libicu74 libssl3 ca-certificates libstdc++6 && rm -rf /var/lib/apt/lists/*
 COPY repo /repo
 COPY bin /opt/ps-bash

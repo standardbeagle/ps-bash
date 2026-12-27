@@ -38,6 +38,16 @@ internal static class ReadLayer
         File.WriteAllText(Path.Combine(output, "read.txt"), report.ToString());
     }
 
+    /// <summary>The verdict on one command, with its PowerShell or the refusal: for cutting a fault down by hand.</summary>
+    public static string Explain(string command)
+    {
+        var (verdict, cause) = Judge(command);
+        string shown;
+        try { shown = BashTranspiler.Transpile(command, TranspileContext.Default); }
+        catch (ParseException ex) { shown = ex.Message; }
+        return $"{verdict} {cause}\n{shown}";
+    }
+
     private static (string Verdict, string Cause) Judge(string command)
     {
         var bash = BashReads(command);

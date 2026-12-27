@@ -52,7 +52,7 @@ def main():
     with open(args.cases, encoding="utf-8") as f:
         cases = f.read().splitlines()
     todo, lock, results = iter(enumerate(cases)), threading.Lock(), {}
-    kinds, quiet, stop = set(), [0], threading.Event()
+    kinds, quiet, stop, broken = set(), [0], threading.Event(), []
 
     def take(count):
         with lock:
@@ -67,6 +67,12 @@ def main():
             try:
                 p = subprocess.run(command, input=sent, capture_output=True, text=True, timeout=50 * 60, check=False)
                 got = [json.loads(line) for line in p.stdout.splitlines()]
+                if len(got) < len(batch):
+                    print(f"container ended after {len(got)} of {len(batch)} cases, exit {p.returncode}: {p.stderr[-600:]}", file=sys.stderr)
+                    if not got and not results:
+                        broken.append("the first container ran no case")
+                        stop.set()
+                        return
             except subprocess.TimeoutExpired:
                 got = []
             with lock:
@@ -90,6 +96,8 @@ def main():
     finally:
         subprocess.run(["docker", "image", "rm", "-f", image], stdout=subprocess.DEVNULL, check=False)
 
+    if broken:
+        sys.exit(f"live.py: {broken[0]}; nothing was compared")
     done = [results[i] for i in sorted(results)]
     with open(os.path.join(args.out, "live.jsonl"), "w", encoding="utf-8") as f:
         f.writelines(json.dumps(r) + "\n" for r in done)
