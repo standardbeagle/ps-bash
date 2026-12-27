@@ -1,0 +1,23 @@
+PSBASH-ORACLE-CASSETTE v1
+bash-version: 5.2.21(1)-release
+exit-code: 0
+script-length: 325
+stdout-length: 287
+stderr-length: 0
+==== SCRIPT ====
+seq 20 | sed  's/3/z/;/3/,/6/s/$/x/' | tr '\n' ' '; echo
+seq 20 | sed  's/3/z/;/z/,/6/s/$/x/' | tr '\n' ' '; echo
+seq 20 | sed  '3d;/3/,/6/s/$/x/' | tr '\n' ' '; echo
+seq 20 | sed  '2,4{3d};/3/,/6/s/$/x/' | tr '\n' ' '; echo
+seq 20 | sed  '5,${/2/,/7/d}' | tr '\n' ' '; echo
+seq 20 | sed  '/3/,/5/{/4/!d}' | tr '\n' ' '; echo
+==== STDOUT ====
+1 2 z 4 5 6 7 8 9 10 11 12 1z 14 15 16 17 18 19 20
+1 2 zx 4x 5x 6x 7 8 9 10 11 12 1zx 14x 15x 16x 17 18 19 20
+1 2 4 5 6 7 8 9 10 11 12 13x 14x 15x 16x 17 18 19 20
+1 2 4 5 6 7 8 9 10 11 12 13x 14x 15x 16x 17 18 19 20
+1 2 3 4 5 6 7 8 9 10 11 18 19
+1 2 4 6 7 8 9 10 11 12 14 16 17 18 19 20
+
+==== STDERR ====
+

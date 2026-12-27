@@ -1,0 +1,18 @@
+PSBASH-ORACLE-CASSETTE v1
+bash-version: 5.2.21(1)-release
+exit-code: 0
+script-length: 170
+stdout-length: 39
+stderr-length: 0
+==== SCRIPT ====
+for i in ':' ' :' ' '; do IFS=$i read -r x <<< ''; IFS=$i read -r a b <<< ''; IFS=$i read -ra r <<< ''; echo "[$x] [$a][$b] ${#r[@]}"; printf '<%s>' "${r[@]}"; echo; done
+==== STDOUT ====
+[] [][] 0
+<>
+[] [][] 0
+<>
+[] [][] 0
+<>
+
+==== STDERR ====
+

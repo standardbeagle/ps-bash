@@ -10,116 +10,35 @@ namespace PsBash.Cmdlets.Tests;
 /// the push state machine must produce byte-identical output records for every script and input.
 /// </summary>
 internal static class LegacySedEngine
-{    /// <summary>
-    /// Reproduces the psm1 <c>Test-SedAddress</c>.
+{
+    /// <summary>
+    /// EDITED from the verbatim copy: ranges are GNU's state machine (<see cref="SedRange"/>), shared with the engine under
+    /// test. The old copy worked a range out from the raw input lines, which GNU does not
+    /// (<c>s/a/X/;/a/,/b/d</c> never starts its range); the ranges themselves are checked against real sed in
+    /// <c>SedRangeDifferentialTests</c>.
     /// </summary>
     private static bool TestAddress(
-        SedCommand cmd, string line, int lineNum, string[] allLines)
+        SedCommand cmd, string patternSpace, int lineNum, string[] allLines, Dictionary<SedCommand, SedRange> ranges)
     {
-        var addr = cmd.Address;
-        if (addr == null)
+        if (cmd.Address is not { } address) return true;
+        bool Plain(SedAddress a, SedCommand _) => a.Kind switch
         {
-            return true;
-        }
-
-        switch (addr.Type)
-        {
-            // EDITED: the compiled regexes (the patterns are the sed text as typed now, not .NET patterns).
-            case AddressType.Regex:
-                return addr.Rx!.IsMatch(line);
-            case AddressType.Line:
-                return lineNum == addr.Line;
-            case AddressType.Last:
-                return lineNum == allLines.Length;
-            case AddressType.RangeNum:
-                return lineNum >= addr.Start && lineNum <= addr.End;
-            case AddressType.Step:
-            {
-                // first~step: match `first`, then every step-th line after it.
-                // step <= 0 degenerates to just `first` (GNU). first may be 0,
-                // in which case 0~step matches multiples of step.
-                if (addr.Step <= 0) { return lineNum == addr.Start; }
-                return lineNum >= Math.Max(addr.Start, 1)
-                    && (lineNum - addr.Start) % addr.Step == 0;
-            }
-            case AddressType.RangeNumToRegex:
-            {
-                // N,/re/ — active from line max(Start,1); ends on the first line
-                // whose text matches the end regex (inclusive). The 0,/re/ idiom
-                // (Start == 0) lets the end regex match the very first line.
-                int begin = Math.Max(addr.Start, 1);
-                if (lineNum < begin) { return false; }
-                bool canEndOnStart = addr.Start == 0;
-                for (int ri = begin; ri <= lineNum && ri <= allLines.Length; ri++)
-                {
-                    if ((ri > begin || canEndOnStart)
-                        && addr.EndRx!.IsMatch(allLines[ri - 1]))
-                    {
-                        // Range closed at line ri — only lines begin..ri are in range.
-                        return lineNum <= ri;
-                    }
-                }
-                return true; // end regex never matched up to here — still in range.
-            }
-            case AddressType.RangeRegex:
-            {
-                // EDITED to match GNU (and SedEngine): a regex end is looked for from the line after the start.
-                bool inRange = false;
-                bool rangeActive = false;
-                for (int ri = 0; ri < allLines.Length; ri++)
-                {
-                    bool opened = false;
-                    if (!rangeActive && addr.StartRx!.IsMatch(allLines[ri]))
-                    {
-                        rangeActive = true;
-                        opened = true;
-                    }
-                    if (rangeActive && ri + 1 == lineNum)
-                    {
-                        inRange = true;
-                    }
-                    if (rangeActive
-                        && (addr.EndRx is null ? ri + 1 >= addr.End : !opened && addr.EndRx.IsMatch(allLines[ri])))
-                    {
-                        rangeActive = false;
-                    }
-                    if (ri + 1 > lineNum)
-                    {
-                        break;
-                    }
-                }
-                return inRange;
-            }
-        }
-        return false;
+            SedAddressKind.Regex => a.Rx!.IsMatch(patternSpace),
+            SedAddressKind.Last => lineNum == allLines.Length,
+            SedAddressKind.Step => a.Step <= 0 ? lineNum == a.Number
+                : lineNum >= a.Number && (lineNum - a.Number) % a.Step == 0,
+            _ => lineNum == a.Number,
+        };
+        if (address.End is null) return Plain(address, cmd);
+        if (!ranges.TryGetValue(cmd, out var range)) ranges[cmd] = range = new SedRange(address);
+        return range.Selects(lineNum, cmd, Plain);
     }
 
-    /// <summary>
-    /// True when a <c>c</c> command's address is a RANGE and the line after
-    /// <paramref name="lineNum"/> is still inside that range. Used so the change
-    /// text is emitted once per range rather than once per line. A non-range
-    /// address always returns false (emit on every matching line).
-    /// </summary>
+    /// <summary>A ranged <c>c</c> prints its text only on the line that ends the range.</summary>
     private static bool RangeContinuesPast(
-        SedCommand cmd, string firstLine, int lineNum, string[] allLines)
-    {
-        var addr = cmd.Address;
-        if (addr is null) { return false; }
-        switch (addr.Type)
-        {
-            case AddressType.RangeNum:
-            case AddressType.RangeRegex:
-            case AddressType.RangeNumToRegex:
-                break;
-            default:
-                return false;
-        }
-
-        if (lineNum >= allLines.Length) { return false; }
-        string nextFirst = allLines[lineNum];
-        bool nextMatched = TestAddress(cmd, nextFirst, lineNum + 1, allLines);
-        return cmd.Negate ? !nextMatched : nextMatched;
-    }
+        SedCommand cmd, int lineNum, string[] allLines, Dictionary<SedCommand, SedRange> ranges) =>
+        cmd.Address is { End: { } end } && ranges[cmd].IsOpen
+        && !(end.Kind == SedAddressKind.Last && lineNum == allLines.Length);
 
     /// <summary>
     /// Reproduces the psm1 <c>$processLines</c> closure: the sed cycle engine.
@@ -128,6 +47,7 @@ internal static class LegacySedEngine
         string[] inputLines, List<SedCommand> commands)
     {
         var outputLines = new List<string>();
+        var ranges = new Dictionary<SedCommand, SedRange>();
         int totalLines = inputLines.Length;
         int li = 0;
 
@@ -145,8 +65,8 @@ internal static class LegacySedEngine
             while (restartCycle)
             {
                 restartCycle = false;
-                var printedLines = new List<string>();
-                var insertTexts = new List<string>();
+                // EDITED: output appears when the command runs (`sed 'p;i\X'` is 1 X 1), as GNU writes it; the old copy
+                // wrote a cycle's inserts before its printed lines.
                 bool deleted = false;
 
                 foreach (var cmd in commands)
@@ -161,7 +81,7 @@ internal static class LegacySedEngine
                     }
 
                     // Edited to match GNU (and SedEngine): a regex address sees the whole pattern space.
-                    bool matched = TestAddress(cmd, patternSpace, lineNum, inputLines);
+                    bool matched = TestAddress(cmd, patternSpace, lineNum, inputLines, ranges);
                     if (cmd.Negate) { matched = !matched; }
                     if (!matched)
                     {
@@ -187,7 +107,7 @@ internal static class LegacySedEngine
                                 return hit ? m.Result(cmd.Replacement!) : m.Value;
                             });
                             // s///p: print the pattern space only if a sub happened.
-                            if (cmd.PrintOnSub && subbed) { printedLines.Add(patternSpace); }
+                            if (cmd.PrintOnSub && subbed) { outputLines.Add(patternSpace); }
                             break;
                         }
                         case 'd':
@@ -212,12 +132,12 @@ internal static class LegacySedEngine
                             break;
                         }
                         case 'p':
-                            printedLines.Add(patternSpace);
+                            outputLines.Add(patternSpace);
                             break;
                         case 'P':
                         {
                             int nlIdx = patternSpace.IndexOf('\n');
-                            printedLines.Add(nlIdx >= 0
+                            outputLines.Add(nlIdx >= 0
                                 ? patternSpace.Substring(0, nlIdx)
                                 : patternSpace);
                             break;
@@ -249,13 +169,13 @@ internal static class LegacySedEngine
                             break;
                         case '=':
                             // Print the current line number (before the line text).
-                            printedLines.Add(lineNum.ToString());
+                            outputLines.Add(lineNum.ToString());
                             break;
                         case 'a':
                             appendTexts.Add(cmd.Text!);
                             break;
                         case 'i':
-                            insertTexts.Add(cmd.Text!);
+                            outputLines.Add(cmd.Text!);
                             break;
                         case 'c':
                             deleted = true;
@@ -263,9 +183,9 @@ internal static class LegacySedEngine
                             // at the range's final line (GNU); a per-line `c` prints
                             // it on every matching line. TestAddress matched this
                             // line, so emit unless a LATER line is still in range.
-                            if (!RangeContinuesPast(cmd, patternSpace, lineNum, inputLines))
+                            if (!RangeContinuesPast(cmd, lineNum, inputLines, ranges))
                             {
-                                appendTexts.Add(cmd.Text!);
+                                outputLines.Add(cmd.Text!);
                             }
                             break;
                         case 'y':
@@ -289,19 +209,9 @@ internal static class LegacySedEngine
 
                 if (restartCycle)
                 {
-                    outputLines.AddRange(insertTexts);
-                    outputLines.AddRange(printedLines);
                     continue;
                 }
 
-                foreach (var insText in insertTexts)
-                {
-                    outputLines.Add(insText);
-                }
-                foreach (var pLine in printedLines)
-                {
-                    outputLines.Add(pLine);
-                }
                 if (!deleted)
                 {
                     // Suppression: -n was modeled by the psm1 oracle's

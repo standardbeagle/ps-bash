@@ -1,0 +1,44 @@
+PSBASH-ORACLE-CASSETTE v1
+bash-version: 5.2.21(1)-release
+exit-code: 0
+script-length: 469
+stdout-length: 82
+stderr-length: 0
+==== SCRIPT ====
+seq 5 | sed '2,3c\
+Z' | tr '\n' ' '; echo
+seq 5 | sed '2,3!c\
+Z' | tr '\n' ' '; echo
+seq 5 | sed '3,$c\
+Z' | tr '\n' ' '; echo
+seq 5 | sed '5,$c\
+Z' | tr '\n' ' '; echo
+seq 5 | sed '3,9c\
+Z' | tr '\n' ' '; echo
+seq 5 | sed '3,+9c\
+Z' | tr '\n' ' '; echo
+seq 5 | sed '/2/,+1c\
+Z' | tr '\n' ' '; echo
+seq 5 | sed '3,~4c\
+Z' | tr '\n' ' '; echo
+seq 5 | sed '3,1c\
+Z' | tr '\n' ' '; echo
+seq 5 | sed '/3/,/x/c\
+Z' | tr '\n' ' '; echo
+seq 5 | sed '$c\
+Z' | tr '\n' ' '; echo
+==== STDOUT ====
+1 Z 4 5
+Z 2 3 Z Z
+1 2 Z
+1 2 3 4 Z
+1 2
+1 2
+1 Z 4 5
+1 2 Z 5
+1 2 Z 4 5
+1 2
+1 2 3 4 Z
+
+==== STDERR ====
+

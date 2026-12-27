@@ -1,0 +1,17 @@
+PSBASH-ORACLE-CASSETTE v1
+bash-version: 5.2.21(1)-release
+exit-code: 0
+script-length: 63
+stdout-length: 54
+stderr-length: 0
+==== SCRIPT ====
+seq 1 | sed --debug -n '/3/,+2p;2,+1p;/3/,~4p;1~2,3p' | head -5
+==== STDOUT ====
+SED PROGRAM:
+  /3/,+2 p
+  2,+1 p
+  /3/,~4 p
+  1~2,3 p
+
+==== STDERR ====
+

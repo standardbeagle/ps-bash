@@ -131,22 +131,16 @@ internal static class SedDebugFormat
 
     private static string Addr(SedAddress a)
     {
-        switch (a.Type)
+        string text = a.Kind switch
         {
-            case AddressType.Regex: return Rx(a.Pattern!, a.Rx);
-            case AddressType.Line: return a.Line.ToString();
-            case AddressType.Last: return "$";
-            case AddressType.Step: return a.Start + "~" + a.Step;
-            case AddressType.RangeNum:
-                return a.Start + "," + (a.End == int.MaxValue ? "$" : a.End.ToString());
-            case AddressType.RangeRegex:
-                return Rx(a.StartPattern!, a.StartRx) + "," + (a.EndPattern is null
-                    ? (a.End == int.MaxValue ? "$" : a.End.ToString())
-                    : Rx(a.EndPattern, a.EndRx));
-            case AddressType.RangeNumToRegex:
-                return a.Start + "," + Rx(a.EndPattern!, a.EndRx);
-        }
-        return "";
+            SedAddressKind.Regex => Rx(a.Pattern!, a.Rx),
+            SedAddressKind.Last => "$",
+            SedAddressKind.Step => a.Number + "~" + a.Step,
+            SedAddressKind.Plus => "+" + a.Number,
+            SedAddressKind.Multiple => "~" + a.Number,
+            _ => a.Number.ToString(),
+        };
+        return a.End is null ? text : text + "," + Addr(a.End);
     }
 
     /// <summary>A regex address as GNU lists it: <c>/RE/</c> then its flags (<c>/ab/I</c>, <c>/ab/M</c>).</summary>
