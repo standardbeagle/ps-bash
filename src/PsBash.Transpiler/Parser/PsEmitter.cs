@@ -13241,7 +13241,7 @@ public static partial class PsEmitter
             // tool emits in its env-setup preamble) emits two statements joined by
             // "; ". PowerShell's grouping `(...)` cannot hold a statement list
             // ("Missing closing ')'"), only the subexpression `$(...)` can — so use
-            // `[void]$(...)` for the multi-statement case. A single pair stays in the
+            // `[void]($(...))` for the multi-statement case. A single pair stays in the
             // cheaper `[void](...)` form (bit-identical to prior output).
             else if (cmd is Command.ShAssignment shAssign)
             {

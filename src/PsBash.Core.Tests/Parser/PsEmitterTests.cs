@@ -5584,7 +5584,7 @@ public class PsEmitterTests
         // single and-or-list element.
         var result = PsEmitter.Transpile("export FOO=bar && echo $FOO");
         Assert.Equal(
-            "[void]$($global:LASTEXITCODE = 0; $env:FOO = \"bar\"; [PsBash.Cmdlets.BashVariableStore]::Export('FOO')) && $(& { $__bashsplat0 = " +
+            "[void]($($global:LASTEXITCODE = 0; $env:FOO = \"bar\"; [PsBash.Cmdlets.BashVariableStore]::Export('FOO'))) && $(& { $__bashsplat0 = " +
             PsBuild.WordSplitArray("$env:FOO") + "; " +
             "Invoke-BashEcho @__bashsplat0 })",
             result);

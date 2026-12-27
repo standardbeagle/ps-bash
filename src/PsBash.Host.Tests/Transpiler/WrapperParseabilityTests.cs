@@ -24,7 +24,7 @@ namespace PsBash.Host.Tests.Transpiler;
 /// Root cause this guards (fixed): a multi-pair bare assignment
 /// (`TEMP=x TMP=y`) inside a `&&` / `||` chain emitted `[void](a; b)`, but
 /// PowerShell's grouping `(...)` cannot hold a `;`-separated statement list
-/// ("Missing closing ')'"). The fix emits `[void]$(...)` for the multi-statement
+/// ("Missing closing ')'"). The fix emits `[void]($(...))` for the multi-statement
 /// case.
 /// </summary>
 public class WrapperParseabilityTests

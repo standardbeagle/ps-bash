@@ -913,12 +913,13 @@ public static class PsBuild
     /// Suppress an emitted statement's output, choosing the form that survives a
     /// statement LIST. <c>(...)</c> (grouping) cannot hold <c>stmt1; stmt2</c>
     /// ("Missing closing ')'"), only the subexpression <c>$(...)</c> can — so a value
-    /// containing <c>"; "</c> uses <c>[void]$(...)</c>, a single statement the cheaper
-    /// <c>[void](...)</c>. Centralizes the choice the &amp;&amp;/|| chain made inline.
+    /// containing <c>"; "</c> uses <c>[void]($(...))</c>, a single statement the cheaper
+    /// <c>[void](...)</c>. The outer parentheses are needed: after <c>&amp;&amp;</c> PowerShell reads <c>[void]$(</c> as one
+    /// word and counts parentheses to its end, quoted ones too, so <c>true &amp;&amp; P="a ( b"</c> did not parse. Centralizes the choice the &amp;&amp;/|| chain made inline.
     /// </summary>
     public static string VoidStatement(string text) =>
         text.Contains("; ", System.StringComparison.Ordinal)
-            ? "[void]$(" + text + ")"
+            ? "[void]($(" + text + "))"
             : "[void](" + text + ")";
 
     /// <summary>
@@ -1311,9 +1312,11 @@ public static class PsBuild
     /// <c>$(if ($global:LASTEXITCODE -ne 0) { Write-Error '' -ErrorAction SilentlyContinue })</c>
     /// as the chain-operator operand. Unlike <see cref="SetExitFromBool"/> this keeps
     /// the pipeline's real stdout flowing (it is the command's output in the chain).
+    /// Success is signalled too: a <c>$( )</c> that runs nothing leaves <c>$?</c> as the pipeline left it, and an error of
+    /// ANY stage leaves it false. REGRESSION: <c>cat nofile 2&gt;/dev/null | head -5 || echo X</c> printed X.
     /// </summary>
     public static string SignalFailIfNonZero() =>
-        "$(if ($global:LASTEXITCODE -ne 0) { Write-Error '' -ErrorAction SilentlyContinue })";
+        "$(if ($global:LASTEXITCODE -ne 0) { Write-Error '' -ErrorAction SilentlyContinue } else { $null = $true })";
 
     /// <summary>
     /// <see cref="SignalFailIfNonZero"/> for an operand whose failure may show in EITHER signal:
