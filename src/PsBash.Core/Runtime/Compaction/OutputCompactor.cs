@@ -1,88 +1,55 @@
-using System.Text;
 using System.Text.RegularExpressions;
-using PsBash.Core.Runtime.Ipc;
+using static PsBash.Core.Runtime.Compaction.CompactionText;
 
 namespace PsBash.Core.Runtime.Compaction;
 
 /// <summary>
-/// Generic, command-agnostic output digest: stream-prefixed lines, run-collapsing,
-/// and failure-aware head/tail selection capped at <c>maxLines</c>. This is the
-/// fallback the <see cref="FilterEngine"/> uses when no command-aware filter matches,
-/// so its output must stay byte-stable.
+/// The reductions that need no knowledge of the command. A command that succeeded keeps every line, because the text
+/// is what was asked for; a long failure is cut to its beginning, its end and its error text.
 /// </summary>
-public static class OutputCompactor
+internal static class OutputCompactor
 {
-    private const int DefaultMaxLines = 120;
+    /// <summary>Lines around an error line that are kept with it: what it points at, a diff, the stack.</summary>
+    private const int LinesBefore = 2, LinesAfter = 6;
 
-    public static string CompactCommandOutput(
-        string command,
-        int exitCode,
-        bool timedOut,
-        IReadOnlyList<OutputFrame> frames,
-        int maxLines = DefaultMaxLines)
-    {
-        ArgumentNullException.ThrowIfNull(command);
-        ArgumentNullException.ThrowIfNull(frames);
+    // What tells why a command failed, across common tools. A false hit costs a line; a miss can cost the reason.
+    private static readonly Regex ErrorPattern = new(
+        @"(?i:\b(errors?|fail(ed|ure|ures|ing)?|exception|panic(ked)?|traceback|fatal|denied|refused|rejected|warnings?|timed? ?out|assert\w*|expected|received|actual|undefined|unresolved|missing|invalid|cannot|can't|could not|unable|not found|no such|not (allowed|permitted|supported)|aborted|killed)\b)"
+        + @"|npm ERR!|\w(Error|Exception)\b|^\s*at\s|^E\s|:\d+(:\d+)?\b|\bline \d+|\b[A-Z]{2,4}\d{3,5}\b|[✕✗✖×]"
+        + @"|\d+ (passed|skipped)",
+        RegexOptions.Compiled);
 
-        var lines = CompactionText.SplitFrames(frames);
-        var stdoutCount = lines.Count(l => l.Stream == StreamTag.Stdout);
-        var stderrCount = lines.Count(l => l.Stream == StreamTag.Stderr);
-        var compacted = CompactionText.CollapseRuns(lines);
-        var selected = SelectLines(compacted, exitCode != 0 || timedOut, maxLines);
+    /// <summary>True for a line that may say why a command failed: never left out of a failure's output.</summary>
+    internal static bool IsErrorText(string line) => ErrorPattern.IsMatch(line);
 
-        var sb = new StringBuilder();
-        // The header exists to say what the body leaves out (counts, exit status). A clean run
-        // that dropped and collapsed nothing has nothing to say, and the header would cost more
-        // tokens than a short result.
-        var lossless = exitCode == 0 && !timedOut
-            && compacted.Count == lines.Count && selected.Count == compacted.Count;
-        if (!lossless)
-            CompactionText.AppendHeader(sb, command, exitCode, timedOut, stdoutCount, stderrCount);
-
-        foreach (var line in selected)
-        {
-            sb.Append(line.Stream == StreamTag.Stderr ? "[err] " : "[out] ")
-              .AppendLine(line.Text);
-        }
-
-        return sb.ToString();
-    }
-
-    private static List<CompactionText.Line> SelectLines(List<CompactionText.Line> lines, bool failure, int maxLines)
+    /// <summary>
+    /// A failure's lines, at most about <paramref name="maxLines"/> beside its error text: the first quarter, the last
+    /// half, and each error line with its surroundings, in their order. Each gap says how many lines it left out.
+    /// </summary>
+    internal static List<Line> CutFailure(List<Line> lines, int maxLines)
     {
         if (lines.Count <= maxLines) return lines;
 
-        var selected = new List<CompactionText.Line>();
-        if (failure)
+        var keep = new bool[lines.Count];
+        void Keep(int from, int to)
         {
-            selected.AddRange(lines.Where(IsImportant).Take(maxLines / 2));
-            AddTail(selected, lines, maxLines - selected.Count);
+            for (int i = Math.Max(0, from); i < Math.Min(lines.Count, to); i++) keep[i] = true;
         }
-        else
+        Keep(0, maxLines / 4);
+        Keep(lines.Count - maxLines / 2, lines.Count);
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        for (int i = 0; i < lines.Count; i++)
+            if (IsErrorText(lines[i].Text) && seen.Add(lines[i].Text)) Keep(i - LinesBefore, i + LinesAfter + 1);
+
+        var result = new List<Line>();
+        for (int i = 0; i < lines.Count;)
         {
-            var head = Math.Max(8, maxLines / 4);
-            selected.AddRange(lines.Take(head));
-            selected.Add(new CompactionText.Line(StreamTag.Stdout, $"... omitted {Math.Max(0, lines.Count - maxLines)} compacted lines ..."));
-            AddTail(selected, lines, maxLines - selected.Count);
+            int start = i;
+            while (i < lines.Count && !keep[i]) i++;
+            if (i - start == 1) result.Add(lines[start]);
+            else if (i > start) result.Add(new Line(lines[start].Stream, $"[{i - start} lines left out]"));
+            if (i < lines.Count) result.Add(lines[i++]);
         }
-
-        return selected.Count <= maxLines ? selected : selected.Take(maxLines).ToList();
-    }
-
-    private static void AddTail(List<CompactionText.Line> selected, List<CompactionText.Line> source, int budget)
-    {
-        if (budget <= 0) return;
-        foreach (var line in source.TakeLast(budget))
-        {
-            if (!selected.Contains(line)) selected.Add(line);
-        }
-    }
-
-    private static bool IsImportant(CompactionText.Line line)
-    {
-        if (line.Stream == StreamTag.Stderr) return true;
-        return Regex.IsMatch(
-            line.Text,
-            @"(?i)\b(error|failed|failure|exception|timeout|denied|fatal|warning)\b|:\d+(:\d+)?\b|line \d+| at .+\(.+:\d+\)");
+        return result;
     }
 }

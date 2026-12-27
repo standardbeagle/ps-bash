@@ -1,16 +1,15 @@
 {
   "name": "npm/test",
-  "match": { "command": "npm", "args": ["test"] },
-  "keep": [
-    "✕", "✗", "×",
-    "\\bFAIL\\b",
-    "failing",
-    "Error:",
-    "AssertionError",
-    "Expected",
-    "Received",
-    "Tests:",
-    "\\d+ passing",
-    "\\d+ failing"
+  "match": {
+    "command": "npm",
+    "args": [
+      "test"
+    ]
+  },
+  "skip": [
+    "^> ",
+    "^\\s*$",
+    "^\\s*[✓✔√] ",
+    "^PASS "
   ]
 }

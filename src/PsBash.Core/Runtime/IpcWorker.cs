@@ -1129,7 +1129,7 @@ public sealed class IpcWorker : IWorker
     /// <summary>How long a host whose connection was reset gets to finish exiting before it is reported as still running.</summary>
     private const int HostExitGraceMs = 500;
 
-    // Compact-output intake caps (M6): OutputCompactor caps on EMIT, not intake, so without a
+    // Compact-output intake caps (M6): FilterEngine reduces on EMIT, not intake, so without a
     // ceiling a high-volume command grows compactFrames until the launcher OOMs. Crossing either
     // cap degrades the run to streaming (digest forfeited, memory bounded).
     private const int CompactIntakeMaxFrames = 200_000;
@@ -1290,13 +1290,11 @@ public sealed class IpcWorker : IWorker
                         {
                             // Compact mode trades streaming for a bounded summary: every
                             // frame (BOTH stdout and stderr) is buffered in memory until the
-                            // command finishes, then collapsed by OutputCompactor. Stderr is
-                            // folded into the same buffer as stdout; the stream distinction is
-                            // preserved textually via the [out]/[err] prefixes OutputCompactor
-                            // writes.
+                            // command finishes, then reduced by FilterEngine and written to
+                            // its own stream.
                             compactBytes += line.Length;
                             compactFrames.Add(new OutputFrame(tag, line));
-                            // Intake cap (M6): OutputCompactor caps on EMIT, not intake, so a
+                            // Intake cap (M6): FilterEngine reduces on EMIT, not intake, so a
                             // high-volume command would grow this buffer until the launcher OOMs.
                             // When the buffer crosses the cap, flush it and DEGRADE TO STREAMING
                             // for the rest of the command — the per-command digest is forfeited
@@ -1801,23 +1799,10 @@ public sealed class IpcWorker : IWorker
 
     private void EmitCompactedOutput(string command, string? routeKey, int exitCode, bool timedOut, IReadOnlyList<OutputFrame> frames)
     {
-        // FilterEngine routes to a command-aware filter when one matches; otherwise an
-        // unrecognized FAILING command is trimmed to its error/summary lines (ErrorExtract),
-        // and everything else falls back to the generic OutputCompactor digest.
-        var compacted = FilterEngine.Apply(
-            command, exitCode, timedOut, frames, FilterLibrary.ResolveActive(),
-            fallback: GenericFallback.ErrorExtract, routeKey: routeKey);
-        if (exitCode != 0 || timedOut)
-        {
-            var teePath = TryWriteFailureTee(command, frames);
-            if (teePath is not null)
-            {
-                if (!compacted.EndsWith('\n')) compacted += Environment.NewLine;
-                compacted += $"[full output: {teePath}]{Environment.NewLine}";
-            }
-        }
-        if (OutputCallback is { } cb) cb(compacted);
-        else Console.Write(compacted);
+        var compacted = FilterEngine.Apply(command, exitCode, timedOut, frames, FilterLibrary.ResolveActive(), routeKey: routeKey);
+        foreach (var frame in compacted.Frames) StreamFrame(frame.Text, frame.Stream);
+        if (compacted.FailureCut && TryWriteFailureTee(command, frames) is { } teePath)
+            StreamFrame($"[full output: {teePath}]\n", StreamTag.Stdout);
     }
 
     internal static string? TryWriteFailureTee(string command, IReadOnlyList<OutputFrame> frames)

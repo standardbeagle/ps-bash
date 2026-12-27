@@ -1,14 +1,13 @@
-using System.Text;
 using System.Text.RegularExpressions;
 using PsBash.Core.Runtime.Ipc;
+using static PsBash.Core.Runtime.Compaction.CompactionText;
 
 namespace PsBash.Core.Runtime.Compaction;
 
 /// <summary>
-/// Runs a <see cref="FilterSpec"/>'s reduction pipeline against captured output.
-/// Pure (no I/O). Stage order is fixed and mirrors tokf so its published fixtures are
-/// a valid oracle: strip/trim → matchOutput (short-circuit) → replace → skip/keep →
-/// dedup → success/failure template.
+/// Runs a <see cref="FilterSpec"/>'s stages on the output's lines. Pure (no I/O). The order is fixed: strip/trim →
+/// matchOutput (success only; ends the run) → replace → keep/skip → dedup → success/failure template. Whatever the
+/// spec says, a failure keeps its error text and, past <c>keep</c>, its stderr.
 /// </summary>
 internal static class FilterStage
 {
@@ -16,40 +15,20 @@ internal static class FilterStage
     // spec cannot hang the pipeline (qa-rubric Directive 12, ReDoS).
     private static readonly TimeSpan RegexBudget = TimeSpan.FromMilliseconds(100);
 
-    public static string Run(
-        FilterSpec spec,
-        string command,
-        int exitCode,
-        bool timedOut,
-        IReadOnlyList<OutputFrame> frames,
-        int maxLines)
+    public static List<Line> Run(FilterSpec spec, List<Line> lines, bool failed)
     {
-        var lines = CompactionText.SplitFrames(frames);
-        // Header counts report the pre-reduction totals, matching OutputCompactor.
-        var stdoutCount = lines.Count(l => l.Stream == StreamTag.Stdout);
-        var stderrCount = lines.Count(l => l.Stream == StreamTag.Stderr);
-
-        var sb = new StringBuilder();
-        CompactionText.AppendHeader(sb, command, exitCode, timedOut, stdoutCount, stderrCount);
-
         // strip/trim — cleanup before any pattern matching.
         if (spec.StripAnsi)
-            lines = lines.Select(l => l with { Text = CompactionText.StripAnsi(l.Text) }).ToList();
+            lines = lines.Select(l => l with { Text = StripAnsi(l.Text) }).ToList();
         if (spec.TrimLines)
             lines = lines.Select(l => l with { Text = l.Text.Trim() }).ToList();
 
-        // matchOutput — whole-output substring check; first hit emits its template and stops.
-        if (spec.MatchOutput.Count > 0)
+        if (!failed && spec.MatchOutput.Count > 0)
         {
             var whole = string.Join("\n", lines.Select(l => l.Text));
             foreach (var rule in spec.MatchOutput)
-            {
                 if (whole.Contains(rule.Contains, StringComparison.OrdinalIgnoreCase))
-                {
-                    AppendBody(sb, rule.Emit);
-                    return sb.ToString();
-                }
-            }
+                    return TextLines(rule.Emit);
         }
 
         // replace — per-line regex, in order. A timed-out/invalid pattern leaves the line untouched.
@@ -68,43 +47,27 @@ internal static class FilterStage
             }).ToList();
         }
 
-        // keep — allow-list (when present); skip — drop-list.
+        bool Wanted(Line l) => failed && OutputCompactor.IsErrorText(l.Text);
         if (spec.Keep.Count > 0)
-            lines = lines.Where(l => AnyMatch(spec.Keep, l.Text)).ToList();
+            lines = lines.Where(l => Wanted(l) || failed && l.Stream == StreamTag.Stderr || AnyMatch(spec.Keep, l.Text)).ToList();
         if (spec.Skip.Count > 0)
-            lines = lines.Where(l => !AnyMatch(spec.Skip, l.Text)).ToList();
-
-        // dedup — collapse consecutive duplicates.
+            lines = lines.Where(l => Wanted(l) || !AnyMatch(spec.Skip, l.Text)).ToList();
         if (spec.Dedup)
-            lines = CompactionText.CollapseRuns(lines);
+            lines = CollapseRuns(lines);
 
-        // Hard cap so a filter that keeps everything still can't blow the budget.
-        if (lines.Count > maxLines)
-            lines = lines.Take(maxLines).ToList();
-
-        var body = string.Join(
-            "\n",
-            lines.Select(l => (l.Stream == StreamTag.Stderr ? "[err] " : "[out] ") + l.Text));
-
-        var template = exitCode == 0 ? spec.OnSuccess : spec.OnFailure;
-        // {{body}} is substituted exactly once; the inserted text is never re-scanned for
-        // further placeholders (template-injection guard, Directive 12).
-        var rendered = template is null ? body : template.Replace("{{body}}", body);
-
-        AppendBody(sb, rendered);
-        return sb.ToString();
+        const string body = "{{body}}";
+        var template = failed ? spec.OnFailure : spec.OnSuccess;
+        if (template is null || template == body) return lines;
+        // {{body}} is replaced once, by lines: text in the output that looks like a placeholder is never expanded.
+        int at = template.IndexOf(body, StringComparison.Ordinal);
+        if (at < 0) return failed ? [.. TextLines(template), .. lines] : TextLines(template);
+        return [.. TextLines(template[..at]), .. lines, .. TextLines(template[(at + body.Length)..])];
     }
 
-    private static void AppendBody(StringBuilder sb, string body)
+    private static List<Line> TextLines(string text)
     {
-        // Emit each line via AppendLine so the body uses the SAME newline as the header
-        // (CompactionText.AppendHeader → Environment.NewLine). Building the body with a
-        // hardcoded "\n" would leave a CRLF header above LF body lines on Windows.
-        var normalized = body.Replace("\r\n", "\n").Replace('\r', '\n');
-        var parts = normalized.Split('\n');
-        var count = parts.Length;
-        if (count > 0 && parts[count - 1].Length == 0) count--; // drop the trailing terminator
-        for (var i = 0; i < count; i++) sb.AppendLine(parts[i]);
+        text = text.Trim('\r', '\n');
+        return text.Length == 0 ? [] : text.Split('\n').Select(t => new Line(StreamTag.Stdout, t.TrimEnd('\r'))).ToList();
     }
 
     private static bool AnyMatch(IReadOnlyList<string> patterns, string text)

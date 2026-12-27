@@ -1,51 +1,80 @@
+using PsBash.Core.Parser;
+using PsBash.Core.Parser.Ast;
+
 namespace PsBash.Core.Runtime.Compaction;
 
+/// <summary>What is left of a command's output.</summary>
+/// <param name="Frames">The text to print, each piece for its own stream.</param>
+/// <param name="FailureCut">Lines of a failure were left out, so the whole output is worth keeping in a file.</param>
+public readonly record struct CompactedOutput(IReadOnlyList<OutputFrame> Frames, bool FailureCut)
+{
+    /// <summary>Both streams, in the order they were printed.</summary>
+    public string Text => string.Concat(Frames.Select(f => f.Text));
+}
+
 /// <summary>
-/// Entry point for compact-output reduction. Selects the first command-aware
-/// <see cref="FilterSpec"/> that matches the command and runs its pipeline; with no
-/// matching filter (or none supplied) it falls back to the generic
-/// <see cref="OutputCompactor"/> digest — so unmatched commands behave exactly as
-/// before this layer existed. Pure: filters are passed in, no I/O here.
+/// Compact output: what a command printed without the text that tells nothing. Three rules hold for every command: a
+/// success loses only lines a filter knows as noise, a failure never loses its error text, and the result is never
+/// longer than the output itself (then the output is passed on as it was). Pure: filters are passed in, no I/O here.
 /// </summary>
 public static class FilterEngine
 {
     private const int DefaultMaxLines = 120;
-    private const string GitStageCommitPushRoute = "git.stage-commit-push.v1";
+
+    /// <summary>About the length of the line that names the file with the whole output.</summary>
+    private const int FullCopyNoteLength = 100;
 
     private static readonly IReadOnlyList<FilterSpec> RouteFilters =
     [
         new()
         {
             Name = "git/stage-commit-push",
-            Match = new FilterMatch { Command = "git", RouteKey = GitStageCommitPushRoute },
-            OnSuccess = "changes staged, committed, and pushed"
-            // On failure the unmodified body is retained; IpcWorker also writes its tee.
+            Match = new FilterMatch { Command = "git", RouteKey = CompactCommandChain.GitStageCommitPushRoute },
+            // The commit's name and the server's answer (a link to open a pull request) stay.
+            Skip =
+            [
+                "^ (create|delete) mode ", "^(Enumerating|Counting|Compressing|Writing) objects", "^Delta compression",
+                "^Total \\d", "^remote: Resolving", "^(remote: )?\\s*$",
+            ],
         }
     ];
 
-    public static string Apply(
+    /// <param name="command">The command as typed; a filter is chosen by it.</param>
+    /// <param name="exitCode">Its exit status.</param>
+    /// <param name="timedOut">It was stopped for giving no output: a failure.</param>
+    /// <param name="frames">What it printed.</param>
+    /// <param name="filters">The filters to choose from (<see cref="FilterLibrary"/>).</param>
+    /// <param name="maxLines">The lines a failure may have before it is cut.</param>
+    /// <param name="routeKey">A command shape the launcher recognized (<see cref="CompactCommandChain"/>).</param>
+    public static CompactedOutput Apply(
         string command,
         int exitCode,
         bool timedOut,
         IReadOnlyList<OutputFrame> frames,
         IReadOnlyList<FilterSpec>? filters = null,
         int maxLines = DefaultMaxLines,
-        GenericFallback fallback = GenericFallback.None,
         string? routeKey = null)
     {
         ArgumentNullException.ThrowIfNull(command);
         ArgumentNullException.ThrowIfNull(frames);
 
-        var spec = SelectRouteFilter(routeKey)
-            ?? (filters is null || filters.Count == 0 ? null : SelectFilter(command, filters));
-        if (spec is not null)
-            return FilterStage.Run(spec, command, exitCode, timedOut, frames, maxLines);
+        bool failed = exitCode != 0 || timedOut;
+        var all = CompactionText.SplitFrames(frames);
+        var lines = all;
+        if ((SelectRouteFilter(routeKey) ?? SelectFilter(command, filters ?? [])) is { } spec)
+            lines = FilterStage.Run(spec, lines, failed);
+        bool cut = failed && lines.Count < all.Count;
+        lines = CompactionText.CollapseRuns(lines);
+        if (failed && lines.Count > maxLines)
+        {
+            lines = OutputCompactor.CutFailure(lines, maxLines);
+            cut = true;
+        }
 
-        // No command-aware filter matched. ErrorExtract trims a failing command's noise;
-        // None keeps the byte-identical plain digest (default — P0 regression guard).
-        return fallback == GenericFallback.ErrorExtract
-            ? GenericFallbacks.Apply(command, exitCode, timedOut, frames, maxLines)
-            : OutputCompactor.CompactCommandOutput(command, exitCode, timedOut, frames, maxLines);
+        var result = lines.Select(l => new OutputFrame(l.Stream, l.Text + l.End)).ToList();
+        return result.Sum(f => f.Text.Length) + (cut ? FullCopyNoteLength : 0) < frames.Sum(f => f.Text.Length)
+            ? new CompactedOutput(result, cut)
+            : new CompactedOutput(frames, false);
     }
 
     private static FilterSpec? SelectRouteFilter(string? routeKey)
@@ -62,13 +91,41 @@ public static class FilterEngine
     /// <summary>First filter whose <see cref="FilterMatch"/> matches the command, else null.</summary>
     internal static FilterSpec? SelectFilter(string command, IReadOnlyList<FilterSpec> filters)
     {
-        var (cmd, argv) = SplitCommand(command);
+        if (filters.Count == 0 || CommandOf(command) is not [var name, .. var args]) return null;
         foreach (var filter in filters)
         {
-            if (IsMatch(filter.Match, cmd, argv)) return filter;
+            if (IsMatch(filter.Match, SplitCommand(name).Command, args)) return filter;
         }
         return null;
     }
+
+    /// <summary>
+    /// The words of the one program whose output this is, or null. A filter knows one program's noise, so
+    /// <c>dotnet build &amp;&amp; cat log</c> or <c>git log | grep x</c> has none; a <c>cd DIR &amp;&amp;</c> before the program and
+    /// <c>2&gt;&amp;1</c> after it change nothing. A word that is not plain text matches nothing.
+    /// </summary>
+    private static string[]? CommandOf(string command)
+    {
+        Command? parsed;
+        try { parsed = BashParser.Parse(command); }
+        catch (ParseException) { return null; }
+
+        while (parsed is Command.AndOrList { Ops: ["&&", ..] } list && WordsOf(list.Commands[0]) is ["cd", ..])
+            parsed = list.Commands.Length == 2 ? list.Commands[1]
+                : list with { Commands = list.Commands.RemoveAt(0), Ops = list.Ops.RemoveAt(0) };
+        if (WordsOf(parsed) is not { Count: > 0 } words) return null;
+        // git's own options before the subcommand.
+        while (words is ["git", "-C" or "-c", _, ..] or ["git", "--no-pager" or "-P", ..])
+            words.RemoveRange(1, words[1] is "-C" or "-c" ? 2 : 1);
+        return [.. words];
+    }
+
+    private static List<string>? WordsOf(Command? command) =>
+        command is Command.Simple simple
+            && simple.Redirects.All(r => r is { Op: ">&", Fd: 2, Target.Parts: [WordPart.Literal { Value: "1" }] })
+            && simple.HereDocs.IsDefaultOrEmpty
+            ? simple.Words.Select(w => w.Parts is [WordPart.Literal word] ? word.Value : "\0").ToList()
+            : null;
 
     /// <summary>Return the launch-time argv override for the first matching filter.</summary>
     public static IReadOnlyList<string>? SelectOverride(
@@ -98,7 +155,6 @@ public static class FilterEngine
     /// <summary>
     /// Split a command label into name + argv on whitespace. The command name is matched
     /// on its leaf (last path segment) so <c>/usr/bin/git</c> matches a <c>git</c> filter.
-    /// Quote-aware tokenizing is deferred to P1 — P0 routes via the simple split only.
     /// </summary>
     internal static (string Command, IReadOnlyList<string> Argv) SplitCommand(string command)
     {
