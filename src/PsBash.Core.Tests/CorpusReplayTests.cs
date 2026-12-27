@@ -78,7 +78,7 @@ public class CorpusReplayTests
     [InlineData("echo ${x/$((1))/$(rm a)}")]
     [InlineData("case $x in $((1))$(rm a)) ;; esac")]
     [InlineData("echo {a,$((1))$(rm a)}")]
-    [InlineData("find . -exec test -f {} \\; -exec rm {} +")]
+    [InlineData("find . -exec echo {} + -exec rm {} +")]
     [InlineData("rm() { :; }; find . -exec rm {} +")]
     [InlineData("rm() { :; }; command rm a")]
     [InlineData("sed -n -e 1p -e \"$script\" a.txt")]
