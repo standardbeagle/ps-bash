@@ -1,17 +1,9 @@
 name: Build
 
-# The packages and every xUnit suite, on all three systems: once per pull request, at the merge (merge.yml), and on main.
+# The packages and every xUnit suite, on all three systems: once per pull request, at the merge (merge.yml).
 # Start it by hand on a branch to try all of it earlier.
 on:
-  push:
-    branches: [main]
-    paths-ignore:
-      - '.worktrack/**'
-      - 'docs/spikes/**'
-      - 'docs/solutions/**'
-      - '**/*.md'
-      - 'site/**'
-  workflow_call:
+  workflow_call: # merge.yml at the merge, main.yml for a push that did not come through it
   workflow_dispatch:
 
 # Cancel earlier runs on the same ref/PR when new commits arrive.
@@ -32,6 +24,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: python3 scripts/check-workflows.py --self-test && python3 scripts/check-workflows.py
+      - run: python3 scripts/passed-merge-gate.py --self-test
 
   suites:
     uses: ./.github/workflows/suites.yml

@@ -1,0 +1,58 @@
+name: Main
+
+# What a push to main runs. The merge gate (merge.yml) has just run every long job on the same files, so a pull request
+# that came through it runs nothing again here. Everything else gets the full run: a direct push, a merge past the gate
+# by an administrator, and every case in which the first job can't tell (scripts/passed-merge-gate.py).
+# A release does not lean on this: publish.yml runs every suite on the commit it publishes.
+on:
+  push:
+    branches: [main]
+    paths-ignore: # the same paths as in quick.yml and in merge.yml's `scope`
+      - '.worktrack/**'
+      - 'docs/spikes/**'
+      - 'docs/solutions/**'
+      - '**/*.md'
+      - 'site/**'
+
+# No `concurrency` here: a merge that needs no run must not stop the full run of the push before it. The three workflows
+# below have groups of their own, so a newer full run still replaces an older one.
+permissions:
+  contents: read
+
+jobs:
+  gated:
+    name: Did the merge gate test this
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      checks: read
+    outputs:
+      gated: ${{ steps.look.outputs.gated }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # whether the branch contained main is a question about history
+      - id: look
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python3 scripts/passed-merge-gate.py --self-test
+          python3 scripts/passed-merge-gate.py "$GITHUB_SHA" | tee -a "$GITHUB_OUTPUT"
+
+  # `!cancelled()`: they also run when the job above failed.
+  build:
+    needs: gated
+    if: ${{ !cancelled() && needs.gated.outputs.gated != 'true' }}
+    uses: ./.github/workflows/build.yml
+
+  pester:
+    needs: gated
+    if: ${{ !cancelled() && needs.gated.outputs.gated != 'true' }}
+    uses: ./.github/workflows/ci.yml
+
+  canary:
+    needs: gated
+    if: ${{ !cancelled() && needs.gated.outputs.gated != 'true' }}
+    uses: ./.github/workflows/canary.yml

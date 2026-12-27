@@ -8,7 +8,7 @@ try {
     if (/^(ACTIONS_RUNTIME_TOKEN|ACTIONS_RESULTS_URL|ACTIONS_RUNTIME_URL|GITHUB_(RUN_ID|REPOSITORY|WORKSPACE|SERVER_URL|API_URL|RETENTION_DAYS|JOB|ACTOR|REF|SHA|WORKFLOW)|RUNNER_(TEMP|OS|ARCH))$/.test(k)) upload[k] = v;
   const bundle = path.join(__dirname, '../../../../../_actions/actions/upload-artifact/v4/dist/upload/index.js');
   const wish = path.join(process.env.RUNNER_TEMP, 'signal-recorder'); // end.js asks for the upload there
-  const name = `signals-${process.env.GITHUB_RUN_ATTEMPT}`;
+  const name = `signals-${process.env.INPUT_SUITE}-${process.env.GITHUB_RUN_ATTEMPT}`;
   if (process.platform !== 'darwin' || !upload.ACTIONS_RUNTIME_TOKEN || !fs.existsSync(bundle)) console.log('::notice::no signal recorder: not macOS, or no way to upload');
   else {
     const child = spawn(process.execPath, [path.join(__dirname, 'record.js')], { detached: true, stdio: ['pipe', 'ignore', 'ignore'], env, cwd: env.HOME });
