@@ -1158,10 +1158,11 @@ public sealed partial class BashParser
     }
 
     /// <summary>The words after <c>in</c>, up to the end of the line or a <c>;</c>. No word is reserved here: bash reads
-    /// <c>for s in todo doing done; do</c> as three words.</summary>
+    /// <c>for s in todo doing done; do</c> as three words, and <c>{ } !</c> as words too.</summary>
     private void ParseForWords(ImmutableArray<CompoundWord>.Builder list)
     {
-        while (Peek().Kind is BashTokenKind.Word or BashTokenKind.AssignmentWord)
+        while (Peek().Kind is BashTokenKind.Word or BashTokenKind.AssignmentWord
+               or BashTokenKind.LBrace or BashTokenKind.RBrace or BashTokenKind.Bang)
             list.Add(new CompoundWord(DecomposeWord(Advance().Value)));
     }
 

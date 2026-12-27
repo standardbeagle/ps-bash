@@ -19,4 +19,9 @@ public class ReservedWordDifferentialTests
     [InlineData("x=$(( $(printf '%s' ')))' | wc -c) + 1 )); echo $x")]
     [InlineData("echo $(( $(echo \\) | wc -l) * 2 ))")]
     public Task AQuotedParen_InsideArithmetic(string script) => AssertOracle.EqualAsync(script, timeout: TimeSpan.FromSeconds(60));
+
+    [SkippableTheory]
+    [InlineData("for x in { a } !; do echo \"<$x>\"; done")]
+    [InlineData("for x in ! }; do for y in {; do echo \"$x$y\"; done; done")]
+    public Task AForList_TakesBracesAndBang(string script) => AssertOracle.EqualAsync(script, timeout: TimeSpan.FromSeconds(60));
 }
