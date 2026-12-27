@@ -16,6 +16,7 @@ artifacts/
 
 # Transient scheduler lock — runtime state, not source (was tracked by mistake).
 .claude/scheduled_tasks.lock
+.claude/settings.local.json
 
 # Binary-module DLLs staged transiently into the script module dir by
 # test-local.ps1 / CI Pester staging — never source. The module ships
