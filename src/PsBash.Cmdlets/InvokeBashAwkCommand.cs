@@ -50,30 +50,27 @@ public sealed class InvokeBashAwkCommand : BashCmdlet
     [Parameter(ValueFromPipeline = true)]
     public PSObject? InputObject { get; set; }
 
-    // INPUT MODES (memory bound). Three, chosen once the program is parsed:
-    //  1. stdin, STREAMING (no file operands, no main-input getline): BEGIN runs in BeginProcessing,
-    //     each pipeline record is fed to the machine in ProcessRecord as it arrives, END runs in
-    //     EndProcessing. Nothing collects stdin.
-    //  2. stdin, BUFFERED (no file operands, program has a plain `getline [var]` or `getline < "-"`):
-    //     a main-input getline PULLS the next record from inside a rule, but this cmdlet is push-driven
-    //     (the pipeline hands us records in ProcessRecord). Decided statically from the AST
-    //     (AwkProgram.UsesMainInput): only such programs buffer stdin (O(input) memory); every record is
-    //     collected in ProcessRecord and the WHOLE run (BEGIN, main loop, END) happens in EndProcessing
-    //     as a pull loop over the buffer — BEGIN is deferred too, so a BEGIN-time getline sees the first
-    //     record. Output stays on the cmdlet thread (no worker thread, no queue).
-    //  3. FILE operands: the machine pulls from AwkMainInput (files opened lazily, one at a time), BEGIN
-    //     runs in BeginProcessing, the main loop and END in EndProcessing; getline crosses file
-    //     boundaries exactly like the main loop (FNR reset, FILENAME updated). If the program has a
-    //     main-input getline the pipeline (if any) is buffered for `getline < "-"` and BEGIN is deferred
-    //     to EndProcessing too, so a BEGIN-time `getline < "-"` sees the piped records.
+    // INPUT MODES (memory bound). Chosen once the program is parsed:
+    //  1. stdin, STREAMING: no operand names an input except one `-` / `/dev/stdin`, and the program neither has a
+    //     main-input getline nor touches ARGV / ARGC. BEGIN runs in BeginProcessing, each pipeline record is cut into
+    //     awk records (AwkRecordCutter) and fed to the machine in ProcessRecord as it arrives, END runs in
+    //     EndProcessing. `var=value` operands before the input are assigned after BEGIN, those after it before END.
+    //  2. PULLED: everything else. The machine takes records from AwkMainInput, which walks ARGV as gawk does
+    //     (files opened lazily, one at a time), so a getline inside a rule and the main loop consume ONE stream and
+    //     cross file boundaries alike (FNR reset, FILENAME updated).
+    //     When the pipeline may be read too (a main-input getline PULLS from inside a rule while this cmdlet is
+    //     push-driven; a `-` operand; a program that can edit ARGV), its lines are collected in ProcessRecord
+    //     (O(input) memory) and the WHOLE run, BEGIN included, happens in EndProcessing, so a BEGIN-time getline sees
+    //     the first record. Output stays on the cmdlet thread (no worker thread, no queue).
     private AwkMachine? _machine;
     private AwkProgram? _program;
     private AwkShell? _shell;
     private List<string> _files = new();
-    private readonly List<string> _stdinBuffer = new();
-    private int _fileError;
-    private bool _stdinMode;
-    private bool _bufferStdin;  // mode 2, or mode 3 with a getline that may read the pipeline
+    private readonly List<BashFileSystem.TextLine> _stdinBuffer = new();
+    private readonly AwkRecordCutter _cutter = new();
+    private bool _stdinMode;    // mode 1
+    private bool _bufferStdin;  // mode 2 with the pipeline collected
+    private bool _readsInput;   // a program of BEGIN rules only reads nothing
     private bool _halt;     // version/help/usage/syntax/runtime error: ignore everything that follows
 
 
@@ -344,7 +341,7 @@ public sealed class InvokeBashAwkCommand : BashCmdlet
             return;
         }
 
-        var machine = new AwkMachine(program, line => WriteObject(BashRuntime.NewBashObject(line + "\n")))
+        var machine = new AwkMachine(program, text => WriteObject(BashRuntime.NewBashObject(text, noTrailingNewline: !text.EndsWith('\n'))))
         {
             Sandbox = opts.Sandbox,
             // The error stream, not Console.Error: inside the host that bypassed 2> f and 2>&1.
@@ -367,33 +364,29 @@ public sealed class InvokeBashAwkCommand : BashCmdlet
         _machine = machine;
         _program = program;
         _files = files;
-        _stdinMode = files.Count == 0;
-        _bufferStdin = program.UsesMainInput;
+        _readsInput = program.Main.Count > 0 || program.End.Count > 0;
+        machine.SetOperands(files);
+
+        bool readsAny = _readsInput || program.UsesMainInput;
+        bool editsArgv = program.UsesArgv && readsAny;
+        var inputs = files.FindAll(f => !AwkMachine.IsAssignment(f));
+        _stdinMode = !program.UsesMainInput && !editsArgv && (inputs.Count == 0 || (inputs.Count == 1 && IsStdinName(inputs[0])));
+        _bufferStdin = !_stdinMode && (program.UsesMainInput || editsArgv || (readsAny && inputs.Exists(IsStdinName)));
 
         _shell = new AwkShell(this);
         machine.Shell = _shell;
         machine.ResolvePath = ResolveGetlineFile;
 
-        if (_stdinMode && _bufferStdin)
-        {
-            // Mode 2: everything (BEGIN included) runs in EndProcessing over the buffered records.
-            var source = new AwkMainInput(Array.Empty<string>(), _ => null, machine.StartFile, _stdinBuffer);
-            machine.MainInput = source;
-            machine.StdinInput = source;
-            return;
-        }
-
         if (!_stdinMode)
         {
-            // Mode 3. `getline < "-"` reads the pipeline, which is only collected (ProcessRecord)
-            // when the program can ask for it — and then BEGIN waits for it too (EndProcessing), so a
-            // BEGIN-time `getline < "-"` sees the piped records.
-            machine.MainInput = new AwkMainInput(files, OpenOperand, machine.StartFile, null);
-            if (_bufferStdin)
+            var stdin = _bufferStdin ? new AwkLineSource(BufferedStdin()) : null;
+            machine.StdinInput = stdin;
+            machine.MainInput = new AwkMainInput(machine.Operand, machine.TryAssignOperand,
+                name => IsStdinName(name) ? stdin : OpenOperand(name), machine.StartFile, stdin)
             {
-                machine.StdinInput = new AwkListSource(_stdinBuffer);
-                return;
-            }
+                CurrentRs = () => machine.RecordSeparator,
+            };
+            if (_bufferStdin) return;
         }
 
         // BEGIN runs before the first record. A runtime fault (bad dynamic regex, field index past
@@ -403,9 +396,30 @@ public sealed class InvokeBashAwkCommand : BashCmdlet
         Guarded(() =>
         {
             machine.RunBegin();
-            if (!machine.Exited && _stdinMode) machine.StartFile("");
+            if (!machine.Exited && _stdinMode && _readsInput) EnterStdin(machine);
         });
     }
+
+    /// <summary>The collected lines, enumerated from the first read on: the list still grows when the source is made.</summary>
+    private IEnumerable<BashFileSystem.TextLine> BufferedStdin()
+    {
+        foreach (var line in _stdinBuffer) yield return line;
+    }
+
+    /// <summary>Mode 1's walk over the operands up to its one input: the assignments before it, then FILENAME.</summary>
+    private void EnterStdin(AwkMachine machine)
+    {
+        string name = "-";
+        for (; _operandsDone < _files.Count; _operandsDone++)
+        {
+            if (machine.TryAssignOperand(_files[_operandsDone])) continue;
+            name = _files[_operandsDone++];
+            break;
+        }
+        machine.StartFile(name);
+    }
+
+    private int _operandsDone;
 
     // Records become LINES first: a piece without its newline (`printf a`) waits for the rest (LineAssembler).
     private readonly LineAssembler _lines = new();
@@ -422,14 +436,14 @@ public sealed class InvokeBashAwkCommand : BashCmdlet
 
         if (_bufferStdin)
         {
-            // Modes 2 and 3: collect; the machine pulls from the buffer in EndProcessing / via getline.
-            _stdinBuffer.AddRange(SplitRecords(InputObject));
+            // Collect; the machine pulls from the buffer in EndProcessing.
+            _stdinBuffer.AddRange(SplitLines(InputObject));
             return;
         }
-        // Input this run will never read: file operands (mode 3 without a getline on `-`), a program of BEGIN rules only
+        // Input this run will never read: file operands (mode 2, pipeline not collected), a program of BEGIN rules only
         // (gawk reads nothing then), or an `exit` already taken. Stop the producer, as gawk's exit gives it SIGPIPE,
         // instead of draining it: `yes | awk 'BEGIN{print 1}'` never ended.
-        if ((!_stdinMode && !NamesStdin(_files)) || machine.Exited || _program is { Main.Count: 0, End.Count: 0 })
+        if (!_stdinMode || machine.Exited || !_readsInput)
         {
             StopUpstream();
             return;
@@ -437,13 +451,34 @@ public sealed class InvokeBashAwkCommand : BashCmdlet
 
         Guarded(() =>
         {
-            foreach (var record in SplitRecords(InputObject))
+            foreach (var line in SplitLines(InputObject))
             {
-                machine.ProcessRecord(record);
-                if (machine.Exited) break;
+                PushLine(machine, line);
+                if (Done(machine)) break;
             }
         });
-        if (machine.Exited) StopUpstream();
+        if (Done(machine)) StopUpstream();
+    }
+
+    /// <summary>Nothing more of stdin matters: <c>exit</c>, or <c>nextfile</c> on the only input.</summary>
+    private static bool Done(AwkMachine machine) => machine.Exited || machine.SkipsInput;
+
+    /// <summary>Mode 1: one line of stdin has arrived. With the default RS it is the record; else it joins the cutter's text.</summary>
+    private void PushLine(AwkMachine machine, BashFileSystem.TextLine line)
+    {
+        if (_cutter.IsEmpty && machine.RecordSeparator.Kind == AwkRsKind.Newline)
+        {
+            machine.ProcessRecord(line.Text, line.HasTrailingNewline ? "\n" : "");
+            return;
+        }
+        _cutter.Add(line.Text, line.HasTrailingNewline);
+        PushRecords(machine, atEnd: false);
+    }
+
+    private void PushRecords(AwkMachine machine, bool atEnd)
+    {
+        while (!Done(machine) && _cutter.TryNext(machine.RecordSeparator, atEnd, out var record, out var separator))
+            machine.ProcessRecord(record, separator);
     }
 
     private bool _stoppedUpstream; // the end phase ran from ProcessRecord, before the stop
@@ -465,9 +500,9 @@ public sealed class InvokeBashAwkCommand : BashCmdlet
 
     private bool _ending;
 
-    /// <summary>A `-` / `/dev/stdin` operand may reach the pipeline through the device layer: never stop it then.</summary>
-    private static bool NamesStdin(List<string>? files) =>
-        files is not null && files.Exists(f => f == "-" || PsBash.Core.DevicePath.Classify(f, OperatingSystem.IsWindows(), out _) == PsBash.Core.DeviceKind.Stdin);
+    /// <summary>An operand that is awk's own stdin: <c>-</c>, <c>/dev/stdin</c>, <c>/dev/fd/0</c>.</summary>
+    private static bool IsStdinName(string name) =>
+        name == "-" || PsBash.Core.DevicePath.Classify(name, OperatingSystem.IsWindows(), out _) == PsBash.Core.DeviceKind.Stdin;
 
     protected override void EndProcessing()
     {
@@ -492,15 +527,21 @@ public sealed class InvokeBashAwkCommand : BashCmdlet
             {
                 if (_bufferStdin) machine.RunBegin(); // deferred: see the INPUT MODES note
 
-                // Files / buffered stdin are pulled through the machine's own main input, so a getline
-                // inside a rule and this loop consume ONE stream. A program with neither a main rule nor
-                // END never reads its input (gawk: `awk 'BEGIN{...}' missing-file` is not an error).
-                if (!machine.Exited && !(_stdinMode && !_bufferStdin) && (program.Main.Count > 0 || program.End.Count > 0))
+                // A program with neither a main rule nor END never reads its input (gawk:
+                // `awk 'BEGIN{...}' missing-file` is not an error).
+                if (!machine.Exited && _readsInput)
                 {
-                    var input = machine.MainInput!;
-                    string? record;
-                    while (!machine.Exited && (record = input.Next()) is not null)
-                        machine.ProcessRecord(record);
+                    if (_stdinMode)
+                    {
+                        PushRecords(machine, atEnd: true);
+                        for (; !machine.Exited && _operandsDone < _files.Count; _operandsDone++)
+                            machine.TryAssignOperand(_files[_operandsDone]);
+                    }
+                    else
+                    {
+                        while (!machine.Exited && machine.NextRecord() is { } record)
+                            machine.ProcessRecord(record);
+                    }
                 }
 
                 machine.RunEnd();
@@ -510,8 +551,7 @@ public sealed class InvokeBashAwkCommand : BashCmdlet
 
             machine.Flush();
 
-            int exit = machine.ExitCode != 0 ? machine.ExitCode : _fileError;
-            FileSystemHelpers.SetLastExitCode(this, exit);
+            FileSystemHelpers.SetLastExitCode(this, machine.ExitCode);
         }
         finally
         {
@@ -541,27 +581,26 @@ public sealed class InvokeBashAwkCommand : BashCmdlet
     }
 
     /// <summary>
-    /// Open one file operand for the main input: an enumerator over its records, or null (reported,
-    /// exit status 2) when it does not exist or cannot be named. The input then skips to the next operand.
+    /// Open one file operand for the main input. A directory is skipped with a warning (null); a file that cannot be
+    /// read is gawk's fatal error: the program ends there, without the files after it and without END.
     /// </summary>
-    private IEnumerator<string>? OpenOperand(string file)
+    private AwkFileStream? OpenOperand(string file)
     {
-        string resolved;
-        try { resolved = FileSystemHelpers.ProviderPath(this, file); }
-        catch (Exception ex)
+        try
         {
-            if (FileSystemHelpers.IsPipelineStop(ex)) throw;
-            FileSystemHelpers.WriteBashError(this, $"awk: can't open file {file}: {ex.Message}");
-            _fileError = 2;
-            return null;
+            string resolved = FileSystemHelpers.ProviderPath(this, file);
+            if (Directory.Exists(resolved))
+            {
+                FileSystemHelpers.WriteStderr(this, $"awk: warning: command line argument `{file}' is a directory: skipped");
+                return null;
+            }
+            return AwkFileStream.Open(resolved);
         }
-        if (!File.Exists(resolved))
+        catch (Exception ex) when (!FileSystemHelpers.IsPipelineStop(ex) && ex is not PsBash.Core.NoTempFolderException)
         {
-            FileSystemHelpers.WriteBashError(this, $"awk: fatal: cannot open file `{file}' for reading: No such file or directory");
-            _fileError = 2;
-            return null;
+            throw new AwkInterpreter.AwkRuntimeException(
+                $"fatal: cannot open file `{file}' for reading: {FileSystemHelpers.ReadErrorMessage(ex)}");
         }
-        return BashFileSystem.ReadLines(resolved).GetEnumerator();
     }
 
     /// <summary>A getline file name as a path: relative names resolve against the PowerShell location.</summary>
@@ -627,36 +666,37 @@ public sealed class InvokeBashAwkCommand : BashCmdlet
     /// (objects without newlines) from being concatenated into one record while
     /// still splitting a multi-line text object into multiple records.
     /// </summary>
-    private static IEnumerable<string> SplitRecords(PSObject item)
+    private static IEnumerable<BashFileSystem.TextLine> SplitLines(PSObject item)
     {
         string text = BashRuntime.GetBashText(item);
+        bool unterminated = BashRuntime.IsUnterminated(item);
         // An empty record is one empty line (a native program's blank line arrives as ""); only an unterminated
         // empty record (`printf ''`) is no input at all. Same contract as wc.
         if (text.Length == 0)
         {
-            if (!BashRuntime.IsUnterminated(item)) yield return "";
+            if (!unterminated) yield return new("", HasTrailingNewline: true);
             yield break;
         }
         // Drop exactly one trailing line terminator (the object's own line break).
         if (text.EndsWith("\r\n", StringComparison.Ordinal)) text = text.Substring(0, text.Length - 2);
-        else if (text[^1] == '\n' || text[^1] == '\r') text = text.Substring(0, text.Length - 1);
+        else if (text[^1] == '\n' || (text[^1] == '\r' && !unterminated)) text = text.Substring(0, text.Length - 1);
 
         int start = 0;
         for (int i = 0; i < text.Length; i++)
         {
             if (text[i] != '\n') continue;
             int end = i > start && text[i - 1] == '\r' ? i - 1 : i;
-            yield return text.Substring(start, end - start);
+            yield return new(text.Substring(start, end - start), HasTrailingNewline: true);
             start = i + 1;
         }
-        yield return start == 0 ? text : text.Substring(start);
+        yield return new(start == 0 ? text : text.Substring(start), HasTrailingNewline: !unterminated);
     }
 
     /// <summary>
     /// Process C-style escapes in <c>-F</c> / <c>-v</c> values (awk does this for
     /// command-line FS and variable assignments, e.g. <c>-F'\t'</c> → a tab).
     /// </summary>
-    private static string ProcessEscapes(string s)
+    internal static string ProcessEscapes(string s)
     {
         if (s.IndexOf('\\') < 0) return s;
         var sb = new StringBuilder(s.Length);
