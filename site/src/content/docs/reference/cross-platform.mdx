@@ -248,10 +248,13 @@ A hard link needs no elevation, but the target must be a file on the same NTFS v
 
 ## CI matrix
 
-`.github/workflows/ci.yml` runs the Pester suite on `windows-latest` and `ubuntu-latest` on pushes
-and pull requests to `main` (Markdown-only changes are skipped), and on `macos-latest` on pushes to
-`main` and on pull requests with the label `mac` (`mac.yml`). The
-release workflow, `publish.yml`, runs Pester and the Core, Cmdlets, Host and Differential xUnit
-suites on all three OSes, and publishes nothing unless they pass. The broader `PsBash.Shell.Tests`
-PTY suite is advisory on every OS; a short set of its shell safety and recovery tests blocks. Tests that depend on the OS use Pester's `-Skip:` with
+Each push to a pull request runs the quick checks (`quick.yml`): the Pester tests and a short canary
+on `windows-latest` and `ubuntu-latest`, and the Core, Escalation and Cmdlets xUnit suites on
+`ubuntu-latest`. The label `merge-ready` runs everything once (`merge.yml`): the Pester tests and every
+xUnit suite, the Shell suite with its terminal tests included, on `windows-latest`, `ubuntu-latest` and
+`macos-latest`. Its result is the check `merge-gate`. Changes to Markdown or to this site alone skip the
+suites.
+
+The release workflow, `publish.yml`, runs the same Pester tests and xUnit suites on all three systems
+and publishes nothing unless they pass. Tests that depend on the OS use Pester's `-Skip:` with
 `$IsWindows`, `$IsMacOS` and `$IsLinux`.
