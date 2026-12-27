@@ -44,7 +44,7 @@ public static class FilterEngine
     /// <param name="timedOut">It was stopped for giving no output: a failure.</param>
     /// <param name="frames">What it printed.</param>
     /// <param name="filters">The filters to choose from (<see cref="FilterLibrary"/>).</param>
-    /// <param name="maxLines">The lines a failure may have before it is cut.</param>
+    /// <param name="maxLines">The lines a failure of a program with a filter may have before it is cut.</param>
     /// <param name="routeKey">A command shape the launcher recognized (<see cref="CompactCommandChain"/>).</param>
     public static CompactedOutput Apply(
         string command,
@@ -61,11 +61,12 @@ public static class FilterEngine
         bool failed = exitCode != 0 || timedOut;
         var all = CompactionText.SplitFrames(frames);
         var lines = all;
-        if ((SelectRouteFilter(routeKey) ?? SelectFilter(command, filters ?? [])) is { } spec)
-            lines = FilterStage.Run(spec, lines, failed);
+        var spec = SelectRouteFilter(routeKey) ?? SelectFilter(command, filters ?? []);
+        if (spec is not null) lines = FilterStage.Run(spec, lines, failed);
         bool cut = failed && lines.Count < all.Count;
         lines = CompactionText.CollapseRuns(lines);
-        if (failed && lines.Count > maxLines)
+        // Only a program with a filter: `cat a b; grep x c` fails when x is not found, and its text is what was asked for.
+        if (failed && spec is not null && lines.Count > maxLines)
         {
             lines = OutputCompactor.CutFailure(lines, maxLines);
             cut = true;

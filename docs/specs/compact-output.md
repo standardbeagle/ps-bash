@@ -47,8 +47,11 @@ Stages:
 - **Filter** (§3), if the command is one program with a filter.
 - **Runs.** A run of equal lines of one stream becomes the first line and `[the line above N more times]`, where that is
   shorter.
-- **Cut**, only for a failure (status ≠ 0, or the idle timeout) of more than 120 lines: the first 30, the last 60, and
+- **Cut**, only for a failure (status ≠ 0, or the idle timeout) of a program with a filter, of more than 120 lines: the first 30, the last 60, and
   every distinct error line with 2 lines before and 6 after it, in order. Each gap reads `[N lines left out]`.
+
+A failure of anything else keeps every line: `cat a; grep x b` fails when `x` is not found, and its text is what was
+asked for.
 
 When lines of a failure were left out, the whole output is saved to a file, named on the last line:
 `[full output: …/tee/….log]`.
