@@ -20,6 +20,10 @@ public class TranspileCacheTests
         "function greet() {\n  local name=$1\n  echo \"hi $name\"\n}\ngreet world\ngreet again\n",
     };
 
+    [Fact]
+    public void TheDiskCache_IsOffOnlyWithAdministratorRights()
+        => Assert.Equal(PsBash.Core.Runtime.Ipc.ProcessRights.Administrator, TranspileCache.EnsureCacheDir() is null);
+
     [Theory]
     [MemberData(nameof(Inputs))]
     public void GetOrTranspileFile_MatchesDirectTranspile(string bash)

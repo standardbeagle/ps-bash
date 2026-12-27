@@ -70,6 +70,32 @@ public sealed class HostPerRightsTests : IDisposable
         Assert.DoesNotContain("Unhandled", status);
     }
 
+    [SkippableFact]
+    public async Task TheModuleOfAnAdministratorsHost_CannotBeChangedWithoutThoseRights()
+    {
+        SkipUnlessAdministrator();
+        if (!OperatingSystem.IsWindows()) return;
+        var setting = ("PSBASH_SESSION", "module");
+        HostPid(await RunAsync(administrator: true, setting));
+        Assert.Empty(Directory.GetDirectories(Path.Combine(_dir, "psb-admin"), "module-*"));
+        var modules = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "ps-bash-modules");
+        var copies = Directory.GetDirectories(modules, "module-*");
+        Assert.NotEmpty(copies);
+        HostPid(await RunAsync(administrator: false, setting)); // the host of the writes below, ended with the test
+        foreach (var folder in copies.Append(modules))
+        {
+            var file = Path.Combine(folder, "write-test-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                // The same command writes to a folder of the user, and not here.
+                Assert.EndsWith("rc=0", (await RunAsync(administrator: false, setting, $"-c \"echo x > '{Path.Combine(_dir, "mine")}'\"")).TrimEnd());
+                Assert.DoesNotContain("rc=0", await RunAsync(administrator: false, setting, $"-c \"echo x > '{file}'\""));
+                Assert.False(File.Exists(file));
+            }
+            finally { File.Delete(file); }
+        }
+    }
+
     private static void SkipUnlessAdministrator()
     {
         Skip.IfNot(OperatingSystem.IsWindows(), "Windows-only");

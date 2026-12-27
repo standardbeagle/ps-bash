@@ -1,3 +1,4 @@
+using System.Management.Automation;
 using PsBash.Host.Runtime;
 using PsBash.Core.Transpiler;
 using Xunit;
@@ -38,5 +39,29 @@ public sealed class CommandNotFoundIndexTests : IClassFixture<HostWorkerFixture>
         await MissIn(_fixture.CreateWorker());
 
         Assert.Equal(afterFirst, Loads());
+    }
+
+    [Fact]
+    public async Task TheIndexOnDisk_IsUsedOnlyWithoutAdministratorRights()
+    {
+        const string Data = "PsBash.AutoloadIndex";
+        await MissIn(_fixture.CreateWorker());
+        var made = (PSObject)AppContext.GetData(Data)!;
+        var file = Path.Combine(PsBash.Core.HostTempPath.Get(), "ps-bash", $"autoload-index-{made.Properties["Fingerprint"].Value}.json");
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+            await File.WriteAllTextAsync(file, "{}"); // an index that knows no command: seen when it is read
+            AppContext.SetData(Data, null);
+            await MissIn(_fixture.CreateWorker());
+            var index = ((PSObject)AppContext.GetData(Data)!).Properties["Index"].Value;
+            int commands = ((System.Collections.IDictionary)(index is PSObject o ? o.BaseObject : index)).Count;
+            Assert.Equal(PsBash.Core.Platform.AdministratorRights.OfThisProcess == false, commands == 0);
+        }
+        finally
+        {
+            File.Delete(file); // a cache: the next host makes it again
+            AppContext.SetData(Data, made);
+        }
     }
 }
