@@ -18,9 +18,18 @@ public static class BashLocale
     {
         string? v = First("LC_ALL") ?? First("LC_CTYPE") ?? First("LANG");
         return v is "C" or "POSIX";
-
-        static string? First(string name) => BashVariableStore.Get(name) is { Length: > 0 } s ? s : null;
     }
+
+    /// <summary>
+    /// The order of names in <c>ls</c>: byte order when the collation locale (<c>LC_ALL</c>, <c>LC_COLLATE</c>, <c>LANG</c>) is
+    /// set to C, POSIX or C.UTF-8; otherwise without regard to case, near to what a language's locale gives.
+    /// </summary>
+    public static StringComparer NameOrder() =>
+        (First("LC_ALL") ?? First("LC_COLLATE") ?? First("LANG"))?.ToUpperInvariant() is "C" or "POSIX" or "C.UTF-8" or "C.UTF8"
+            ? StringComparer.Ordinal
+            : StringComparer.OrdinalIgnoreCase;
+
+    private static string? First(string name) => BashVariableStore.Get(name) is { Length: > 0 } s ? s : null;
 
     /// <summary>
     /// <c>${#VAR}</c>: the length of a value in characters, or in bytes in the C locale. A list (what the PowerShell

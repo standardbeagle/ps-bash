@@ -162,19 +162,19 @@ internal sealed class FindPrintf
             'g' => it.Stat.Group,
             'F' => FsType(it.FullPath),
             'Z' => "",
-            'a' => CTimeFormat(it.Stat.Atime),
-            'c' => CTimeFormat(it.Stat.Ctime),
-            't' => CTimeFormat(it.Stat.Mtime),
-            'A' => FindTimeFormat.Format(it.Stat.Atime, d.Key),
-            'C' => FindTimeFormat.Format(it.Stat.Ctime, d.Key),
+            'a' => CTimeFormat(it.Stat.Atime, it.Stat.AtimeRest),
+            'c' => CTimeFormat(it.Stat.Ctime, it.Stat.CtimeRest),
+            't' => CTimeFormat(it.Stat.Mtime, it.Stat.MtimeRest),
+            'A' => FindTimeFormat.Format(it.Stat.Atime, d.Key, rest: it.Stat.AtimeRest),
+            'C' => FindTimeFormat.Format(it.Stat.Ctime, d.Key, rest: it.Stat.CtimeRest),
             'B' => FindTimeFormat.Format(it.Stat.Btime, d.Key),
-            'T' => FindTimeFormat.Format(it.Stat.Mtime, d.Key),
+            'T' => FindTimeFormat.Format(it.Stat.Mtime, d.Key, rest: it.Stat.MtimeRest),
             _ => d.Raw,
         };
         return Str(d, s);
     }
 
-    private static string CTimeFormat(DateTime t) => FindTimeFormat.Format(t, 'c', withFraction: true);
+    private static string CTimeFormat(DateTime t, int rest) => FindTimeFormat.Format(t, 'c', withFraction: true, rest);
 
     private static string Str(Dir d, string s)
     {
@@ -294,11 +294,14 @@ internal static class FindTimeFormat
 {
     private static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
 
-    /// <summary>"%.10d" fraction: seven .NET tick digits then three zeros (".1234567000").</summary>
-    internal static string Frac10(DateTime t) => "." + (t.Ticks % TimeSpan.TicksPerSecond).ToString("D7", Inv) + "000";
-
-    internal static string Format(DateTime t, char k, bool withFraction = false)
+    /// <param name="t">The time, to 100 ns.</param>
+    /// <param name="k">The field.</param>
+    /// <param name="withFraction">For <c>c</c>: with the fraction, as <c>%t</c> prints it.</param>
+    /// <param name="rest">The nanoseconds below 100 (<see cref="FindStat.MtimeRest"/>).</param>
+    internal static string Format(DateTime t, char k, bool withFraction = false, int rest = 0)
     {
+        // "%.10d": the nine digits of the nanoseconds and a zero.
+        string Frac10(DateTime at) => "." + (at.Ticks % TimeSpan.TicksPerSecond).ToString("D7", Inv) + rest.ToString("D2", Inv) + "0";
         int h12 = t.Hour % 12 == 0 ? 12 : t.Hour % 12;
         switch (k)
         {

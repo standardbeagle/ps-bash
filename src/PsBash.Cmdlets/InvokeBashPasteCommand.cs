@@ -197,7 +197,7 @@ public sealed class InvokeBashPasteCommand : BashCmdlet
         }
         if (sources.Count == 0)
         {
-            if (_stdin.Count == 0) return;
+            if (_stdin.Count == 0 && !serial) return;   // -s writes a line for every source, an empty one too
             sources.Add(("-", null));
         }
 

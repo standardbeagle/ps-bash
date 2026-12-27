@@ -647,6 +647,8 @@ public sealed class InvokeBashLsCommand : BashCmdlet
             return dot < 0 ? string.Empty : name.Substring(dot);
         }
 
+        var nameOrder = BashLocale.NameOrder();
+
         List<PSObject> Sort(List<PSObject> entries)
         {
             PrepareTimes(entries);
@@ -659,25 +661,25 @@ public sealed class InvokeBashLsCommand : BashCmdlet
             else if (sortBySize)
             {
                 sorted = entries.OrderByDescending(e => GetLong(e, "SizeBytes"))
-                    .ThenBy(e => GetDisplayName(e), StringComparer.OrdinalIgnoreCase);
+                    .ThenBy(e => GetDisplayName(e), nameOrder);
                 if (reverseSort) sorted = sorted.Reverse();
             }
             else if (sortByTime)
             {
                 sorted = entries.OrderByDescending(e => GetDate(e, timeProp))
-                    .ThenBy(e => GetDisplayName(e), StringComparer.OrdinalIgnoreCase);
+                    .ThenBy(e => GetDisplayName(e), nameOrder);
                 if (reverseSort) sorted = sorted.Reverse();
             }
             else if (sortKey == 3)
             {
                 // -X / --sort=extension: by the text from the last '.' ("" when none), then by name.
-                sorted = entries.OrderBy(e => ExtensionOf(GetDisplayName(e)), StringComparer.OrdinalIgnoreCase)
-                    .ThenBy(e => GetDisplayName(e), StringComparer.OrdinalIgnoreCase);
+                sorted = entries.OrderBy(e => ExtensionOf(GetDisplayName(e)), nameOrder)
+                    .ThenBy(e => GetDisplayName(e), nameOrder);
                 if (reverseSort) sorted = sorted.Reverse();
             }
             else
             {
-                var byName = entries.OrderBy(e => GetDisplayName(e), StringComparer.OrdinalIgnoreCase);
+                var byName = entries.OrderBy(e => GetDisplayName(e), nameOrder);
                 sorted = reverseSort ? byName.Reverse() : byName;
             }
 
@@ -921,24 +923,24 @@ public sealed class InvokeBashLsCommand : BashCmdlet
         }
         else if (sortKey == 3)
         {
-            orderedDirs = dirTargets.OrderBy(t => ExtensionOf(t.Display), StringComparer.OrdinalIgnoreCase)
-                .ThenBy(t => t.Display, StringComparer.OrdinalIgnoreCase);
+            orderedDirs = dirTargets.OrderBy(t => ExtensionOf(t.Display), nameOrder)
+                .ThenBy(t => t.Display, nameOrder);
             if (reverseSort) orderedDirs = orderedDirs.Reverse();
         }
         else if (sortBySize)
         {
-            orderedDirs = dirTargets.OrderBy(t => t.Display, StringComparer.OrdinalIgnoreCase);
+            orderedDirs = dirTargets.OrderBy(t => t.Display, nameOrder);
             if (reverseSort) orderedDirs = orderedDirs.Reverse();
         }
         else if (sortByTime)
         {
             orderedDirs = dirTargets.OrderByDescending(t => t.Mtime)
-                .ThenBy(t => t.Display, StringComparer.OrdinalIgnoreCase);
+                .ThenBy(t => t.Display, nameOrder);
             if (reverseSort) orderedDirs = orderedDirs.Reverse();
         }
         else
         {
-            var byName = dirTargets.OrderBy(t => t.Display, StringComparer.OrdinalIgnoreCase);
+            var byName = dirTargets.OrderBy(t => t.Display, nameOrder);
             orderedDirs = reverseSort ? byName.Reverse() : byName;
         }
 

@@ -81,7 +81,7 @@ public sealed class InvokeBashFoldCommand : BashCmdlet
     /// <summary>
     /// fold's option surface (GNU coreutils 9.4: -b -s -w + long forms and the obsolete
     /// <c>-NUM</c> width). GNU fold has no other options, so there is no valid-but-unsupported set;
-    /// <c>-b</c> is accepted and counts characters (== bytes for the ASCII text ps-bash folds).
+    /// <c>-b</c> counts bytes without giving tab, backspace and carriage return their width.
     /// </summary>
     private static readonly OptSpecSet FoldSpec = new(
         new[]
@@ -102,6 +102,7 @@ public sealed class InvokeBashFoldCommand : BashCmdlet
         public ParsedArgs Parsed = null!;
         public int Width = 80;
         public bool BreakSpaces;
+        public bool CountBytes;
         public List<string> Operands = new();
         public string? Error;
 
@@ -125,6 +126,7 @@ public sealed class InvokeBashFoldCommand : BashCmdlet
         {
             if (tok.Kind != ArgTokKind.Option) continue;
             if (tok.OptId == OptSpaces) f.BreakSpaces = true;
+            else if (tok.OptId == OptBytes) f.CountBytes = true;
             else if (tok.OptId == OptWidth)
             {
                 if (!TryWidth(tok.Value!, out int w))
@@ -166,6 +168,7 @@ public sealed class InvokeBashFoldCommand : BashCmdlet
     private bool _parsed;
     private int _width = 80;
     private bool _breakSpaces;
+    private bool _countBytes;
     private List<string> _operands = new();
     private FoldArgs? _plan;
     // True when stdin must NOT be streamed: file operands present (file mode
@@ -189,6 +192,7 @@ public sealed class InvokeBashFoldCommand : BashCmdlet
         _plan = plan;
         _width = plan.Width;
         _breakSpaces = plan.BreakSpaces;
+        _countBytes = plan.CountBytes;
         _operands = plan.Operands;
         _suppressStdin = plan.Declined || _operands.Count > 0;
     }
@@ -210,7 +214,7 @@ public sealed class InvokeBashFoldCommand : BashCmdlet
         // Pipeline mode: wrap each stdin sub-line as it arrives instead of
         // buffering the whole pipe.
         foreach (var (sub, unterminated) in BashRuntime.RecordLines(InputObject))
-            EmitWrapped(sub, _width, _breakSpaces, unterminated);
+            EmitWrapped(sub, unterminated);
     }
 
     protected override void EndProcessing()
@@ -257,7 +261,7 @@ public sealed class InvokeBashFoldCommand : BashCmdlet
                 {
                     foreach (var line in BashFileSystem.ReadTextLines(filePath))
                     {
-                        EmitWrapped(line.Text, _width, _breakSpaces, !line.HasTrailingNewline);
+                        EmitWrapped(line.Text, !line.HasTrailingNewline);
                     }
                 }
                 catch (Exception ex)
@@ -274,42 +278,47 @@ public sealed class InvokeBashFoldCommand : BashCmdlet
         }
     }
 
-    // fold is a TRANSFORMER: fresh text records; only the LAST chunk of an unterminated input
-    // line stays unterminated (GNU copies the missing final newline through).
-    private void EmitWrapped(string line, int width, bool breakSpaces, bool unterminated)
+    /// <summary>
+    /// One input line, wrapped as GNU fold 9.4 does: it counts BYTES (a two-byte character takes two columns and can be cut), a
+    /// tab goes to the next multiple of 8, a backspace one back and a carriage return to 0; with <c>-b</c> every byte is one
+    /// column. <c>-s</c> cuts after the last blank that fits. Only the last piece of an unterminated line stays unterminated.
+    /// </summary>
+    private void EmitWrapped(string line, bool unterminated)
     {
-        if (line.Length <= width)
+        int width = _width;
+        if (line.Length <= width && !line.AsSpan().ContainsAnyExceptInRange(' ', '~'))
         {
             WriteObject(BashRuntime.TextRecord(line, unterminated));
             return;
         }
 
-        int pos = 0;
-        while (pos < line.Length)
+        string bytes = RawBytes.ToByteChars(line);
+        int start = 0, column = 0;
+        for (int i = 0; i < bytes.Length;)
         {
-            int remaining = line.Length - pos;
-            if (remaining <= width)
+            int next = Advance(column, bytes[i]);
+            if (next <= width || i == start) { column = next; i++; continue; }
+            int cut = i;
+            if (_breakSpaces)
             {
-                WriteObject(BashRuntime.TextRecord(line.Substring(pos), unterminated));
-                break;
+                int blank = bytes.AsSpan(start, i - start).LastIndexOfAny(' ', '\t');
+                if (blank >= 0) cut = start + blank + 1;
             }
-            int chunkEnd = pos + width;
-            if (breakSpaces)
-            {
-                // LastIndexOf(' ', startIndex, count) scans backward from
-                // startIndex over `count` chars. Matches the psm1 oracle's
-                // `$line.LastIndexOf(' ', $chunkEnd - 1, $width)`.
-                int spaceIdx = line.LastIndexOf(' ', chunkEnd - 1, width);
-                if (spaceIdx > pos)
-                {
-                    chunkEnd = spaceIdx + 1;
-                }
-                // else: no space within the window → hard break at width.
-            }
-            WriteObject(BashRuntime.NewBashObject(line.Substring(pos, chunkEnd - pos)));
-            pos = chunkEnd;
+            WriteObject(BashRuntime.NewBashObject(RawBytes.FromByteChars(bytes.Substring(start, cut - start))));
+            start = cut;
+            column = 0;
+            for (int k = start; k < i; k++) column = Advance(column, bytes[k]);
         }
+        WriteObject(BashRuntime.TextRecord(RawBytes.FromByteChars(bytes.Substring(start)), unterminated));
     }
+
+    private int Advance(int column, char b) => _countBytes ? column + 1 : b switch
+    {
+        '\t' => column - column % 8 + 8,
+        '\b' => Math.Max(0, column - 1),
+        '\r' => 0,
+        _ => column + 1,
+    };
 
     private void WriteReadError(string path, Exception ex)
     {
