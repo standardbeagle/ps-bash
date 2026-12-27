@@ -144,12 +144,13 @@ internal sealed class AwkMachine
             string text = _vars["RS"].ToStr(Convfmt);
             if (text == _rsText) return _rs;
             _rsText = text;
-            return _rs = text switch
+            // An input line has lost the CR of its CRLF ending (docs/specs/runtime-functions.md), so RS="\r\n" is a newline.
+            return _rs = text.Replace("\r\n", "\n") switch
             {
                 "\n" => AwkRs.Newline,
                 "" => new AwkRs(AwkRsKind.Paragraph),
                 { Length: 1 } => new AwkRs(AwkRsKind.Char, text[0]),
-                _ => new AwkRs(AwkRsKind.Regex, Regex: GetRegex(text)),
+                var regex => new AwkRs(AwkRsKind.Regex, Regex: GetRegex(regex)),
             };
         }
     }

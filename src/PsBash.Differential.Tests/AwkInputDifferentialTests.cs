@@ -85,4 +85,11 @@ public class AwkInputDifferentialTests
     [InlineData("echo 1a2b3 | awk '{n = split($0, p, /(a)|(b)/); print n, p[2], p[3]}'")]
     [InlineData("echo abc | awk -F'x*' '{print NF, $1}'")]
     public Task AGroupInASeparator_IsNoField(string command) => Eq(command);
+
+    /// <summary><c>RS="\r\n"</c> on Windows text.</summary>
+    [SkippableTheory]
+    [InlineData("printf 'a\\r\\nb\\r\\n' | awk 'BEGIN{RS=\"\\r\\n\"}{print NR\": \"$0}'")]
+    [InlineData("printf 'a\\r\\nb\\r\\n' > f; awk -v 'RS=\\r\\n' '{print NR\": \"$0}' f")]
+    [InlineData("printf 'a\\r\\nb\\r\\n\\r\\nc\\r\\n' > f; awk -v 'RS=\\r?\\n' '{print NR\": \"$0}' f")]
+    public Task ACrLfSeparator_CutsCrLfInput(string command) => Eq("cd \"$(mktemp -d)\"; " + command);
 }
