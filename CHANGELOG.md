@@ -46,8 +46,8 @@ shows a folder's real size and follows `LC_ALL`.
 
 **A command that is given a folder to read says `Is a directory`.**
 
-**Smaller:** `rg` and `paste -s` with an empty pipe read that pipe; `rg` searched the folder. `fold` counts columns, `grep -c x DIR` shows its
-count, and `find -printf` shows times to the last digit.
+**Smaller:** `rg` and `paste -s` with an empty pipe read that pipe; `rg` searched the folder. `fold` counts bytes and gives a tab its width, `grep -c x DIR`
+shows its count, and `find -printf` shows times to the last digit.
 
 ## v0.15.18
 
