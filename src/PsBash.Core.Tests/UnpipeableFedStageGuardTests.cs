@@ -188,7 +188,7 @@ public class UnpipeableFedStageGuardTests
         var ps = PsEmitter.Transpile("( exec cat < f; echo after )")!;
         int open = ps.IndexOf("New-BashFileStdin", StringComparison.Ordinal);
         int feed = ps.IndexOf(PsBuild.StdinFeed + " | Invoke-BashCat", StringComparison.Ordinal);
-        int restore = ps.IndexOf("$global:__BashStdIn = $__psbash_fin_prev", StringComparison.Ordinal);
+        int restore = ps.LastIndexOf("$global:__BashStdIn = $__psbash_fin_prev", StringComparison.Ordinal);
         int after = ps.IndexOf("after", StringComparison.Ordinal);
         Assert.True(open >= 0 && open < feed && feed < restore && restore < after, ps);
     }

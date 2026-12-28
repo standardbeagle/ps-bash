@@ -69,6 +69,27 @@ public class DeviceNameDifferentialTests
     [InlineData("diff /dev/null /dev/null; echo \"s=$?\"; ls /dev/null")]
     public Task InputFile_DeviceName_MatchesBash(string script) => AssertOracle.EqualAsync(script);
 
+    // The name is known only at run time (`done < "${1:-/dev/stdin}"`), or quoted: the stdin around the command, shared
+    // with the commands after it. REGRESSION: "/dev/stdin is the command's own stream", and nothing was read.
+    [SkippableTheory]
+    [InlineData("f=/dev/stdin; printf '1\\n2\\n' | { while read l; do echo \"[$l]\"; done < \"$f\"; }")]
+    [InlineData("printf '1\\n2\\n' | { while read l; do echo \"[$l]\"; break; done < \"${1:-/dev/stdin}\"; read r; echo \"rest=$r\"; }")]
+    [InlineData("f=/dev/stdin; printf '1\\n2\\n' | { { read x; } < \"$f\"; read y; echo \"$x-$y\"; }")]
+    [InlineData("f=/dev/stdin; printf '1\\n2\\n' | { ( read x; echo \"$x\" ) < \"$f\"; cat; }")]
+    [InlineData("f=/dev/fd/0; printf '1\\n2\\n' | { cat < \"$f\"; echo \"s=$?\"; }")]
+    [InlineData("f=/dev/stdin; echo in | cat < \"$f\"")]
+    [InlineData("f=/dev/stdin; printf 'b\\na\\n' | sort < \"$f\" | cat")]
+    [InlineData("f=/dev/stdin; printf '1\\n2\\n' | { x=$(< \"$f\"); echo \"$x\"; }")]
+    [InlineData("printf '1\\n2\\n' | { cat \"/dev/stdin\" < \"/dev/stdin\"; }")]
+    [InlineData("f=/dev/stdin; printf '1\\n2\\n' | { cat \"$f\"; echo \"s=$?\"; }")]
+    [InlineData("f=/dev/fd/0; printf '1\\n2\\n' | { read a; cat -n \"$f\" \"$f\"; }")]
+    [InlineData("g() { cat \"$1\"; }; h() { g \"$1\"; }; echo x | g /dev/stdin; echo y | h /dev/stdin")]
+    [InlineData("g() { cat \"$@\"; }; echo x | g")]
+    [InlineData("g() { while read l; do echo \"[$l]\"; return 4; done < \"${1:-/dev/stdin}\"; }; echo x | g; echo \"s=$?\"")]
+    [InlineData("cd \"$(mktemp -d)\"; printf 'x\\ny\\n' > p; f=p; printf '1\\n2\\n' | { while read l; do echo \"$l\"; done < \"$f\"; { read a; echo \"$a\"; } < \"$f\"; cat \"$f\"; read r; echo \"rest=$r\"; }")]
+    [InlineData("cd \"$(mktemp -d)\"; printf 'x\\ny\\n' > p; f=p; { read a; env cat; } < \"$f\"; ( env cat ) < \"$f\"")]
+    public Task RunTimeStdinName_MatchesBash(string script) => AssertOracle.EqualAsync(script);
+
     // File tests answer from the device, not from a filesystem lookup. (-w /dev/stdout is run into a pipe: bash
     // answers for whatever its stdout is.)
     [SkippableTheory]

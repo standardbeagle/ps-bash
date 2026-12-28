@@ -110,6 +110,15 @@ public static class DevicePath
     /// <summary>True when <paramref name="path"/> names the null device.</summary>
     public static bool IsNull(string? path) => Classify(path) == DeviceKind.Null;
 
+    /// <summary>True when <paramref name="path"/> names the command's own standard input (<c>/dev/stdin</c>, <c>/dev/fd/0</c>).</summary>
+    public static bool IsStdin(string? path) => Classify(path) == DeviceKind.Stdin;
+
+    /// <summary>True when a name that ends in <paramref name="tail"/> may be <see cref="IsStdin"/>'s: what the emitter can
+    /// tell of a word with an expansion in front (<c>"$dir/list.txt"</c> cannot, <c>"$d/stdin"</c> may).</summary>
+    public static bool MayEndStdinName(string tail) =>
+        Stdin.EndsWith(tail, System.StringComparison.OrdinalIgnoreCase)
+        || (Prefix + "fd/0").EndsWith(tail, System.StringComparison.OrdinalIgnoreCase);
+
     /// <summary>
     /// True for the kinds that name one of the running command's own descriptors (<see cref="DeviceKind.Stdin"/>,
     /// <see cref="DeviceKind.Stdout"/>, <see cref="DeviceKind.Stderr"/>, <see cref="DeviceKind.Fd"/>). They are never

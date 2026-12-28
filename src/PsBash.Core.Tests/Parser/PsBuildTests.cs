@@ -561,8 +561,9 @@ public class PsBuildTests
     {
         var s = PsBuild.FileStdinScope("'f'", "BODY", "__psbash_fin_prev7");
         Assert.StartsWith(". { $__psbash_fin_prev7 = Get-Variable -Name __BashStdIn", s);
-        Assert.Contains("$global:__BashStdIn = New-BashFileStdin 'f'; try { BODY } finally {", s);
-        Assert.Contains("$global:__BashStdIn.Close()", s);
+        // Nothing returned (`< "$f"` with f=/dev/stdin): the enclosing stdin stays and is not closed.
+        Assert.Contains("$__psbash_fin_prev7_in = New-BashFileStdin 'f'; if ($null -ne $__psbash_fin_prev7_in) { $global:__BashStdIn = $__psbash_fin_prev7_in }; try { BODY } finally { if ($null -ne $__psbash_fin_prev7_in)", s);
+        Assert.Contains("$__psbash_fin_prev7_in.Close()", s);
         Assert.EndsWith("$global:__BashStdIn = $__psbash_fin_prev7 } }", s);
         Assert.False(PsBuild.IsStatementList(s));
     }

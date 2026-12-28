@@ -745,6 +745,12 @@ primitives, and every reader consumes the shared cursor — no reader names `$in
    `Invoke-BashSource` transpile their text inside a scope then), so once the enclosing construct
    has opened the cursor every reader behind any indirection shares it.
 
+   A name that may turn out to be `/dev/stdin` at run time (`cat "$f"`, `cmd < "$f"`; `_stdinByName`) is a
+   weaker answer. The script and a function count it as a reader: the launcher's stdin is asked for only at the
+   first read, so a regular file costs nothing. A read loop does not, and keeps streaming
+   (`while read f; do cat "$f"; done`). A pipe stage with such a redirect gets the pipe as a `StdinScope`
+   instead of draining it.
+
 `… | source f` / `… | . f` is a stage like `… | eval`: `EmitEvalWithStdin` opens the scope the
 file's commands read.
 

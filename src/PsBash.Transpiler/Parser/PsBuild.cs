@@ -3080,9 +3080,30 @@ public static class PsBuild
     /// before it. <paramref name="saveVar"/> is unique per scope (a dot-sourced scope shares its caller's variables).
     /// </summary>
     public static string FileStdinScope(string target, string body, string saveVar) =>
-        ". { $" + saveVar + " = Get-Variable -Name __BashStdIn -Scope Global -ValueOnly -ErrorAction SilentlyContinue; "
-        + "$global:__BashStdIn = New-BashFileStdin " + target + "; "
-        + "try { " + body + " } finally { try { $global:__BashStdIn.Close() } catch { }; $global:__BashStdIn = $" + saveVar + " } }";
+        ". { " + FileStdinScopeBody(target, body, saveVar) + " }";
+
+    /// <summary>
+    /// <see cref="FileStdinScope"/> as a statement list, for a compound command whose <c>&lt; $f</c> is known only at run
+    /// time (a loop runs it inline, so a <c>return</c> in it still leaves the function). A target that turns out to be
+    /// <c>/dev/stdin</c> keeps the stdin the command already has: <c>New-BashFileStdin</c> then returns nothing, and
+    /// nothing is closed.
+    /// </summary>
+    public static string FileStdinScopeBody(string target, string body, string saveVar) =>
+        OpenedStdinScope("New-BashFileStdin " + target, body, saveVar);
+
+    /// <summary>The target of the input redirect being checked, inside every input-redirect guard's success branch.</summary>
+    public const string InputRedirectPath = "$__psbash_ir";
+
+    /// <summary>
+    /// Run <paramref name="body"/> with the cursor <paramref name="open"/> returns as its stdin, closed afterwards. When
+    /// <paramref name="open"/> returns nothing the enclosing stdin stays, and is not closed.
+    /// </summary>
+    private static string OpenedStdinScope(string open, string body, string saveVar) =>
+        "$" + saveVar + " = Get-Variable -Name __BashStdIn -Scope Global -ValueOnly -ErrorAction SilentlyContinue; "
+        + "$" + saveVar + "_in = " + open + "; "
+        + "if ($null -ne $" + saveVar + "_in) { $global:__BashStdIn = $" + saveVar + "_in }; "
+        + "try { " + body + " } finally { if ($null -ne $" + saveVar + "_in) { try { $" + saveVar + "_in.Close() } catch { } }; "
+        + "$global:__BashStdIn = $" + saveVar + " }";
 
     /// <summary>
     /// <c>cmd &lt;&amp;N</c> / <c>cmd &lt;&amp;$fd</c> for a command or compound whose emission is no pipe element: a
@@ -3093,11 +3114,7 @@ public static class PsBuild
     /// PowerShell ended at its background operator.
     /// </summary>
     public static string DescriptorStdinScope(string fdWord, string body, string saveVar) =>
-        "$" + saveVar + " = Get-Variable -Name __BashStdIn -Scope Global -ValueOnly -ErrorAction SilentlyContinue; "
-        + "$" + saveVar + "_in = New-BashFdStdin " + fdWord + "; "
-        + "if ($null -ne $" + saveVar + "_in) { $global:__BashStdIn = $" + saveVar + "_in }; "
-        + "try { " + body + " } finally { if ($null -ne $" + saveVar + "_in) { try { $" + saveVar + "_in.Close() } catch { } }; "
-        + "$global:__BashStdIn = $" + saveVar + " }";
+        OpenedStdinScope("New-BashFdStdin " + fdWord, body, saveVar);
 
     /// <summary>
     /// <c>cmd &lt; /dev/null</c>: run <paramref name="body"/> with an EMPTY stdin (end of input at once) instead

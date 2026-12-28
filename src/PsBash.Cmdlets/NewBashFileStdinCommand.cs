@@ -11,6 +11,10 @@ namespace PsBash.Cmdlets;
 /// <c>Invoke-BashCat f | . { … }</c> read the whole file first and <c>exec head -c 5 &lt; /dev/zero</c> never ended.
 /// The scope's <c>finally</c> closes the cursor, which closes the file.
 /// <para>
+/// <c>/dev/stdin</c> / <c>/dev/fd/0</c> (<c>f=/dev/stdin; … &lt; "$f"</c>) is the stdin the scope already has: nothing is
+/// written, and the scope closes nothing, as for <c>&lt;&amp;0</c> (<see cref="NewBashFdStdinCommand"/>).
+/// </para>
+/// <para>
 /// The file is opened here (an open error is reported now, as cat reports it, and the stdin is empty); a read error
 /// later ends the input. The first record is offered as a regular file's (<see cref="RegularStdin"/>), as cat does.
 /// </para>
@@ -25,6 +29,7 @@ public sealed class NewBashFileStdinCommand : BashCmdlet
 
     protected override void EndProcessing()
     {
+        if (DevicePath.IsStdin(Path)) return;
         string path = Path;
         foreach (var op in FileSystemHelpers.ResolveOperands(this, Path, expandWildcards: false))
         {
@@ -45,7 +50,24 @@ public sealed class NewBashFileStdinCommand : BashCmdlet
             return;
         }
         bool offer = File.Exists(path) && !FileSystemHelpers.IsNullDevice(path);
-        WriteObject(new StdinCursor(Records(lines, offer ? path : null)));
+        WriteObject(new StdinCursor(new FileRecords(Records(lines, offer ? path : null).GetEnumerator())));
+    }
+
+    /// <summary>
+    /// The records as a source whose wait can be cancelled (between records: a file does not keep a reader waiting), so a
+    /// program in the scope gets the file as its process stdin (<see cref="NativeStdinBridge"/> refuses any other cursor).
+    /// </summary>
+    private sealed class FileRecords(IEnumerator<object> records) : IStdinRecordSource
+    {
+        public bool TryReadNext(CancellationToken ct, out object? record)
+        {
+            ct.ThrowIfCancellationRequested();
+            bool more = records.MoveNext();
+            record = more ? records.Current : null;
+            return more;
+        }
+
+        public void Dispose() => records.Dispose();
     }
 
     /// <summary>The file's records, read on demand. A read error ends the input (no cmdlet is running to report it).</summary>

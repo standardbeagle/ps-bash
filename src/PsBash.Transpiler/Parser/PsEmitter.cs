@@ -2065,7 +2065,7 @@ public static partial class PsEmitter
         _leavingReturns = 0; _groupReturnMark = 0; _operandsAreText = false;
         _liveJobs = null; _callSites = null; _definedFunctions = null; _readerMode = default;
         _inRunTimeExecBranch = false; _namesLoopControl = false; _ereOperandWord = null;
-        _stdinOpaque = false; _stdinProbeDepth = 0; _stdinSealed = null;
+        _stdinOpaque = false; _stdinByName = false; _stdinProbeDepth = 0; _stdinSealed = null;
         _subshellBody = null; _fdPrelude = null; _redirectCommandName = null;
         PsBuild.InTrapAction = false; PsBuild.TrapLine = 0; PsBuild.ErrTrapNeedsErrtrace = false;
     }
@@ -2821,11 +2821,21 @@ public static partial class PsEmitter
             if (!whileCmd.Redirects.IsDefaultOrEmpty
                 && whileCmd.Redirects is [{ Fd: 0, Op: "<" or "<<" or "<<<", ReadWrite: false } only])
             {
-                string source = ReadLoopSource(only);
+                bool byName = MayRedirectFromStdin(only);
+                string source = byName ? "" : ReadLoopSource(only);
                 bool bodyReads = false;
                 string readLoop = EmitWhileRead(readVar, readOptions,
                     () => { var b = EmitReadLoopBody(whileCmd.Body); bodyReads = b.Reads; return b.Text; },
-                    () => bodyReads ? ReadLoopFeed.Shared : new ReadLoopFeed(ReadLoopFeedKind.Records, source));
+                    () => bodyReads || byName ? ReadLoopFeed.Shared : new ReadLoopFeed(ReadLoopFeedKind.Records, source));
+                // `done < "${1:-/dev/stdin}"`: the file, or the stdin around the loop, read line by line as the loop asks.
+                // The scope is the loop's own (sealed): only a target that names stdin reads the enclosing one.
+                if (byName)
+                {
+                    _stdinByName = true;
+                    return SealedFromStdinProbe(() => PsBuild.InputRedirectGuardInline(
+                        EmitInputRedirectTarget(only.Target, asText: true),
+                        PsBuild.FileStdinScopeBody(PsBuild.InputRedirectPath, readLoop, "__psbash_rlin_prev" + _loopDepth), RedirectFailExit()));
+                }
                 // Inline (not a script block), so a `return` in a function's read loop still leaves the function.
                 if (bodyReads)
                     readLoop = PsBuild.StdinScope(readLoop, "__psbash_rlin_prev" + _loopDepth, source);
@@ -3296,11 +3306,13 @@ public static partial class PsEmitter
             // (PsBuild.FunctionStdinScope) and otherwise the stdin of whatever called it.
             string ComputeBody()
             {
-                var probe = ProbeStdinScope(EmitFunctionBodyOnce);
-                NoteFunctionStdin(func.Name, probe.Reads);
+                var probe = ProbeFunctionStdin(EmitFunctionBodyOnce);
+                NoteFunctionStdin(func.Name, probe.Reads, probe.ByName);
                 if (probe.Reads)
                     return PsBuild.FunctionStdinScope(probe.Text);
-                return _launcherStdin ? WithStdinScope(false, EmitFunctionBodyOnce) : EmitFunctionBodyOnce();
+                string plain = _launcherStdin ? WithStdinScope(false, EmitFunctionBodyOnce) : EmitFunctionBodyOnce();
+                // `f() { cat "$1"; }; echo x | f /dev/stdin`: the pipe is there for a name that turns out to be stdin.
+                return probe.ByName ? PsBuild.FunctionStdinScope(plain) : plain;
             }
             // The body is emitted more than once (stdin scope probe, nameref variants): each emission starts from the
             // read-only set the function was entered with. A `readonly x` later in the body is not yet in force at an
@@ -3585,8 +3597,11 @@ public static partial class PsEmitter
             var inTarget = EmitInputRedirectTarget(inputRedirect.Target);
             // /dev/null maps to $null; `Get-Content $null` errors. Its stdin is EMPTY (EOF), so feed
             // the scope nothing explicitly (it must not see an outer pipe's or queue's data).
+            // A target that may name /dev/stdin keeps the enclosing stdin (PsBuild.FileStdinScopeBody).
             result = inTarget != "$null"
-                ? PsBuild.InputRedirectGuard(inTarget, $"Invoke-BashCat {inTarget} -RawStdinBytes | & {{ {PsBuild.StdinScope(result)} }}",
+                ? PsBuild.InputRedirectGuard(inTarget, MayRedirectFromStdin(inputRedirect)
+                        ? "& { " + PsBuild.FileStdinScopeBody(PsBuild.InputRedirectPath, result, "__psbash_stdin_prev") + " }"
+                        : $"Invoke-BashCat {inTarget} -RawStdinBytes | & {{ {PsBuild.StdinScope(result)} }}",
                     InputFailTail(subshell.Redirects, inputRedirect))
                 : $"@() | & {{ {PsBuild.StdinScope(result)} }}";
         }
@@ -6650,7 +6665,8 @@ public static partial class PsEmitter
             // Only a lone `$(< file)` reads the file out; any other bare redirect just opens it. Its other redirects
             // (`$(< f 2>/dev/null)`) still apply; emitted as a command they were an expression after a pipe.
             // Get-Content only for a device path, which it alone knows: it reads a name from PowerShell's location, and `\` in it as `/`.
-            string reader = guarded ? "Invoke-BashCat" : "Get-Content";
+            // The command's own stdin (`$(< "/dev/stdin")`) is cat's to read, never the host process's.
+            string reader = guarded || DevicePath.IsStdin(literalTarget) ? "Invoke-BashCat" : "Get-Content";
             var read = new StringBuilder(ReferenceEquals(cmd, _captureBody) && !remaining.Any(r => r.Fd == 1 || r.Op is "&>" or "&>>")
                 ? $"{reader} {target}" : $"{reader} {target} | Out-Null");
             if (!remaining.IsDefaultOrEmpty) AppendRedirectTail(read, remaining);
@@ -13627,8 +13643,14 @@ public static partial class PsEmitter
                     || !simple.HereDocs.IsDefaultOrEmpty && simple.HereDocs.Any(h => h.Fd < 3);
                 // A command run inside the drain block expands its words when the block runs, after the stages ahead have
                 // set the status: the block starts with the status from before the pipeline (`false; true | echo $?`: 1).
+                // `... | cmd < "$f"` with f=/dev/stdin reads the pipe after all: it becomes the stage's stdin scope.
                 if (ownStdin)
-                    sb.Append(PsBuild.DrainStageInput(SeedStageStatus() + WithPipeStageFeed(false, () => Emit(simple))));
+                {
+                    string own = SeedStageStatus() + WithPipeStageFeed(false, () => Emit(simple));
+                    sb.Append(simple.HereDocs.IsDefaultOrEmpty && simple.Redirects.Any(MayRedirectFromStdin)
+                        ? "& { " + PsBuild.StdinScope(own) + " }"
+                        : PsBuild.DrainStageInput(own));
+                }
                 else
                 {
                     string stage;
@@ -14386,11 +14408,16 @@ public static partial class PsEmitter
         // Dot-sourced: the body runs in the caller's scope, so an array element it assigns (`{ a[1]=x; } 2>/dev/null`,
         // a PowerShell variable, unlike scalars in $env:) outlives the group.
         var sb = new StringBuilder(". { ");
+        // `{ ...; } < "$f"`: f may be /dev/stdin, so the scope opens it itself (PsBuild.FileStdinScopeBody); piped in, the
+        // enclosing stdin would be drained and what the body leaves unread lost.
+        bool opensByName = stdinScope && inputRedirect is not null && MayRedirectFromStdin(inputRedirect);
         // `{ ...; } <&3`, `done <&$fd`: the descriptor is the scope's stdin, read as the body asks.
         sb.Append(inputRedirect is null || !stdinScope ? body
             : IsDescriptorInput(inputRedirect)
                 ? PsBuild.DescriptorStdinScope(EmitArgWord(inputRedirect.Target), body, "__psbash_fdin_prev" + _unitNameSalt + (++_evalStdinSeq))
-                : PsBuild.StdinScope(body));
+                : opensByName
+                    ? PsBuild.FileStdinScopeBody(PsBuild.InputRedirectPath, body, "__psbash_fin_prev" + _unitNameSalt + (++_evalStdinSeq))
+                    : PsBuild.StdinScope(body));
         sb.Append(" }");
         int tailStart = sb.Length;
         WithFdPrelude(redirects, null, () => AppendRedirectTail(sb, tailRedirects));
@@ -14415,7 +14442,7 @@ public static partial class PsEmitter
             // /dev/null maps to $null; `Get-Content $null` errors. Its stdin is EMPTY (EOF), which
             // for a stdin scope must still replace any outer pipe, so feed it nothing explicitly.
             if (inTarget != "$null")
-                result = PsBuild.InputRedirectGuard(inTarget, $"Invoke-BashCat {inTarget} -RawStdinBytes | {result}",
+                result = PsBuild.InputRedirectGuard(inTarget, opensByName ? result : $"Invoke-BashCat {inTarget} -RawStdinBytes | {result}",
                     InputFailTail(redirects, inputRedirect), clearsNested: !tailReports);
             else if (stdinScope)
                 result = $"@() | {result}";
