@@ -882,15 +882,15 @@ public class HostProtocolTests
     // never sees them).
 
     /// <summary>
-    /// Version 3 → 4 for the <c>BODY:</c> request framing (version 2 → 3 was PTY-6's busy / host-exiting
-    /// events). The number must be in the health payload: that is what makes a peer of the other version Obsolete.
+    /// Version 4 → 5 for <c>&lt;&lt;&lt;STDIN-WANTED&gt;&gt;&gt;</c> (3 → 4 was the <c>BODY:</c> request framing). The
+    /// number must be in the health payload: that is what makes a peer of the other version Obsolete.
     /// </summary>
     [Fact]
-    public void ProtocolVersion_BumpedToFourForBodyFraming()
+    public void ProtocolVersion_BumpedToFiveForStdinOnRequest()
     {
-        Assert.Equal(4, HostProtocol.ProtocolVersion);
-        Assert.Contains("protocol=4 ", HostProtocol.HealthPayload);
-        Assert.Contains("protocol=4 ", HostProtocol.HealthStartingPayload);
+        Assert.Equal(5, HostProtocol.ProtocolVersion);
+        Assert.Contains("protocol=5 ", HostProtocol.HealthPayload);
+        Assert.Contains("protocol=5 ", HostProtocol.HealthStartingPayload);
     }
 
     /// <summary>

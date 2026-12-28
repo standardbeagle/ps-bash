@@ -189,6 +189,38 @@ public class LauncherStdinEndToEndTests
         finally { release.TrySetResult(); }
     }
 
+    [SkippableTheory]
+    [InlineData("read x <<< q; sleep 1; echo $x")]
+    [InlineData("f() { local IFS=:; read a b <<< q:r; echo $a; }; f; sleep 1")]
+    [InlineData("echo q | { cat; }; sleep 1")]
+    [InlineData("echo q > f.txt; f=f.txt; { read x; echo $x; } < \"$f\"; sleep 1")]
+    [InlineData("mapfile -t a < <(echo q); echo ${a[0]}; sleep 1")]
+    public async Task CommandsWithAnInputOfTheirOwn_LeaveTheSharedStdinToItsOtherReaders(string script)
+    {
+        // REGRESSION: `while read -r f; do ps-bash -c 'read x <<< q'; done < list` ended after one round. The launcher
+        // forwarded its stdin as soon as such a script started, and what it reads is gone for the loop. Only what the OS pipe
+        // itself holds may leave the writer here; a launcher that reads takes megabytes in the script's second.
+        var dir = Directory.CreateTempSubdirectory("psbash-shared-stdin").FullName;
+        try
+        {
+            long written = 0;
+            var r = await RunAsync(script, async s =>
+            {
+                var chunk = Encoding.ASCII.GetBytes(string.Concat(Enumerable.Repeat("y\n", 2048)));
+                while (true)
+                {
+                    await s.WriteAsync(chunk);
+                    await s.FlushAsync();
+                    Interlocked.Add(ref written, chunk.Length);
+                }
+            }, dir);
+            Assert.True(r.ExitCode == 0, r.Stderr);
+            Assert.Equal("q\n", Lf(r.Stdout));
+            Assert.InRange(Interlocked.Read(ref written), 0, 256 * 1024);
+        }
+        finally { Directory.Delete(dir, recursive: true); }
+    }
+
     // A program that never reads stdin, and one that copies the lines matching "alp" from it.
     private static readonly string NativeIgnorer = OperatingSystem.IsWindows() ? "cmd.exe /c echo ran" : "/bin/echo ran";
     private static readonly string NativeReader = OperatingSystem.IsWindows() ? "findstr.exe alp" : "/usr/bin/grep alp";

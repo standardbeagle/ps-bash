@@ -689,6 +689,7 @@ BOM). A request frame carries headers then a body then `<<<END>>>`:
 | `<<<END>>>` | both | end-of-frame sentinel |
 | `<<<EXIT:n>>>` | host → launcher | command exit code (`ExitPrefix`) |
 | `STDERR:` | host → launcher | stderr line prefix |
+| `<<<STDIN-WANTED>>>` | host → launcher | the command reads its stdin for the first time: the launcher starts forwarding its own. At most once, framed mode only. |
 | `<<<PROMPT-READY>>>` | host → launcher | PTY-4: host is at a prompt, launcher may take the tty. **Interactive mode only.** |
 | `<<<BUSY>>>` | host → launcher | PTY-6: host started running a command, launcher should re-enter raw mode. **Interactive mode only.** |
 | `<<<HOST-EXITING>>>` | host → launcher | PTY-6: host is about to exit; launcher restores the terminal. Emitted **before** the host closes its stream. **Interactive mode only.** |
@@ -705,7 +706,7 @@ them. Every other body keeps the raw-line wire byte for byte (`protocol-request-
 script `v=$'a\r\nb'` (whose transpiled text holds a CR) lost the CR on the way to the host, and
 `[[ $v == $'a\r\nb' ]]` failed, and a CR-free script with a 2 MB line failed outright.
 
-This framing is `ProtocolVersion` 4. Both directions break across it: a version-3 host runs each `BODY:<base64>`
+This framing came with `ProtocolVersion` 4 (5 since: `<<<STDIN-WANTED>>>`, which an older host never sends). Both directions break across it: a version-3 host runs each `BODY:<base64>`
 line as bash text, and a version-4 host decodes a version-3 launcher's raw body whose first line starts with
 `BODY:`. The build identity cannot catch it (the health payload carries only the version string; the file stamp is
 in the sidecar, and a host with no sidecar matches on the payload alone), so the number is what does: the health

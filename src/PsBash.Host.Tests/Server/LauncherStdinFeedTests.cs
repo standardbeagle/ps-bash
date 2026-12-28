@@ -32,4 +32,25 @@ public sealed class LauncherStdinFeedTests
         while (cursor.TryDequeue(CancellationToken.None, out _)) records++;
         Assert.Equal(chunks, records);
     }
+
+    [Fact]
+    public async Task TheLauncherIsAsked_AtTheFirstRead_AndOnlyOnce()
+    {
+        var wire = new MemoryStream();
+        await HostProtocol.WriteStdinFrameAsync(wire, "a\nb\n"u8.ToArray());
+        await HostProtocol.WriteStdinFrameAsync(wire, "c\n"u8.ToArray());
+        await HostProtocol.WriteStdinEofAsync(wire);
+        wire.Position = 0;
+
+        int asked = 0;
+        using var feed = new LauncherStdinFeed(CancellationToken.None) { AskLauncher = () => asked++ };
+        var cursor = feed.CreateCursor();
+        await feed.PumpAsync(wire, CancellationToken.None).WaitAsync(HangGuard.Limit);
+        Assert.Equal(0, asked);
+
+        var read = new List<object?>();
+        while (cursor.TryDequeue(CancellationToken.None, out var record)) read.Add(record);
+        Assert.Equal(new object?[] { "a", "b", "c" }, read);
+        Assert.Equal(1, asked);
+    }
 }
