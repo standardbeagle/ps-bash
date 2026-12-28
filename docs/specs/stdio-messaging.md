@@ -285,7 +285,8 @@ it: the shell's `read`, `Count`, `PushFront` and a cmdlet's `TryDequeue` read th
 time, so a `read` takes one line and leaves the rest for the next reader, as bash's `read` on a pipe). Only the pipe
 reads the cursor past its tap (`TryTakeUpstream`/`PushFrontUpstream`). "No tap" and the take, count or put-back that
 follows from it are one step under the cursor's lock: a tap that attached in between had the pump move the records away,
-and the shell's `read` reported an end of input that was not there. Model: `models/races/stdin-tap.kdl`.
+and the shell's `read` reported an end of input that was not there. One reader pulls from the source at a time; one that
+waits its turn there is woken by an attached tap and reads the pipe, as the pump may stay at a silent source for good. Model: `models/races/stdin-tap.kdl`.
 
 **Holders and teardown.** A second program, a job's program, `env`/`command`/`time`'s program: each holds the SAME pipe
 (holder count). A shell read while programs hold it counts as a reader. The last one out tears down: cancel the pump,

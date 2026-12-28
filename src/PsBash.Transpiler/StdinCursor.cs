@@ -25,11 +25,12 @@ public sealed class StdinCursor
     private readonly IStdinRecordSource? _waitable;
     private readonly LinkedList<object> _buffer = new();
     // A background job (`cmd &`) inherits the stdin of the compound command that started it, so the job's runspace
-    // and the shell's may read one cursor at once (bash: two processes on one pipe). _gate guards the buffer; _fillGate
-    // serialises pulls from the source, and is never held while the buffer is changed by a thread that is not pulling,
-    // so a put-back or an enqueue cannot wait behind a reader blocked on a silent source.
+    // and the shell's may read one cursor at once (bash: two processes on one pipe). _gate guards the buffer
+    // and is never held across a pull, so a put-back or an enqueue cannot wait behind a reader blocked on a silent source.
+    // One thread pulls at a time (_pulling, under _gate). The others wait ON _gate, not for a lock the puller holds: what
+    // they wait for can also come another way (a pipe, a put-back, the end, their cancellation), and each of these pulses.
     private readonly object _gate = new();
-    private readonly object _fillGate = new();
+    private bool _pulling;
     private volatile bool _sourceDone;
 
     /// <summary>
@@ -59,6 +60,7 @@ public sealed class StdinCursor
         {
             if (_tap is not null) return false;
             Volatile.Write(ref _tap, tap);
+            Monitor.PulseAll(_gate); // a read that waits its turn at the source reads the pipe instead
             return true;
         }
     }
@@ -191,12 +193,9 @@ public sealed class StdinCursor
         }
     }
 
-    // Whether a pull is still what the reader needs. A reader that waited its turn behind the pump may find the record
-    // already in the tap's pipe: it goes there, instead of waiting for the source's NEXT record (which may never come).
-    private bool NeedsPull(bool pastTap)
-    {
-        lock (_gate) return !_sourceDone && _buffer.First is null && (pastTap || _tap is null);
-    }
+    // Under _gate. Whether a pull is still what the reader needs. A reader that waits its turn behind the pump may have its
+    // record in the tap's pipe: it goes there, instead of waiting for the source's NEXT record (which may never come).
+    private bool NeedsPull(bool pastTap) => !_sourceDone && _buffer.First is null && (pastTap || _tap is null);
 
     /// <summary>Take the next record. Throws <see cref="InvalidOperationException"/> at end of input (as <see cref="Queue{T}"/> does).</summary>
     public object Dequeue()
@@ -205,7 +204,11 @@ public sealed class StdinCursor
     /// <summary>Append a record after everything buffered (eager fill; a lazy source still follows).</summary>
     public void Enqueue(object item)
     {
-        lock (_gate) _buffer.AddLast(item);
+        lock (_gate)
+        {
+            _buffer.AddLast(item);
+            Monitor.PulseAll(_gate);
+        }
     }
 
     /// <summary>Put records back at the FRONT (the unread rest of a record <c>read</c> took one line from), in order.</summary>
@@ -239,6 +242,7 @@ public sealed class StdinCursor
     private void AddInFront(IList<object> items)
     {
         for (int i = items.Count - 1; i >= 0; i--) _buffer.AddFirst(items[i]);
+        Monitor.PulseAll(_gate);
     }
 
     /// <summary>Run when the owning scope ends (<see cref="Close"/>): stops a background producer feeding the source.</summary>
@@ -247,8 +251,12 @@ public sealed class StdinCursor
     /// <summary>End the scope: release the source and stop whatever produces it. Idempotent.</summary>
     public void Close()
     {
-        _sourceDone = true;
-        lock (_gate) _buffer.Clear();
+        lock (_gate)
+        {
+            _sourceDone = true;
+            _buffer.Clear();
+            Monitor.PulseAll(_gate);
+        }
         var close = OnClose;
         OnClose = null;
         try { close?.Invoke(); } catch { /* best effort */ }
@@ -258,10 +266,9 @@ public sealed class StdinCursor
 
     private void FillOne(bool pastTap, CancellationToken ct = default)
     {
-        if (!NeedsPull(pastTap)) return;
-        lock (_fillGate)
+        if (!TakeTurn(pastTap, ct)) return;
+        try
         {
-            if (!NeedsPull(pastTap)) return;
             if (_waitable is not null)
             {
                 // Cancellation propagates out before anything is taken.
@@ -282,6 +289,30 @@ public sealed class StdinCursor
             }
             _sourceDone = true;
             _source.Dispose();
+        }
+        finally
+        {
+            lock (_gate)
+            {
+                _pulling = false;
+                Monitor.PulseAll(_gate);
+            }
+        }
+    }
+
+    // Wait until this thread may pull (true: it must give the turn back), or until no pull is needed any more (false).
+    private bool TakeTurn(bool pastTap, CancellationToken ct)
+    {
+        using var wake = ct.UnsafeRegister(static gate => { lock (gate!) Monitor.PulseAll(gate); }, _gate);
+        lock (_gate)
+        {
+            while (NeedsPull(pastTap))
+            {
+                ct.ThrowIfCancellationRequested();
+                if (!_pulling) return _pulling = true;
+                Monitor.Wait(_gate);
+            }
+            return false;
         }
     }
 }
