@@ -1,16 +1,26 @@
 {
   "name": "dotnet/test",
-  "match": { "command": "dotnet", "args": ["test"] },
-  "keep": [
-    "Failed!",
-    "Passed!",
-    "^\\s*Failed ",
-    ": error ",
-    "\\bFAIL\\b",
-    "Total: \\d",
-    "Assert\\.",
-    "Expected:",
-    "Actual:",
-    "Stack Trace"
+  "match": {
+    "command": "dotnet",
+    "args": [
+      "test"
+    ]
+  },
+  "skip": [
+    "^\\s*$",
+    "^MSBuild version ",
+    "^\\s*Determining projects to restore",
+    "^\\s*All projects are up-to-date for restore",
+    "^\\s*Restored .+ \\(in ",
+    "^\\s*\\S+ -> .+\\.(dll|exe)$",
+    "^Time Elapsed ",
+    "^Test run for ",
+    "^VSTest version ",
+    "^Microsoft \\(R\\) ",
+    "^Copyright \\(C\\) ",
+    "^Starting test execution",
+    "^A total of \\d+ test files",
+    "^\\[xUnit\\.net [^]]+\\]\\s+(Discovering|Discovered|Starting|Finished):",
+    "^\\s+Passed \\S"
   ]
 }

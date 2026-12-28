@@ -1,16 +1,16 @@
 # Compact Output Specification
 
-An opt-in mode that replaces a non-interactive command's raw output stream with a
-**bounded, summarized digest** — built for agent contexts that want a small, scannable
-result instead of thousands of lines. Off by default; faithful streaming is the norm.
+An opt-in mode for agents and CI: a non-interactive command's output without the text that tells nothing. Off by
+default. The rules below come from replaying recorded agent sessions
+([report](../testing/agent-call-corpus-report.md)).
 
 Source files:
-- `src/PsBash.Core/Runtime/OutputCompactor.cs` — the pure summarizer (no I/O).
-- `src/PsBash.Core/Runtime/IpcWorker.cs` — buffers frames and emits the digest.
-- `src/PsBash.Transpiler/Parser/CompactCommandChain.cs` — conservatively
-  classifies eligible parsed command chains.
-- `src/PsBash.Core/Runtime/EnvFlags.cs` — shared truthy-env parsing.
-- `src/PsBash.Shell/Args.cs`, `Program.cs` — CLI flag → env normalization.
+- `src/PsBash.Core/Runtime/Compaction/FilterEngine.cs` — the rules and the choice of a filter (pure, no I/O).
+- `Compaction/OutputCompactor.cs` (cutting a failure, what counts as error text), `CompactionText.cs` (lines, runs),
+  `FilterStage.cs`, `FilterLibrary.cs`, `Filters/*.json` (built-in filters).
+- `src/PsBash.Core/Runtime/IpcWorker.cs` — buffers the frames and prints the result.
+- `src/PsBash.Transpiler/Parser/CompactCommandChain.cs` — recognizes `git add … && git commit … && git push …`.
+- `src/PsBash.Shell/Args.cs`, `Program.cs`, `CompactOverridePolicy.cs` — flag → env, launch-time override.
 
 ---
 
@@ -21,7 +21,7 @@ Source files:
 | `--compact-output` / `--caveman` / `--wenyan` | enable (the latter two are aliases) |
 | `--no-compact-output` | disable, even if the env var is set |
 | `PSBASH_COMPACT_OUTPUT` | enable when truthy (`1`/`true`/`yes`/`on`, via `EnvFlags.IsTruthy`) |
-| `PSBASH_COMPACT_COMMAND` | override the command label shown in the digest header |
+| `PSBASH_COMPACT_COMMAND` | the command as the user typed it; the filter is chosen by it |
 | `PSBASH_COMPACT_ROUTE` | internal opaque route selected by the launcher from a parsed command shape |
 
 **Precedence:** the CLI flag wins over the env var. `Program.cs` resolves
@@ -33,90 +33,55 @@ pipe, script file). The interactive REPL is unaffected.
 
 ---
 
-## 2. The digest format (`OutputCompactor.CompactCommandOutput`)
+## 2. The rules (`FilterEngine.Apply`)
 
-Signature: `CompactCommandOutput(command, exitCode, timedOut, frames, maxLines = 120)`.
+1. **A success keeps every line**, however long, except lines a filter for that program knows as noise. The text is what
+   was asked for: cutting `cat`, `sed -n` or `grep` output cost agents lines they used later.
+2. **A failure never loses its error text** (`OutputCompactor.IsErrorText`), whatever a filter says.
+3. **The result is never longer than the output.** If it would be, the output is passed on byte for byte, each frame to
+   its own stream. There is no header and no stream prefix: the exit status is the process's own.
 
-Output is a header line followed by stream-prefixed body lines:
+Stages:
 
-```
-ps-bash compact-output: exit=1 stdout_lines=12 stderr_lines=3 command="dotnet build"
-[out] Restored /repo/x.csproj
-[err] error CS0103: the name 'Foo' does not exist
-...
-```
+- **Lines.** Frames are cut at `\n`; text without a newline goes on in the next frame of its stream.
+- **Filter** (§3), if the command is one program with a filter.
+- **Runs.** A run of equal lines of one stream becomes the first line and `[the line above N more times]`, where that is
+  shorter.
+- **Cut**, only for a failure (status ≠ 0, or the idle timeout) of a program with a filter, of more than 120 lines: the first 30, the last 60, and
+  every error line with 2 lines before and 6 after it, in order. Each gap reads `[N lines left out]`.
 
-(`timeout=true` is inserted into the header when `timedOut`.)
+A failure of anything else keeps every line: `cat a; grep x b` fails when `x` is not found, and its text is what was
+asked for.
 
-**The header is omitted when the body is lossless**: `exit == 0`, not timed out, no run
-collapsed, and nothing omitted (`maxLines` not exceeded). The header's job is to say what
-the body leaves out (pre-collapse counts, exit status); with nothing left out it would cost
-more tokens than a short result (`echo hi` → `[out] hi`). Empty clean output is the empty
-string. Any non-zero exit, timeout, collapse or omission keeps the header. This applies to
-the generic digest only; command-aware filters (`FilterStage`) always emit it because their
-`keep`/`skip`/`replace` stages drop lines.
+When lines of a failure were left out, the whole output is saved to a file, named on the last line:
+`[full output: …/tee/….log]`.
 
-### Pipeline
-1. **SplitFrames** — each frame's text is normalized (`\r\n`/`\r` → `\n`) and split into
-   lines; a trailing empty line is dropped. stdout/stderr line counts are taken here (the
-   header reports the *pre-collapse* totals).
-2. **CollapseRuns** — a run of consecutive identical lines (same stream + text) collapses
-   to the first line plus `... repeated N more times: <line truncated to 120>`.
-3. **SelectLines** — if `<= maxLines`, keep all. Otherwise:
-   - **failure** (`exitCode != 0` or `timedOut`): take "important" lines (§3) up to
-     `maxLines/2`, then fill the remainder from the tail.
-   - **success**: keep a head of `max(8, maxLines/4)` lines, then a
-     `... omitted N compacted lines ...` marker (`N = max(0, postCollapseLineCount - maxLines)`),
-     then fill from the tail.
-   - A final `Take(maxLines)` hard-caps the result.
+## 3. Filters
 
-### §3 IsImportant
-A line is "important" (surfaced first in the failure path) when it is on **stderr**, or
-its text matches (case-insensitive)
-`error|failed|failure|exception|timeout|denied|fatal|warning`, a `:line(:col)` location,
-`line <n>`, or a stack-frame ` at …(…:n)`.
+A filter (`Filters/*.json`, user and project folders through `FilterLibrary`) names a program and its first arguments. It
+applies only when the output is that program's alone: a single simple command, after any `cd DIR &&` and with at most a
+`2>&1`. A pipeline, a list or another redirect has no filter.
 
----
+Built-in filters only have `skip` rules, for progress and restore lines, passed tests, hints and blank lines. There is
+none for `git diff` or `git log`. `git status` without arguments runs as `git status --porcelain=v1 -b`.
 
-## 3. IpcWorker integration & two intentional departures
+A user's filter may also use `keep`, `replace`, `matchOutput` (success only) and templates; rules 2 and 3 still hold.
+`onFailure` without `{{body}}` is printed before the output, not in place of it. A pattern that is invalid or runs out of
+time drops no line, and where a filter fails altogether the output is passed on as it was.
 
-When `PSBASH_COMPACT_OUTPUT` is truthy, `IpcWorker.QueryAsync` routes every response
-frame into a `List<OutputFrame>` instead of the normal per-frame console/callback write,
-then calls `EmitCompactedOutput` once the command finishes (or on idle-timeout, with
-`exitCode = 124, timedOut = true`). `EmitCompactedOutput` sends the digest to
-`OutputCallback` if set, else `Console.Write`.
+The launcher recognizes a literal `git add … && git commit … && git push …` and sets `PSBASH_COMPACT_ROUTE`; its filter
+drops git's progress lines and keeps the commit's name and the server's answer. Expansions, redirects, environment
+prefixes, other operators or more commands do not match.
 
-Before transpilation, the launcher may classify an exact literal command-chain
-shape and set an opaque compact route independently of the displayed command.
-The initial route is `git add ... && git commit ... && git push ...`: on success
-its three command outputs become one `changes staged, committed, and pushed`
-confirmation. On failure the original framed body is retained. Classification
-requires three literal simple commands joined by `&&`; expansions, redirects,
-environment prefixes, alternate operators, or additional commands do not
-match. The full user source remains the digest header and failure-tee identity.
-Raw PowerShell and non-compact execution never receive a route.
+## 4. How it runs
 
-This deviates from the normal REFACTOR-4 frame routing in two deliberate ways (both
-commented at the buffering site in `IpcWorker.cs`):
+When `PSBASH_COMPACT_OUTPUT` is truthy, `IpcWorker.QueryAsync` buffers every response frame and `EmitCompactedOutput`
+prints the result when the command ends (or on the idle timeout, status 124). So there is no streaming, and the two
+streams keep their text but not the moment it appears. A command that prints more than 32 MB or 200,000 frames is
+streamed unchanged from there on.
 
-1. **No streaming.** Output is held until the command exits, so memory grows with the
-   line count. Only the *emitted* digest is bounded (`maxLines`), **not** the intake
-   buffer — a command that prints gigabytes will buffer all of it. This is acceptable for
-   the opt-in agent use case but is a real large-input risk
-   (cf. `docs/testing/qa-rubric.md` Directive 3, axis 2). Do not enable compact mode for
-   unbounded producers.
-2. **Stderr folds into stdout.** Both streams go into the one buffer (normal mode keeps
-   stderr on `Console.Error`, never folded into `OutputCallback`). The stream distinction
-   is preserved *textually* by the `[out]` / `[err]` prefixes the compactor writes — useful
-   for agents consuming a single combined stream.
+## 5. Notes
 
----
-
-## 4. Notes
-
-- `OutputCompactor` is pure and unit-tested (`PsBash.Core.Tests/Runtime/OutputCompactorTests.cs`);
-  it does no I/O, so failure/large/collapse paths are tested deterministically.
-- `EnvFlags.IsTruthy` is the single truthy-env parser shared by `Program.cs` (launcher)
-  and `IpcWorker` (core) — previously each kept its own copy.
-- The failure path reorders output (important lines pulled to the front); this is a
-  summary, not a faithful transcript. Use normal mode when byte-exact ordering matters.
+- Tests: `PsBash.Core.Tests/Compaction/CompactionRulesTests.cs` (the rules), `FilterEngineTests.cs`, `BuiltinFiltersTests.cs`.
+- `EnvFlags.IsTruthy` is the one parser of truthy variables.
+- To measure a change: `tools/corpus-replay`, layer `compact`.

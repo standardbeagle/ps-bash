@@ -1,15 +1,16 @@
 {
   "name": "cargo/test",
-  "match": { "command": "cargo", "args": ["test"] },
-  "keep": [
-    "test result:",
-    "FAILED",
-    "panicked",
-    "assertion",
-    "^---- .* stdout ----",
-    "error\\[",
-    "^error",
-    "left:",
-    "right:"
+  "match": {
+    "command": "cargo",
+    "args": [
+      "test"
+    ]
+  },
+  "skip": [
+    "^\\s*$",
+    "^\\s*(Compiling|Checking|Fresh|Downloading|Downloaded|Updating|Locking|Blocking) ",
+    "^test .+ \\.\\.\\. ok$",
+    "^running \\d+ tests?$",
+    "^\\s*(Running|Doc-tests) "
   ]
 }

@@ -1,13 +1,13 @@
 {
   "name": "git/commit",
-  "match": { "command": "git", "args": ["commit"] },
-  "onSuccess": "{{body}}",
-  "onFailure": "{{body}}",
+  "match": {
+    "command": "git",
+    "args": [
+      "commit"
+    ]
+  },
   "skip": [
-    "^\\s*\\d+ files? changed",
-    "^ create mode ",
-    "^ delete mode ",
-    "^ rename ",
+    "^ (create|delete) mode ",
     "^\\s*$"
   ]
 }

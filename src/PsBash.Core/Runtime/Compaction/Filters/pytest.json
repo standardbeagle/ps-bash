@@ -1,14 +1,18 @@
 {
   "name": "pytest",
-  "match": { "command": "pytest" },
-  "keep": [
-    "FAILED",
-    "ERROR",
-    "\\d+ (passed|failed|error|skipped)",
-    "^E ",
-    "^_{3,}.*_{3,}$",
-    "short test summary",
-    "assert"
-  ],
-  "skip": ["^platform ", "^rootdir", "^collected ", "^cachedir", "^\\s*$"]
+  "match": {
+    "command": "pytest"
+  },
+  "skip": [
+    "^\\s*$",
+    "^=+ test session starts =+$",
+    "^platform ",
+    "^rootdir",
+    "^configfile",
+    "^cachedir",
+    "^plugins",
+    "^collect(ed|ing) ",
+    "^\\S+\\.py [.sx]+\\s*\\[\\s*\\d+%\\]$",
+    "^\\S+ PASSED\\s*(\\[\\s*\\d+%\\])?$"
+  ]
 }
