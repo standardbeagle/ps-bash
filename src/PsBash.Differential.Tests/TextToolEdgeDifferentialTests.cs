@@ -131,10 +131,9 @@ public class TextToolEdgeDifferentialTests
     public Task DirectoryOperand_HasItsHeaderAndReason(string command) =>
         Eq("cd \"$(mktemp -d)\"; mkdir d; printf '1\\n2\\n' > a; " + command);
 
-    /// <summary>A directory's own size, checked inside the script: it depends on the filesystem.</summary>
     /// <summary>A link is listed as a link, with its target, also one to a directory (it was shown as that directory).</summary>
     [SkippableTheory]
-    [InlineData("ls -l . | awk 'NR > 1 { print $1, $5, $9, $10, $11 }' | cut -c1,11-")]
+    [InlineData("ls -l . | awk 'NR > 1 { print $1, $1 ~ /^d/ ? \"size\" : $5, $9, $10, $11 }' | cut -c1,11-")]
     [InlineData("ls -lF | awk 'NR > 1 { print $9, $10, $11 }'; ls -lp | awk 'NR > 1 { print $9, $10, $11 }'")]
     [InlineData("ls -l file dir none | awk '{ print substr($1, 1, 1), $9, $10, $11 }'")]
     [InlineData("ls; ls -F; ls -p; ls --group-directories-first")]
@@ -157,6 +156,7 @@ public class TextToolEdgeDifferentialTests
             + "ln -s real dir; ln -s plain file; ln -s gone none; ln -s real/in deep; " + list);
     }
 
+    /// <summary>A directory's own size, checked inside the script: it depends on the filesystem.</summary>
     [SkippableFact]
     public Task LsDirectorySize_IsTheFilesystems() => Eq(
         "cd \"$(mktemp -d)\"; mkdir d; for i in $(seq 1 300); do : > d/a_long_name_that_fills_the_directory_$i; done; "
