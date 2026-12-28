@@ -3,7 +3,7 @@
 Per-subsystem deep references. Browse here; the few auto-loaded ones are `@`-linked in CLAUDE.md.
 Nav starts at /CODE_MAP.md. Keep this index complete — a guard test fails on any unlisted spec.
 
-- [agent-output.md](agent-output.md) — long shell results shortened for agents by a Claude Code hook (`tools/agent-output`, on trial)
+- [agent-output.md](agent-output.md) — long shell results shortened for agents by a Claude Code hook (`tools/agent-output`, tried, not in use)
 - [architecture-overview.md](architecture-overview.md) — Architecture Overview
 - [atuin-adapter.md](atuin-adapter.md) — Atuin Plugin Adapter Design
 - [autosuggestions.md](autosuggestions.md) — Fish-Style Autosuggestions
