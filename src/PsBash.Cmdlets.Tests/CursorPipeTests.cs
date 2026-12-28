@@ -77,6 +77,187 @@ public class CursorPipeTests
         }
     }
 
+    // REGRESSION: `seq 5 | { /bin/sleep 1 & read a; read b; }` gave a= b=1 (bash: a=1 b=2): the read saw no pipe, the
+    // background program's pipe came and took the records, and the read then found the cursor empty and done. The source
+    // here is that moment: while the read waits for it, the pipe attaches and has the input.
+    [Fact]
+    public void ARead_WhosePipeComesWhileItLooks_ReadsThePipe()
+    {
+        var source = new SourceMovedIntoAPipe();
+        var cursor = new StdinCursor(source);
+        source.Cursor = cursor;
+        Assert.True(cursor.TryDequeue(out var record), "end of input, with the input in the pipe");
+        Assert.Equal("1", record);
+    }
+
+    [Fact]
+    public void ACount_WhosePipeComesWhileItLooks_CountsThePipe()
+    {
+        var source = new SourceMovedIntoAPipe();
+        var cursor = new StdinCursor(source);
+        source.Cursor = cursor;
+        Assert.Equal(1, cursor.Count);
+    }
+
+    // A read that waits its turn at the source behind the pump: when its turn comes the record is in the pipe, and the
+    // source may stay silent for good (`{ echo 1; sleep 100; } | { prog & read a; }`).
+    [Fact]
+    public void ARead_WhoseTurnAtTheSourceComesAfterThePump_ReadsThePipe()
+    {
+        var source = new SourceThePumpIsAt();
+        var cursor = new StdinCursor(source);
+        object? record = null;
+        var read = new Thread(() => cursor.TryDequeue(out record)) { IsBackground = true };
+        source.WhileThePumpPulls = () =>
+        {
+            read.Start();
+            Assert.True(SpinWait.SpinUntil(() => read.ThreadState.HasFlag(System.Threading.ThreadState.WaitSleepJoin), TimeSpan.FromSeconds(30)),
+                "the read never waited for its turn at the source");
+            Assert.True(cursor.TryAttachTap(new SourceMovedIntoAPipe()));
+        };
+        Assert.Throws<OperationCanceledException>(() => cursor.TryTakeUpstream(CancellationToken.None, out _));
+        Assert.True(read.Join(TimeSpan.FromSeconds(30)), "the read did not end");
+        Assert.False(source.AskedAgain, "the read waited for the source's next record, with one in the pipe");
+        Assert.Equal("1", record);
+    }
+
+    // The pump does not leave the source between two records: with the first in the pipe it is back there at once, and the
+    // source may stay silent for good. The read must not need its turn to find the pipe.
+    [Fact]
+    public void ARead_WaitingBehindAPumpThatStaysAtTheSource_ReadsThePipe()
+    {
+        using var stop = new CancellationTokenSource();
+        var source = new SilentSource();
+        var cursor = new StdinCursor(source);
+        var pump = InThread(() => cursor.TryTakeUpstream(stop.Token, out _));
+        Assert.True(source.Asked.Wait(TimeSpan.FromSeconds(30)), "the pump never came to the source");
+        object? record = null;
+        var read = InThread(() => cursor.TryDequeue(out record));
+        AssertWaits(read);
+        Assert.True(cursor.TryAttachTap(new SourceMovedIntoAPipe()));
+        Assert.True(read.Join(TimeSpan.FromSeconds(30)), "the read waits for the source, with its record in the pipe");
+        Assert.Equal("1", record);
+        Assert.True(pump.IsAlive, "the pump left the source: the test shows nothing");
+        stop.Cancel();
+        Assert.True(pump.Join(TimeSpan.FromSeconds(30)), "the pump did not stop");
+    }
+
+    // The end of a program's pipe stops its pump and waits for it: also when another reader is at the silent source.
+    [Fact]
+    public void ATake_WaitingBehindAnotherReader_CanBeCancelled()
+    {
+        using var stopReader = new CancellationTokenSource();
+        using var stopPump = new CancellationTokenSource();
+        var source = new SilentSource();
+        var cursor = new StdinCursor(source);
+        var reader = InThread(() => cursor.TryDequeue(stopReader.Token, out _));
+        Assert.True(source.Asked.Wait(TimeSpan.FromSeconds(30)), "the reader never came to the source");
+        var pump = InThread(() => cursor.TryTakeUpstream(stopPump.Token, out _));
+        AssertWaits(pump);
+        stopPump.Cancel();
+        Assert.True(pump.Join(TimeSpan.FromSeconds(30)), "the pump waits on, although it was cancelled");
+        Assert.True(reader.IsAlive, "the reader left the source: the test shows nothing");
+        stopReader.Cancel();
+        Assert.True(reader.Join(TimeSpan.FromSeconds(30)), "the reader did not stop");
+    }
+
+    private static Thread InThread(Action body)
+    {
+        var thread = new Thread(() => { try { body(); } catch (OperationCanceledException) { } }) { IsBackground = true };
+        thread.Start();
+        return thread;
+    }
+
+    private static void AssertWaits(Thread thread) =>
+        Assert.True(SpinWait.SpinUntil(() => thread.ThreadState.HasFlag(System.Threading.ThreadState.WaitSleepJoin), TimeSpan.FromSeconds(30)),
+            "the thread never waited for its turn at the source");
+
+    // The same with the real pipe and a program that comes at any moment.
+    [Fact]
+    public async Task ReadsBesideAStartingProgram_KeepTheOrder()
+    {
+        for (int round = 0; round < 3000; round++)
+        {
+            var cursor = Lines("1", "2", "3", "4", "5");
+            using var start = new Barrier(2);
+            var program = Task.Run(() =>
+            {
+                start.SignalAndWait();
+                return NativeStdinBridge.ForChild(cursor);
+            });
+            start.SignalAndWait();
+            var got = new List<string>();
+            for (int i = 0; i < 3; i++)
+                got.Add(cursor.TryDequeue(out var record) ? BashRuntime.GetBashText(record) : "<end>");
+            (await program.WaitAsync(TimeSpan.FromSeconds(60)))!.Exit();
+            got.AddRange(ReadAll(cursor));
+            Assert.True(got.SequenceEqual(["1", "2", "3", "4", "5"]), $"round {round}: {string.Join(' ', got)}");
+        }
+    }
+
+    // Nothing comes, until the wait is cancelled.
+    private sealed class SilentSource : IStdinRecordSource
+    {
+        public ManualResetEventSlim Asked { get; } = new();
+
+        public bool TryReadNext(CancellationToken ct, out object? record)
+        {
+            record = null;
+            Asked.Set();
+            ct.WaitHandle.WaitOne();
+            throw new OperationCanceledException(ct);
+        }
+
+        public void Dispose() { }
+    }
+
+    // The first pull is the pump's; it ends with the source's turn free, nothing buffered and the source not done.
+    private sealed class SourceThePumpIsAt : IStdinRecordSource
+    {
+        private bool _pulled;
+        public Action? WhileThePumpPulls { get; set; }
+        public bool AskedAgain { get; private set; }
+
+        public bool TryReadNext(CancellationToken ct, out object? record)
+        {
+            record = null;
+            if (_pulled)
+            {
+                AskedAgain = true;
+                return false;
+            }
+            _pulled = true;
+            WhileThePumpPulls!();
+            throw new OperationCanceledException();
+        }
+
+        public void Dispose() { }
+    }
+
+    private sealed class SourceMovedIntoAPipe : IStdinRecordSource, IStdinTap
+    {
+        public StdinCursor? Cursor { get; set; }
+
+        public bool TryReadNext(CancellationToken ct, out object? record)
+        {
+            Assert.True(Cursor!.TryAttachTap(this));
+            record = null;
+            return false;
+        }
+
+        public bool? TryTake(out object? record)
+        {
+            record = "1";
+            return true;
+        }
+
+        public bool? HasNext() => true;
+
+        public bool TryPushFront(IList<object> items) => true;
+
+        public void Dispose() { }
+    }
+
     // Two programs reading one stdin read one pipe: what the first left is the second's, the rest goes back after both.
     // REGRESSION: `echo hi | { /usr/bin/cat & wait; }` printed nothing (the job's program kept the process stdin).
     [SkippableFact]

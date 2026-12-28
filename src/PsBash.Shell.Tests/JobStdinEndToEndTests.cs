@@ -81,6 +81,12 @@ public class JobStdinEndToEndTests
             $"printf 'a\\nb\\nc\\n' | while read x; do {Short} & printf '%s' \"$x\"; [ $x = c ] && echo || printf ' '; done; wait; "
             + $"seq 5 | {{ {Short} & read a; read b; echo \"a=$a b=$b\"; wait; }}", null));
 
+    // REGRESSION: the shell's read looked for the program's pipe just before it came, then found the input gone: a= b=1.
+    [SkippableFact]
+    public async Task ShellReads_WhileABackgroundProgramStarts_GetTheInput()
+        => Assert.Equal(Expected("a=1 b=2"), await RunAsync(
+            Repeat($"seq 5 | {{ {Quick} & read a; read b; echo \"a=$a b=$b\"; wait; }}"), null));
+
     // REGRESSION: a program `env` or `command` runs read the process stdin, not the compound's (bash: in1, in2, in3).
     [SkippableFact]
     public async Task EnvsAndCommandsProgram_ReadsTheCompoundsStdin()

@@ -1,0 +1,133 @@
+// A shell's read beside a background program that starts (`seq 5 | { sleep 1 & read a; read b; }`).
+//
+// The input lies in the cursor's buffer until a program needs it. Then a pipe is attached and its pump moves the input there.
+// The shell's read looks for a pipe first and takes from the buffer when there is none.
+//
+// The protection (src/PsBash.Transpiler/StdinCursor.cs, Take): "no pipe" and what the buffer holds are seen in ONE step, so an
+// empty buffer means end of input only while no pipe is attached; otherwise the read goes to the pipe (`turnToPipe`).
+// The first variant trusts the earlier look, as 0.15.18 did: a= b=1 instead of a=1 b=2.
+// The same step decides whether to wait at the source (NeedsPull). The second variant waits there whatever has attached:
+// the read hangs on a silent source with its record in the pipe.
+// One reader is at the source at a time; the others wait their turn (`queue`). An attached pipe wakes them (TryAttachTap,
+// TakeTurn). In the third variant only the turn itself does, and the pump need never give it up: the same hang.
+//
+// Not in the model: more than one record, and the teardown that puts the rest back.
+// The same steps with the real cursor and pipe: Cmdlets.Tests/CursorPipeTests; a real shell: Shell.Tests/JobStdinEndToEndTests.
+//
+//   statewalk check models/races/stdin-tap.kdl --variants    exit 0
+model "stdin-tap"
+fixture "one-record-unread"
+
+actor "shell" role="shell"
+actor "program" role="program"
+
+machine "Pipe" {
+    state "None" initial=#true terminal=#true observe="no program reads the input"
+    state "Attached" terminal=#true observe="a program holds the input's pipe"
+    instance "p"
+
+    action "attach" environment=#true description="a background program starts (CursorPipe.Hold)" {
+        move from="None" to="Attached"
+        roles "program"
+    }
+}
+
+machine "Input" {
+    state "Buffered" initial=#true observe="the record is in the cursor's buffer, or the next pull brings it"
+    state "Piped" terminal=#true observe="the pump has moved it into the pipe"
+    state "Taken" terminal=#true observe="the shell's read has it"
+    instance "i"
+
+    action "pump" environment=#true description="the pump moves the record into the pipe" {
+        move from="Buffered" to="Piped"
+        roles "program"
+        requires "p is Attached" bound=#true
+    }
+}
+
+machine "Read" {
+    state "Start" initial=#true observe="the shell's read begins"
+    state "SawNoPipe" observe="it has looked and seen no pipe"
+    state "Queued" observe="another reader is at the source, and it waits its turn there"
+    state "AtPipe" observe="it reads the pipe"
+    state "Got" terminal=#true observe="it has the record"
+    state "FalseEnd" terminal=#true observe="it reported end of input with the record unread"
+    state "WaitsPastIt" terminal=#true observe="it waits for the source's next record with this one unread in the pipe"
+    instance "r"
+
+    action "look" environment=#true description="no pipe is attached" {
+        move from="Start" to="SawNoPipe"
+        roles "shell"
+        requires "p is None" bound=#true
+    }
+    action "seePipe" environment=#true description="a pipe is attached" {
+        move from="Start" to="AtPipe"
+        roles "shell"
+        requires "p is Attached" bound=#true
+    }
+    action "takeBuffered" environment=#true description="still no pipe, and the buffer has the record" {
+        move from="SawNoPipe" to="Got"
+        roles "shell"
+        requires "p is None and i is Buffered" bound=#true
+        effect instance="i" from="Buffered" to="Taken"
+    }
+    action "turnToPipe" environment=#true description="a pipe has come since the look" {
+        move from="SawNoPipe" to="AtPipe"
+        roles "shell"
+        requires "p is Attached" bound=#true
+    }
+    action "queue" environment=#true description="still no pipe, nothing buffered, and the source is taken" {
+        move from="SawNoPipe" to="Queued"
+        roles "shell"
+        requires "p is None" bound=#true
+    }
+    action "takeTurn" environment=#true description="its turn comes, or a record does, and there is still no pipe" {
+        move from="Queued" to="SawNoPipe"
+        roles "shell"
+        requires "p is None" bound=#true
+    }
+    action "wokenByPipe" environment=#true description="the pipe that attaches wakes it" {
+        move from="Queued" to="AtPipe"
+        roles "shell"
+        requires "p is Attached" bound=#true
+    }
+    action "takePiped" environment=#true description="the record comes through the pipe" {
+        move from="AtPipe" to="Got"
+        roles "shell"
+        requires "i is Piped" bound=#true
+        effect instance="i" from="Piped" to="Taken"
+    }
+}
+
+invariant "no-end-of-input-while-a-record-is-unread" "count(Read, FalseEnd) == 0"
+invariant "no-wait-at-the-source-while-a-record-is-unread" "count(Read, WaitsPastIt) == 0"
+
+variant "trusts-the-first-look" expect="no-end-of-input-while-a-record-is-unread" description="an empty buffer is end of input, whatever has attached since the look" {
+    add "Read" {
+        action "end" environment=#true description="the buffer is empty: end of input" {
+            move from="SawNoPipe" to="FalseEnd"
+            roles "shell"
+            requires "i is Piped" bound=#true
+        }
+    }
+}
+
+variant "waits-at-the-source" expect="no-wait-at-the-source-while-a-record-is-unread" description="an empty buffer means wait for the source, whatever has attached since the look" {
+    add "Read" {
+        action "wait" environment=#true description="the buffer is empty: wait for the next record" {
+            move from="SawNoPipe" to="WaitsPastIt"
+            roles "shell"
+            requires "i is Piped" bound=#true
+        }
+    }
+}
+
+variant "sleeps-through-the-attach" expect="no-wait-at-the-source-while-a-record-is-unread" description="only its turn at the source ends the wait, and the pump keeps the source" {
+    add "Read" {
+        action "sleepOn" environment=#true description="the pump is back at the silent source before its turn comes" {
+            move from="Queued" to="WaitsPastIt"
+            roles "shell"
+            requires "i is Piped" bound=#true
+        }
+    }
+}
