@@ -34,7 +34,16 @@ internal sealed class LauncherStdinFeed : IDisposable
     private readonly ChunkQueue _chunks = new(MaxMemoryBytes);
     private readonly CancellationToken _ct;
 
+    private Action? _askLauncher;
+
     internal LauncherStdinFeed(CancellationToken ct) => _ct = ct;
+
+    /// <summary>
+    /// Run once, before the first wait for input: asks the launcher to start forwarding
+    /// (<see cref="HostProtocol.StdinWantedSentinel"/>). A command that never reads its stdin never asks, and the launcher
+    /// then leaves that stdin to whoever shares it.
+    /// </summary>
+    internal Action? AskLauncher { init => _askLauncher = value; }
 
     /// <summary>The cursor the command reads (<c>$global:__BashStdIn</c>).</summary>
     internal StdinCursor CreateCursor() => new(new RecordSource(this)) { IsShellStdin = true };
@@ -106,6 +115,8 @@ internal sealed class LauncherStdinFeed : IDisposable
                     linked = CancellationTokenSource.CreateLinkedTokenSource(ct, _feed._ct);
                     token = linked.Token;
                 }
+                token.ThrowIfCancellationRequested(); // a stopped reader takes nothing, so it must not ask either
+                Interlocked.Exchange(ref _feed._askLauncher, null)?.Invoke();
                 if (!_feed._chunks.TryTake(out var taken, token)) return false;
                 chunk = taken!;
                 return true;

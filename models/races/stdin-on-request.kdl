@@ -1,0 +1,71 @@
+// The stdin a ps-bash launcher shares with whoever started it (`while read -r f; do ps-bash -c ...; done < list`).
+//
+// What the launcher reads from it is gone for the others, so it may read only for a command that reads its stdin itself. Which
+// command does cannot be told beforehand: `read x <<< q` reads its own input, `read x < "$f"` the shell's when f is /dev/stdin.
+//
+// The protection: the host asks at the command's first read (LauncherStdinFeed.AskLauncher, `<<<STDIN-WANTED>>>`), and the
+// launcher forwards only then (IpcWorker, StartStdinPump). The variant forwards when the command starts, as 0.15.18 did.
+//
+// Not in the model: how much is taken. Once asked, the launcher forwards all there is, also for a single `read`.
+// The same with a real launcher: Shell.Tests/LauncherStdinEndToEndTests.
+//
+//   statewalk check models/races/stdin-on-request.kdl --variants    exit 0
+model "stdin-on-request"
+fixture "launcher-and-host"
+
+actor "launcher" role="launcher"
+actor "script" role="script"
+
+machine "Request" {
+    state "None" initial=#true terminal=#true observe="the host has not asked for stdin"
+    state "Asked" terminal=#true observe="the host has asked for stdin"
+    instance "q"
+}
+
+machine "SharedStdin" {
+    state "Untouched" initial=#true terminal=#true observe="the launcher has read nothing of it"
+    state "Forwarded" terminal=#true observe="the launcher reads it for a command that wants it"
+    state "TakenUnasked" terminal=#true observe="the launcher has read what no command wanted"
+    instance "s"
+
+    action "forward" environment=#true description="the launcher starts to forward its stdin" {
+        move from="Untouched" to="Forwarded"
+        roles "launcher"
+        requires "q is Asked" bound=#true
+    }
+}
+
+machine "Script" {
+    state "Sent" initial=#true observe="the launcher has sent the script"
+    state "Running" observe="the script runs and has not read its stdin"
+    state "Waiting" observe="a command of the script waits for its stdin"
+    state "Fed" observe="that command has its input"
+    state "Ended" terminal=#true observe="the script has ended"
+    instance "c"
+
+    action "start" environment=#true description="the host starts the script" {
+        move from="Sent" to="Running"
+        roles "script"
+    }
+    action "read" environment=#true description="a command reads the shell's stdin for the first time" {
+        move from="Running" to="Waiting"
+        roles "script"
+        effect instance="q" from="None" to="Asked"
+    }
+    action "get" environment=#true description="the forwarded input reaches it" {
+        move from="Waiting" to="Fed"
+        roles "script"
+        requires "s is Forwarded" bound=#true
+    }
+    action "finish" environment=#true description="the script ends" {
+        move from="Running" to="Ended"
+        move from="Fed" to="Ended"
+        roles "script"
+    }
+}
+
+invariant "stdin-nobody-read-is-left" "count(SharedStdin, TakenUnasked) == 0"
+
+variant "forward-at-the-start" expect="stdin-nobody-read-is-left" description="the launcher forwards as soon as the script starts" {
+    add "Script.start" { effect instance="s" from="Untouched" to="TakenUnasked"; }
+}
