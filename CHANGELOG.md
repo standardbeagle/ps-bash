@@ -30,9 +30,6 @@ or `case` that ends in such a pipeline. The status is that of the last stage, as
 now takes its stdin only when a command reads it, or a program is started that could. Such a command still takes all of it: give it
 `< /dev/null`.
 
-**`read` beside a starting background program gets the input.** In `seq 5 | { sleep 1 & read a; read b; }` a `read` now and then reported
-the end of the input, or waited for more although its line was there.
-
 **More scripts parse.** `for s in todo doing done` with reserved words, `{`, `}` or `!` in the list, a quoted parenthesis inside
 `$(( $(grep -c '(' f) - 1 ))`, and `true && P="a ( b"` were refused.
 
