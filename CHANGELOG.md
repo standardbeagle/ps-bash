@@ -6,6 +6,53 @@ the most recent releases to stay under the PSGallery ReleaseNotes size cap; this
 file is the complete history. See also the GitHub releases:
 https://github.com/standardbeagle/ps-bash/releases
 
+## v0.15.19
+
+**An install for all users on Windows.** `install.ps1 -AllUsers`, run as administrator, installs ps-bash under Program Files and adds it to
+the `PATH` of all users. Use it if you run ps-bash as administrator. The default install stays as it is, in your own folder.
+
+**ps-bash started as administrator on Windows keeps its module files under Program Files.** They are in `%ProgramFiles%\ps-bash-modules`. It
+keeps no cache of transpiled scripts and no index of module commands on disk, so its first unknown command is slower. Nothing changes for
+ps-bash started normally, or on Linux and macOS.
+
+**Compact output keeps what a command was asked for.** This concerns the opt-in `--compact-output`. A success now keeps every line, except
+progress and similar lines that a filter for that program knows; it used to be cut to a head and a tail. A failure never loses its error
+text. The header line and the `[out]` and `[err]` marks are gone, and a result that would not be shorter is printed as it was. If you read
+those marks in a script, change it.
+
+**A group or pipeline is judged by its own status.** `cat nofile 2>/dev/null | head -5 || echo X` printed `X`, and so did a group, loop, `if`
+or `case` that ends in such a pipeline. The status is that of the last stage, as in bash.
+
+**`read` and `while read` split a line the same way.** The loop ignored backslashes without `-r`, and an `IFS` that was not a literal word.
+`local IFS=,` had no effect, and `local IFS; IFS=,` changed the caller's. NUL bytes in the input are skipped, as in bash.
+
+**A loop around `ps-bash -c` keeps its list.** `while read -r f; do ps-bash -c 'read x <<< q'; done < list` ended after one round. ps-bash
+now takes its stdin only when a command reads it, or a program is started that could. Such a command still takes all of it: give it
+`< /dev/null`.
+
+**More scripts parse.** `for s in todo doing done` with reserved words, `{`, `}` or `!` in the list, a quoted parenthesis inside
+`$(( $(grep -c '(' f) - 1 ))`, and `true && P="a ( b"` were refused.
+
+**`head`, `tail`, `sort` and `uniq` read `<( )` as a file.** They took the producer's lines for file names.
+
+**A child's errors go where the redirect says.** `... | xargs grep x 2>/dev/null` still printed them, and `2>f` left `f` empty. The same held for
+the programs `find` starts.
+
+**`sed` works through its commands as GNU sed does.** A range was worked out from the unchanged input lines, so an earlier `s` or `d` did not
+change where it began. `addr,+N` and `addr,~N` work. `D`, `N`, `q` and the hold space with `-s` and `-i` follow GNU. Text after a one-letter
+command is an error.
+
+**`awk` reads `RS`, `ARGV`, `ARGC` and `var=value` operands.** They were ignored or taken for files. `nextfile` goes to the next file, output
+without a final newline gets none, and `RS="\r\n"` cuts input with Windows line ends.
+
+**`ls` shows a link as a link, with its target.** `ls -l` showed a link to a folder as that folder. `link/` and `.` are the folder itself. `ls`
+shows a folder's real size and follows `LC_ALL`.
+
+**A command that is given a folder to read says `Is a directory`.**
+
+**Smaller:** `rg` and `paste -s` with an empty pipe read that pipe; `rg` searched the folder. `fold` counts bytes and gives a tab its width, `grep -c x DIR`
+shows its count, and `find -printf` shows times to the last digit.
+
 ## v0.15.18
 
 0.15.16 and 0.15.17 were tagged but never published; their changes are the ones listed here.
