@@ -26,6 +26,10 @@ or `case` that ends in such a pipeline. The status is that of the last stage, as
 **`read` and `while read` split a line the same way.** The loop ignored backslashes without `-r`, and an `IFS` that was not a literal word.
 `local IFS=,` had no effect, and `local IFS; IFS=,` changed the caller's. NUL bytes in the input are skipped, as in bash.
 
+**A loop around `ps-bash -c` keeps its list.** `while read -r f; do ps-bash -c 'read x <<< q'; done < list` ended after one round. ps-bash
+now takes its stdin only when a command reads it, or a program is started that could. Such a command still takes all of it: give it
+`< /dev/null`.
+
 **More scripts parse.** `for s in todo doing done` with reserved words, `{`, `}` or `!` in the list, a quoted parenthesis inside
 `$(( $(grep -c '(' f) - 1 ))`, and `true && P="a ( b"` were refused.
 
