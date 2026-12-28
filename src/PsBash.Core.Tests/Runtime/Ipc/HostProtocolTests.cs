@@ -937,4 +937,40 @@ public class HostProtocolTests
             Assert.EndsWith(">>>", sentinel);
         }
     }
+
+    /// <summary>Protocol 5: the host's request for the launcher's stdin, exact wire form, never mistaken for base64 data.</summary>
+    [Fact]
+    public async Task WriteStdinWanted_EmitsExpectedWireBytes()
+    {
+        await using var ms = new MemoryStream();
+        await HostProtocol.WriteStdinWantedAsync(ms);
+        Assert.Equal("<<<STDIN-WANTED>>>\n", Utf8NoBom.GetString(ms.ToArray()));
+        Assert.DoesNotMatch("^[A-Za-z0-9+/=]+$", HostProtocol.StdinWantedSentinel);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ReadResponse_StdinWanted_ReachesItsCallbackAndIsNeverData(bool withCallback)
+    {
+        await using var ms = new MemoryStream();
+        await HostProtocol.WriteStartedAsync(ms);
+        await HostProtocol.WriteResponseLineAsync(ms, "before");
+        await HostProtocol.WriteStdinWantedAsync(ms);
+        await HostProtocol.WriteResponseLineAsync(ms, HostProtocol.StdinWantedSentinel); // the same text as OUTPUT is data
+        await HostProtocol.WriteExitAsync(ms, 3);
+        ms.Position = 0;
+
+        var seen = new List<string>();
+        var exit = await HostProtocol.ReadResponseAsync(
+            ms, (line, _) => seen.Add(line), () => seen.Add("started"), default,
+            withCallback ? () => seen.Add("wanted") : null);
+
+        Assert.Equal(3, exit);
+        Assert.Equal(
+            withCallback
+                ? new[] { "started", "before", "wanted", HostProtocol.StdinWantedSentinel }
+                : new[] { "started", "before", HostProtocol.StdinWantedSentinel },
+            seen);
+    }
 }
