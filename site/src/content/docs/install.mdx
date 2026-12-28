@@ -53,6 +53,18 @@ read the script before it runs, download it first (as in the pinned-release exam
     your user `PATH` (`-NoAddToPath` skips it). On an upgrade, the old directory is moved aside to
     `%LOCALAPPDATA%\ps-bash.previous-<id>` before the new one takes its place.
 
+    #### For all users, or to run ps-bash as administrator
+
+    The default folder is your own. If you run ps-bash as administrator, or want it for everybody who uses the
+    computer, start PowerShell 7 as administrator and install with `-AllUsers`:
+
+    ```powershell
+    & ([scriptblock]::Create((irm https://raw.githubusercontent.com/standardbeagle/ps-bash/main/install.ps1))) -AllUsers
+    ```
+
+    The package goes to `%ProgramFiles%\ps-bash`, which only administrators can change, and that directory is added to
+    the `PATH` of all users. `-InstallDir` cannot be used with it.
+
     To install a specific release, save the script and pass `-Version`:
 
     ```powershell
@@ -262,7 +274,8 @@ Removing the program and removing your data are separate steps.
    set on its own does not end with its launcher, only after those idle minutes. A session made with
    `ps-bash session start NAME` stays up through 24 hours of silence by default (`--idle-secs N` changes it);
    `ps-bash session stop NAME` ends it at once. See [named sessions](/ps-bash/agents/sessions/).
-2. Delete the package: `%LOCALAPPDATA%\ps-bash` (and any `ps-bash.previous-*` beside it) on Windows;
+2. Delete the package: `%LOCALAPPDATA%\ps-bash` (and any `ps-bash.previous-*` beside it) on Windows, or
+   `%ProgramFiles%\ps-bash` and `%ProgramFiles%\ps-bash-modules` as administrator after an install with `-AllUsers`;
    `~/.local/opt/ps-bash` and `~/.local/bin/ps-bash` on Linux and macOS. Remove the `PATH` entry the installer
    added.
 3. Remove the PowerShell module, if you installed it. Delete the `Import-Module PsBash` line from your
