@@ -283,7 +283,9 @@ attaches a tap to the cursor (`StdinCursor.TryAttachTap`) and starts one pump th
 anonymous pipe; the program gets the pipe's read end. While the tap is attached, EVERY read of the cursor goes through
 it: the shell's `read`, `Count`, `PushFront` and a cmdlet's `TryDequeue` read the pipe the programs read (byte at a
 time, so a `read` takes one line and leaves the rest for the next reader, as bash's `read` on a pipe). Only the pipe
-reads the cursor past its tap (`TryTakeUpstream`/`PushFrontUpstream`).
+reads the cursor past its tap (`TryTakeUpstream`/`PushFrontUpstream`). "No tap" and the take, count or put-back that
+follows from it are one step under the cursor's lock: a tap that attached in between had the pump move the records away,
+and the shell's `read` reported an end of input that was not there. Model: `models/races/stdin-tap.kdl`.
 
 **Holders and teardown.** A second program, a job's program, `env`/`command`/`time`'s program: each holds the SAME pipe
 (holder count). A shell read while programs hold it counts as a reader. The last one out tears down: cancel the pump,

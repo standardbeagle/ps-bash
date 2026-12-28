@@ -77,6 +77,75 @@ public class CursorPipeTests
         }
     }
 
+    // REGRESSION: `seq 5 | { /bin/sleep 1 & read a; read b; }` gave a= b=1 (bash: a=1 b=2): the read saw no pipe, the
+    // background program's pipe came and took the records, and the read then found the cursor empty and done. The source
+    // here is that moment: while the read waits for it, the pipe attaches and has the input.
+    [Fact]
+    public void ARead_WhosePipeComesWhileItLooks_ReadsThePipe()
+    {
+        var source = new SourceMovedIntoAPipe();
+        var cursor = new StdinCursor(source);
+        source.Cursor = cursor;
+        Assert.True(cursor.TryDequeue(out var record), "end of input, with the input in the pipe");
+        Assert.Equal("1", record);
+    }
+
+    [Fact]
+    public void ACount_WhosePipeComesWhileItLooks_CountsThePipe()
+    {
+        var source = new SourceMovedIntoAPipe();
+        var cursor = new StdinCursor(source);
+        source.Cursor = cursor;
+        Assert.Equal(1, cursor.Count);
+    }
+
+    // The same with the real pipe and a program that comes at any moment.
+    [Fact]
+    public async Task ReadsBesideAStartingProgram_KeepTheOrder()
+    {
+        for (int round = 0; round < 3000; round++)
+        {
+            var cursor = Lines("1", "2", "3", "4", "5");
+            using var start = new Barrier(2);
+            var program = Task.Run(() =>
+            {
+                start.SignalAndWait();
+                return NativeStdinBridge.ForChild(cursor);
+            });
+            start.SignalAndWait();
+            var got = new List<string>();
+            for (int i = 0; i < 3; i++)
+                got.Add(cursor.TryDequeue(out var record) ? BashRuntime.GetBashText(record) : "<end>");
+            (await program.WaitAsync(TimeSpan.FromSeconds(60)))!.Exit();
+            got.AddRange(ReadAll(cursor));
+            Assert.True(got.SequenceEqual(["1", "2", "3", "4", "5"]), $"round {round}: {string.Join(' ', got)}");
+        }
+    }
+
+    private sealed class SourceMovedIntoAPipe : IStdinRecordSource, IStdinTap
+    {
+        public StdinCursor? Cursor { get; set; }
+
+        public bool TryReadNext(CancellationToken ct, out object? record)
+        {
+            Assert.True(Cursor!.TryAttachTap(this));
+            record = null;
+            return false;
+        }
+
+        public bool? TryTake(out object? record)
+        {
+            record = "1";
+            return true;
+        }
+
+        public bool? HasNext() => true;
+
+        public bool TryPushFront(IList<object> items) => true;
+
+        public void Dispose() { }
+    }
+
     // Two programs reading one stdin read one pipe: what the first left is the second's, the rest goes back after both.
     // REGRESSION: `echo hi | { /usr/bin/cat & wait; }` printed nothing (the job's program kept the process stdin).
     [SkippableFact]

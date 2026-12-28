@@ -40,6 +40,7 @@ public sealed class StdinCursor
     public bool IsShellStdin { get; init; }
 
     // While a program reads this input, it is in a pipe (IStdinTap, `CursorPipe`) and every take reads that pipe.
+    // Set and cleared under _gate, so that "no pipe" and what is then done to the buffer are ONE step (Take).
     private IStdinTap? _tap;
 
     /// <summary>
@@ -52,10 +53,22 @@ public sealed class StdinCursor
     public IStdinTap? Tap => Volatile.Read(ref _tap);
 
     /// <summary>Make <paramref name="tap"/> this input's pipe; false when one is already attached.</summary>
-    public bool TryAttachTap(IStdinTap tap) => Interlocked.CompareExchange(ref _tap, tap, null) is null;
+    public bool TryAttachTap(IStdinTap tap)
+    {
+        lock (_gate)
+        {
+            if (_tap is not null) return false;
+            Volatile.Write(ref _tap, tap);
+            return true;
+        }
+    }
 
     /// <summary>Detach <paramref name="tap"/> (after its unread rest is back in front); a no-op for another tap.</summary>
-    public void DetachTap(IStdinTap tap) => Interlocked.CompareExchange(ref _tap, null, tap);
+    public void DetachTap(IStdinTap tap)
+    {
+        lock (_gate)
+            if (ReferenceEquals(_tap, tap)) Volatile.Write(ref _tap, null);
+    }
 
     /// <summary>An empty cursor, filled by <see cref="Enqueue"/> (the eager compound-scope form).</summary>
     public StdinCursor()
@@ -97,17 +110,31 @@ public sealed class StdinCursor
     /// </summary>
     public bool TryDequeue(CancellationToken ct, out object? record)
     {
-        // A tap that has ended has already put its rest back and detached: look again.
-        while (Tap is { } tap)
-            if (tap.TryTake(out record) is { } took) return took;
-        return TryTakeUpstream(ct, out record);
+        // A tap that has ended has already put its rest back and detached, and one can come at any moment: look again.
+        while (true)
+        {
+            if (Tap is { } tap)
+            {
+                if (tap.TryTake(out record) is { } read) return read;
+            }
+            else if (Take(pastTap: false, ct, out record) is { } took) return took;
+        }
     }
 
     /// <summary>
     /// <see cref="TryDequeue(CancellationToken, out object?)"/> past the tap: the records themselves. Only the tap's
     /// owner takes this way (the pump that fills its pipe); every other reader reads the pipe.
     /// </summary>
-    public bool TryTakeUpstream(CancellationToken ct, out object? record)
+    public bool TryTakeUpstream(CancellationToken ct, out object? record) => Take(pastTap: true, ct, out record)!.Value;
+
+    /// <summary>
+    /// Take the next record from the buffer, pulling from the source while it is empty: false at end of input. Null, and
+    /// nothing taken, when the input is in a tap's pipe and <paramref name="pastTap"/> is false. REGRESSION: the tap was
+    /// looked at first and the buffer taken from afterwards. A background program's pipe that came in between had
+    /// already moved the records, and the shell's read found "end of input" with all of it unread
+    /// (<c>seq 5 | { sleep 1 &amp; read a; read b; }</c> gave a= b=1). Model: models/races/stdin-tap.kdl.
+    /// </summary>
+    private bool? Take(bool pastTap, CancellationToken ct, out object? record)
     {
         // Check-and-take is ONE step under the lock, and an empty buffer means end of input only once the source is
         // done: another reader (a background job shares the cursor) can take the record this thread just pulled, and
@@ -117,6 +144,11 @@ public sealed class StdinCursor
         {
             lock (_gate)
             {
+                if (!pastTap && _tap is not null)
+                {
+                    record = null;
+                    return null;
+                }
                 if (_buffer.First is { } first)
                 {
                     record = first.Value;
@@ -145,10 +177,17 @@ public sealed class StdinCursor
     {
         get
         {
-            while (Tap is { } tap)
-                if (tap.HasNext() is { } has) return has ? 1 : 0;
-            FillOne();
-            lock (_gate) return _buffer.Count;
+            while (true)
+            {
+                if (Tap is { } tap)
+                {
+                    if (tap.HasNext() is { } has) return has ? 1 : 0;
+                    continue;
+                }
+                FillOne();
+                lock (_gate)
+                    if (_tap is null) return _buffer.Count;
+            }
         }
     }
 
@@ -171,20 +210,33 @@ public sealed class StdinCursor
     public void PushFront(IEnumerable<object> items)
     {
         var list = items as IList<object> ?? items.ToList();
-        while (Tap is { } tap)
-            if (tap.TryPushFront(list)) return;
-        PushFrontUpstream(list);
+        while (true)
+        {
+            if (Tap is { } tap)
+            {
+                if (tap.TryPushFront(list)) return;
+                continue;
+            }
+            lock (_gate)
+            {
+                if (_tap is not null) continue;
+                AddInFront(list);
+                return;
+            }
+        }
     }
 
     /// <summary><see cref="PushFront"/> past the tap: the tap's owner putting the unread rest of its pipe back.</summary>
     public void PushFrontUpstream(IEnumerable<object> items)
     {
         var list = items as IList<object> ?? items.ToList();
-        lock (_gate)
-        {
-            for (int i = list.Count - 1; i >= 0; i--)
-                _buffer.AddFirst(list[i]);
-        }
+        lock (_gate) AddInFront(list);
+    }
+
+    // Under _gate.
+    private void AddInFront(IList<object> items)
+    {
+        for (int i = items.Count - 1; i >= 0; i--) _buffer.AddFirst(items[i]);
     }
 
     /// <summary>Run when the owning scope ends (<see cref="Close"/>): stops a background producer feeding the source.</summary>
