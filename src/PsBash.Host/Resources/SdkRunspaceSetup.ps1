@@ -102,9 +102,11 @@ function Get-BashAutoloadIndexCached {
     # The host's temp dir, not the live TMP: a script's `tmp=x` is TMP on Windows (PsBash.Core.HostTempPath).
     $hostTemp = [PsBash.Core.HostTempPath]::Get()
     $file = Join-Path $hostTemp "ps-bash/autoload-index-$fp.json"
+    # Like the transpile cache: with administrator rights on Windows the index is kept in this process only.
+    $onDisk = [PsBash.Core.Platform.AdministratorRights]::OfThisProcess -eq $false
     $index = $null
     try {
-        if ([IO.File]::Exists($file)) {
+        if ($onDisk -and [IO.File]::Exists($file)) {
             $index = @{}
             $obj = [IO.File]::ReadAllText($file) | ConvertFrom-Json -AsHashtable
             foreach ($k in $obj.Keys) { $index[$k] = $obj[$k] }
@@ -124,12 +126,14 @@ function Get-BashAutoloadIndexCached {
                 }
             }
         }
-        try {
-            [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($file)) | Out-Null
-            $tmp = "$file.$PID.tmp"
-            [IO.File]::WriteAllText($tmp, ($index | ConvertTo-Json -Compress))
-            [IO.File]::Move($tmp, $file, $true)
-        } catch { }
+        if ($onDisk) {
+            try {
+                [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($file)) | Out-Null
+                $tmp = "$file.$PID.tmp"
+                [IO.File]::WriteAllText($tmp, ($index | ConvertTo-Json -Compress))
+                [IO.File]::Move($tmp, $file, $true)
+            } catch { }
+        }
     }
     [System.AppContext]::SetData('PsBash.AutoloadIndex', [pscustomobject]@{ Fingerprint = $fp; Index = $index })
     return $index

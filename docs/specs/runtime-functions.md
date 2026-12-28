@@ -766,7 +766,8 @@ outlives a command, the caller's (`ShellTmp.Scratch`) for `mktemp` and process s
 
 ### ModuleExtractor
 
-Path: `ps-bash/module-{version}-{hash}/` (hash = first 12 hex of the embedded content's SHA-256)
+Path: `ps-bash/module-{version}-{hash}/` (hash = first 12 hex of the embedded content's SHA-256). A Windows process with
+administrator rights: `%ProgramFiles%\ps-bash-modules\module-{version}-{hash}\` (`host-lifecycle-contract.md`, Runtime Directory).
 
 Extracts the embedded module files (`PsBash.psd1`, `PsBash.psm1`,
 `PsBash.Format.ps1xml`, the cmdlet DLLs) from the assembly's manifest resources into a

@@ -7,13 +7,19 @@
     Detects platform (Windows, Linux, macOS) and architecture (x64, arm64),
     downloads the latest GitHub release, and installs ps-bash to a suitable
     location. Optionally adds it to your PATH.
+.PARAMETER AllUsers
+    Windows, as administrator: install into Program Files, where only administrators can change it, and add it to the
+    PATH of all users. This is the install for running ps-bash as administrator.
 .EXAMPLE
     iwr https://raw.githubusercontent.com/standardbeagle/ps-bash/main/install.ps1 | iex
+.EXAMPLE
+    & ([scriptblock]::Create((irm https://raw.githubusercontent.com/standardbeagle/ps-bash/main/install.ps1))) -AllUsers
 #>
 param(
     [string]$Version = "latest",
     [string]$InstallDir,
-    [switch]$NoAddToPath
+    [switch]$NoAddToPath,
+    [switch]$AllUsers
 )
 
 $ErrorActionPreference = 'Stop'
@@ -79,6 +85,26 @@ function Install-PsBashWindowsPackage {
     if ($movedPrevious) { Write-Host "Previous package retained at: $previous" }
 }
 
+function New-AdministratorsFolder {
+    # A folder that everybody reads and only SYSTEM and Administrators change; what is made in it gets the same rights.
+    # Owner and rights are named because the defaults can give them to the user. OW: a file's owner has no more than others.
+    param([string]$Path)
+    $rights = [Security.AccessControl.DirectorySecurity]::new()
+    $rights.SetSecurityDescriptorSddlForm('O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FRFX;;;BU)(A;OICI;FRFX;;;OW)')
+    [IO.FileSystemAclExtensions]::Create([IO.DirectoryInfo]::new($Path), $rights)
+}
+
+function Add-PathEntry {
+    # Append a folder to the Path value of a registry key. Entries such as %SystemRoot% stay as they are written there:
+    # [Environment]::SetEnvironmentVariable would store what they stand for today.
+    param([Microsoft.Win32.RegistryKey]$Key, [string]$Folder)
+    $path = [string]$Key.GetValue('Path', '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+    if (($path -split ';').TrimEnd('\') -contains $Folder) { return $false }
+    $kind = if ($path) { $Key.GetValueKind('Path') } else { [Microsoft.Win32.RegistryValueKind]::ExpandString }
+    $Key.SetValue('Path', (@($path.TrimEnd(';'), $Folder) -ne '' -join ';'), $kind)
+    return $true
+}
+
 # --- Platform detection ---
 $os = if ($IsWindows) { 'win' } elseif ($IsMacOS) { 'osx' } else { 'linux' }
 $arch = switch ([System.Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture) {
@@ -102,6 +128,18 @@ if ($rid -notin @('win-x64', 'linux-x64', 'osx-arm64')) {
 # Windows: InstallDir IS the package directory (launcher + host + assets together).
 # Unix: InstallDir holds only an exec wrapper; the full package lives in a versioned
 # directory under $packageRoot so the launcher always runs beside ps-bash-host.
+if ($AllUsers) {
+    if (-not $IsWindows) { throw '-AllUsers is for Windows.' }
+    if ($InstallDir) { throw '-AllUsers installs into Program Files; leave out -InstallDir.' }
+    $me = [Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()
+    if (-not $me.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+        throw '-AllUsers needs a PowerShell that runs as administrator.'
+    }
+    # From Windows itself, not from the variable.
+    $programFiles = [Environment]::GetFolderPath('ProgramFiles')
+    if (-not $programFiles) { throw 'Windows names no Program Files folder.' }
+    $InstallDir = Join-Path $programFiles 'ps-bash'
+}
 if (-not $InstallDir) {
     $InstallDir = if ($IsWindows) {
         Join-Path (Get-FullFolder LOCALAPPDATA) 'ps-bash'
@@ -130,8 +168,10 @@ Write-Host "Installing ps-bash $Version for $rid..."
 $assetName = "ps-bash-${Version}-${rid}.zip"
 $baseUrl = "https://github.com/standardbeagle/ps-bash/releases/download/${Version}"
 $downloadUrl = "$baseUrl/$assetName"
-$workDir = Join-Path (Get-TempFolder) "ps-bash-install-$([guid]::NewGuid().ToString('N'))"
-New-Item -ItemType Directory -Force -Path $workDir | Out-Null
+# A moved folder keeps the rights it was made with, so a package for all users is unpacked in a folder that has the right ones.
+$workParent = if ($AllUsers) { $programFiles } else { Get-TempFolder }
+$workDir = Join-Path $workParent "ps-bash-install-$([guid]::NewGuid().ToString('N'))"
+if ($AllUsers) { New-AdministratorsFolder $workDir } else { New-Item -ItemType Directory -Force -Path $workDir | Out-Null }
 $tempZip = Join-Path $workDir $assetName
 
 try {
@@ -199,7 +239,15 @@ try {
 Write-Host "Installed to: $targetPath"
 
 # --- PATH ---
-if (-not $NoAddToPath) {
+if ($AllUsers -and -not $NoAddToPath) {
+    $key = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey('SYSTEM\CurrentControlSet\Control\Session Manager\Environment', $true)
+    try { $added = Add-PathEntry $key $InstallDir } finally { $key.Dispose() }
+    if ($added) {
+        # Removing a variable that does not exist changes nothing and tells running programs to read the settings again.
+        [Environment]::SetEnvironmentVariable('PSBASH_INSTALL_NOTICE', [NullString]::Value, 'User')
+        Write-Host "Added $InstallDir to the PATH of all users. Restart your terminal to use 'ps-bash'."
+    }
+} elseif (-not $NoAddToPath) {
     $alreadyInPath = $env:PATH -split [IO.Path]::PathSeparator | Where-Object { $_ -eq $InstallDir }
     if (-not $alreadyInPath) {
         if ($IsWindows) {

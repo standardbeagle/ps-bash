@@ -46,7 +46,8 @@ public static class ModuleExtractor
     /// <summary>
     /// The version- AND content-stamped extraction directory:
     /// <c>{runtime-dir}/module-{version}-{hash}</c>, where the runtime directory
-    /// is <see cref="PsBashRuntimeDirectory"/> (per-user and owner-only on POSIX).
+    /// is <see cref="PsBashRuntimeDirectory"/> (per-user and owner-only on POSIX), or
+    /// <see cref="AdministratorModuleDirectory"/> for a Windows process with administrator rights.
     /// The content hash in the directory NAME is what
     /// keeps two builds that share a version string — most importantly a dev build running next to an
     /// installed ps-bash (which the Claude Code Bash tool spawns constantly) — from extracting into the
@@ -64,8 +65,9 @@ public static class ModuleExtractor
             var asm = typeof(ModuleExtractor).Assembly;
             var version = asm.GetName().Version?.ToString() ?? "0.0.0";
             var hash = ComputeEmbeddedHash(asm).Substring(0, 12).ToLowerInvariant();
-            _cachedDir = Path.Combine(
-                PsBashRuntimeDirectory.GetPath(), $"module-{version}-{hash}");
+            var parent = OperatingSystem.IsWindows() && Ipc.ProcessRights.Administrator
+                ? AdministratorModuleDirectory.GetPath() : PsBashRuntimeDirectory.GetPath();
+            _cachedDir = Path.Combine(parent, $"module-{version}-{hash}");
             return _cachedDir;
         }
     }
@@ -162,14 +164,17 @@ public static class ModuleExtractor
     public static string ExtractEmbedded()
     {
         var asm = typeof(ModuleExtractor).Assembly;
-        // Create AND validate the per-user runtime directory before reading the
-        // marker or laying the module down: on POSIX a pre-existing dir owned by
-        // another user — or one they can still write — must refuse, not load.
-        PsBashRuntimeDirectory.EnsureDirectory();
         var dir = ExtractionDir();
+        // Create AND validate the parent directory before reading the marker or laying
+        // the module down: a pre-existing dir owned by another user — or one they can
+        // still write — must refuse, not load (Windows: checked for an administrator).
+        bool administrators = OperatingSystem.IsWindows() && Ipc.ProcessRights.Administrator;
+        if (OperatingSystem.IsWindows() && administrators) AdministratorModuleDirectory.Ensure(Path.GetDirectoryName(dir)!);
+        else PsBashRuntimeDirectory.EnsureDirectory();
         // Before the marker is read: a pruner that already holds the directory makes this wait, and the
         // extraction below then lays it down again.
-        HoldInUse(dir);
+        HoldInUse(dir, administrators);
+        if (OperatingSystem.IsWindows() && administrators) AdministratorModuleDirectory.Ensure(dir);
         return ExtractTo(dir, asm);
     }
 
@@ -371,13 +376,13 @@ public static class ModuleExtractor
         return true;
     }
 
-    private static void HoldInUse(string dir)
+    private static void HoldInUse(string dir, bool administrators)
     {
         if (_inUse != null) return;
         lock (_dirLock)
         {
             if (_inUse != null) return;
-            _inUse = OpenInUse(dir, TimeSpan.FromSeconds(10));
+            _inUse = OpenInUse(dir, TimeSpan.FromSeconds(10), administrators);
         }
         if (_inUse != null && Interlocked.Exchange(ref _pruneStarted, 1) == 0)
         {
@@ -390,14 +395,15 @@ public static class ModuleExtractor
     }
 
     /// <summary>Opens <paramref name="dir"/>/.inuse shared, retrying while a pruner holds it. Null if it never could.</summary>
-    internal static FileStream? OpenInUse(string dir, TimeSpan wait)
+    internal static FileStream? OpenInUse(string dir, TimeSpan wait, bool administrators = false)
     {
         var deadline = DateTime.UtcNow + wait;
         while (true)
         {
             try
             {
-                Directory.CreateDirectory(dir);
+                if (OperatingSystem.IsWindows() && administrators) AdministratorModuleDirectory.Create(dir);
+                else Directory.CreateDirectory(dir);
                 return new FileStream(Path.Combine(dir, InUseFileName), FileMode.OpenOrCreate,
                     FileAccess.Read, FileShare.ReadWrite);
             }

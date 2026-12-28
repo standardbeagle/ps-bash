@@ -1,5 +1,6 @@
 using System.Net.Sockets;
 using System.Runtime.InteropServices;
+using PsBash.Core.Platform;
 
 namespace PsBash.Core.Runtime.Ipc;
 
@@ -22,12 +23,9 @@ internal static partial class ProcessRights
     // Per async flow, like PsBashRuntimeDirectory.TempPathOverride, which it is set together with.
     private static readonly AsyncLocal<Func<bool>?> s_administratorOverride = new();
 
-    private static readonly Lazy<bool> s_administrator = new(static () =>
-        OperatingSystem.IsWindows() && (IsMember(IntPtr.Zero)   // 0: this process's own token, readable in a sandbox too
-            ?? throw new HostUnavailableException("Windows did not say whether this process has administrator rights.")));
-
     /// <summary>True when this process holds administrator rights (always false on POSIX).</summary>
-    public static bool Administrator => AdministratorOverride?.Invoke() ?? s_administrator.Value;
+    public static bool Administrator => AdministratorOverride?.Invoke() ?? AdministratorRights.OfThisProcess
+        ?? throw new HostUnavailableException("Windows did not say whether this process has administrator rights.");
 
     /// <summary>
     /// May a host serve this launcher? <paramref name="peer"/> is null when Windows did not say. A host with
@@ -76,7 +74,7 @@ internal static partial class ProcessRights
             // CheckTokenMembership takes an impersonation token; the duplicate serves only to ask, it is never applied.
             if (OpenProcessToken(process, TokenQuery | TokenDuplicate, &token) == 0) return null;
             if (DuplicateTokenEx(token, TokenQuery, IntPtr.Zero, SecurityIdentification, TokenImpersonation, &asked) == 0) return null;
-            return IsMember(asked);
+            return AdministratorRights.IsMember(asked);
         }
         finally
         {
@@ -84,14 +82,6 @@ internal static partial class ProcessRights
             if (token != IntPtr.Zero) CloseHandle(token);
             CloseHandle(process);
         }
-    }
-
-    /// <summary>Is BUILTIN\Administrators (S-1-5-32-544) enabled in the token? One that is there for denying only is not.</summary>
-    private static unsafe bool? IsMember(IntPtr token)
-    {
-        byte* sid = stackalloc byte[] { 1, 2, 0, 0, 0, 0, 0, 5, 32, 0, 0, 0, 0x20, 2, 0, 0 };
-        int member = 0;
-        return CheckTokenMembership(token, sid, &member) == 0 ? null : member != 0;
     }
 
     private const uint ProcessQueryLimitedInformation = 0x1000;
@@ -112,7 +102,4 @@ internal static partial class ProcessRights
     [LibraryImport("advapi32.dll", SetLastError = true)]
     private static unsafe partial int DuplicateTokenEx(IntPtr existingToken, uint desiredAccess, IntPtr tokenAttributes,
         int impersonationLevel, int tokenType, IntPtr* newToken);
-
-    [LibraryImport("advapi32.dll", SetLastError = true)]
-    private static unsafe partial int CheckTokenMembership(IntPtr tokenHandle, byte* sidToCheck, int* isMember);
 }

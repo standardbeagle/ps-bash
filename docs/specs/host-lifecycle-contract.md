@@ -200,6 +200,10 @@ resolved by `PsBashRuntimeDirectory`:
 - **Windows**: `%TEMP%\ps-bash`. `%TEMP%` is already per-user and ACL-protected,
   so the fixed name is not attacker-reachable.
   A process with administrator rights uses `%TEMP%\psb-admin` instead: a host is kept per user **and per rights**.
+  Its module copies are in `%ProgramFiles%\ps-bash-modules` (`AdministratorModuleDirectory`), made with rights for SYSTEM
+  and Administrators only. Owner and rights are checked on every use; any other state raises
+  `InsecureRuntimeDirectoryException`. It keeps no transpile cache and no index of module
+  commands on disk.
 - **POSIX**: `$XDG_RUNTIME_DIR/ps-bash` when `XDG_RUNTIME_DIR` is a non-blank
   absolute path, else `$TMPDIR/ps-bash-<uid>`. `$TMPDIR` (usually `/tmp`) is
   world-writable, so a fixed `ps-bash` name would let another local user

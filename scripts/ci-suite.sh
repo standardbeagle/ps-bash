@@ -3,6 +3,13 @@
 # The build is done (Release). The status is dotnet test's own: nothing here turns a failure into a pass.
 set -euo pipefail
 suite="$1"
+# macOS: the suite gets a session of its own, away from the runner's process group. When an orphan of a group ends (a shared
+# host that reached its idle limit) while another member is stopped (`kill -STOP` on a job), the kernel hangs up the whole
+# group. In the runner's group that ended the runner's agent too, and the job was lost without a log. perl, because Python
+# would start the suite with SIGPIPE ignored.
+if [ "${RUNNER_OS:-}" = macOS ] && [ "${2:-}" != own-session ]; then
+  exec perl -MPOSIX=setsid -e 'setsid() != -1 or die "setsid: $!\n"; exec @ARGV or die "$ARGV[0]: $!\n"' "$0" "$suite" own-session
+fi
 if [ "$suite" = Differential ]; then
   # Its tests share a warm host (the golden files' tests have another, which is not covered here). When that host dies, its
   # log and the crash report (stacks only) say why; they are uploaded when the job fails. The dump itself holds the

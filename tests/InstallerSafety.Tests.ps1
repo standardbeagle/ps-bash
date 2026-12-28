@@ -10,7 +10,7 @@ BeforeAll {
         }, $true).Extent.Text
     }
     # Load the production functions without downloading or installing anything.
-    foreach ($name in 'Install-PsBashWindowsPackage', 'Get-TempFolder', 'Get-FullFolder') {
+    foreach ($name in 'Install-PsBashWindowsPackage', 'Get-TempFolder', 'Get-FullFolder', 'Add-PathEntry', 'New-AdministratorsFolder') {
         . ([scriptblock]::Create((Get-FunctionText $script:installerAst $name)))
     }
 }
@@ -28,6 +28,60 @@ Describe 'Installer safety' {
         } finally {
             $env:HOME = $savedHome
             $env:INSTALL_ROOT = $savedRoot
+        }
+    }
+
+    # Runs install.ps1 up to the download: nothing is fetched or written.
+    It 'installs for all users into Program Files, and only as administrator' -Skip:(-not $IsWindows) {
+        $text = [IO.File]::ReadAllText($script:installer)
+        $prefix = [scriptblock]::Create($text.Substring(0, $text.IndexOf('# --- Resolve version ---')) + "`n`$InstallDir")
+        { & $prefix -AllUsers -InstallDir (Join-Path $TestDrive 'package') } | Should -Throw '*leave out -InstallDir*'
+        $me = [Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()
+        if ($me.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+            & $prefix -AllUsers | Should -Be (Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'ps-bash')
+        } else {
+            { & $prefix -AllUsers } | Should -Throw '*runs as administrator*'
+        }
+    }
+
+    It 'refuses -AllUsers outside Windows' -Skip:$IsWindows {
+        $text = [IO.File]::ReadAllText($script:installer)
+        $prefix = [scriptblock]::Create($text.Substring(0, $text.IndexOf('# --- Resolve version ---')))
+        { & $prefix -AllUsers } | Should -Throw '-AllUsers is for Windows.'
+    }
+
+    It 'keeps the rights of the administrators folder after the move' -Skip:(-not $IsWindows) {
+        $me = [Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()
+        if (-not $me.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+            Set-ItResult -Skipped -Because 'only an administrator can give a folder to the administrators'
+            return
+        }
+        $work = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
+        $package = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
+        New-AdministratorsFolder $work
+        $stage = Join-Path $work 'stage'
+        New-Item -ItemType Directory -Path $stage | Out-Null
+        Set-Content -LiteralPath (Join-Path $stage 'ps-bash.exe') -Value 'new'
+        Install-PsBashWindowsPackage -Stage $stage -InstallDir $package
+        foreach ($item in $package, (Join-Path $package 'ps-bash.exe')) {
+            $rules = (Get-Acl -LiteralPath $item).GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])
+            $full = @($rules | Where-Object { $_.FileSystemRights -band [Security.AccessControl.FileSystemRights]::WriteData })
+            ($full.IdentityReference.Value | Sort-Object -Unique) -join ' ' | Should -Be 'S-1-5-18 S-1-5-32-544'
+        }
+    }
+
+    It 'adds a folder to a Path value once and keeps its variables' -Skip:(-not $IsWindows) {
+        $name = 'Software\ps-bash-test-' + [guid]::NewGuid().ToString('N')
+        $key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($name)
+        try {
+            $key.SetValue('Path', '%SystemRoot%\system32;C:\a;', [Microsoft.Win32.RegistryValueKind]::ExpandString)
+            Add-PathEntry $key 'C:\b c' | Should -BeTrue
+            Add-PathEntry $key 'C:\b c' | Should -BeFalse
+            $key.GetValue('Path', '', 'DoNotExpandEnvironmentNames') | Should -BeExactly '%SystemRoot%\system32;C:\a;C:\b c'
+            $key.GetValueKind('Path') | Should -Be 'ExpandString'
+        } finally {
+            $key.Dispose()
+            [Microsoft.Win32.Registry]::CurrentUser.DeleteSubKey($name)
         }
     }
 

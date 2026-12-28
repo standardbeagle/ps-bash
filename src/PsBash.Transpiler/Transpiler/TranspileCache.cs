@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
+using PsBash.Core.Platform;
 
 namespace PsBash.Core.Transpiler;
 
@@ -40,7 +41,8 @@ public static class TranspileCache
     /// <summary>
     /// Transpile a FILE's content (rc file, .sh script) through the on-disk hash cache: the first run
     /// transpiles and writes <c>{tmp}/ps-bash/transpile-cache/{key}.ps1</c>; later runs (even in a
-    /// fresh process) read it back. Falls back to a direct transpile on any cache I/O failure.
+    /// fresh process) read it back. Falls back to a direct transpile on any cache I/O failure. A Windows process with
+    /// administrator rights keeps nothing on disk and transpiles directly.
     /// Propagates <see cref="PsBash.Core.Parser.ParseException"/>.
     /// </summary>
     public static string GetOrTranspileFile(string content, TranspileContext context = TranspileContext.Default)
@@ -154,8 +156,9 @@ public static class TranspileCache
         return $"{ModuleId}-{pathMode}{home}-{(int)context}-{hash}";
     }
 
-    private static string? EnsureCacheDir()
+    internal static string? EnsureCacheDir()
     {
+        if (AdministratorRights.OfThisProcess != false) return null;
         if (_cacheDirResolved) return _cacheDir;
         try
         {
