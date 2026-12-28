@@ -53,4 +53,20 @@ public sealed class LauncherStdinFeedTests
         Assert.Equal(new object?[] { "a", "b", "c" }, read);
         Assert.Equal(1, asked);
     }
+
+    [Fact]
+    public void TheLauncherIsNotAsked_ByAReadThatIsAlreadyCancelled()
+    {
+        int asked = 0;
+        using var stopped = new CancellationTokenSource();
+        using var feed = new LauncherStdinFeed(stopped.Token) { AskLauncher = () => asked++ };
+        var cursor = feed.CreateCursor();
+
+        Assert.Throws<OperationCanceledException>(() => cursor.TryDequeue(new CancellationToken(canceled: true), out _));
+        Assert.Equal(0, asked);
+
+        stopped.Cancel(); // the command itself is stopped: its reads see the end of input
+        Assert.False(cursor.TryDequeue(CancellationToken.None, out _));
+        Assert.Equal(0, asked);
+    }
 }

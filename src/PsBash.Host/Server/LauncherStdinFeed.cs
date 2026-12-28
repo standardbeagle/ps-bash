@@ -109,13 +109,14 @@ internal sealed class LauncherStdinFeed : IDisposable
             CancellationTokenSource? linked = null;
             try
             {
-                Interlocked.Exchange(ref _feed._askLauncher, null)?.Invoke();
                 var token = _feed._ct;
                 if (ct.CanBeCanceled)
                 {
                     linked = CancellationTokenSource.CreateLinkedTokenSource(ct, _feed._ct);
                     token = linked.Token;
                 }
+                token.ThrowIfCancellationRequested(); // a stopped reader takes nothing, so it must not ask either
+                Interlocked.Exchange(ref _feed._askLauncher, null)?.Invoke();
                 if (!_feed._chunks.TryTake(out var taken, token)) return false;
                 chunk = taken!;
                 return true;
