@@ -206,6 +206,16 @@ public class DevicePathGuardTests
         return line;
     }
 
+    [Theory]
+    [InlineData("/dev/stdin", true)]
+    [InlineData("/dev/fd/0", true)]
+    [InlineData("/dev/fd/3", false)]
+    [InlineData("/dev/null", false)]
+    [InlineData("-", false)]
+    [InlineData("dev/stdin", false)]
+    [InlineData(null, false)]
+    public void IsStdin_OnlyTheStdinNames(string? path, bool expected) => Assert.Equal(expected, DevicePath.IsStdin(path));
+
     [Fact]
     public void TheGuard_CatchesEachPrivateListShape()
     {

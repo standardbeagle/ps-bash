@@ -272,34 +272,48 @@ public sealed class InvokeBashCatCommand : BashCmdlet
         _bufferStdin = _readStdin && _operands.Count > 0 && !IsStdin(_operands[0]);
     }
 
-    /// <summary><c>-</c>, <c>/dev/stdin</c> or <c>/dev/fd/0</c>: this cat's own pipeline input. Not when cat stands in
-    /// for a <c>&lt; file</c> redirect (<see cref="RawStdinBytes"/>): there the operand is the file to open, and the
-    /// device name fails the open instead of reading a pipe the redirect replaced.</summary>
-    private bool IsStdin(string operand) =>
-        operand == "-" || (!RawStdinBytes && FileSystemHelpers.IsStdinOperand(operand));
+    /// <summary><c>-</c>, <c>/dev/stdin</c> or <c>/dev/fd/0</c>: this cat's own pipeline input or, with no pipeline (a name
+    /// the emitter could not see: <c>cat "$f"</c>, <c>cmd &lt; "$f"</c>), the stdin of the scope it runs in
+    /// (<see cref="EmitSharedStdin"/>).</summary>
+    private static bool IsStdin(string operand) => FileSystemHelpers.IsStdinOperand(operand);
 
     protected override void ProcessRecord()
     {
         if (InputObject == null) return;
 
         ParseOnce();
-        if (_suppressStdin || _stdinRefused) return;
+        if (_suppressStdin || !AcceptsStdin(InputObject)) return;
+        if (_bufferStdin) { _stdinBuffer.Add(InputObject); return; }
+        EmitStdinRecord(InputObject);
+    }
+
+    /// <summary>The rest of the shared stdin (<see cref="SharedStdin"/>), one record at a time; nothing without one.</summary>
+    private void EmitSharedStdin()
+    {
+        var stdin = SharedStdin.Get(SessionState);
+        while (SharedStdin.TryTake(stdin, out var record) && AcceptsStdin(record!))
+            EmitStdinRecord(record!);
+    }
+
+    /// <summary>False when stdin is the shell's own output file (reported once, status 1): the rest is not read.</summary>
+    private bool AcceptsStdin(object input)
+    {
+        if (_stdinRefused) return false;
         // `cat < log` (or `cat -`) after `exec >log`: stdin is the shell's own output file. GNU cat refuses it
         // ("cat: -: input file is output file", status 1) instead of reading what it writes, for ever.
         if (!_stdinChecked)
         {
             _stdinChecked = true;
-            if (RegularStdin.TryClaim(InputObject, out _, out string? file) && file is not null
+            if (RegularStdin.TryClaim(input, out _, out string? file) && file is not null
                 && ReadsTheShellsOutput(file, unreadOnly: true))
             {
                 FileSystemHelpers.WriteBashError(this, "cat: -: input file is output file");
                 _hadError = true;
                 _stdinRefused = true;
-                return;
+                return false;
             }
         }
-        if (_bufferStdin) { _stdinBuffer.Add(InputObject); return; }
-        EmitStdinRecord(InputObject);
+        return true;
     }
 
     private void EmitStdinRecord(object input)
@@ -354,12 +368,16 @@ public sealed class InvokeBashCatCommand : BashCmdlet
         }
         // Operands in argv order. A streamed pipeline was already written (it led); the first `-` writes a kept
         // one; a later `-` finds stdin exhausted and adds nothing, as in GNU.
-        bool stdinDone = !_bufferStdin;
+        bool piped = MyInvocation.ExpectingInput;
+        bool stdinDone = piped && !_bufferStdin;
+        // `f() { cat "$@"; }` called without arguments: no operand is stdin too, which the emitter could not see.
+        if (_operands.Count == 0 && !piped) EmitSharedStdin();
         foreach (var operand in _operands)
         {
             if (IsStdin(operand))
             {
                 if (stdinDone) continue;
+                if (!piped) EmitSharedStdin();
                 foreach (var rec in _stdinBuffer) EmitStdinRecord(rec);
                 _stdinBuffer.Clear();
                 stdinDone = true;

@@ -312,6 +312,57 @@ public class LauncherStdinEndToEndTests
         Assert.Equal("1 []\n[one]\n", Lf(r.Stdout));
     }
 
+    [SkippableTheory]
+    [InlineData("f=/dev/stdin; while read l; do echo \"[$l]\"; done < \"$f\"", "[1]\n[2]\n")]
+    [InlineData("while read l; do echo \"[$l]\"; done < \"${1:-/dev/stdin}\"", "[1]\n[2]\n")]
+    [InlineData("f=/dev/stdin; { read x; } < \"$f\"; echo \"x=$x\"; cat", "x=1\n2\n")]
+    [InlineData("f=/dev/fd/0; ( read x; echo \"x=$x\" ) < \"$f\"; cat", "x=1\n2\n")]
+    [InlineData("f=/dev/stdin; cat < \"$f\"", "1\n2\n")]
+    [InlineData("f=/dev/stdin; cat \"$f\"", "1\n2\n")]
+    [InlineData("f=/dev/stdin; x=$(< \"$f\"); echo \"$x\"", "1\n2\n")]
+    public async Task PipedStdin_NamedAtRunTime_ReadsTheForwardedLines(string script, string expected)
+    {
+        var r = await RunAsync(script, Text("1\n2\n"));
+        Assert.Equal("", r.Stderr);
+        Assert.Equal(expected, Lf(r.Stdout));
+    }
+
+    [SkippableTheory]
+    [InlineData("while read l; do echo \"[$l]\"; done < \"$f\"", "[a]\n[b]\n")]
+    [InlineData("{ read x; echo \"$x\"; } < \"$f\"", "a\n")]
+    [InlineData("cat < \"$f\"; cat \"$f\"", "a\nb\na\nb\n")]
+    public async Task OpenSilentStdin_RunTimeNameOfARegularFile_IsNotWaitedFor(string script, string expected)
+    {
+        // The stdin is forwarded because the name MAY be /dev/stdin, and is never asked for when it is a file.
+        var dir = Directory.CreateTempSubdirectory("psbash-stdin-name-");
+        var release = new TaskCompletionSource();
+        try
+        {
+            await File.WriteAllTextAsync(Path.Combine(dir.FullName, "p"), "a\nb\n");
+            var r = await RunAsync("f=p; " + script, _ => release.Task, dir.FullName);
+            Assert.Equal("", r.Stderr);
+            Assert.Equal(expected, Lf(r.Stdout));
+        }
+        finally
+        {
+            release.TrySetResult();
+            dir.Delete(recursive: true);
+        }
+    }
+
+    [SkippableFact]
+    public async Task RunTimeNameOfARegularFile_FeedsAProgramInTheCompound()
+    {
+        var dir = Directory.CreateTempSubdirectory("psbash-stdin-name-");
+        try
+        {
+            await File.WriteAllTextAsync(Path.Combine(dir.FullName, "p"), "alpha\nbeta\nalpine\n");
+            var r = await RunAsync("f=p; { " + NativeReader + "; } < \"$f\"; cat", Text("rest\n"), dir.FullName);
+            Assert.Equal("alpha\nalpine\nrest\n", Lf(r.Stdout));
+        }
+        finally { dir.Delete(recursive: true); }
+    }
+
     [SkippableFact]
     public async Task EmptyStdin_Cat_PrintsNothingAndExitsZero()
     {

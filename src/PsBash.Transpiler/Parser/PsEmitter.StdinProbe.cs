@@ -22,6 +22,47 @@ public static partial class PsEmitter
     private static bool _stdinOpaque;
 
     /// <summary>
+    /// Raised by a command that reads the stdin around it only when a run-time name turns out to be <c>/dev/stdin</c>
+    /// (<c>cat "$f"</c>, <c>cmd &lt; "$f"</c>). The launcher (asked for its stdin only at the first read) and a function
+    /// (which takes the pipe it is called with) must have the stdin ready for it; a read loop does not count it as a
+    /// reader and keeps streaming per record (<c>while read f; do cat "$f"; done</c>).
+    /// </summary>
+    [ThreadStatic]
+    private static bool _stdinByName;
+
+    /// <summary><c>&lt; word</c> on fd 0 whose target may be the command's own stdin (<see cref="MayNameStdin"/>).</summary>
+    private static bool MayRedirectFromStdin(Redirect r) =>
+        r is { Op: "<", Fd: 0, FdVar: null, Here: null, ReadWrite: false } && MayNameStdin(r.Target);
+
+    /// <summary>
+    /// True when <paramref name="word"/> is <c>/dev/stdin</c> / <c>/dev/fd/0</c>, or may expand to it: it has an expansion
+    /// and the text after it, if any, can end such a name. <c>"$dir/list.txt"</c> and <c>&lt;(cmd)</c> cannot.
+    /// </summary>
+    private static bool MayNameStdin(CompoundWord word)
+    {
+        if (TryGetStaticArgValue(word) is { } name) return DevicePath.IsStdin(name);
+        if (word.Parts.IsDefaultOrEmpty || word.Parts.Any(p => p is WordPart.ProcessSub)) return false;
+        var last = word.Parts[^1];
+        while (last is WordPart.DoubleQuoted { Parts.IsDefaultOrEmpty: false } quoted) last = quoted.Parts[^1];
+        string? tail = last switch
+        {
+            WordPart.Literal l => l.Value,
+            WordPart.EscapedLiteral e => e.Value,
+            WordPart.SingleQuoted s => s.Value,
+            _ => null,
+        };
+        return tail is null || DevicePath.MayEndStdinName(tail);
+    }
+
+    /// <summary>True for a <c>cat</c> with an operand that may turn out to name stdin: the one command that reads it by that name.</summary>
+    private static bool CatMayNameStdin(Command.Simple simple)
+    {
+        var (name, args) = StdinOperands(simple);
+        if (name == "command") name = StdinReaders.CommandTarget(args)?.Name;
+        return name == "cat" && simple.Words.Skip(1).Any(MayNameStdin);
+    }
+
+    /// <summary>
     /// Emit <paramref name="emit"/> inside a stdin scope and say whether what it emitted may read that stdin. False only
     /// when every command in it is known not to: the caller may then leave the stdin alone (stream a read loop's
     /// records, keep a function a plain one). The ONLY way the emitter may answer this question
@@ -61,17 +102,19 @@ public static partial class PsEmitter
     public static string? TranspileProbingLauncherStdin(string bash, TranspileContext context, out bool reads)
     {
         bool outer = _stdinOpaque;
+        bool outerByName = _stdinByName;
         var outerSealed = _stdinSealed;
         _stdinOpaque = false;
+        _stdinByName = false;
         _stdinSealed = null;
         _stdinProbeDepth++;
         try
         {
             string? text = TranspileWithLauncherStdin(bash, context);
-            reads = text is not null && (_stdinOpaque || PsBuild.ReadsSharedStdin(WithoutSealed(text)));
+            reads = text is not null && (_stdinOpaque || _stdinByName || PsBuild.ReadsSharedStdin(WithoutSealed(text)));
             return text;
         }
-        finally { _stdinOpaque = outer; _stdinSealed = outerSealed; _stdinProbeDepth--; }
+        finally { _stdinOpaque = outer; _stdinByName = outerByName; _stdinSealed = outerSealed; _stdinProbeDepth--; }
     }
 
     /// <summary>Text emitted by constructs that have a stdin of their OWN (<see cref="SealedFromStdinProbe"/>) since the innermost probe began.</summary>
@@ -85,10 +128,10 @@ public static partial class PsEmitter
     /// </summary>
     private static string SealedFromStdinProbe(Func<string> emit)
     {
-        bool outer = _stdinOpaque;
+        bool outer = _stdinOpaque, outerByName = _stdinByName;
         string text;
         try { text = emit(); }
-        finally { _stdinOpaque = outer; }
+        finally { _stdinOpaque = outer; _stdinByName = outerByName; }
         if (_stdinProbeDepth > 0) (_stdinSealed ??= new List<string>()).Add(text);
         return text;
     }
@@ -109,9 +152,12 @@ public static partial class PsEmitter
     /// </summary>
     private static void NoteStdinUse(Command.Simple simple)
     {
+        if (simple.HereDocs.IsDefaultOrEmpty && !simple.Redirects.IsDefaultOrEmpty && simple.Redirects.Any(MayRedirectFromStdin))
+            _stdinByName = true;
         if (_stdinOpaque || simple.Words.IsDefaultOrEmpty) return;
         if (!simple.HereDocs.IsDefaultOrEmpty || HasInputRedirect(simple.Redirects)) return;
         if (!IsProvenStdinFree(simple)) _stdinOpaque = true;
+        else if (CatMayNameStdin(simple) || CallsFunctionReadingStdinByName(simple)) _stdinByName = true;
     }
 
     /// <summary>
@@ -162,6 +208,8 @@ public static partial class PsEmitter
     {
         /// <summary>Function name to "its body was proven not to read stdin".</summary>
         public readonly Dictionary<string, bool> Free = new(StringComparer.Ordinal);
+        /// <summary>Functions whose body reads stdin only through a run-time name (<see cref="_stdinByName"/>).</summary>
+        public readonly HashSet<string> ByName = new(StringComparer.Ordinal);
         /// <summary>How many definitions of each function name the unit holds (a name defined twice is never trusted).</summary>
         public Dictionary<string, int>? Definitions;
         public Command? DefinitionsRoot;
@@ -170,10 +218,33 @@ public static partial class PsEmitter
     private static readonly ConditionalWeakTable<HashSet<string>, UnitStdinFacts> s_unitStdinFacts = new();
 
     /// <summary>Record the probe's verdict for a function definition of this unit.</summary>
-    private static void NoteFunctionStdin(string name, bool reads)
+    private static void NoteFunctionStdin(string name, bool reads, bool byName)
     {
         if (_unitFunctions is null) return;
-        s_unitStdinFacts.GetOrCreateValue(_unitFunctions).Free[name] = !reads;
+        var facts = s_unitStdinFacts.GetOrCreateValue(_unitFunctions);
+        facts.Free[name] = !reads;
+        if (byName) facts.ByName.Add(name);
+    }
+
+    /// <summary><c>g "$1"</c> with <c>g() { cat "$1"; }</c>: the caller must have its stdin ready for g.</summary>
+    private static bool CallsFunctionReadingStdinByName(Command.Simple simple) =>
+        _unitFunctions is not null && TryGetStaticArgValue(simple.Words[0]) is { } name
+        && s_unitStdinFacts.TryGetValue(_unitFunctions, out var facts) && facts.ByName.Contains(name);
+
+    /// <summary>
+    /// <see cref="ProbeStdinScope"/> for a function body, which also says whether the body reads stdin through a run-time
+    /// name (<see cref="_stdinByName"/>); the enclosing probe hears of it too.
+    /// </summary>
+    private static (string Text, bool Reads, bool ByName) ProbeFunctionStdin(Func<string> emit)
+    {
+        bool outer = _stdinByName;
+        _stdinByName = false;
+        try
+        {
+            var (text, reads) = ProbeStdinScope(emit);
+            return (text, reads, _stdinByName);
+        }
+        finally { _stdinByName |= outer; }
     }
 
     /// <summary>

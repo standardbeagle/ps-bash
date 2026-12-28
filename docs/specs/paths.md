@@ -292,6 +292,11 @@ Rules:
   through `FileSystemHelpers.IsStdinOperand` (`-`, `/dev/stdin`, `/dev/fd/0`); the parser drops a literal
   `cmd < /dev/stdin` (`BashParser.AddRedirect`: the command keeps its pipe) and the emitter feeds a command
   with such an operand (`StdinReaders.ShouldFeed`). `BashFileSystem.OpenRead` refuses the name.
+- **A name known only at run time** (`done < "${1:-/dev/stdin}"`, `cat "$f"`), or a quoted `"/dev/stdin"`, is the
+  stdin around the command, never opened. A compound opens its scope with `New-BashFileStdin`, which returns
+  nothing for the name, so the enclosing stdin stays and what the body leaves unread is there for the next
+  command (`PsBuild.FileStdinScopeBody`). `Invoke-BashCat` with no pipeline reads the shared stdin. The
+  emitter asks `MayNameStdin` which words can be the name (`emitter-strategy.md` "Stage stdin", rule 4).
 - **Off Windows** the real `/dev/null|zero|full|urandom|tty` are opened (`DevicePath.NativeDevice`), as
   bash opens them; the stream kinds are virtual on every OS.
 - **Tests / stat.** `[ -e /dev/stdout ]`, `[ -c /dev/null ]`, `-r`, `-w` answer from the kind
@@ -303,7 +308,7 @@ oracle: `DeviceNameDifferentialTests`):
 - `/dev/stdin` / `/dev/fd/0` as a file OPERAND is read only by `cat` and awk's `getline < "/dev/stdin"`.
   `head`, `tail`, `sort`, `uniq`, `grep`, `sed`, `cut`, `wc`, `tac`, `nl`, `paste`, `rev`, `base64`,
   `md5sum`, `cp`, `source` and awk's file operand report that it cannot be opened (use `-` or a pipe).
-  `cmd < "$f"` with `f=/dev/stdin` (not a literal) fails the same way; the literal form keeps the pipe.
+  `$(< /dev/stdin)`, unquoted, is empty: the parser drops the redirect and no command is left to read.
 - `cp`, `touch`, `stat` and `source` do not accept a device operand (`cp f /dev/null`, `source /dev/null`);
   they stat the name as a path and report "No such file or directory". `dd` is not a ps-bash command.
 - A file test whose operand is not a literal (`d=/dev/null; [ -e "$d" ]`) is lowered to `Test-Path` and is

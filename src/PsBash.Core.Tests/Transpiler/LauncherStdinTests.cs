@@ -48,6 +48,52 @@ public class LauncherStdinTests
         Assert.Null(BashTranspiler.TranspileWithLauncherStdin(bash));
     }
 
+    // A target or cat operand known only at run time may be /dev/stdin: the stdin is forwarded (asked for at the first read).
+    [Theory]
+    [InlineData("cat \"$f\"")]
+    [InlineData("cat a \"$@\" | wc -l")]
+    [InlineData("cat < \"$f\"")]
+    [InlineData("while read l; do echo $l; done < \"${1:-/dev/stdin}\"")]
+    [InlineData("while read l; do echo $l; done < \"/dev/stdin\"")]
+    [InlineData("x=$(< \"$f\")")]
+    [InlineData("g() { cat \"$1\"; }; g /dev/stdin")]
+    [InlineData("cat \"$d/stdin\"")]
+    public void LauncherStdin_NameThatMayBeStdinAtRunTime_IsForwarded(string bash)
+    {
+        Assert.NotNull(BashTranspiler.TranspileWithLauncherStdin(bash));
+    }
+
+    [Theory]
+    [InlineData("cat \"$d/list.txt\"")]
+    [InlineData("cat < \"$d/list.txt\"")]
+    [InlineData("while read l; do echo $l; done < <(echo x)")]
+    [InlineData("while read l; do echo $l; done < \"$d/list.txt\"")]
+    [InlineData("echo \"$f\"")]
+    public void LauncherStdin_RunTimeNameThatCannotBeStdin_IsNotForwarded(string bash)
+    {
+        Assert.Null(BashTranspiler.TranspileWithLauncherStdin(bash));
+    }
+
+    /// <summary>A read loop over files named by its lines still streams per record: a name is no reader for it.</summary>
+    [Theory]
+    [InlineData("cat \"$l\"")]
+    [InlineData("cat < \"$l\"")]
+    [InlineData("while read m; do echo $m; done < \"$l\"")]
+    [InlineData("g \"$l\"")]
+    public void ReadLoopStage_BodyOpensARunTimeName_StillStreams(string body)
+    {
+        var ps = BashTranspiler.Transpile("g() { cat \"$1\"; }\nprintf 'a\\n' | while read l; do " + body + "; done");
+        Assert.Contains(PsBuild.PipeGate + " | ", ps);
+    }
+
+    [Fact]
+    public void PipeStage_RedirectedFromARunTimeName_KeepsThePipeAsItsStdinScope()
+    {
+        string scope = "& { " + PsBuild.StdinScope("\u0001").Split('\u0001')[0];
+        Assert.Contains(scope, BashTranspiler.Transpile("echo a | cat < \"$f\""));
+        Assert.DoesNotContain(scope, BashTranspiler.Transpile("echo a | cat < f"));
+    }
+
     [Fact]
     public void LauncherStdin_OnlyTheFirstPipelineStageReadsTheLauncherStdin()
     {
