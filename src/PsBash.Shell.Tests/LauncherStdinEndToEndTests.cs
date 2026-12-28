@@ -228,7 +228,7 @@ public class LauncherStdinEndToEndTests
     {
         // The report itself, with a real shell around the launcher: sh reads the list a byte at a time and shares its
         // descriptor with every `ps-bash -c` in the loop.
-        Skip.If(OperatingSystem.IsWindows(), "needs /bin/sh");
+        Skip.If(OperatingSystem.IsWindows(), "Windows has no /bin/sh");
         var psi = PsBashTestProcess.Create([], ipcEndpoint: IpcEndpoint);
         var psBash = psi.FileName;
         psi.FileName = "/bin/sh";
