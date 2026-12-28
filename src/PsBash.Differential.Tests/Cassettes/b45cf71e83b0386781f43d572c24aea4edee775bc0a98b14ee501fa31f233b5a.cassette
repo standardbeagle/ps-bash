@@ -1,0 +1,13 @@
+PSBASH-ORACLE-CASSETTE v1
+bash-version: 5.2.21(1)-release
+exit-code: 0
+script-length: 64
+stdout-length: 8
+stderr-length: 0
+==== SCRIPT ====
+IFS=$'\n'; while read -r a b; do echo "[$a][$b]"; done <<< 'p q'
+==== STDOUT ====
+[p q][]
+
+==== STDERR ====
+

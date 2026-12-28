@@ -1,0 +1,17 @@
+PSBASH-ORACLE-CASSETTE v1
+bash-version: 5.2.21(1)-release
+exit-code: 0
+script-length: 186
+stdout-length: 36
+stderr-length: 0
+==== SCRIPT ====
+f() { local IFS=,; v=a,b; for x in $v; do echo "$x"; done; read p q <<< 1,2; echo "$p"; a=(1 2); echo "${a[*]}"; g; }; g() { v=c,d; printf '<%s>' $v "$IFS"; }; f; echo "$IFS" | od -An -c
+==== STDOUT ====
+a
+b
+1
+1,2
+<c><d><,>      \t  \n  \n
+
+==== STDERR ====
+

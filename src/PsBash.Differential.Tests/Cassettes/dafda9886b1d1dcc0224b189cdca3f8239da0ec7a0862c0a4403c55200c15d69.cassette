@@ -1,0 +1,19 @@
+PSBASH-ORACLE-CASSETTE v1
+bash-version: 5.2.21(1)-release
+exit-code: 0
+script-length: 277
+stdout-length: 38
+stderr-length: 0
+==== SCRIPT ====
+cd "$(mktemp -d)"; mkdir real; echo text > real/in; printf abc > plain; ln -s real dir; ln -s plain file; ln -s gone none; ln -s real/in deep; ln -s 'a b' space; ls -l space | cut -c1; ls -l space | awk '{ print $9, $10, $11, $12 }'; ls -s dir; ls -R dir; ls -lR . | grep -c in
+==== STDOUT ====
+l
+space -> a b
+total 4
+4 in
+dir:
+in
+4
+
+==== STDERR ====
+

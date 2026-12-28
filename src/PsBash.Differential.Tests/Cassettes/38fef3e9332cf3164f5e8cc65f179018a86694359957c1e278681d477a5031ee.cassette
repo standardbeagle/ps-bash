@@ -1,0 +1,14 @@
+PSBASH-ORACLE-CASSETTE v1
+bash-version: 5.2.21(1)-release
+exit-code: 0
+script-length: 124
+stdout-length: 17
+stderr-length: 0
+==== SCRIPT ====
+cd "$(mktemp -d)"; printf 'k=1\nl=2\n\nk=3\n' | awk 'BEGIN{RS=""; FS="\t"} {for(i=1;i<=NF;i++) printf "<%s>", $i; print ""}'
+==== STDOUT ====
+<k=1><l=2>
+<k=3>
+
+==== STDERR ====
+

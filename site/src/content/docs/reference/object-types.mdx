@@ -198,8 +198,9 @@ One file or directory listed by `ls`. With `-l`, `ls` emits its `total N` line f
 |----------|-----------|---------|
 | `Name` | `String` | Entry name |
 | `FullPath` | `String` | Native absolute path |
-| `IsDirectory` | `Boolean` | `$true` for directories |
+| `IsDirectory` | `Boolean` | `$true` for directories, also for a link to one |
 | `IsSymlink` | `Boolean` | `$true` for symbolic links |
+| `LinkTarget` | `String` | What a symbolic link points at; only on links |
 | `SizeBytes` | `Int64` | File length in bytes; always `4096` for a directory |
 | `Permissions` | `String` | Mode string, for example `-rw-r--r--` |
 | `LinkCount` | `Int32` | Hard-link count |

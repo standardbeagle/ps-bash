@@ -15,8 +15,8 @@ namespace PsBash.Cmdlets;
 ///
 /// Flag surface (oracle parity + task spec):
 /// <list type="bullet">
-/// <item><c>-r</c>: raw — do not process backslash escapes (the oracle ignored
-/// backslash escapes already; the flag is accepted as a no-op for parity).</item>
+/// <item><c>-r</c>: raw — a backslash is an ordinary character. Without it, a backslash quotes the next character and
+/// joins a line with the one after it (<see cref="ReadFields"/>).</item>
 /// <item><c>-p PROMPT</c>: prompt written to stdout before reading (oracle's
 /// <c>[Console]::Out.Write("${prompt}: ")</c> branch).</item>
 /// <item><c>-a ARR</c>: read whitespace-split words into the named indexed
@@ -119,10 +119,10 @@ public sealed class InvokeBashReadCommand : BashCmdlet
         if (FileSystemHelpers.TryHandleVersion(this, "read", args)) return;
         if (Array.IndexOf(args, "--help") >= 0)
         {
-            foreach (var line in InvokeCommand.InvokeScript(
+            foreach (var helpLine in InvokeCommand.InvokeScript(
                          "param($n) Show-BashHelp $n", "read"))
             {
-                WriteObject(line);
+                WriteObject(helpLine);
             }
             return;
         }
@@ -318,7 +318,7 @@ public sealed class InvokeBashReadCommand : BashCmdlet
                     lineSb.Append(text, pos, at - pos);
                     pos = at + 1;
                     recordTerminated = true;
-                    if (!raw && EndsWithOddBackslashes(lineSb)) { lineSb.Length--; continue; }   // backslash-newline continues the line
+                    if (!raw && ReadFields.Continues(lineSb.ToString())) { lineSb.Length--; continue; }   // backslash-newline continues the line
                     break;
                 }
                 rest = text.Substring(pos);
@@ -413,8 +413,7 @@ public sealed class InvokeBashReadCommand : BashCmdlet
             recordTerminated = false;
         }
 
-        // bash's read skips NUL bytes (`printf '.\000.' | read s` is `..`); kept, a NUL ended the value at the first one.
-        if (inputLine.Contains('\0')) inputLine = inputLine.Replace("\0", "");
+        inputLine = ReadFields.WithoutNul(inputLine);
 
         // -n N: at most N characters; what was read past them stays in the input for the next read.
         if (!atEof && maxChars.HasValue && exactChars is null && inputLine.Length >= maxChars.Value && fromFd is null)
@@ -427,11 +426,10 @@ public sealed class InvokeBashReadCommand : BashCmdlet
         if (pushBack.Length > 0) SharedStdin.PushFront(SessionState, pushBack);
 
         // Assign.
+        string line = raw ? inputLine : ReadFields.Escape(inputLine);
         if (arrayName != null)
         {
-            // -a ARR: split the line into an indexed array on $IFS (bash uses IFS,
-            // not just whitespace — `IFS=, read -ra parts` must split on commas).
-            string[] parts = SplitByIfs(inputLine, BashVariableStore.Get("IFS"));
+            string[] parts = ReadFields.All(line, escaped: !raw);
             AssignVariable(arrayName, parts);
             // Also assign positional names (oracle parity — `-a` did not
             // suppress positional name assignment, though typical usage has
@@ -441,25 +439,12 @@ public sealed class InvokeBashReadCommand : BashCmdlet
         if (noNames)
         {
             // REPLY gets the line exactly as read: no IFS trimming or splitting (backslash escapes still apply without -r).
-            AssignVariable("REPLY", raw ? inputLine : RemoveBackslashEscapes(inputLine));
+            AssignVariable("REPLY", raw ? line : ReadFields.Unescape(line));
         }
-        else if (varNames.Count == 1)
+        else if (varNames.Count > 0)
         {
-            // A lone variable still has the IFS WHITESPACE trimmed from both ends (`read x <<< "  a  "` is `a`);
-            // `IFS= read` (empty IFS) keeps the line exactly.
-            string? ifsValue = BashVariableStore.Get("IFS");
-            char[] ifsWhitespace = (ifsValue ?? " \t\n").Where(ch => ch is ' ' or '\t' or '\n').ToArray();
-            string one = ifsWhitespace.Length == 0 ? inputLine : inputLine.Trim(ifsWhitespace);
-            AssignVariable(varNames[0], raw ? one : RemoveBackslashEscapes(one));
-        }
-        else if (varNames.Count > 1)
-        {
-            // Multi-variable: split the line on $IFS into at most varNames.Count
-            // fields, with the last field keeping every remaining character
-            // (separators included) — bash `read a b` on `1,2,3` gives b="2,3".
-            var parts = SplitByIfsForRead(inputLine, BashVariableStore.Get("IFS"), varNames.Count);
-            for (int j = 0; j < varNames.Count; j++)
-                AssignVariable(varNames[j], j < parts.Length ? parts[j] : "");
+            var values = ReadFields.Split(line, varNames.Count, escaped: !raw);
+            for (int j = 0; j < varNames.Count; j++) AssignVariable(varNames[j], values[j]);
         }
 
         // -d: the stream ended before the delimiter; an element target with a bad subscript (`read 'a[-5]'`) fails too.
@@ -478,7 +463,7 @@ public sealed class InvokeBashReadCommand : BashCmdlet
         if (!SharedStdin.TryDequeueLine(SessionState, out line, out terminated)) return false;
         // Without -r a trailing backslash joins the next line.
         var sb = new System.Text.StringBuilder(line);
-        while (!raw && terminated && EndsWithOddBackslashes(sb))
+        while (!raw && terminated && ReadFields.Continues(sb.ToString()))
         {
             sb.Length--;
             if (!SharedStdin.TryDequeueLine(SessionState, out var next, out terminated)) { terminated = false; break; }
@@ -486,26 +471,6 @@ public sealed class InvokeBashReadCommand : BashCmdlet
         }
         line = sb.ToString();
         return true;
-    }
-
-    private static bool EndsWithOddBackslashes(System.Text.StringBuilder sb)
-    {
-        int n = 0;
-        for (int k = sb.Length - 1; k >= 0 && sb[k] == '\\'; k--) n++;
-        return (n & 1) == 1;
-    }
-
-    /// <summary>Without <c>-r</c>, a backslash quotes the next character and is dropped (a lone trailing one too).</summary>
-    private static string RemoveBackslashEscapes(string s)
-    {
-        if (s.IndexOf('\\') < 0) return s;
-        var sb = new System.Text.StringBuilder(s.Length);
-        for (int k = 0; k < s.Length; k++)
-        {
-            if (s[k] == '\\') { if (k + 1 < s.Length) sb.Append(s[++k]); }
-            else sb.Append(s[k]);
-        }
-        return sb.ToString();
     }
 
     /// <summary>
@@ -528,104 +493,6 @@ public sealed class InvokeBashReadCommand : BashCmdlet
         // joined were also stored as the scalar, so `x=X; read -ra x <<< "m n"; echo "$x"` printed `m n` (bash `m`), a
         // child saw x exported, and a function's `local -a r; read -a r` left a global r.
         BashVariableLookup.SetArray(SessionState, name, value);
-    }
-
-    /// <summary>
-    /// Split a line into fields the way bash does using <c>$IFS</c>:
-    /// <list type="bullet">
-    /// <item>unset IFS → default: split on runs of whitespace, ignoring leading/
-    /// trailing whitespace;</item>
-    /// <item>empty IFS → no splitting (one field = the whole line);</item>
-    /// <item>otherwise → whitespace IFS chars fold (runs collapse, ends trimmed)
-    /// while each non-whitespace IFS char is its own delimiter that preserves
-    /// empty fields between adjacent delimiters (so <c>IFS=,</c> on <c>"a,,c"</c>
-    /// yields <c>a</c>, <c>""</c>, <c>c</c>).</item>
-    /// </list>
-    /// </summary>
-    internal static string[] SplitByIfs(string line, string? ifs)
-    {
-        if (ifs is null)
-            return line.Length == 0 ? Array.Empty<string>()
-                : System.Text.RegularExpressions.Regex.Split(line.Trim(), @"\s+");
-        if (ifs.Length == 0)
-            return line.Length == 0 ? Array.Empty<string>() : new[] { line };
-
-        var ws = new System.Text.StringBuilder();
-        var nonWs = new System.Text.StringBuilder();
-        foreach (var c in ifs)
-            (char.IsWhiteSpace(c) ? ws : nonWs).Append(System.Text.RegularExpressions.Regex.Escape(c.ToString()));
-
-        string wsCls = ws.Length > 0 ? "[" + ws + "]" : null!;
-        if (line.Length == 0) return Array.Empty<string>();
-
-        if (nonWs.Length == 0)
-        {
-            // IFS is all whitespace: fold runs, trim ends (the default shape).
-            var trimmed = System.Text.RegularExpressions.Regex.Replace(
-                line, $"^{wsCls}+|{wsCls}+$", "");
-            return trimmed.Length == 0 ? Array.Empty<string>()
-                : System.Text.RegularExpressions.Regex.Split(trimmed, wsCls + "+");
-        }
-
-        // Mixed/non-whitespace IFS: a delimiter is a non-ws IFS char optionally
-        // padded by whitespace IFS, OR a run of whitespace IFS. Trim leading/
-        // trailing whitespace-IFS first so it doesn't create phantom end fields.
-        string body = wsCls is null ? line
-            : System.Text.RegularExpressions.Regex.Replace(line, $"^{wsCls}+|{wsCls}+$", "");
-        string nonWsCls = "[" + nonWs + "]";
-        string delim = wsCls is null
-            ? nonWsCls
-            : $"{wsCls}*{nonWsCls}{wsCls}*|{wsCls}+";
-        return System.Text.RegularExpressions.Regex.Split(body, delim);
-    }
-
-    /// <summary>
-    /// Split a line into AT MOST <paramref name="count"/> fields for the
-    /// multi-variable <c>read a b c</c> form. Unlike <see cref="SplitByIfs"/>
-    /// (which returns every field), the split stops after
-    /// <paramref name="count"/> − 1 delimiters; the final field keeps every
-    /// remaining character, separators included — exactly bash's
-    /// "last variable absorbs the rest" rule (<c>IFS=, read a b</c> on
-    /// <c>1,2,3</c> gives <c>a=1</c>, <c>b=2,3</c>).
-    ///
-    /// Built on the same delimiter regex as <see cref="SplitByIfs"/> so the two
-    /// cannot drift: leading/trailing whitespace-IFS is trimmed, a whitespace
-    /// run is one delimiter, and a non-whitespace IFS char is its own delimiter.
-    /// </summary>
-    internal static string[] SplitByIfsForRead(string line, string? ifs, int count)
-    {
-        if (count <= 0) return Array.Empty<string>();
-        if (count == 1) return line.Length == 0 ? Array.Empty<string>() : new[] { line };
-        if (ifs is null)
-            return line.Length == 0 ? Array.Empty<string>()
-                : new System.Text.RegularExpressions.Regex(@"\s+").Split(line.Trim(), count);
-        if (ifs.Length == 0)
-            return line.Length == 0 ? Array.Empty<string>() : new[] { line };
-
-        var ws = new System.Text.StringBuilder();
-        var nonWs = new System.Text.StringBuilder();
-        foreach (var c in ifs)
-            (char.IsWhiteSpace(c) ? ws : nonWs).Append(
-                System.Text.RegularExpressions.Regex.Escape(c.ToString()));
-
-        string wsCls = ws.Length > 0 ? "[" + ws + "]" : null!;
-        if (line.Length == 0) return Array.Empty<string>();
-
-        if (nonWs.Length == 0)
-        {
-            var trimmed = System.Text.RegularExpressions.Regex.Replace(
-                line, $"^{wsCls}+|{wsCls}+$", "");
-            return trimmed.Length == 0 ? Array.Empty<string>()
-                : new System.Text.RegularExpressions.Regex(wsCls + "+").Split(trimmed, count);
-        }
-
-        string body = wsCls is null ? line
-            : System.Text.RegularExpressions.Regex.Replace(line, $"^{wsCls}+|{wsCls}+$", "");
-        string nonWsCls = "[" + nonWs + "]";
-        string delim = wsCls is null
-            ? nonWsCls
-            : $"{wsCls}*{nonWsCls}{wsCls}*|{wsCls}+";
-        return new System.Text.RegularExpressions.Regex(delim).Split(body, count);
     }
 
     /// <summary>

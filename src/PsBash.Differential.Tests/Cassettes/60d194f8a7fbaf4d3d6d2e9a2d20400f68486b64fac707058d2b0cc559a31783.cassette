@@ -1,0 +1,49 @@
+PSBASH-ORACLE-CASSETTE v1
+bash-version: 5.2.21(1)-release
+exit-code: 0
+script-length: 133
+stdout-length: 74
+stderr-length: 0
+==== SCRIPT ====
+seq 2 | sed -e p -e 'i\X'; seq 2 | sed -e 'a\A' -e p -e = ; seq 4 | sed -e '=;P;N;p' -e 'i\X' -e 'P;D'; seq 1 | sed -e 'a\A' -e 'c\C'
+==== STDOUT ====
+1
+X
+1
+2
+X
+2
+1
+1
+1
+A
+2
+2
+2
+A
+1
+1
+1
+2
+X
+1
+2
+2
+2
+3
+X
+2
+3
+3
+3
+4
+X
+3
+4
+4
+4
+C
+A
+
+==== STDERR ====
+

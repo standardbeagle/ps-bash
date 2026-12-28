@@ -41,7 +41,7 @@ public class RelativeNameTableTests
         (TextOnly, "Invoke-BashBasename Invoke-BashDirname Invoke-BashEcho"),
         ("runs a body it is given; the names in it are looked up by the commands in it", """
             Invoke-BashBackground Invoke-BashBg Invoke-BashFg Invoke-BashJobs Invoke-BashKeepStderr Invoke-BashPipeGate
-            Invoke-BashPipeStage Invoke-ProcessSub Invoke-ProcessSubPipeline Invoke-ProcessSubSource Invoke-ProcessSubString
+            Invoke-BashPipeStage Invoke-ProcessSub Invoke-ProcessSubSource Invoke-ProcessSubString
             New-BashLazyStdin
             """),
         ("opens its style sheet only on a terminal; " + nameof(SessionDirectoryTests.InAFolderNamedWithABackslash_ShowStyledReadsItsSheetThere), "Show-Styled"),

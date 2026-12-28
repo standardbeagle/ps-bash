@@ -1,0 +1,27 @@
+PSBASH-ORACLE-CASSETTE v1
+bash-version: 5.2.21(1)-release
+exit-code: 0
+script-length: 391
+stdout-length: 125
+stderr-length: 0
+==== SCRIPT ====
+seq 20 | sed -n 'N;/3/,/5/p' | tr '\n' ' '; echo
+seq 20 | sed -n 'N;/3/,+1p' | tr '\n' ' '; echo
+seq 20 | sed -n 'N;4,+1p' | tr '\n' ' '; echo
+seq 20 | sed -n 'N;3,5p' | tr '\n' ' '; echo
+seq 20 | sed -n 'N;/3/,5p' | tr '\n' ' '; echo
+seq 20 | sed -n 'N;N;/[36]/,7p' | tr '\n' ' '; echo
+seq 20 | sed -n 'n;/3/,/8/p' | tr '\n' ' '; echo
+seq 20 | sed -n '/3/{N;N};/3/,/5/p' | tr '\n' ' '; echo
+==== STDOUT ====
+3 4 5 6 13 14 15 16
+3 4 5 6 13 14 15 16
+3 4 5 6
+3 4
+3 4 13 14
+1 2 3 4 5 6 13 14 15 16 17 18
+
+3 4 5 6 7 8 9 10 11 12 13 14 15
+
+==== STDERR ====
+

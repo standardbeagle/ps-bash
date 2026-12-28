@@ -1,0 +1,26 @@
+PSBASH-ORACLE-CASSETTE v1
+bash-version: 5.2.21(1)-release
+exit-code: 0
+script-length: 368
+stdout-length: 54
+stderr-length: 0
+==== SCRIPT ====
+seq 20 | sed -n '5,2p' | tr '\n' ' '; echo
+seq 20 | sed -n '/1/,3p' | tr '\n' ' '; echo
+seq 20 | sed -n '$,3p' | tr '\n' ' '; echo
+seq 20 | sed -n '2,0p' | tr '\n' ' '; echo
+seq 20 | sed -n '/2/,0p' | tr '\n' ' '; echo
+seq 20 | sed -n '5,${2,3p}' | tr '\n' ' '; echo
+seq 20 | sed -n '5,${2,5p}' | tr '\n' ' '; echo
+seq 20 | sed -n '/^[4-6]$/{3,2p}' | tr '\n' ' '; echo
+==== STDOUT ====
+5
+1 2 3 10 11 12 13 14 15 16 17 18 19
+20
+2
+2 12 20
+
+5
+
+==== STDERR ====
+

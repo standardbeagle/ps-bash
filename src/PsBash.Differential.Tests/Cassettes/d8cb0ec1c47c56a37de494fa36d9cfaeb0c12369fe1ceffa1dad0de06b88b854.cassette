@@ -1,0 +1,13 @@
+PSBASH-ORACLE-CASSETTE v1
+bash-version: 5.2.21(1)-release
+exit-code: 0
+script-length: 70
+stdout-length: 10
+stderr-length: 0
+==== SCRIPT ====
+while IFS="|" read -r a b c; do echo "[$a][$b][$c]"; done <<< '1|2|3|'
+==== STDOUT ====
+[1][2][3]
+
+==== STDERR ====
+

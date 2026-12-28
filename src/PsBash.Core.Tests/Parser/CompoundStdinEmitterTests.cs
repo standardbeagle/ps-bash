@@ -123,7 +123,7 @@ public class CompoundStdinEmitterTests
         var ps = T("{ while read l; do echo $l; done; } < f");
 
         // Each LINE is taken from the shared stdin cursor (the one `read` in a body would advance too), not from $input.
-        Assert.Contains("while ($null -ne ($__psbash_rec0 = " + PsBuild.SharedStdinNextLine + "))", ps);
+        Assert.Contains("while ($null -ne ($__psbash_rec0 = " + PsBuild.SharedStdinNextEscapedLine + "))", ps);
         Assert.DoesNotContain("$__psbash_rec0 in $input", ps);
     }
 

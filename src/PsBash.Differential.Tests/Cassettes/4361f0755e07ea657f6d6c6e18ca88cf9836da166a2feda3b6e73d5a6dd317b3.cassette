@@ -1,0 +1,16 @@
+PSBASH-ORACLE-CASSETTE v1
+bash-version: 5.2.21(1)-release
+exit-code: 0
+script-length: 47
+stdout-length: 8
+stderr-length: 0
+==== SCRIPT ====
+printf 'a\nb\nc\n' | sed -e '1a X' -e '$!N;P;D'
+==== STDOUT ====
+X
+a
+b
+c
+
+==== STDERR ====
+

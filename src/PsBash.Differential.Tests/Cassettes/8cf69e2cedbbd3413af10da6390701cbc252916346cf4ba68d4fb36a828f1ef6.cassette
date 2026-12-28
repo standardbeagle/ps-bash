@@ -1,0 +1,23 @@
+PSBASH-ORACLE-CASSETTE v1
+bash-version: 5.2.21(1)-release
+exit-code: 1
+script-length: 109
+stdout-length: 34
+stderr-length: 169
+==== SCRIPT ====
+cd "$(mktemp -d)"; echo ok > a; mkdir f; chmod 000 f; sed p f a; echo $?; cat f; head -n 1 a f; tail -n 1 a f
+==== STDOUT ====
+ok
+ok
+2
+==> a <==
+ok
+==> a <==
+ok
+
+==== STDERR ====
+sed: can't read f: Permission denied
+cat: f: Permission denied
+head: cannot open 'f' for reading: Permission denied
+tail: cannot open 'f' for reading: Permission denied
+

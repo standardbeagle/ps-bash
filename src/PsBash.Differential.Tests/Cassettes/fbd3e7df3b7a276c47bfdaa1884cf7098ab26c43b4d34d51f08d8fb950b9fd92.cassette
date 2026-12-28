@@ -1,0 +1,12 @@
+PSBASH-ORACLE-CASSETTE v1
+bash-version: 5.2.21(1)-release
+exit-code: 0
+script-length: 56
+stdout-length: 9
+stderr-length: 0
+==== SCRIPT ====
+cd "$(mktemp -d)"; printf 'a b\n\nc d\n' | awk 1 ORS='|'
+==== STDOUT ====
+a b||c d|
+==== STDERR ====
+

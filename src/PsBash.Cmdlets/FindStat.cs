@@ -38,6 +38,8 @@ internal sealed class FindStat
     public uint Nlink = 1;
     public long BlocksK;                // 1 KiB blocks
     public DateTime Atime, Mtime, Ctime, Btime;
+    /// <summary>The last two digits of each time's nanoseconds, which a <see cref="DateTime"/> (100 ns ticks) cannot hold.</summary>
+    public int AtimeRest, MtimeRest, CtimeRest;
     public ulong Device;
     public string? LinkTarget;
     public char TargetType = 'f';       // %Y
@@ -255,6 +257,9 @@ internal sealed class FindStat
         s.Nlink = (uint)Math.Min(st.LinkCount, uint.MaxValue);
         s.BlocksK = st.Blocks512 / 2;
         s.Ctime = st.ChangeTime;
+        s.AtimeRest = (int)(st.AtimeNanoseconds % 100);
+        s.MtimeRest = (int)(st.MtimeNanoseconds % 100);
+        s.CtimeRest = (int)(st.CtimeNanoseconds % 100);
         s.Device = st.Device;
         s.Size = st.Size;
         return true;

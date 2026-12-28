@@ -36,7 +36,7 @@ internal sealed class AwkMachine
     private readonly Dictionary<string, IAwkLineStream> _cmdStreams = new();
 
     /// <summary>Main input for plain <c>getline [var]</c>; null when the run is push-driven (no such getline in the program).</summary>
-    public IAwkRecordSource? MainInput { get; set; }
+    public AwkMainInput? MainInput { get; set; }
 
     /// <summary>What <c>getline &lt; "-"</c> / <c>"/dev/stdin"</c> reads. In stdin mode this is <see cref="MainInput"/> itself.</summary>
     public IAwkRecordSource? StdinInput { get; set; }
@@ -60,8 +60,7 @@ internal sealed class AwkMachine
     /// gawk's <c>--sandbox</c> / <c>-S</c>: <c>system()</c> and every redirection (<c>&gt;</c>, <c>&gt;&gt;</c>,
     /// <c>| cmd</c>, <c>getline &lt; f</c>, <c>cmd | getline</c>; also to/from <c>/dev/stdout</c>, <c>-</c>) stop the
     /// program with gawk's fatal error, exit 2, WHEN THEY RUN — a sandboxed program that never reaches them runs
-    /// normally (gawk 5.2.1). gawk also refuses a file the program adds to ARGV; ps-bash's awk never reads input
-    /// files named through ARGV, so there is nothing to refuse there.
+    /// normally (gawk 5.2.1). A file the program itself put in ARGV is refused too (<see cref="Operand"/>).
     /// </summary>
     public bool Sandbox { get; set; }
 
@@ -85,6 +84,91 @@ internal sealed class AwkMachine
 
     // ── public driver API ────────────────────────────────────────────────────
 
+    /// <summary><c>ARGV</c> and <c>ARGC</c> as the program starts: awk's name, then the operands after the program text.</summary>
+    public void SetOperands(IReadOnlyList<string> operands)
+    {
+        var argv = new Dictionary<string, AwkValue> { ["0"] = AwkValue.Str("awk") };
+        for (int i = 0; i < operands.Count; i++)
+            argv[(i + 1).ToString(System.Globalization.CultureInfo.InvariantCulture)] = AwkValue.StrNum(operands[i]);
+        _arrays["ARGV"] = argv;
+        _vars["ARGC"] = AwkValue.Number(operands.Count + 1);
+        _givenOperands = new HashSet<string>(operands, StringComparer.Ordinal);
+    }
+
+    private HashSet<string> _givenOperands = new();
+
+    /// <summary>
+    /// <c>ARGV[<paramref name="index"/>]</c> as it is now: "" when it is empty or deleted, null from <c>ARGC</c> on.
+    /// Under <c>--sandbox</c> a name the program put there itself is refused, as gawk does.
+    /// </summary>
+    public string? Operand(int index)
+    {
+        if (index >= _vars["ARGC"].ToNumber()) return null;
+        if (!_arrays["ARGV"].TryGetValue(index.ToString(System.Globalization.CultureInfo.InvariantCulture), out var v)) return "";
+        string name = v.ToStr(Convfmt);
+        if (Sandbox && name.Length > 0 && !_givenOperands.Contains(name))
+            throw new AwkInterpreter.AwkRuntimeException("fatal: cannot add a new file (" + name + ") to ARGV in sandbox mode");
+        return name;
+    }
+
+    /// <summary>Performs a <c>var=value</c> operand (a name, <c>=</c>, a value with escapes); false when it is a file name.</summary>
+    public bool TryAssignOperand(string operand)
+    {
+        if (!IsAssignment(operand)) return false;
+        int eq = operand.IndexOf('=');
+        string name = operand.Substring(0, eq);
+        if (_prog.Functions.ContainsKey(name))
+            throw new AwkInterpreter.AwkRuntimeException($"fatal: cannot use function `{name}' as variable name");
+        SetVar(name, AwkValue.StrNum(InvokeBashAwkCommand.ProcessEscapes(operand.Substring(eq + 1))));
+        return true;
+    }
+
+    /// <summary>True for an operand that is <c>var=value</c>, not a file name.</summary>
+    public static bool IsAssignment(string operand)
+    {
+        int eq = operand.IndexOf('=');
+        if (eq <= 0 || char.IsAsciiDigit(operand[0])) return false;
+        for (int i = 0; i < eq; i++)
+            if (operand[i] != '_' && !char.IsAsciiLetterOrDigit(operand[i])) return false;
+        return true;
+    }
+
+    private string? _rsText;
+    private AwkRs _rs = AwkRs.Newline;
+
+    /// <summary>The record separator now in force (the value of <c>RS</c>).</summary>
+    public AwkRs RecordSeparator
+    {
+        get
+        {
+            string text = _vars["RS"].ToStr(Convfmt);
+            if (text == _rsText) return _rs;
+            _rsText = text;
+            // An input line has lost the CR of its CRLF ending (docs/specs/runtime-functions.md), so RS="\r\n" is a newline.
+            return _rs = text.Replace("\r\n", "\n") switch
+            {
+                "\n" => AwkRs.Newline,
+                "" => new AwkRs(AwkRsKind.Paragraph),
+                { Length: 1 } => new AwkRs(AwkRsKind.Char, text[0]),
+                var regex => new AwkRs(AwkRsKind.Regex, Regex: GetRegex(regex)),
+            };
+        }
+    }
+
+    /// <summary>The next record of the main input, or null at its end.</summary>
+    public string? NextRecord() => MainInput!.Next(RecordSeparator, out _rt);
+
+    private string _rt = "";
+
+    /// <summary>The program asked for <c>nextfile</c>: the driver that pushes stdin records drops the rest of them.</summary>
+    public bool SkipsInput { get; private set; }
+
+    private void SkipFile()
+    {
+        if (MainInput is not null) MainInput.SkipFile();
+        else SkipsInput = true;
+    }
+
     public void SetVarInitial(string name, AwkValue value) => SetVar(name, value);
 
     public void SetFieldSeparator(string fs) => _vars["FS"] = AwkValue.Str(fs);
@@ -102,6 +186,14 @@ internal sealed class AwkMachine
             try { ExecStmt(rule.Action!); }
             catch (ExitSignal) { Exited = true; return; }
         }
+    }
+
+    /// <param name="record">The record.</param>
+    /// <param name="separator">The separator after it, when the driver cut it (stdin as it arrives).</param>
+    public void ProcessRecord(string record, string separator)
+    {
+        _rt = separator;
+        ProcessRecord(record);
     }
 
     public void ProcessRecord(string record)
@@ -126,7 +218,7 @@ internal sealed class AwkMachine
                 else ExecStmt(rule.Action);
             }
             catch (NextSignal) { return; }
-            catch (NextFileSignal) { return; }
+            catch (NextFileSignal) { SkipFile(); return; }
             catch (ExitSignal) { Exited = true; return; }
         }
     }
@@ -266,7 +358,9 @@ internal sealed class AwkMachine
     {
         _fields.Clear();
         _fields.Add(record);
-        var parts = SplitWithFS(record, _vars["FS"].ToStr(Convfmt), false);
+        // RS="": a newline ends a field too, unless FS is a regular expression (gawk).
+        string fs = _vars["FS"].ToStr(Convfmt);
+        var parts = SplitWithFS(record, fs, false, newlineSplits: fs.Length == 1 && RecordSeparator.Kind == AwkRsKind.Paragraph);
         _fields.AddRange(parts);
         _nf = parts.Count;
     }
@@ -330,7 +424,7 @@ internal sealed class AwkMachine
         _fields[0] = sb.ToString();
     }
 
-    private List<string> SplitWithFS(string s, string fs, bool fsIsRegexLiteral)
+    private List<string> SplitWithFS(string s, string fs, bool fsIsRegexLiteral, bool newlineSplits = false)
     {
         if (s.Length == 0) return new List<string>();
         // An empty separator — whether the literal regex // or the empty string —
@@ -345,12 +439,33 @@ internal sealed class AwkMachine
             return chars;
         }
         if (fsIsRegexLiteral)
-            return new List<string>(GetRegex(fs).Split(s));
+            return SplitAt(GetRegex(fs), s);
         if (fs == " ")
             return SplitWhitespace(s);
+        // RS="": a newline separates fields too, whatever FS is (POSIX).
+        if (newlineSplits && fs != "\n")
+            return fs.Length == 1 ? new List<string>(s.Split(fs[0], '\n')) : SplitAt(GetRegex("(" + fs + ")|\n"), s);
         if (fs.Length == 1)
             return new List<string>(s.Split(fs[0]));
-        return new List<string>(GetRegex(fs).Split(s));
+        return SplitAt(GetRegex(fs), s);
+    }
+
+    /// <summary>
+    /// The text between the matches of <paramref name="separator"/>. Not <see cref="Regex.Split(string)"/>: that puts the
+    /// text of a group among the fields (<c>-F'(a|b)'</c>), and splits at an empty match, which awk does not.
+    /// </summary>
+    private static List<string> SplitAt(Regex separator, string s)
+    {
+        var parts = new List<string>();
+        int from = 0;
+        for (var m = separator.Match(s); m.Success; m = m.NextMatch())
+        {
+            if (m.Length == 0) continue;
+            parts.Add(s.Substring(from, m.Index - from));
+            from = m.Index + m.Length;
+        }
+        parts.Add(s.Substring(from));
+        return parts;
     }
 
     /// <summary>
@@ -386,6 +501,7 @@ internal sealed class AwkMachine
         if (_arrays.Count > 0 && _arrays.ContainsKey(name)) throw ArrayAsScalar(name);
         return name switch
         {
+            "RT" => AwkValue.Str(_rt),
             "NF" => AwkValue.Number(_nf),
             "NR" => AwkValue.Number(_nr),
             "FNR" => AwkValue.Number(_fnr),
@@ -883,7 +999,7 @@ internal sealed class AwkMachine
         switch (g.Source)
         {
             case GetlineSource.Main:
-                record = MainInput?.Next();
+                record = MainInput?.Next(RecordSeparator, out _rt);
                 if (record is null) return AwkValue.Number(0);
                 _nr++;
                 _fnr++;
@@ -893,7 +1009,7 @@ internal sealed class AwkMachine
             {
                 var stream = OpenFileStream(Eval(g.Operand!).ToStr(Convfmt));
                 if (stream is null) return AwkValue.Number(-1);
-                record = stream.ReadLine();
+                record = stream.Next(RecordSeparator, out _rt);
                 if (record is null) return AwkValue.Number(0);
                 break;
             }
@@ -902,7 +1018,7 @@ internal sealed class AwkMachine
             {
                 var stream = OpenCommandStream(Eval(g.Operand!).ToStr(Convfmt));
                 if (stream is null) return AwkValue.Number(-1);
-                record = stream.ReadLine();
+                record = stream.Next(RecordSeparator, out _rt);
                 if (record is null) return AwkValue.Number(0);
                 break;
             }
@@ -922,7 +1038,7 @@ internal sealed class AwkMachine
         if (FileSystemHelpers.IsStdinOperand(name))
             stream = StdinInput is null ? null : new AwkSourceStream(StdinInput);
         else
-            stream = AwkFileStream.Open(ResolvePath(name));
+            stream = AwkFileStream.TryOpen(ResolvePath(name));
 
         if (stream is not null) _fileStreams[name] = stream;
         return stream;

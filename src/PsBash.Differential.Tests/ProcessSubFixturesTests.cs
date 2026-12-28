@@ -4,21 +4,11 @@ using Xunit;
 namespace PsBash.Differential.Tests;
 
 /// <summary>
-/// Differential tests for T10 process-substitution 3-path classifier.
+/// Differential tests for process substitution.
 ///
-/// Architecture intent (locked in by T10a):
-///   1. Temp-file path (CURRENT — Invoke-ProcessSub): writes producer output to a
-///      temp file under $TEMP/ps-bash/proc-sub/ and returns the path. Used by all
-///      external consumers (diff, cat, paste, comm, wc -l). Cannot deadlock — the
-///      producer fully drains into the file before the consumer opens it. This is
-///      the safe default and stays as the fallback path forever.
-///   2. Pipeline-object path (T10c — Invoke-ProcessSubPipeline): yields producer
-///      output objects directly into the PowerShell pipeline. Activated by the
-///      emitter only when the consumer is a mapped Invoke-Bash* command that
-///      accepts pipeline objects (sort, uniq, grep). Preserves typed objects.
-///   3. Streaming bridge path (T10b — ProcessSubBridge): when running inside
-///      ps-bash-host, routes large producer output through a named-pipe bridge
-///      to avoid temp-file overhead while preserving file-arg semantics.
+///   Every consumer gets the name of a file the producer's bytes were written to (Invoke-ProcessSub); it cannot
+///   deadlock, as the producer has ended before the consumer opens it. A second path gave head, tail, sort and uniq the
+///   producer's records in place of the name, and they took a line for a file name.
 ///
 /// Failure-surface axes covered (per QA rubric Directive 3):
 ///   Test 1  (TempFilePath):     Axis 8 — exit code propagation through diff (identical)

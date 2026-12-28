@@ -1,0 +1,13 @@
+PSBASH-ORACLE-CASSETTE v1
+bash-version: 5.2.21(1)-release
+exit-code: 0
+script-length: 118
+stdout-length: 4
+stderr-length: 0
+==== SCRIPT ====
+cd "$(mktemp -d)"; printf 'a 1\nb 2\n' > f; printf 'c 3\nd 4\n' > g; mkdir d; echo x y | awk '{$1=$1; print}' OFS='\t'
+==== STDOUT ====
+x	y
+
+==== STDERR ====
+

@@ -139,7 +139,6 @@ FunctionsToExport = @(
     'Invoke-JqSelect',
     'Invoke-ProcessSub',
     'New-BashProcessSubPath',
-    'Invoke-ProcessSubPipeline',
     'Invoke-ProcessSubString',
     'New-BashObject',
     'New-BrowseAction',

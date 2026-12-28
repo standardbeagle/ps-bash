@@ -1175,6 +1175,10 @@ public static class BashLexer
         while (pos < len)
         {
             char c = input[pos];
+            // Quoted text and escapes hold no parens, as in ArithBodyClosesDoubled.
+            if (c == '\\') { pos = Math.Min(pos + 2, len); continue; }
+            if (c == '\'') { pos = ScanSingleQuoted(input, pos); continue; }
+            if (c == '"') { pos = ScanDoubleQuoted(input, pos); continue; }
             if (c == '(') open++;
             else if (c == ')')
             {

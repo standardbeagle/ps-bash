@@ -1,0 +1,14 @@
+PSBASH-ORACLE-CASSETTE v1
+bash-version: 5.2.21(1)-release
+exit-code: 0
+script-length: 207
+stdout-length: 21
+stderr-length: 0
+==== SCRIPT ====
+cd "$(mktemp -d)"; mkdir real; echo text > real/in; printf abc > plain; ln -s real dir; ln -s plain file; ln -s gone none; ln -s real/in deep; ls -ld dir/ dir | awk '{ print substr($1, 1, 1), $9, $10, $11 }'
+==== STDOUT ====
+l dir -> real
+d dir/
+
+==== STDERR ====
+

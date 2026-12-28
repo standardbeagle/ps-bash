@@ -490,6 +490,8 @@ public class BashDataNeverCodeGuardTests
         ("ScriptBlock.Create(\". \" + PsBash.Core.Parser.PsBuild.SingleQuote(resolvedPath))", "through PsBuild.SingleQuote"),
         ("ps.AddScript(\"param($d) Set-Location -LiteralPath $d; \" + Script)", "Script is emitted PowerShell; the cwd is an argument"),
         ("ps.AddScript(\"param($d) \" + SessionDirectory.MoveText(\"$d\") + Script)", "MoveText('$d') is constant code, Script is emitted PowerShell, cwd is an argument"),
+        ("InvokeScript(body + InnerCommand.ErrorCapture(this) + status, boxed)", "find -exec: constant code; the command is $args"),
+        ("InvokeScript(invokeBody + InnerCommand.ErrorCapture(this) + status, allInvokeArgs)", "xargs: constant code; the command is $args"),
         ("InvokeScript(\"exit \" + status.ToString(System.Globalization.CultureInfo.InvariantCulture))", "an int"),
     ];
 

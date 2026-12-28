@@ -77,8 +77,9 @@ One-per-line and `-l` output emit one `LsEntry` per file. Column formats (`-C`, 
 |----------|------|-------------|
 | `Name` | string | File or directory name |
 | `FullPath` | string | Absolute path (native form) |
-| `IsDirectory` | bool | `$true` for directories |
+| `IsDirectory` | bool | `$true` for directories, also for a link to one |
 | `IsSymlink` | bool | `$true` for symbolic links and junctions |
+| `LinkTarget` | string | What a link points at; only on links |
 | `SizeBytes` | long | Size in bytes (4096 for directories) |
 | `Permissions` | string | Mode string, e.g. `-rw-r--r--` |
 | `LinkCount` | int | Hard link count |
