@@ -69,7 +69,20 @@ invariants** (`ReleaseNotes_UnderPsGalleryLimit`, cap 10600 chars). Run Pester l
    All build-binaries (×3) + test (×3) + publish must be green. Verify
    `Find-Module PsBash | Select Version` shows the new version.
 
-## If the gate fails (fix-forward, no version burned)
+## If the gate fails
+
+### Only a timing bound failed: rerun, same tag
+
+When all three hold, the release needs no fix and no new tag:
+- the failed assertion is a timing bound (a shared runner stalled), not a wrong result;
+- it is in code this release did not touch;
+- CI passed on the same commit.
+
+Wait until the whole run has finished, then `gh run rerun <id> --failed`. It repeats the failed jobs and the jobs
+that need them, `release` and `publish` included, on the same commit. A test that keeps failing this way breaks
+"no verdict from the clock" (`.claude/rules/testing.md`): file it. In any other case, or when unsure, fix forward.
+
+### Anything else: fix forward (no version burned)
 
 When `publish` was **skipped**, nothing reached PSGallery/nuget, so the version is reusable:
 diagnose from `gh run view --job <id> --log`, fix on `main`, then

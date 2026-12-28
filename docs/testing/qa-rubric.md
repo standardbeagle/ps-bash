@@ -30,6 +30,10 @@ CANONICALIZE BEFORE DIFF:
 - TRAILING NEWLINE: PRESERVE. IT MATTERS.
 - DO NOT NORMALIZE CASE. DO NOT NORMALIZE PATH SEPARATORS UNLESS TEST SAYS PATH-AGNOSTIC.
 
+RECORD ONLY WITH BASH 5.2.21 (Ubuntu 24.04, the version `cassette-audit.yml` re-records with):
+- OF THE RUNNERS `fleet-run` PICKS FROM, THAT IS beagle-ab. build3 HAS 5.3.9 (checked 2026-12-28), SO NAME THE HOST: `fleet-run --host beagle-ab -- 'PSBASH_ORACLE_RECORD=1 dotnet test src/PsBash.Differential.Tests -m:8 --filter "..."'`. ANYWHERE ELSE, CHECK `bash --version` FIRST: NOTHING REFUSES THE WRONG ONE.
+- RECORDING ALSO REWRITES CASSETTES THAT EXIST. COMMIT ONLY THE ONES YOU MEANT TO RECORD.
+
 ONE SCRIPT, EVERY PLATFORM (cassette recorded on Linux, replayed on Windows/macOS):
 - ORACLE BASH STARTS WITH FDS 3..9 CLOSED (`BashLocator.CloseInheritedDescriptors`; wsl.exe left fd 7 open on s24u). GUARD `BashLocatorTests.BuildPsi_InheritedDescriptorAbove2_IsClosedBeforeTheScriptRuns`.
 - NO TWO FILE NAMES DIFFERING ONLY IN CASE (`2>E` + `2>e` = ONE FILE ON WINDOWS). NO NAME WINDOWS CANNOT HOLD (`| : * ? " < >`). `AssertOracle.EqualAsync` REFUSES BOTH (`ScriptPortability`, guard `ScriptPortabilityTests`).
