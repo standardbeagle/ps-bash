@@ -737,13 +737,17 @@ character (`-m`/`-L`) and neither starts nor ends a word (`printf 'a\xffb c' \| 
   cannot become a raw byte there. Values with markers are not honoured by native children.
 - **File names with invalid bytes**, same reason.
 - **Launcher stdin (forwarded, with limits).** A redirected launcher stdin is the stdin of a `-c` command:
-  streamed to the host as raw-byte `STDIN:` frames (HostProtocol `STDIN-FEED:1` header, `<<<STDIN-EOF>>>`) after the
-  host's execution-start ack, decoded through `RawBytes` into LINE records (a missing final newline is an exact
+  streamed to the host as raw-byte `STDIN:` frames (HostProtocol `STDIN-FEED:1` header, `<<<STDIN-EOF>>>`) once the host
+  asks for it (`<<<STDIN-WANTED>>>`, at the command's first read of that stdin), decoded through `RawBytes` into LINE records (a missing final newline is an exact
   record), pulled lazily through a `StdinCursor` bound to `$global:__BashStdIn`; the frame pump is bounded
   (back-pressure reaches the launcher). Only scripts whose transpile can read stdin forward anything
   (`BashTranspiler.TranspileWithLauncherStdin`), so a command that ignores stdin never blocks on an open pipe.
+  A script whose readers all have an input of their own (`read x <<< q`, `echo q | { cat; }`, `{ read x; } < f`) never asks,
+  so `while read -r f; do ps-bash -c '...'; done < list` keeps its list (model: `models/races/stdin-on-request.kdl`). Known
+  limits, both unlike bash: once asked, the launcher forwards ALL of its stdin, also for one `read`; and a program is
+  fed whether it reads or not. Such a script in such a loop needs `< /dev/null`.
   Not forwarded: a piped *script* (`cat s.sh | ps-bash` reads the script from stdin, as before), the interactive
-  shell, script files; function bodies read their own pipe, not the shell's stdin. `PSBASH_NO_STDIN_FORWARD=1` disables.
+  shell; function bodies read their own pipe, not the shell's stdin. `PSBASH_NO_STDIN_FORWARD=1` disables.
 - **Record terminator.** The framed IPC stream ends each record with LF on every platform (it was
   `Environment.NewLine`, i.e. `\r\n` on Windows). Evidence: bash and Git Bash write LF into files and pipes, and a
   Windows console renders LF as a newline by itself, so CRLF served no consumer. In-process callers and the

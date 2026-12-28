@@ -55,8 +55,12 @@ public static class HostProtocol
     /// the other as Obsolete and never sends it a command (the build identity alone does not: it is the version
     /// string, plus a file stamp only in the sidecar, and a host with no sidecar matches on the payload alone).
     /// </para>
+    /// <para>
+    /// 4 → 5: the launcher forwards its stdin only once the host asks for it (<see cref="StdinWantedSentinel"/>). An older
+    /// host never asks, so a command that reads stdin would wait for ever; an older launcher would print the frame.
+    /// </para>
     /// </summary>
-    public const int ProtocolVersion = 4;
+    public const int ProtocolVersion = 5;
     public const int HealthStartingExitCode = 75;
 
     /// <summary>
@@ -110,9 +114,9 @@ public static class HostProtocol
 
     /// <summary>
     /// Request header (Command frames only, in the header block next to <c>ENV:</c>) announcing that
-    /// the launcher will forward ITS OWN stdin after the <see cref="EndSentinel"/>: zero or more
-    /// <see cref="StdinFramePrefix"/> frames and then one <see cref="StdinEofSentinel"/>. Absent =
-    /// no stdin follows (wire-compatible with every older launcher and fixture).
+    /// the launcher can forward ITS OWN stdin: once the host has asked (<see cref="StdinWantedSentinel"/>), zero or
+    /// more <see cref="StdinFramePrefix"/> frames and then one <see cref="StdinEofSentinel"/>. Absent =
+    /// no stdin follows, and the host never asks.
     /// </summary>
     public const string StdinFeedHeader = "STDIN-FEED:1";
 
@@ -269,6 +273,22 @@ public static class HostProtocol
     /// retires obsolete hosts), so a matching reader is always present.
     /// </remarks>
     public const string StartedSentinel = "<<<STARTED>>>";
+
+    /// <summary>
+    /// Host-to-launcher: the command is about to read its stdin for the first time, so the launcher starts forwarding its
+    /// own (<see cref="StdinFeedHeader"/>). Sent at most once per command, between <see cref="StartedSentinel"/> and EXIT.
+    /// Until then the launcher takes nothing: what it reads is gone for whoever shares that stdin, so in
+    /// <c>while read -r f; do ps-bash -c 'read x &lt;&lt;&lt; q'; done &lt; list</c> the loop lost the rest of its list.
+    /// </summary>
+    public const string StdinWantedSentinel = "<<<STDIN-WANTED>>>";
+
+    /// <summary>Write the <see cref="StdinWantedSentinel"/> frame.</summary>
+    public static async Task WriteStdinWantedAsync(Stream stream, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(stream);
+        await stream.WriteAsync(RawBytes.GetBytes(StdinWantedSentinel + "\n"), ct).ConfigureAwait(false);
+        await stream.FlushAsync(ct).ConfigureAwait(false);
+    }
 
     /// <summary>
     /// Write the R05 <see cref="StartedSentinel"/> to the framed response
@@ -894,10 +914,11 @@ public static class HostProtocol
         Stream stream,
         Action<string, StreamTag> onLine,
         Action onStarted,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        Action? onStdinWanted = null)
     {
         ArgumentNullException.ThrowIfNull(onStarted);
-        var (exit, _) = await ReadResponseWithLifecycleAsync(stream, onLine, onStarted, ct).ConfigureAwait(false);
+        var (exit, _) = await ReadResponseWithLifecycleAsync(stream, onLine, onStarted, ct, onStdinWanted).ConfigureAwait(false);
         return exit;
     }
 
@@ -947,13 +968,15 @@ public static class HostProtocol
     /// R05: lifecycle-aware read that also observes the
     /// <see cref="StartedSentinel"/>. <paramref name="onStarted"/> (optional) is
     /// invoked once when the execution-start acknowledgement arrives; the
-    /// sentinel is consumed and never surfaced as data.
+    /// sentinel is consumed and never surfaced as data. <paramref name="onStdinWanted"/> (optional) likewise for
+    /// <see cref="StdinWantedSentinel"/>.
     /// </summary>
     public static async Task<(int ExitCode, bool PromptReady)> ReadResponseWithLifecycleAsync(
         Stream stream,
         Action<string, StreamTag> onLine,
         Action? onStarted,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        Action? onStdinWanted = null)
     {
         ArgumentNullException.ThrowIfNull(stream);
         ArgumentNullException.ThrowIfNull(onLine);
@@ -1017,6 +1040,11 @@ public static class HostProtocol
                 // R05: execution-start acknowledgement. Consume it (never a data
                 // line) and let the launcher gate its pre-output retry on it.
                 onStarted?.Invoke();
+                continue;
+            }
+            if (line == StdinWantedSentinel)
+            {
+                onStdinWanted?.Invoke();
                 continue;
             }
             if (exitCode is not null)

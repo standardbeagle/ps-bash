@@ -223,8 +223,10 @@ internal sealed class Connection
         // The launcher forwarding its own stdin (STDIN-FEED header): the same pending read that would be the
         // disconnect detector instead PUMPS the stdin frames, and still reports a closed stream as "client
         // gone". The end-of-input marker is NOT a disconnect — the launcher keeps reading the response.
+        // It asks the launcher for that stdin at the command's first read, through the output queue: one writer per stream.
+        IpcOutputQueue? askThrough = null;
         LauncherStdinFeed? stdinFeed = mode is Mode.Command { StdinFollows: true } && !_stream.CanSeek
-            ? new LauncherStdinFeed(execCts.Token)
+            ? new LauncherStdinFeed(execCts.Token) { AskLauncher = () => askThrough?.WriteStdinWanted() }
             : null;
         if (stdinFeed is not null)
             _ = PumpLauncherStdinAsync(stdinFeed, _stream, clientGone, watchStop.Token);
@@ -243,6 +245,7 @@ internal sealed class Connection
         await using IpcOutputQueue? frameWriter = sessionMode == SessionMode.Interactive
             ? null
             : new IpcOutputQueue(_stream, execCts.Token);
+        askThrough = frameWriter;
 
         // PTY-4: in interactive mode the host runspace's Console.Out is the PTY
         // slave (PtySpawner wired stdio inheritance). Bypass the IPC writer so
@@ -489,7 +492,8 @@ internal sealed class Connection
         try { cts.Cancel(); } catch (ObjectDisposedException) { }
     }
 
-    private readonly record struct IpcOutputFrame(StreamTag Tag, string Line);
+    /// <summary>One frame for the launcher: output, or (<paramref name="Line"/> null) the request for its stdin.</summary>
+    private readonly record struct IpcOutputFrame(StreamTag Tag, string? Line);
 
     /// <summary>
     /// Marks failures of this connection's framed response transport. Worker
@@ -522,8 +526,11 @@ internal sealed class Connection
                 {
                     foreach (var frame in _queue.GetConsumingEnumerable(ct))
                     {
-                        await HostProtocol.WriteResponseLineAsync(stream, frame.Line, frame.Tag, ct)
-                            .ConfigureAwait(false);
+                        if (frame.Line is null)
+                            await HostProtocol.WriteStdinWantedAsync(stream, ct).ConfigureAwait(false);
+                        else
+                            await HostProtocol.WriteResponseLineAsync(stream, frame.Line, frame.Tag, ct)
+                                .ConfigureAwait(false);
                     }
                 }
                 catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -538,7 +545,19 @@ internal sealed class Connection
             }, CancellationToken.None);
         }
 
-        public void Write(string line, StreamTag tag)
+        /// <summary>
+        /// Ask for the launcher's stdin. A writer that is closed or has failed is no error of the reader: the command has
+        /// ended or the launcher is gone (a program's stdin pump can start that late), and its feed then says end of input.
+        /// </summary>
+        public void WriteStdinWanted()
+        {
+            try { Add(new IpcOutputFrame(StreamTag.Stdout, null)); }
+            catch (IpcOutputException) { }
+        }
+
+        public void Write(string line, StreamTag tag) => Add(new IpcOutputFrame(tag, line));
+
+        private void Add(IpcOutputFrame frame)
         {
             if (_failure is not null)
                 throw new IpcOutputException("IPC output writer failed.", _failure);
@@ -551,7 +570,7 @@ internal sealed class Connection
                 // watchdog cancelling _ct (execCts), which unblocks this Add with an
                 // OperationCanceledException; a failed drain also completes the queue
                 // and makes Add throw InvalidOperationException.
-                _queue.Add(new IpcOutputFrame(tag, line), _ct);
+                _queue.Add(frame, _ct);
             }
             catch (OperationCanceledException) when (_ct.IsCancellationRequested)
             {

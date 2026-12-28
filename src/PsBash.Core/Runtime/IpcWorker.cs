@@ -839,7 +839,7 @@ public sealed class IpcWorker : IWorker
 
     /// <summary>
     /// The launcher's own standard input, to be forwarded to the NEXT <see cref="ExecuteAsync"/> command as
-    /// that command's stdin (raw bytes, streamed as the command runs, end of input propagated). Null (the
+    /// that command's stdin (raw bytes, streamed from the command's first read on, end of input propagated). Null (the
     /// default) forwards nothing. The launcher sets it only when its stdin is redirected and the transpiled
     /// command can read it; a command that never reads stdin never consumes any of it.
     /// </summary>
@@ -1264,14 +1264,15 @@ public sealed class IpcWorker : IWorker
                 await HostProtocol.WriteRequestAsync(stream, mode, linked.Token).ConfigureAwait(false);
                 ArmIdle(); // reset: now waiting for the first response frame
 
-                // Forward the launcher's stdin once the host has ACKNOWLEDGED execution start: a reset before
-                // that is retried against a fresh host, and stdin already consumed could not be replayed.
+                // Forward the launcher's stdin once the host ASKS for it (the command's first read, after it started): what
+                // is read here is gone for whoever shares this stdin (`while read f; do ps-bash -c ...; done < list`), and
+                // a reset before the start is retried against a fresh host, where it could not be replayed.
                 bool sawStarted = false;
                 var forwardedStdin = mode is Mode.Command { StdinFollows: true } ? LauncherStdin : null;
                 void StartStdinPump()
                 {
-                    if (forwardedStdin is null) return;
-                    _ = Task.Run(() => PumpLauncherStdinAsync(forwardedStdin, stream, stdinPumpStop.Token));
+                    if (Interlocked.Exchange(ref forwardedStdin, null) is not { } input) return;
+                    _ = Task.Run(() => PumpLauncherStdinAsync(input, stream, stdinPumpStop.Token));
                 }
 
                 // REFACTOR-4: route each response frame by its stream tag. STDOUT
@@ -1316,8 +1317,9 @@ public sealed class IpcWorker : IWorker
 
                         StreamFrame(line, tag);
                     },
-                    () => { sawStarted = true; onStarted(); StartStdinPump(); },
-                    linked.Token).ConfigureAwait(false);
+                    () => { sawStarted = true; onStarted(); },
+                    linked.Token,
+                    StartStdinPump).ConfigureAwait(false);
                 try { stdinPumpStop.Cancel(); } catch (ObjectDisposedException) { }
 
                 bool refusedBusy = exitCode == HostProtocol.ExecBusyExitCode && !sawStarted && compactFrames?.Count == 0;

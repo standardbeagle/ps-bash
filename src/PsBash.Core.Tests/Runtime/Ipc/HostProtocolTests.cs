@@ -882,15 +882,15 @@ public class HostProtocolTests
     // never sees them).
 
     /// <summary>
-    /// Version 3 → 4 for the <c>BODY:</c> request framing (version 2 → 3 was PTY-6's busy / host-exiting
-    /// events). The number must be in the health payload: that is what makes a peer of the other version Obsolete.
+    /// Version 4 → 5 for <c>&lt;&lt;&lt;STDIN-WANTED&gt;&gt;&gt;</c> (3 → 4 was the <c>BODY:</c> request framing). The
+    /// number must be in the health payload: that is what makes a peer of the other version Obsolete.
     /// </summary>
     [Fact]
-    public void ProtocolVersion_BumpedToFourForBodyFraming()
+    public void ProtocolVersion_BumpedToFiveForStdinOnRequest()
     {
-        Assert.Equal(4, HostProtocol.ProtocolVersion);
-        Assert.Contains("protocol=4 ", HostProtocol.HealthPayload);
-        Assert.Contains("protocol=4 ", HostProtocol.HealthStartingPayload);
+        Assert.Equal(5, HostProtocol.ProtocolVersion);
+        Assert.Contains("protocol=5 ", HostProtocol.HealthPayload);
+        Assert.Contains("protocol=5 ", HostProtocol.HealthStartingPayload);
     }
 
     /// <summary>
@@ -936,5 +936,41 @@ public class HostProtocolTests
             Assert.StartsWith("<<<", sentinel);
             Assert.EndsWith(">>>", sentinel);
         }
+    }
+
+    /// <summary>Protocol 5: the host's request for the launcher's stdin, exact wire form, never mistaken for base64 data.</summary>
+    [Fact]
+    public async Task WriteStdinWanted_EmitsExpectedWireBytes()
+    {
+        await using var ms = new MemoryStream();
+        await HostProtocol.WriteStdinWantedAsync(ms);
+        Assert.Equal("<<<STDIN-WANTED>>>\n", Utf8NoBom.GetString(ms.ToArray()));
+        Assert.DoesNotMatch("^[A-Za-z0-9+/=]+$", HostProtocol.StdinWantedSentinel);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ReadResponse_StdinWanted_ReachesItsCallbackAndIsNeverData(bool withCallback)
+    {
+        await using var ms = new MemoryStream();
+        await HostProtocol.WriteStartedAsync(ms);
+        await HostProtocol.WriteResponseLineAsync(ms, "before");
+        await HostProtocol.WriteStdinWantedAsync(ms);
+        await HostProtocol.WriteResponseLineAsync(ms, HostProtocol.StdinWantedSentinel); // the same text as OUTPUT is data
+        await HostProtocol.WriteExitAsync(ms, 3);
+        ms.Position = 0;
+
+        var seen = new List<string>();
+        var exit = await HostProtocol.ReadResponseAsync(
+            ms, (line, _) => seen.Add(line), () => seen.Add("started"), default,
+            withCallback ? () => seen.Add("wanted") : null);
+
+        Assert.Equal(3, exit);
+        Assert.Equal(
+            withCallback
+                ? new[] { "started", "before", "wanted", HostProtocol.StdinWantedSentinel }
+                : new[] { "started", "before", HostProtocol.StdinWantedSentinel },
+            seen);
     }
 }
