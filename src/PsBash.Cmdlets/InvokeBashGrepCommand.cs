@@ -868,6 +868,8 @@ public sealed class InvokeBashGrepCommand : BashCmdlet
                         if (!plan.NoMessages)
                             FileSystemHelpers.WriteBashError(this, $"grep: {BashPath.ToShell(raw)}: Is a directory");
                         _operandReadError = true;
+                        // GNU then goes on as with an empty file: -c prints its 0 and -L its name.
+                        SearchFile(fp, shown, nameForOperands, walked: false, noIgnore, () => new MemoryStream([], writable: false));
                     }
                     continue;
                 }

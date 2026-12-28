@@ -113,11 +113,13 @@ public class ChildEnvironmentGuardTests
     private static readonly HashSet<string> ShellViewReaders = new(StringComparer.Ordinal)
     {
         "BashVariableStore.cs", "BashVariableLookup.cs", "BashWordFields.cs",
+        // The `read` builtin's splitter: the shell's $IFS.
+        "ReadFields.cs",
         "BashGlob.cs", "BashLocale.cs", "BashPromptText.cs", "BashRuntime.cs", "BashShellState.cs",
         "BashStateSnapshot.cs", "BashSubscriptExpansion.cs", "BashTimeKeyword.cs", "ConvertToBashWordsCommand.cs",
         "DeclarePrinter.cs", "InvokeBashArithmeticCommand.cs", "InvokeBashCompgenCommand.cs", "InvokeBashDirsCommand.cs",
         "InvokeBashExecFdCommand.cs", "InvokeBashGetoptsCommand.cs",
-        "InvokeBashHistoryCommand.cs", "InvokeBashReadCommand.cs", "InvokeBashTestCommand.cs",
+        "InvokeBashHistoryCommand.cs", "InvokeBashTestCommand.cs",
         // declare lists every variable; hash and source search the shell's PATH, exported or not, as bash's builtins do;
         // JobEnvironmentProvider is a background job's $env: drive, the store itself (background-jobs.md section 3).
         "InvokeBashDeclareCommand.cs", "InvokeBashHashCommand.cs", "InvokeBashSourceCommand.cs", "JobEnvironmentProvider.cs",

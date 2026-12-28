@@ -1,0 +1,16 @@
+PSBASH-ORACLE-CASSETTE v1
+bash-version: 5.2.21(1)-release
+exit-code: 0
+script-length: 135
+stdout-length: 24
+stderr-length: 0
+==== SCRIPT ====
+cd "$(mktemp -d)"; printf 'a 1\nb 2\n' > f; printf 'c 3\nd 4\n' > g; mkdir d; awk 'BEGIN{ARGV[ARGC++]="g"} {print FILENAME, FNR, NR}' f
+==== STDOUT ====
+f 1 1
+f 2 2
+g 1 3
+g 2 4
+
+==== STDERR ====
+

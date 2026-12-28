@@ -213,7 +213,7 @@ public class PsBuildTests
     public void VoidStatement_StatementList_UsesSubexpression()
     {
         // (...) cannot hold a statement list; only $(...) can.
-        Assert.Equal("[void]$($env:x = 1; $env:y = 2)", PsBuild.VoidStatement("$env:x = 1; $env:y = 2"));
+        Assert.Equal("[void]($($env:x = 1; $env:y = 2))", PsBuild.VoidStatement("$env:x = 1; $env:y = 2"));
     }
 
     // ─────────────── Hoisted conditions / status ───────────────
@@ -290,7 +290,7 @@ public class PsBuildTests
     [Fact]
     public void SignalFailIfNonZero_OnlySignalsDoesNotSetExit()
         => Assert.Equal(
-            "$(if ($global:LASTEXITCODE -ne 0) { Write-Error '' -ErrorAction SilentlyContinue })",
+            "$(if ($global:LASTEXITCODE -ne 0) { Write-Error '' -ErrorAction SilentlyContinue } else { $null = $true })",
             PsBuild.SignalFailIfNonZero());
 
     [Fact]

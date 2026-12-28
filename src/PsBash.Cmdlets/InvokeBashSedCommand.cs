@@ -777,6 +777,7 @@ public sealed class InvokeBashSedCommand : BashCmdlet
         SedEngine? oneEngine = null;
         bool any = false;
         bool quitAll = false;
+        bool directory = false; // GNU gives up at a directory: no file after it is read, and the status is 4
 
         // Feed one unit's records. A file's last line without a newline is fed as such even mid-stream: GNU writes
         // it without one, and the next write supplies it (so `sed p f f` still has every newline, `sed -n 2p f f`
@@ -806,8 +807,9 @@ public sealed class InvokeBashSedCommand : BashCmdlet
             catch (Exception ex)
             {
                 if (FileSystemHelpers.IsPipelineStop(ex)) throw;
-                EmitError($"sed: can't read {BashPath.ToShell(path ?? "-")}: {FileSystemHelpers.ReadErrorMessage(ex)}");
+                EmitError(ReadError(path, ex));
                 readError = true;
+                if (ex is BashFileSystem.IsDirectoryException) directory = quitAll = true;
                 return false;
             }
         }
@@ -849,8 +851,9 @@ public sealed class InvokeBashSedCommand : BashCmdlet
                 {
                     if (FileSystemHelpers.IsPipelineStop(ex)) throw;
                     // GNU: sed: can't read x: No such file or directory
-                    EmitError($"sed: can't read {BashPath.ToShell(path ?? "-")}: {FileSystemHelpers.ReadErrorMessage(ex)}");
+                    EmitError(ReadError(path, ex));
                     readError = true;
+                    if (ex is BashFileSystem.IsDirectoryException) directory = quitAll = true;
                     continue;
                 }
 
@@ -866,6 +869,8 @@ public sealed class InvokeBashSedCommand : BashCmdlet
                     continue;
                 }
 
+                // Files on their own (-s, -i) share no hold space: GNU 4.9 starts each with an empty one.
+                if (_rt != null) { _rt.Hold = string.Empty; _rt.HoldTerminated = true; }
                 if (plan.InPlace && path != null)
                 {
                     _debugSink = null;
@@ -889,7 +894,8 @@ public sealed class InvokeBashSedCommand : BashCmdlet
             oneSink!.Complete();
         }
 
-        if (_rt is { ExitCode: not 0 }) FileSystemHelpers.SetLastExitCode(this, _rt.ExitCode);
+        if (directory) FileSystemHelpers.SetLastExitCode(this, 4);
+        else if (_rt is { ExitCode: not 0 }) FileSystemHelpers.SetLastExitCode(this, _rt.ExitCode);
         else if (readError) FileSystemHelpers.SetLastExitCode(this, 2);
     }
 
@@ -1009,28 +1015,6 @@ public sealed class InvokeBashSedCommand : BashCmdlet
     }
 
     // ── sed command model ────────────────────────────────────────────────────
-
-    internal enum AddressType
-    {
-        None, Regex, Line, RangeNum, RangeRegex,
-        Step,            // first~step
-        RangeNumToRegex, // N,/re/  (incl. the 0,/re/ special case)
-        Last,            // `$` — the last input line
-    }
-
-    internal sealed class SedAddress
-    {
-        public AddressType Type;
-        public string? Pattern;        // Regex (each pattern is the sed regex as typed; --debug lists it)
-        public int Line;               // Line
-        public int Start;              // RangeNum / Step / RangeNumToRegex
-        public int End;                // RangeNum
-        public int Step;               // Step
-        public string? StartPattern;   // RangeRegex
-        public string? EndPattern;     // RangeRegex / RangeNumToRegex
-        // The same regexes compiled when the script is parsed (with their I / M flags): what the engine matches with.
-        public Regex? Rx, StartRx, EndRx;
-    }
 
     internal sealed class SedCommand
     {
@@ -1342,54 +1326,20 @@ public sealed class InvokeBashSedCommand : BashCmdlet
     /// <summary>
     /// From a command position, returns the index just past an address prefix, <paramref name="pos"/> when there is
     /// none, or -1 when an address regex is unterminated. Recognizes the same grammar as
-    /// <see cref="ParseExpressionCore"/> and reads every regex with the same scanner
-    /// (<see cref="SedDelimited.ScanRegexAddress"/>): <c>/re/</c> or <c>\cREc</c> with its <c>I</c>/<c>M</c> flags,
-    /// <c>$</c>, <c>N</c>, <c>N~S</c>, and a <c>,</c> range tail. A <c>;</c> or newline inside a regex is consumed here,
+    /// <see cref="ParseExpressionCore"/>, through the same reader (<see cref="SedScannedAddress.TryRead"/>). A <c>;</c> or newline inside a regex is consumed here,
     /// so the caller never mistakes it for a command separator.
     /// </summary>
     private static int SkipSedAddress(string s, int pos)
     {
-        if (pos >= s.Length) return pos;
-
-        int p;
-        if (SedDelimited.StartsRegexAddress(s, pos))
-        {
-            var first = SedDelimited.ScanRegexAddress(s, pos);
-            if (!first.Closed) return -1;
-            p = first.End;
-        }
-        else if (s[pos] == '$')
-        {
-            p = pos + 1;
-        }
-        else if (char.IsDigit(s[pos]))
-        {
-            p = pos;
-            while (p < s.Length && char.IsDigit(s[p])) p++;
-            if (p < s.Length && s[p] == '~')
-            {
-                p++;
-                while (p < s.Length && char.IsDigit(s[p])) p++;
-                return p;
-            }
-        }
-        else
-        {
-            return pos;
-        }
+        if (!SedScannedAddress.TryRead(s, pos, second: false, out var first)) return pos;
+        if (first.Kind == SedAddressKind.Regex && !first.Regex.Closed) return -1;
 
         // Blanks may sit between the first address and its comma (`2 ,3p`), as in the parser.
-        int comma = SkipBlanks(s, p);
-        if (comma >= s.Length || s[comma] != ',') return p;
+        int comma = SkipBlanks(s, first.End);
+        if (comma >= s.Length || s[comma] != ',') return first.End;
         int q = SkipBlanks(s, comma + 1);
-        if (SedDelimited.StartsRegexAddress(s, q))
-        {
-            var second = SedDelimited.ScanRegexAddress(s, q);
-            return second.Closed ? second.End : -1;
-        }
-        if (q < s.Length && s[q] == '$') return q + 1;
-        while (q < s.Length && char.IsDigit(s[q])) q++;
-        return q;
+        if (!SedScannedAddress.TryRead(s, q, second: true, out var last)) return q;
+        return last.Kind == SedAddressKind.Regex && !last.Regex.Closed ? -1 : last.End;
     }
 
     private static int SkipBlanks(string s, int pos)
@@ -1497,7 +1447,7 @@ public sealed class InvokeBashSedCommand : BashCmdlet
     {
         var a = c.Address;
         return c.Regex == SedRegex.Last
-            || (a != null && (a.Rx == SedRegex.Last || a.StartRx == SedRegex.Last || a.EndRx == SedRegex.Last));
+            || (a != null && (a.Rx == SedRegex.Last || a.End?.Rx == SedRegex.Last));
     }
 
     private static bool LinkProgram(List<SedCommand> commands, out string? error, out int exitCode)
@@ -1630,19 +1580,19 @@ public sealed class InvokeBashSedCommand : BashCmdlet
         SedCommand? FailRegex(int at, string message) =>
             SedRegex.IsPanic(message) ? Fail("sed: " + message, 4) : Fail(site.At(at, message), 1);
 
-        // A regex address at `at` (`/re/` or `\cREc`, its I/M flags), compiled; `source` is the regex as typed.
-        // Null on success; else GNU's message (to report at `end`).
-        string? RegexAddress(int at, out int end, out Regex rx, out string source)
+        // A scanned address as the engine's, its regex compiled. Null on success; else GNU's message.
+        string? Address(SedScannedAddress a, out SedAddress address)
         {
-            var a = SedDelimited.ScanRegexAddress(expression, at);
-            end = a.End;
-            rx = null!;
-            source = a.Pattern;
-            if (!a.Closed) return "unterminated address regex";
+            address = new SedAddress { Kind = a.Kind, Number = a.Number, Step = a.Step };
+            if (a.Kind != SedAddressKind.Regex) return null;
+            if (!a.Regex.Closed) return "unterminated address regex";
             var opts = RegexOptions.None;
-            if (a.IgnoreCase) opts |= RegexOptions.IgnoreCase;
-            if (a.Multiline) opts |= RegexOptions.Multiline;
-            return SedRegex.TryCompile(a.Pattern, extendedRegex, opts, out rx, out string msg) ? null : msg;
+            if (a.Regex.IgnoreCase) opts |= RegexOptions.IgnoreCase;
+            if (a.Regex.Multiline) opts |= RegexOptions.Multiline;
+            address.Pattern = a.Regex.Pattern;
+            if (!SedRegex.TryCompile(a.Regex.Pattern, extendedRegex, opts, out var rx, out string msg)) return msg;
+            address.Rx = rx;
+            return null;
         }
 
         // GNU allows blanks between a first address and its comma (`2 ,3p`, `/b/ ,/c/p`): the comma's index, or -1.
@@ -1657,142 +1607,39 @@ public sealed class InvokeBashSedCommand : BashCmdlet
         SedAddress? addr = null;
         int pos = 0;
 
-        // Address prefix.
-        if (SedDelimited.StartsRegexAddress(expression, pos))
+        if (SedScannedAddress.TryRead(expression, pos, second: false, out var first))
         {
-            if (RegexAddress(pos, out pos, out var rx1, out string src1) is { } bad1) return FailRegex(pos, bad1);
-            addr = new SedAddress { Type = AddressType.Regex, Pattern = src1, Rx = rx1 };
-
-            // Range: /start/,/end/ (either regex may use a custom delimiter: \,start,,\|end|)
+            pos = first.End;
+            if (Address(first, out addr) is { } bad1) return FailRegex(pos, bad1);
             if (CommaAfter(pos) is var comma && comma >= 0)
             {
                 pos = SkipBlanks(expression, comma + 1);
-                if (SedDelimited.StartsRegexAddress(expression, pos))
-                {
-                    if (RegexAddress(pos, out pos, out var rx2, out string src2) is { } bad2) return FailRegex(pos, bad2);
-                    addr = new SedAddress
-                    {
-                        Type = AddressType.RangeRegex,
-                        StartPattern = addr.Pattern,
-                        StartRx = rx1,
-                        EndPattern = src2,
-                        EndRx = rx2,
-                    };
-                }
-                else if (pos < expression.Length && (expression[pos] == '$' || char.IsDigit(expression[pos])))
-                {
-                    // /re/,$ and /re/,N: the range runs to the end of input / through line N (End; EndPattern stays null).
-                    int endNum = int.MaxValue;
-                    if (expression[pos] == '$') pos++;
-                    else
-                    {
-                        int numStart = pos;
-                        while (pos < expression.Length && char.IsDigit(expression[pos])) pos++;
-                        if (!int.TryParse(expression.AsSpan(numStart, pos - numStart), out endNum)) endNum = int.MaxValue;
-                    }
-                    addr = new SedAddress
-                    {
-                        Type = AddressType.RangeRegex, StartPattern = addr.Pattern, StartRx = rx1, End = endNum,
-                    };
-                }
+                if (!SedScannedAddress.TryRead(expression, pos, second: true, out var last))
+                    return Fail(site.At(Math.Min(pos + 1, expression.Length), "unexpected `,'"), 1);
+                pos = last.End;
+                if (Address(last, out var end) is { } bad2) return FailRegex(pos, bad2);
+                addr.End = end;
             }
+            // Line 0 exists only as the start of `0,/re/`.
+            if (addr is { Kind: SedAddressKind.Line, Number: 0 } or { Kind: SedAddressKind.Step, Number: 0, Step: 0 }
+                && !(addr.Kind == SedAddressKind.Line && addr.End?.Kind == SedAddressKind.Regex))
+                return Fail(site.At(Math.Min(pos + 1, expression.Length), "invalid usage of line address 0"), 1);
         }
-        else if (expression.Length > 0 && expression[pos] == '$')
+        else if (expression.Length > 0 && expression[pos] is '+' or '~')
         {
-            // `$` is the last-input-line address (`$a\`, `$d`, `$,/re/`).
-            addr = new SedAddress { Type = AddressType.Last };
-            pos++;
-        }
-        else if (expression.Length > 0 && char.IsDigit(expression[pos]))
-        {
-            var numStr = new StringBuilder();
-            while (pos < expression.Length && char.IsDigit(expression[pos]))
-            {
-                numStr.Append(expression[pos]);
-                pos++;
-            }
-            // TryParse guards the int.Parse overflow trap on an absurd address.
-            if (!int.TryParse(numStr.ToString(), out int startNum))
-            {
-                startNum = int.MaxValue;
-            }
-
-            if (pos < expression.Length && expression[pos] == '~')
-            {
-                // first~step — match line `first` and every `step`-th line after.
-                pos++;
-                var stepStr = new StringBuilder();
-                while (pos < expression.Length && char.IsDigit(expression[pos]))
-                {
-                    stepStr.Append(expression[pos]);
-                    pos++;
-                }
-                int step = int.TryParse(stepStr.ToString(), out int sv) ? sv : 0;
-                addr = new SedAddress
-                {
-                    Type = AddressType.Step,
-                    Start = startNum,
-                    Step = step,
-                };
-            }
-            else if (CommaAfter(pos) is var numComma && numComma >= 0)
-            {
-                pos = SkipBlanks(expression, numComma + 1);
-                if (pos < expression.Length && expression[pos] == '$')
-                {
-                    addr = new SedAddress
-                    {
-                        Type = AddressType.RangeNum,
-                        Start = startNum,
-                        End = int.MaxValue,
-                    };
-                    pos++;
-                }
-                else if (SedDelimited.StartsRegexAddress(expression, pos))
-                {
-                    // N,/re/ — numeric start, regex end. With N==0 the end regex
-                    // may match the very first line (GNU's 0,/re/ idiom).
-                    if (RegexAddress(pos, out pos, out var rxEnd, out string srcEnd) is { } badEnd) return FailRegex(pos, badEnd);
-                    addr = new SedAddress
-                    {
-                        Type = AddressType.RangeNumToRegex,
-                        Start = startNum,
-                        EndPattern = srcEnd,
-                        EndRx = rxEnd,
-                    };
-                }
-                else
-                {
-                    var numStr2 = new StringBuilder();
-                    while (pos < expression.Length && char.IsDigit(expression[pos]))
-                    {
-                        numStr2.Append(expression[pos]);
-                        pos++;
-                    }
-                    if (!int.TryParse(numStr2.ToString(), out int endNum))
-                    {
-                        endNum = int.MaxValue;
-                    }
-                    addr = new SedAddress
-                    {
-                        Type = AddressType.RangeNum,
-                        Start = startNum,
-                        End = endNum,
-                    };
-                }
-            }
-            else
-            {
-                addr = new SedAddress { Type = AddressType.Line, Line = startNum };
-            }
+            SedScannedAddress.TryRead(expression, pos, second: true, out var misplaced);
+            return Fail(site.At(misplaced.End, "invalid usage of +N or ~N as first address"), 1);
         }
 
-        // Optional negation between the address and the command: `addr!cmd`
-        // (e.g. `2!d`, `/re/!s///`). GNU also tolerates spaces and a repeated `!`.
+        // Optional negation between the address and the command: `addr!cmd` (`2!d`, `/re/! s///`).
         bool negate = false;
         while (pos < expression.Length && expression[pos] is '!' or ' ' or '\t')
         {
-            if (expression[pos] == '!') { negate = true; }
+            if (expression[pos] == '!')
+            {
+                if (negate) return Fail(site.At(pos + 1, "multiple `!'s"), 1);
+                negate = true;
+            }
             pos++;
         }
 
@@ -1933,6 +1780,10 @@ public sealed class InvokeBashSedCommand : BashCmdlet
             case 'x':
             case 'z':
             case 'F':
+                // `s/a/b/;zz`: a command ends at its letter (GNU: extra characters after command).
+                int extra = SkipBlanks(remaining, 1);
+                if (extra < remaining.Length && remaining[extra] != '#')
+                    return Fail(site.At(pos + extra + 1, "extra characters after command"), 1);
                 return new SedCommand { Type = cmdChar, Address = addr, Negate = negate };
             case 'q':
             case 'Q':
@@ -2046,6 +1897,11 @@ public sealed class InvokeBashSedCommand : BashCmdlet
         }
         }
     }
+
+    // A directory opens and only its read fails.
+    private static string ReadError(string? path, Exception ex) =>
+        (ex is BashFileSystem.IsDirectoryException ? "sed: read error on " : "sed: can't read ")
+        + BashPath.ToShell(path ?? "-") + ": " + FileSystemHelpers.ReadErrorMessage(ex);
 
     private void EmitError(string message)
     {

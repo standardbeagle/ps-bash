@@ -1074,6 +1074,7 @@ public static class BashRuntime
         string text = record?.Properties["BashText"] is { } bt
             ? bt.Value?.ToString() ?? ""
             : record is null ? "" : LanguagePrimitives.ConvertTo<string>(record.BaseObject);
+        text = ReadFields.WithoutNul(text);
         bool endsNl = text.EndsWith('\n');
         var lines = (endsNl ? text[..^1] : text).Split('\n');
         return PsBash.Core.CrLf.TrimLineEnds(lines, lastUnterminated: !endsNl && IsExactBytes(record));

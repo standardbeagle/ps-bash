@@ -1,0 +1,14 @@
+PSBASH-ORACLE-CASSETTE v1
+bash-version: 5.2.21(1)-release
+exit-code: 0
+script-length: 36
+stdout-length: 14
+stderr-length: 0
+==== SCRIPT ====
+printf 'a\tbcdefghijk\n' | fold -w 9
+==== STDOUT ====
+a	b
+cdefghijk
+
+==== STDERR ====
+

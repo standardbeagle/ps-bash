@@ -296,6 +296,7 @@ internal static class FileSystemHelpers
         static bool Denied(Exception e) =>
             e is UnauthorizedAccessException
             || (OperatingSystem.IsWindows() && e is IOException && (e.HResult & 0xFFFF) is 0x20 or 0x21);
+        if (ex is BashFileSystem.IsDirectoryException) return ex.Message;
         if (NotFound(ex) || (ex.InnerException is { } inner && NotFound(inner)))
             return "No such file or directory";
         if (Denied(ex) || (ex.InnerException is { } inner2 && Denied(inner2)))

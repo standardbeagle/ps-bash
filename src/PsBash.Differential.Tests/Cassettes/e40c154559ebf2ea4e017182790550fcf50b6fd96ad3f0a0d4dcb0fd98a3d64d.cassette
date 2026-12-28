@@ -1,0 +1,21 @@
+PSBASH-ORACLE-CASSETTE v1
+bash-version: 5.2.21(1)-release
+exit-code: 0
+script-length: 73
+stdout-length: 38
+stderr-length: 40
+==== SCRIPT ====
+cd "$(mktemp -d)"; mkdir d; printf '1\n2\n' > a; tail -n 1 a d a; echo $?
+==== STDOUT ====
+==> a <==
+2
+
+==> d <==
+
+==> a <==
+2
+1
+
+==== STDERR ====
+tail: error reading 'd': Is a directory
+

@@ -714,7 +714,8 @@ public sealed class InvokeBashXargsCommand : BashCmdlet
             "if ($args.Count -gt 1) { $rest = $args[1..($args.Count - 1)] }; " +
             "try { $null = Get-Command -Name $c -ErrorAction Stop } " +
             "catch [System.Management.Automation.CommandNotFoundException] { -127; return }; " +
-            "& $c @rest; $global:LASTEXITCODE";
+            "& $c @rest";
+        const string status = "; $global:LASTEXITCODE";
 
         var allInvokeArgs = new object[callArgs.Count + 1];
         allInvokeArgs[0] = cmd;
@@ -731,7 +732,7 @@ public sealed class InvokeBashXargsCommand : BashCmdlet
             }
             else
             {
-                var output = InvokeCommand.InvokeScript(invokeBody, allInvokeArgs);
+                var output = InvokeCommand.InvokeScript(invokeBody + InnerCommand.ErrorCapture(this) + status, allInvokeArgs);
 
                 // The body emits the child's stdout objects, then the child's
                 // exit code as the FINAL object. Write everything but that last
@@ -744,10 +745,7 @@ public sealed class InvokeBashXargsCommand : BashCmdlet
                         : output[lastIndex];
                     if (baseObj is int code) childExit = code;
                 }
-                for (int j = 0; j < lastIndex; j++)
-                {
-                    WriteObject(output[j]);
-                }
+                InnerCommand.Forward(this, output.Take(lastIndex));
             }
             if (childExit == -127)
             {

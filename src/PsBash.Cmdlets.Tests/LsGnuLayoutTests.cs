@@ -1,5 +1,6 @@
 using System.Management.Automation;
 using System.Text.RegularExpressions;
+using PsBash.Core.Platform;
 using Xunit;
 
 namespace PsBash.Cmdlets.Tests;
@@ -9,7 +10,8 @@ namespace PsBash.Cmdlets.Tests;
 /// separators (depth first), several operands get headers, <c>-l</c>/<c>-s</c> directory sections start
 /// with "total N", <c>-s</c>/<c>-i</c> prefix each entry. Expected text is GNU coreutils 9.4
 /// (<c>LC_ALL=C ls ...</c> under wsl on the same fixture tree); long lines are normalised to
-/// "[blocks ]TYPE SIZE NAME" so owners, dates and column widths (which are not under test) drop out.
+/// "[blocks ]TYPE SIZE NAME" so owners, dates and column widths (which are not under test) drop out. What a directory
+/// takes is a fact of the filesystem (ext4 4096 bytes and 4 KiB, tmpfs 120 and 0), so it is asked for.
 /// </summary>
 public class LsGnuLayoutTests : IDisposable, IClassFixture<SharedPwshFixture>
 {
@@ -38,6 +40,16 @@ public class LsGnuLayoutTests : IDisposable, IClassFixture<SharedPwshFixture>
     }
 
     private string P(string rel) => Path.Combine(_tmp, rel);
+
+    /// <summary>The size of a directory, as <c>stat -c %s</c> prints it.</summary>
+    private long Size(string dir) => PosixStat.TryLStat(P(dir), out var st) ? st.Size : 4096;
+
+    /// <summary>The KiB allocated to the entries together; without a stat, whole 4 KiB units.</summary>
+    private long Kib(params string[] entries) => entries.Sum(e =>
+        PosixStat.TryLStat(P(e), out var st) ? st.Blocks512 / 2
+        : Directory.Exists(P(e)) ? 4 : (new FileInfo(P(e)).Length + 4095) / 4096 * 4);
+
+    private string TotalD => $"total {Kib("d/b.txt", "d/big.bin", "d/sub")}";
 
     private static readonly Regex LongLine = new(
         @"^(?<pre>(?:\d+\s+)*)(?<t>[-dl])[rwxsStT-]{9}\s+\d+\s+\S*\s+\S*\s+(?<sz>\S+)\s+\w{3}\s+\d+\s+[\d:]+\s+(?<n>.*)$",
@@ -93,37 +105,37 @@ public class LsGnuLayoutTests : IDisposable, IClassFixture<SharedPwshFixture>
     [Fact]
     public void LongRecursive_EachSectionHasTotal() =>
         Assert.Equal(
-            "d:\ntotal 16\n- 2 b.txt\n- 5000 big.bin\nd 4096 sub\n\n" +
-            "d/sub:\ntotal 4\nd 4096 deep\n- 0 empty\n\n" +
-            "d/sub/deep:\ntotal 4\n- 2 q",
+            $"d:\n{TotalD}\n- 2 b.txt\n- 5000 big.bin\nd {Size("d/sub")} sub\n\n" +
+            $"d/sub:\ntotal {Kib("d/sub/deep")}\nd {Size("d/sub/deep")} deep\n- 0 empty\n\n" +
+            $"d/sub/deep:\ntotal {Kib("d/sub/deep/q")}\n- 2 q",
             Ls("Invoke-BashLs '-lR' d"));
 
     [Fact]
     public void LongAll_TotalCountsDotEntries() =>
-        Assert.Equal("total 28\nd 4096 .\nd 4096 ..\n- 2 .dh\n- 2 b.txt\n- 5000 big.bin\nd 4096 sub",
+        Assert.Equal($"total {Kib("d", ".", "d/.dh", "d/b.txt", "d/big.bin", "d/sub")}\nd {Size("d")} .\nd {Size(".")} ..\n- 2 .dh\n- 2 b.txt\n- 5000 big.bin\nd {Size("d/sub")} sub",
             Ls("Invoke-BashLs '-la' d"));
 
     [Fact]
     public void LongAll_EmptyDir() =>
-        Assert.Equal("e:\ntotal 8\nd 4096 .\nd 4096 ..", Ls("Invoke-BashLs '-laR' e"));
+        Assert.Equal($"e:\ntotal {Kib("e", ".")}\nd {Size("e")} .\nd {Size(".")} ..", Ls("Invoke-BashLs '-laR' e"));
 
     [Fact]
     public void Long_HumanTotal() =>
-        Assert.Equal("total 16K\n- 2 b.txt\n- 4.9K big.bin\nd 4.0K sub", Ls("Invoke-BashLs '-lh' d"));
+        Assert.Equal($"{TotalD}K\n- 2 b.txt\n- 4.9K big.bin\nd {(Size("d/sub") is var s && s == 4096 ? "4.0K" : s.ToString())} sub", Ls("Invoke-BashLs '-lh' d"));
 
     [Fact]
     public void Size_PrefixesAllocatedBlocksAndTotal() =>
-        Assert.Equal("total 16\n4 b.txt\n8 big.bin\n4 sub", Ls("Invoke-BashLs '-s' d"));
+        Assert.Equal($"{TotalD}\n{Kib("d/b.txt")} b.txt\n{Kib("d/big.bin")} big.bin\n{Kib("d/sub")} sub", Ls("Invoke-BashLs '-s' d"));
 
     [Fact]
     public void SizeRecursive_PerSectionTotals() =>
         Assert.Equal(
-            "d:\ntotal 16\n4 b.txt\n8 big.bin\n4 sub\n\nd/sub:\ntotal 4\n4 deep\n0 empty\n\nd/sub/deep:\ntotal 4\n4 q",
+            $"d:\n{TotalD}\n{Kib("d/b.txt")} b.txt\n{Kib("d/big.bin")} big.bin\n{Kib("d/sub")} sub\n\nd/sub:\ntotal {Kib("d/sub/deep")}\n{Kib("d/sub/deep")} deep\n0 empty\n\nd/sub/deep:\ntotal {Kib("d/sub/deep/q")}\n{Kib("d/sub/deep/q")} q",
             Ls("Invoke-BashLs '-sR' d"));
 
     [Fact]
     public void LongSize_BlocksBeforePermissions() =>
-        Assert.Equal("total 16\n4 - 2 b.txt\n8 - 5000 big.bin\n4 d 4096 sub", Ls("Invoke-BashLs '-ls' d"));
+        Assert.Equal($"{TotalD}\n{Kib("d/b.txt")} - 2 b.txt\n{Kib("d/big.bin")} - 5000 big.bin\n{Kib("d/sub")} d {Size("d/sub")} sub", Ls("Invoke-BashLs '-ls' d"));
 
     [Fact]
     public void TwoDirectories_GetHeadersAndBlankLine() =>
@@ -140,7 +152,7 @@ public class LsGnuLayoutTests : IDisposable, IClassFixture<SharedPwshFixture>
 
     [Fact]
     public void LongFileAndDirectories() =>
-        Assert.Equal("- 6 a.txt\n\nd:\ntotal 16\n- 2 b.txt\n- 5000 big.bin\nd 4096 sub\n\ne:\ntotal 0",
+        Assert.Equal($"- 6 a.txt\n\nd:\n{TotalD}\n- 2 b.txt\n- 5000 big.bin\nd {Size("d/sub")} sub\n\ne:\ntotal 0",
             Ls("Invoke-BashLs '-l' a.txt d e"));
 
     [Fact]

@@ -115,4 +115,7 @@ internal sealed class AwkProgram
     /// and drives the machine pull-style for such programs (see InvokeBashAwkCommand).
     /// </summary>
     public bool UsesMainInput;
+
+    /// <summary>The program names <c>ARGV</c> or <c>ARGC</c>, so it may change what the main input reads.</summary>
+    public bool UsesArgv;
 }

@@ -461,7 +461,7 @@ public sealed class InvokeBashRgCommand : BashCmdlet
 
         // Native passthrough is opt-in (PSBASH_RG_NATIVE) and only applies with no pipeline input. The
         // binary gets the argv VERBATIM, before any validation here: it understands every ripgrep flag.
-        if (_pipeline.Count == 0 && NativeRgPassthroughEnabled() && TryRunNativeRg(args))
+        if (_pipeline.Count == 0 && !MyInvocation.ExpectingInput && NativeRgPassthroughEnabled() && TryRunNativeRg(args))
         {
             return;
         }
@@ -548,7 +548,8 @@ public sealed class InvokeBashRgCommand : BashCmdlet
 
         // ---- terminal-dependent defaults (see StdoutIsTerminal) ----
         bool tty = StdoutIsTerminal();
-        bool pipelineMode = _pipeline.Count > 0 && operands.Count == 0 && !plan.FilesList;
+        // A pipe is the input even when nothing came through it: `true | rg x` finds nothing, and does not search the folder.
+        bool pipelineMode = (_pipeline.Count > 0 || MyInvocation.ExpectingInput) && operands.Count == 0 && !plan.FilesList;
         var colors = ColorEnabled(plan) ? new RgColors() : null;
         colors?.Apply(plan.ColorSpecs);
 

@@ -278,7 +278,9 @@ public class InvokeBashLsCommandTests : IDisposable, IClassFixture<SharedPwshFix
 
         var lines = RunBashText($"Invoke-BashLs -l '{Q(_tmpDir)}'");
         Assert.Equal(2, lines.Length);
-        Assert.Equal("total 4", lines[0]);
+        // What the directory takes is a fact of the filesystem: 4 KiB on ext4 and NTFS, none on tmpfs.
+        long kib = PsBash.Core.Platform.PosixStat.TryLStat(Path.Combine(_tmpDir, "subdir"), out var st) ? st.Blocks512 / 2 : 4;
+        Assert.Equal($"total {kib}", lines[0]);
         Assert.StartsWith("d", lines[1]);
         Assert.EndsWith("subdir", lines[1]);
     }

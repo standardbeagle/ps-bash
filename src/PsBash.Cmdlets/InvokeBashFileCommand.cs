@@ -235,7 +235,9 @@ public sealed class InvokeBashFileCommand : BashCmdlet
             bool glob = raw.IndexOfAny(new[] { '*', '?', '[' }) >= 0;
             foreach (var filePath in FileSystemHelpers.ResolveOperandPaths(this, raw))
             {
-                string shown = glob ? RelativeName(filePath) : raw;
+                // Matches of an absolute pattern keep its absolute names, and a pattern that matched nothing is its own name.
+                string shown = !glob || filePath == raw ? raw
+                    : raw[0] is '/' or '~' || Path.IsPathRooted(raw) ? BashPath.ToShell(filePath) : RelativeName(filePath);
                 targets.Add(new Target(filePath, shown, shown, false));
             }
         }

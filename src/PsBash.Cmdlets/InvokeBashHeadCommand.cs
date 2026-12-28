@@ -465,7 +465,8 @@ public sealed class InvokeBashHeadCommand : BashCmdlet
                 EmitFromRecords(_pipeline, byteCount, count);
                 continue;
             }
-            if (headers && File.Exists(filePath)) WriteHeader(operand.Display);
+            // A directory opens and only its read fails, so GNU has printed the header by then.
+            if (headers && BashFileSystem.Opens(filePath)) WriteHeader(operand.Display);
             if (_zero && byteCount == null)
             {
                 try
@@ -477,8 +478,7 @@ public sealed class InvokeBashHeadCommand : BashCmdlet
                 catch (Exception ex)
                 {
                     if (FileSystemHelpers.IsPipelineStop(ex)) throw;
-                    FileSystemHelpers.WriteBashError(this,
-                        $"head: cannot open '{BashPath.ToShell(filePath)}' for reading: {FileSystemHelpers.ReadErrorMessage(ex)}");
+                    WriteOpenError(filePath, ex);
                 }
                 continue;
             }
@@ -651,8 +651,7 @@ public sealed class InvokeBashHeadCommand : BashCmdlet
     // GNU: head: cannot open 'x' for reading: No such file or directory - for -c and line mode alike (-c said
     // "cannot read 'x': Could not find file 'x'."). The path is shown as typed by OperandDisplay at the stderr sink.
     private void WriteOpenError(string filePath, Exception ex) =>
-        FileSystemHelpers.WriteBashError(this,
-            $"head: cannot open '{BashPath.ToShell(filePath)}' for reading: {FileSystemHelpers.ReadErrorMessage(ex, filePath)}");
+        FileSystemHelpers.WriteBashError(this, FileHeaders.ReadError("head", filePath, ex));
 
     /// <summary>
     /// Emit one <c>PsBash.CatLine</c> object for a file-mode line (shared by the
@@ -701,7 +700,7 @@ public sealed class InvokeBashHeadCommand : BashCmdlet
             // GNU: head: cannot open 'x' for reading: No such file or directory (path shown as typed
             // by OperandDisplay at the stderr sink).
             FileSystemHelpers.WriteBashError(this,
-                $"{command}: cannot open '{BashPath.ToShell(path)}' for reading: {FileSystemHelpers.ReadErrorMessage(ex)}");
+                FileHeaders.ReadError(command, path, ex));
             return null;
         }
 

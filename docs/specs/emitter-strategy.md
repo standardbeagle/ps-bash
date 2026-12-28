@@ -582,20 +582,13 @@ targets, here-strings. An unquoted `$x` / `$(cmd)` result is split and expanded 
 
 - `read [-r] [-p "prompt"] VAR` -> `Invoke-BashRead [-p "prompt"] VAR` (the
   runtime cmdlet sets `$VAR` in the caller's scope via `Set-Variable -Scope 1`).
-- **`while read a b …` binds EVERY name**, not just the last. The line is trimmed and
-  split with a count limit, whose last field reproduces bash's rule that the LAST
-  variable absorbs the remainder; names past the end of the field list get `''`.
-  The splitter is built from the command's `IFS=` prefix: `null` or an all-whitespace
-  IFS folds runs of whitespace (`-split '\s+', N`); a custom IFS becomes the same
-  delimiter regex the runtime read cmdlet builds (`InvokeBashReadCommand.SplitByIfsForRead`),
-  so `while IFS=: read -r a b` splits on `:` and the fast path cannot drift from the
-  `read` builtin. The field array must be built with `@( … )` — a `$( … )`
-  subexpression collapses a one-element split to a scalar string, and `$str[0]` is
-  then its first *character*. The single-variable form keeps the direct
-  `${VAR} = $_` binding.
-- A bare `IFS=, read -r a b c` (not a loop) is a normal simple command; the
-  `IFS=` env pair wraps it, and the runtime cmdlet reads `$IFS` and applies
-  `SplitByIfsForRead` for the multi-variable remainder rule.
+- **Fields are cut in one place**, `ReadFields` (Cmdlets), at run time: the `read` builtin and the `while read` loop
+  both call it, so they cannot drift. It gets the command's `IFS=` prefix as an expression (`IFS='|'`, `IFS=$sep`),
+  else it reads the shell's `$IFS`. The last variable takes the rest of the line with its separators, less one
+  separator that ends a single last field (`IFS=: read a b` on `1:2:` is `1`, `2`); names past the end get `''`.
+  `while IFS= read -r l` needs no cutting and binds `$_` as it is.
+- **Without `-r`** a backslash quotes the next character (it is no separator and is not trimmed) and joins a line with
+  the next one: `ReadFields.Escape`, `SharedStdinLine.NextEscaped`, and `ReadLoopJoiner` for a loop over records.
 - A **compound used as a pipe target** (`echo hi | { read y; …; }`) opens a *stdin scope*
   — see "Compound-command stdin" below — so the body runs ONCE with the piped records
   available to `read` AND to every other stdin-reading command (bash's fd-0 semantics).
@@ -1759,42 +1752,9 @@ buffered, exact bytes) rather than collected first; the consumer still starts on
 after the producer finishes (a live feed needs a FIFO / named pipe, see the deferred
 bullets below).
 
-Some mapped commands can treat a single file operand exactly like stdin. For
-those consumers, the emitter routes one pure process-substitution operand through
-`Invoke-ProcessSubPipeline` so producer objects flow directly into the mapped
-runtime command instead of being serialized to a temp file.
+Every consumer takes this path. A second one gave the producer's objects to `head`, `tail`, `sort` and `uniq` on the
+pipeline; those cmdlets read the text as file names (`tail -c 5 <(printf abc)`: `cannot open 'abc'`), so it is gone.
 
-| Consumer cmdlet | Route for one `<(...)` operand | Reason |
-|-----------------|--------------------------------|--------|
-| `Invoke-BashHead` | `Invoke-ProcessSubPipeline` | stdin-substitutable stream consumer |
-| `Invoke-BashTail` | `Invoke-ProcessSubPipeline` | stdin-substitutable stream consumer |
-| `Invoke-BashSort` | `Invoke-ProcessSubPipeline` | stdin-substitutable stream consumer |
-| `Invoke-BashUniq` | `Invoke-ProcessSubPipeline` | stdin-substitutable stream consumer |
-| `Invoke-BashWc` | `Invoke-ProcessSub` | output format depends on filename presence — not truly stdin-substitutable (RC-8b) |
-| `Invoke-BashDiff` | `Invoke-ProcessSub` | multi-argument, seekable file consumer |
-| `Invoke-BashGrep` with `-f <(...)` | `Invoke-ProcessSub` | process substitution is a pattern file, not stdin |
-| All other mapped commands | `Invoke-ProcessSub` | fallback until explicitly classified |
-
-The pipeline-object route is intentionally narrow: it requires exactly one pure
-process-substitution word for a classified consumer. Multiple process
-substitutions stay on the temp-file path.
-
-Current support is intentionally 80/20:
-
-- Tier 1 is the default temp-file route. Unknown external commands, commands that
-  need multiple file operands, and commands that may require seekable input stay
-  on `Invoke-ProcessSub`. This is usually correct, but it is not streaming.
-- Tier 2 is the pipeline-object route for known mapped commands where a single
-  `<(...)` operand is equivalent to stdin. Today that allowlist is `head`,
-  `tail`, `sort`, and `uniq`. `wc` was removed from this allowlist in RC-8b
-  because `wc`'s output format echoes the operand filename when invoked with a
-  file argument (`100 /dev/fd/63`) but emits count-only output for stdin
-  (`100`). The two shapes are not byte-equivalent, so routing `wc` through the
-  pipeline route would silently change its output relative to bash. `wc` stays
-  on the Tier-1 temp-file route so a filename is present.
-- `diff`, `comm`, `cmp`, `grep -f <(...)`, and similar file-oriented consumers
-  stay on the temp-file route. Their operands are file paths or pattern files,
-  not generic stdin streams.
 - General external command streaming is deferred. The emitter must not guess that
   `external <(producer)` can become `producer | external` or `external -`; that
   requires an explicit allowlist and parity tests.
