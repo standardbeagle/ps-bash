@@ -91,18 +91,20 @@ filter's own part is 2 ms (99 % under 9). Tidying up adds about 50 ms once in te
 
 ## The trial
 
-From 27 Dec 2026, 5:30 PM, one full day, limit 12,000. Lanes `unblocker` and `tman` have the hook, `devtools` and
-`backlog-flow` do not. They were chosen among the lanes with work to do and paired by cost per finished task from 25 Dec, 5 PM to 27 Dec, 5 PM:
+From 27 Dec 2026, 5:30 PM, one full day, limit 12,000. Lanes `unblocker` and `tman` have the hook, `loop` and
+`backlog-flow` do not. They were chosen among the lanes with work to do and no other trial. From 25 Dec, 5 PM to 27 Dec, 5 PM:
 
 | | turns | cost | finished | cost each | calls each | characters each |
 |---|---|---|---|---|---|---|
 | tman | 61 | $107 | 10 | $10.68 | 154 | 1,249,000 |
 | unblocker | 95 | $158 | 59 | $2.68 | 44 | 280,000 |
-| devtools | 105 | $223 | 67 | $3.33 | 51 | 366,000 |
+| loop | 45 | $63 | 11 | $5.76 | 83 | 592,000 |
 | backlog-flow | 19 | $41 | 3 | $13.65 | 189 | 1,431,000 |
 
 Finished = a pull request opened in the window and merged by the time of the report. The two sides begin at $3.84 and
-$3.77. `trial-report.py --since ... LANE...` prints this table with cuts and second fetches; `thread-stats.py` of
+$7.45, so each lane is compared with its own row, and the change on one side with the change on the other. `loop` took
+the place of `devtools` ($3.33) before that lane had a turn in the window: another trial starts there the same evening.
+`trial-report.py --since ... LANE...` prints this table with cuts and second fetches; `thread-stats.py` of
 dev-setup gives the token view.
 
 What it can show is limited: the work of a lane changes from day to day by more than the few percent expected here.
