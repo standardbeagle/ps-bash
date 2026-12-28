@@ -99,6 +99,28 @@ public class CursorPipeTests
         Assert.Equal(1, cursor.Count);
     }
 
+    // A read that waits its turn at the source behind the pump: when its turn comes the record is in the pipe, and the
+    // source may stay silent for good (`{ echo 1; sleep 100; } | { prog & read a; }`).
+    [Fact]
+    public void ARead_WhoseTurnAtTheSourceComesAfterThePump_ReadsThePipe()
+    {
+        var source = new SourceThePumpIsAt();
+        var cursor = new StdinCursor(source);
+        object? record = null;
+        var read = new Thread(() => cursor.TryDequeue(out record)) { IsBackground = true };
+        source.WhileThePumpPulls = () =>
+        {
+            read.Start();
+            Assert.True(SpinWait.SpinUntil(() => read.ThreadState.HasFlag(System.Threading.ThreadState.WaitSleepJoin), TimeSpan.FromSeconds(30)),
+                "the read never waited for its turn at the source");
+            Assert.True(cursor.TryAttachTap(new SourceMovedIntoAPipe()));
+        };
+        Assert.Throws<OperationCanceledException>(() => cursor.TryTakeUpstream(CancellationToken.None, out _));
+        Assert.True(read.Join(TimeSpan.FromSeconds(30)), "the read did not end");
+        Assert.False(source.AskedAgain, "the read waited for the source's next record, with one in the pipe");
+        Assert.Equal("1", record);
+    }
+
     // The same with the real pipe and a program that comes at any moment.
     [Fact]
     public async Task ReadsBesideAStartingProgram_KeepTheOrder()
@@ -120,6 +142,29 @@ public class CursorPipeTests
             got.AddRange(ReadAll(cursor));
             Assert.True(got.SequenceEqual(["1", "2", "3", "4", "5"]), $"round {round}: {string.Join(' ', got)}");
         }
+    }
+
+    // The first pull is the pump's; it ends with the source's turn free, nothing buffered and the source not done.
+    private sealed class SourceThePumpIsAt : IStdinRecordSource
+    {
+        private bool _pulled;
+        public Action? WhileThePumpPulls { get; set; }
+        public bool AskedAgain { get; private set; }
+
+        public bool TryReadNext(CancellationToken ct, out object? record)
+        {
+            record = null;
+            if (_pulled)
+            {
+                AskedAgain = true;
+                return false;
+            }
+            _pulled = true;
+            WhileThePumpPulls!();
+            throw new OperationCanceledException();
+        }
+
+        public void Dispose() { }
     }
 
     private sealed class SourceMovedIntoAPipe : IStdinRecordSource, IStdinTap

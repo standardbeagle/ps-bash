@@ -5,7 +5,9 @@
 //
 // The protection (src/PsBash.Transpiler/StdinCursor.cs, Take): "no pipe" and what the buffer holds are seen in ONE step, so an
 // empty buffer means end of input only while no pipe is attached; otherwise the read goes to the pipe (`turnToPipe`).
-// The variant trusts the earlier look, as 0.15.18 did: a= b=1 instead of a=1 b=2.
+// The first variant trusts the earlier look, as 0.15.18 did: a= b=1 instead of a=1 b=2.
+// The same step decides whether to wait at the source (NeedsPull). The second variant waits there whatever has attached:
+// the read hangs on a silent source with its record in the pipe.
 //
 // Not in the model: more than one record, and the teardown that puts the rest back.
 // The same steps with the real cursor and pipe: Cmdlets.Tests/CursorPipeTests; a real shell: Shell.Tests/JobStdinEndToEndTests.
@@ -47,6 +49,7 @@ machine "Read" {
     state "AtPipe" observe="it reads the pipe"
     state "Got" terminal=#true observe="it has the record"
     state "FalseEnd" terminal=#true observe="it reported end of input with the record unread"
+    state "WaitsPastIt" terminal=#true observe="it waits for the source's next record with this one unread in the pipe"
     instance "r"
 
     action "look" environment=#true description="no pipe is attached" {
@@ -79,11 +82,22 @@ machine "Read" {
 }
 
 invariant "no-end-of-input-while-a-record-is-unread" "count(Read, FalseEnd) == 0"
+invariant "no-wait-at-the-source-while-a-record-is-unread" "count(Read, WaitsPastIt) == 0"
 
 variant "trusts-the-first-look" expect="no-end-of-input-while-a-record-is-unread" description="an empty buffer is end of input, whatever has attached since the look" {
     add "Read" {
         action "end" environment=#true description="the buffer is empty: end of input" {
             move from="SawNoPipe" to="FalseEnd"
+            roles "shell"
+            requires "i is Piped" bound=#true
+        }
+    }
+}
+
+variant "waits-at-the-source" expect="no-wait-at-the-source-while-a-record-is-unread" description="an empty buffer means wait for the source, whatever has attached since the look" {
+    add "Read" {
+        action "wait" environment=#true description="the buffer is empty: wait for the next record" {
+            move from="SawNoPipe" to="WaitsPastIt"
             roles "shell"
             requires "i is Piped" bound=#true
         }

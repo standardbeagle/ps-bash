@@ -162,7 +162,7 @@ public sealed class StdinCursor
                 }
             }
             ct.ThrowIfCancellationRequested();
-            FillOne(ct);
+            FillOne(pastTap, ct);
         }
     }
 
@@ -184,16 +184,18 @@ public sealed class StdinCursor
                     if (tap.HasNext() is { } has) return has ? 1 : 0;
                     continue;
                 }
-                FillOne();
+                FillOne(pastTap: false);
                 lock (_gate)
-                    if (_tap is null) return _buffer.Count;
+                    if (_tap is null && (_buffer.First is not null || _sourceDone)) return _buffer.Count;
             }
         }
     }
 
-    private bool IsBufferEmpty()
+    // Whether a pull is still what the reader needs. A reader that waited its turn behind the pump may find the record
+    // already in the tap's pipe: it goes there, instead of waiting for the source's NEXT record (which may never come).
+    private bool NeedsPull(bool pastTap)
     {
-        lock (_gate) return _buffer.First is null;
+        lock (_gate) return !_sourceDone && _buffer.First is null && (pastTap || _tap is null);
     }
 
     /// <summary>Take the next record. Throws <see cref="InvalidOperationException"/> at end of input (as <see cref="Queue{T}"/> does).</summary>
@@ -254,12 +256,12 @@ public sealed class StdinCursor
         try { _waitable?.Dispose(); } catch { /* best effort */ }
     }
 
-    private void FillOne(CancellationToken ct = default)
+    private void FillOne(bool pastTap, CancellationToken ct = default)
     {
-        if (_sourceDone || !IsBufferEmpty()) return;
+        if (!NeedsPull(pastTap)) return;
         lock (_fillGate)
         {
-            if (_sourceDone || !IsBufferEmpty()) return;
+            if (!NeedsPull(pastTap)) return;
             if (_waitable is not null)
             {
                 // Cancellation propagates out before anything is taken.
