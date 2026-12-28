@@ -1,0 +1,14 @@
+PSBASH-ORACLE-CASSETTE v1
+bash-version: 5.2.21(1)-release
+exit-code: 0
+script-length: 28
+stdout-length: 2
+stderr-length: 63
+==== SCRIPT ====
+seq 5 | sed -n '0p'; echo $?
+==== STDOUT ====
+1
+
+==== STDERR ====
+sed: -e expression #1, char 2: invalid usage of line address 0
+

@@ -1,0 +1,14 @@
+PSBASH-ORACLE-CASSETTE v1
+bash-version: 5.2.21(1)-release
+exit-code: 0
+script-length: 105
+stdout-length: 10
+stderr-length: 0
+==== SCRIPT ====
+f() { local x=1 IFS=/ y; read -r a b <<< 'p/q'; echo "$a $b"; }; f; read -r a b <<< 'p/q r'; echo "$a $b"
+==== STDOUT ====
+p q
+p/q r
+
+==== STDERR ====
+

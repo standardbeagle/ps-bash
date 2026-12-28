@@ -153,8 +153,9 @@ Rules:
   `[Environment]::SetEnvironmentVariable` it replaced, which a background job would have bypassed);
   `for ((;;))` runs every clause through `Invoke-BashArith` against the store; `while read` sets the store per line
   and, at end of input, to "" as bash's failing `read` does (a `break` leaves the values). `_storeLoopVars` only keeps
-  the no-word-split choice and the job capture. Only a function's lexical locals (`_lexicalLocals`: local arrays,
-  `IFS`) emit as `$name`.
+  the no-word-split choice and the job capture. Only a function's lexical locals (`_lexicalLocals`: local arrays)
+  emit as `$name`. `local IFS` is the shell variable with its old value put back at the function's end, like any other
+  local scalar: the splitters read the store.
 - **Background job**: an in-process job's scalar storage is its own store, `ScalarOverlay`, copied at the `&` and
   keyed by the job's runspace (`background-jobs.md` §3). `BashVariableStore` resolves it first, and the job
   runspace's `$env:` drive is served from it, so a job never reads a value the shell wrote after its launch

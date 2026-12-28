@@ -520,6 +520,9 @@ public sealed class InvokeBashLsCommand : BashCmdlet
             _ => Directory.GetLastWriteTime(path),
         };
 
+        // GNU follows a link to a directory on the command line only without -l, -d and -F; `link/` is the directory.
+        bool listsLinkItself = longMode || dirOnly || classifyF;
+
         foreach (var (target, typedOperand) in targets)
         {
             string? resolvedPath = null;
@@ -542,11 +545,15 @@ public sealed class InvokeBashLsCommand : BashCmdlet
             }
 
             // Tier 2: real filesystem — System.IO streaming.
-            if (resolvedPath != null && Directory.Exists(resolvedPath))
+            bool namesDirectory = NamesDirectory(typedOperand ?? target);
+            if (resolvedPath != null && Directory.Exists(resolvedPath) && LeadsToDirectory(resolvedPath))
             {
-                if (dirOnly)
+                if (dirOnly || (listsLinkItself && !namesDirectory && LinkTargetOf(new DirectoryInfo(resolvedPath)) is not null))
                 {
-                    fileBlock.Add(WithOperandDisplayName(BuildEntryFromFsi(new DirectoryInfo(resolvedPath)), typedOperand));
+                    fileBlock.Add(WithOperandDisplayName(
+                        namesDirectory
+                            ? BuildEntryFromFsi(Itself(new DirectoryInfo(resolvedPath)), followLink: true)
+                            : BuildEntryFromFsi(new DirectoryInfo(resolvedPath)), typedOperand));
                 }
                 else
                 {
@@ -555,9 +562,19 @@ public sealed class InvokeBashLsCommand : BashCmdlet
                 continue;
             }
 
-            if (resolvedPath != null && File.Exists(resolvedPath))
+            // A link whose target is gone is still listed, as itself.
+            if (resolvedPath != null && !namesDirectory
+                && (File.Exists(resolvedPath) || LinkTargetOf(new FileInfo(resolvedPath)) is not null))
             {
                 fileBlock.Add(WithOperandDisplayName(BuildEntryFromFsi(new FileInfo(resolvedPath)), typedOperand));
+                continue;
+            }
+
+            // `file/` and `file/.`: the provider below would find the file.
+            if (resolvedPath != null && namesDirectory && File.Exists(Path.TrimEndingDirectorySeparator(resolvedPath)))
+            {
+                FileSystemHelpers.WriteBashError(this, $"ls: cannot access '{typedOperand ?? target}': Not a directory");
+                hadError = true;
                 continue;
             }
 
@@ -633,7 +650,7 @@ public sealed class InvokeBashLsCommand : BashCmdlet
                     ctime = listed.ToLocalTime();
                 else
                 {
-                    FileSystemInfo fsi = GetBool(e, "IsDirectory") ? new DirectoryInfo(full) : new FileInfo(full);
+                    FileSystemInfo fsi = GetBool(e, "IsDirectory") ? new DirectoryInfo(StatPath(e)) : new FileInfo(full);
                     try { ctime = FindStat.Read(fsi, fsi, following: false).Ctime; }
                     catch { ctime = GetDate(e, "LastModified"); }
                 }
@@ -647,6 +664,8 @@ public sealed class InvokeBashLsCommand : BashCmdlet
             return dot < 0 ? string.Empty : name.Substring(dot);
         }
 
+        var nameOrder = BashLocale.NameOrder();
+
         List<PSObject> Sort(List<PSObject> entries)
         {
             PrepareTimes(entries);
@@ -659,25 +678,25 @@ public sealed class InvokeBashLsCommand : BashCmdlet
             else if (sortBySize)
             {
                 sorted = entries.OrderByDescending(e => GetLong(e, "SizeBytes"))
-                    .ThenBy(e => GetDisplayName(e), StringComparer.OrdinalIgnoreCase);
+                    .ThenBy(e => GetDisplayName(e), nameOrder);
                 if (reverseSort) sorted = sorted.Reverse();
             }
             else if (sortByTime)
             {
                 sorted = entries.OrderByDescending(e => GetDate(e, timeProp))
-                    .ThenBy(e => GetDisplayName(e), StringComparer.OrdinalIgnoreCase);
+                    .ThenBy(e => GetDisplayName(e), nameOrder);
                 if (reverseSort) sorted = sorted.Reverse();
             }
             else if (sortKey == 3)
             {
                 // -X / --sort=extension: by the text from the last '.' ("" when none), then by name.
-                sorted = entries.OrderBy(e => ExtensionOf(GetDisplayName(e)), StringComparer.OrdinalIgnoreCase)
-                    .ThenBy(e => GetDisplayName(e), StringComparer.OrdinalIgnoreCase);
+                sorted = entries.OrderBy(e => ExtensionOf(GetDisplayName(e)), nameOrder)
+                    .ThenBy(e => GetDisplayName(e), nameOrder);
                 if (reverseSort) sorted = sorted.Reverse();
             }
             else
             {
-                var byName = entries.OrderBy(e => GetDisplayName(e), StringComparer.OrdinalIgnoreCase);
+                var byName = entries.OrderBy(e => GetDisplayName(e), nameOrder);
                 sorted = reverseSort ? byName.Reverse() : byName;
             }
 
@@ -748,15 +767,16 @@ public sealed class InvokeBashLsCommand : BashCmdlet
                 bool isSymlink = GetBool(entry, "IsSymlink");
 
                 string indicator = string.Empty;
-                if (classifyF)
+                if (isSymlink)
+                {
+                    // `ls -F` marks the link; `ls -lF` shows its target and marks that. -p marks neither.
+                    if (classifyF) indicator = longMode ? TargetIndicator(entry) : "@";
+                }
+                else if (classifyF)
                 {
                     if (isDir)
                     {
                         indicator = "/";
-                    }
-                    else if (isSymlink)
-                    {
-                        indicator = "@";
                     }
                     else if (IsExecutable(entry))
                     {
@@ -784,8 +804,8 @@ public sealed class InvokeBashLsCommand : BashCmdlet
                     string shown = rawName;
                     if (colorize)
                     {
-                        if (isDir) shown = $"{blue}{bold}{rawName}{reset}";
-                        else if (isSymlink) shown = $"{cyan}{rawName}{reset}";
+                        if (isSymlink) shown = $"{cyan}{rawName}{reset}";
+                        else if (isDir) shown = $"{blue}{bold}{rawName}{reset}";
                         else if (IsExecutable(entry)) shown = $"{green}{rawName}{reset}";
                     }
                     cells!.Add(new LsCell(prefix + shown + indicator,
@@ -808,13 +828,13 @@ public sealed class InvokeBashLsCommand : BashCmdlet
                     string name = GetDisplayName(entry);
                     if (colorize)
                     {
-                        if (isDir)
-                        {
-                            name = $"{blue}{bold}{name}{reset}";
-                        }
-                        else if (isSymlink)
+                        if (isSymlink)
                         {
                             name = $"{cyan}{name}{reset}";
+                        }
+                        else if (isDir)
+                        {
+                            name = $"{blue}{bold}{name}{reset}";
                         }
                         else if (IsExecutable(entry))
                         {
@@ -865,7 +885,7 @@ public sealed class InvokeBashLsCommand : BashCmdlet
                     if (!ignorePatterns.Exists(p => LsGlob.Match(p, ".")))
                         entries.Add(DotEntry(dirInfo, "."));
                     if (!ignorePatterns.Exists(p => LsGlob.Match(p, "..")))
-                        entries.Add(DotEntry(dirInfo.Parent ?? dirInfo, ".."));
+                        entries.Add(DotEntry(ParentOf(dirInfo), ".."));
                 }
                 foreach (var fsi in dirInfo.EnumerateFileSystemInfos("*", SearchOption.TopDirectoryOnly))
                 {
@@ -921,24 +941,24 @@ public sealed class InvokeBashLsCommand : BashCmdlet
         }
         else if (sortKey == 3)
         {
-            orderedDirs = dirTargets.OrderBy(t => ExtensionOf(t.Display), StringComparer.OrdinalIgnoreCase)
-                .ThenBy(t => t.Display, StringComparer.OrdinalIgnoreCase);
+            orderedDirs = dirTargets.OrderBy(t => ExtensionOf(t.Display), nameOrder)
+                .ThenBy(t => t.Display, nameOrder);
             if (reverseSort) orderedDirs = orderedDirs.Reverse();
         }
         else if (sortBySize)
         {
-            orderedDirs = dirTargets.OrderBy(t => t.Display, StringComparer.OrdinalIgnoreCase);
+            orderedDirs = dirTargets.OrderBy(t => t.Display, nameOrder);
             if (reverseSort) orderedDirs = orderedDirs.Reverse();
         }
         else if (sortByTime)
         {
             orderedDirs = dirTargets.OrderByDescending(t => t.Mtime)
-                .ThenBy(t => t.Display, StringComparer.OrdinalIgnoreCase);
+                .ThenBy(t => t.Display, nameOrder);
             if (reverseSort) orderedDirs = orderedDirs.Reverse();
         }
         else
         {
-            var byName = dirTargets.OrderBy(t => t.Display, StringComparer.OrdinalIgnoreCase);
+            var byName = dirTargets.OrderBy(t => t.Display, nameOrder);
             orderedDirs = reverseSort ? byName.Reverse() : byName;
         }
 
@@ -956,14 +976,14 @@ public sealed class InvokeBashLsCommand : BashCmdlet
     private static DateTime SafeChangeTime(string dir)
     {
         var info = new DirectoryInfo(dir);
-        try { return FindStat.Read(info, info, following: false).Ctime; }
+        try { return FindStat.Read(info, info, following: true).Ctime; }
         catch { return info.LastWriteTime; }
     }
 
     /// <summary>"." / ".." entries for <c>-a</c>: the directory itself or its parent, named as GNU names them.</summary>
     private static PSObject DotEntry(DirectoryInfo dir, string name)
     {
-        var e = BuildEntryFromFsi(dir);
+        var e = BuildEntryFromFsi(Itself(dir), followLink: true);
         e.Properties["Name"].Value = name;
         return e;
     }
@@ -988,20 +1008,30 @@ public sealed class InvokeBashLsCommand : BashCmdlet
     /// <summary>
     /// Allocated size in 1 KiB units, the way <c>ls -s</c> / the <c>total</c> line count it:
     /// whole 4 KiB allocation units (a 5000-byte file is 8, an empty file 0, a directory 4).
-    /// The true figure is filesystem-specific (st_blocks); 4 KiB is what ext4/NTFS give in practice.
+    /// The true figure is filesystem-specific (st_blocks) and used where stat gave it; 4 KiB is what NTFS gives in practice.
     /// </summary>
     internal static long BlocksK(PSObject entry)
     {
+        if (entry.Properties["BlocksK"]?.Value is long known) return known;
         if (GetBool(entry, "IsSymlink")) return 0;
         if (GetBool(entry, "IsDirectory")) return 4;
         long size = GetLong(entry, "SizeBytes");
         return (size + 4095) / 4096 * 4;
     }
 
-    private static string InodeText(PSObject entry)
+    /// <summary>The path to ask the system about an entry: <c>FullPath</c> alone does not tell <c>link</c> from <c>link/</c>.</summary>
+    /// <param name="entry">The entry; a link stands for itself, a directory reached through one for the directory.</param>
+    private static string StatPath(PSObject entry)
     {
         var path = GetString(entry, "FullPath");
-        return FileIdentity.TryGetInode(path, out var inode)
+        return !OperatingSystem.IsWindows() && GetBool(entry, "IsDirectory") && !GetBool(entry, "IsSymlink")
+            ? Path.Join(path, "/")
+            : path;
+    }
+
+    private static string InodeText(PSObject entry)
+    {
+        return FileIdentity.TryGetInode(StatPath(entry), out var inode)
             ? inode.ToString(CultureInfo.InvariantCulture)
             : "?";
     }
@@ -1056,11 +1086,12 @@ public sealed class InvokeBashLsCommand : BashCmdlet
     /// asks the <c>stat</c> tool as before. An id with no passwd/group entry is shown as the number, as GNU ls does.
     /// </summary>
     private static bool TryNativeOwner(FileSystemInfo item, bool isDir, bool isLink, char typeChar, ref string perm,
-        ref int linkCount, out string? uid, out string? gid, out string owner, out string group)
+        ref int linkCount, out string? uid, out string? gid, out string owner, out string group,
+        out PsBash.Core.Platform.PosixStatInfo st)
     {
         uid = gid = null;
         owner = group = string.Empty;
-        if (!PsBash.Core.Platform.PosixStat.TryLStat(item.FullName, out var st)) return false;
+        if (!PsBash.Core.Platform.PosixStat.TryLStat(item.FullName, out st)) return false;
         bool userKnown = PsBash.Core.Platform.AccountNames.TryUserName(st.Uid, out var userName);
         bool groupKnown = PsBash.Core.Platform.AccountNames.TryGroupName(st.Gid, out var groupName);
         if (!PsBash.Core.Platform.AccountNames.Supported) return false;
@@ -1080,18 +1111,23 @@ public sealed class InvokeBashLsCommand : BashCmdlet
     /// Windows (no <c>Get-Acl</c>) and, on POSIX, the Unix file mode plus owner/group/links from
     /// <see cref="TryNativeOwner"/> (a <c>stat</c> shell-out only where that cannot answer).
     /// </summary>
-    private static PSObject BuildEntryFromFsi(FileSystemInfo item)
+    /// <param name="item">The entry. A link to a directory comes as a <see cref="DirectoryInfo"/>, one to a file or to nothing as a <see cref="FileInfo"/>.</param>
+    /// <param name="followLink">Describe the directory a link leads to instead of the link; <paramref name="item"/> comes from <see cref="Itself"/>.</param>
+    private static PSObject BuildEntryFromFsi(FileSystemInfo item, bool followLink = false)
     {
         var attrs = item.Attributes;
         bool isDir = item is DirectoryInfo;
-        bool isLink = (attrs & FileAttributes.ReparsePoint) != 0;
-        char typeChar = isDir ? 'd' : (isLink ? 'l' : '-');
+        string? linkTarget = followLink ? null : LinkTargetOf(item);
+        // A reparse point without a target (a cloud placeholder on NTFS) is the file or directory it stands for.
+        bool isLink = linkTarget is not null;
+        char typeChar = isLink ? 'l' : isDir ? 'd' : '-';
 
         string perm;
         string owner;
         string group;
         int linkCount = 1;
         string? uid = null, gid = null;
+        PsBash.Core.Platform.PosixStatInfo stat = default; // all zero where the system gave none
 
         if (IsWindows())
         {
@@ -1117,7 +1153,7 @@ public sealed class InvokeBashLsCommand : BashCmdlet
             // The stat child only where no struct stat layout or name lookup exists: with them, a failed lstat
             // means the entry vanished or cannot be inspected, and a child per such entry would fail the same way.
             if (!TryNativeOwner(item, isDir, isLink, typeChar, ref perm, ref linkCount, out uid, out gid,
-                    out owner, out group)
+                    out owner, out group, out stat)
                 && (PsBash.Core.Platform.PosixStat.Current == PsBash.Core.Platform.StatLayout.Unsupported
                     || !PsBash.Core.Platform.AccountNames.Supported))
             try
@@ -1163,13 +1199,17 @@ public sealed class InvokeBashLsCommand : BashCmdlet
             }
         }
 
-        // FileInfo.Length throws (FileNotFoundException) on a dangling symlink —
-        // the target is gone. bash `ls -l` still lists such an entry (with the
-        // link's own size), so fall back to 0 rather than crashing the listing.
         long sizeBytes;
-        if (isDir)
+        if (isLink)
         {
-            sizeBytes = 4096L;
+            // A link's own size is the length of its target's name. Its own mode is 0777 but on macOS.
+            sizeBytes = stat.Mode != 0 ? stat.Size : linkTarget!.Length;
+            perm = stat.Mode != 0 ? "l" + ConvertToPermissionString((int)stat.Mode) : "lrwxrwxrwx";
+        }
+        else if (isDir)
+        {
+            // A directory's size is a fact of its filesystem (ext4 4096 and more, tmpfs 40, APFS 64).
+            sizeBytes = stat.IsDirectory ? stat.Size : 4096L;
         }
         else
         {
@@ -1181,16 +1221,22 @@ public sealed class InvokeBashLsCommand : BashCmdlet
         var obj = new PSObject();
         obj.TypeNames.Insert(0, "PsBash.LsEntry");
         obj.Properties.Add(new PSNoteProperty("Name", item.Name));
-        obj.Properties.Add(new PSNoteProperty("FullPath", item.FullName));
+        obj.Properties.Add(new PSNoteProperty("FullPath", Path.TrimEndingDirectorySeparator(item.FullName)));
         obj.Properties.Add(new PSNoteProperty("IsDirectory", isDir));
         obj.Properties.Add(new PSNoteProperty("IsSymlink", isLink));
+        if (isLink) obj.Properties.Add(new PSNoteProperty("LinkTarget", linkTarget));
         obj.Properties.Add(new PSNoteProperty("SizeBytes", sizeBytes));
+        if (stat.Mode != 0) obj.Properties.Add(new PSNoteProperty("BlocksK", (stat.Blocks512 + 1) / 2));
         obj.Properties.Add(new PSNoteProperty("Permissions", perm));
         obj.Properties.Add(new PSNoteProperty("LinkCount", linkCount));
         obj.Properties.Add(new PSNoteProperty("Owner", owner));
         obj.Properties.Add(new PSNoteProperty("Group", group));
-        obj.Properties.Add(new PSNoteProperty("LastModified", item.LastWriteTime));
-        obj.Properties.Add(new PSNoteProperty("AccessTime", item.LastAccessTime));
+        // A link's times are its own, not its target's.
+        bool ownTimes = isLink && stat.Mode != 0;
+        obj.Properties.Add(new PSNoteProperty("LastModified",
+            ownTimes ? LocalTime(stat.MtimeSeconds, stat.MtimeNanoseconds) : item.LastWriteTime));
+        obj.Properties.Add(new PSNoteProperty("AccessTime",
+            ownTimes ? LocalTime(stat.AtimeSeconds, stat.AtimeNanoseconds) : item.LastAccessTime));
         obj.Properties.Add(new PSNoteProperty("BirthTime", item.CreationTime));
         if (uid is not null && gid is not null)
         {
@@ -1319,7 +1365,74 @@ public sealed class InvokeBashLsCommand : BashCmdlet
             group,
             size,
             LsLongFormat.Date(GetDate(entry, timeProp), now, timeStyle),
-            GetDisplayName(entry));
+            GetString(entry, "LinkTarget") is { Length: > 0 } linkTarget
+                ? GetDisplayName(entry) + " -> " + PsBash.Core.BashPath.ToShell(linkTarget)
+                : GetDisplayName(entry));
+    }
+
+    private static DateTime LocalTime(long seconds, long nanoseconds)
+        => DateTimeOffset.FromUnixTimeSeconds(seconds).AddTicks(nanoseconds / 100).LocalDateTime;
+
+    /// <summary>
+    /// True for <c>link/</c>, <c>link/.</c> and <c>.</c>: these mean the directory, also where the path itself is a link
+    /// (the session's directory keeps the name it was entered by, so <c>.</c> after <c>cd link</c> resolves to the link).
+    /// </summary>
+    /// <param name="operand">The operand as typed.</param>
+    private static bool NamesDirectory(string operand)
+    {
+        int slash = OperatingSystem.IsWindows() ? operand.LastIndexOfAny(['/', '\\']) : operand.LastIndexOf('/');
+        return operand[(slash + 1)..] is "" or "." or "..";
+    }
+
+    /// <summary>The same directory by a name that ends in a separator: the system then follows a link that stands there.</summary>
+    /// <param name="directory">A directory, or a link to one.</param>
+    private static DirectoryInfo Itself(DirectoryInfo directory)
+        => Path.EndsInDirectorySeparator(directory.FullName)
+            ? directory
+            : new DirectoryInfo(directory.FullName + Path.DirectorySeparatorChar);
+
+    /// <summary>What <c>..</c> is in a directory: the parent of the directory itself, not of a link that led there.</summary>
+    /// <param name="directory">A directory, or a link to one.</param>
+    private static DirectoryInfo ParentOf(DirectoryInfo directory)
+    {
+        directory = new DirectoryInfo(Path.TrimEndingDirectorySeparator(directory.FullName));
+        var real = LinkTargetOf(directory) is null
+            ? directory
+            : directory.ResolveLinkTarget(returnFinalTarget: true) as DirectoryInfo ?? directory;
+        return real.Parent ?? real;
+    }
+
+    /// <summary>False for a link to a directory that is gone, which Windows still calls a directory.</summary>
+    /// <param name="path">A path <see cref="Directory.Exists"/> says yes to.</param>
+    private static bool LeadsToDirectory(string path)
+    {
+        if (!OperatingSystem.IsWindows()) return true;
+        var directory = new DirectoryInfo(path);
+        if (LinkTargetOf(directory) is null) return true;
+        try { return directory.ResolveLinkTarget(returnFinalTarget: true) is { Exists: true }; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; }
+    }
+
+    /// <summary>What a link points at, as it is stored; null for anything that is not a link.</summary>
+    /// <param name="item">The entry to look at; it need not exist.</param>
+    private static string? LinkTargetOf(FileSystemInfo item)
+    {
+        // The attributes come with the listing, so only a real link costs the extra read. -1: no such entry.
+        try { return (item.Attributes & FileAttributes.ReparsePoint) != 0 ? item.LinkTarget : null; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }
+    }
+
+    /// <summary>The <c>-F</c> mark of what a link leads to: <c>/</c>, <c>*</c> or nothing (also when it leads nowhere).</summary>
+    /// <param name="link">The link's entry.</param>
+    private static string TargetIndicator(PSObject link)
+    {
+        try
+        {
+            var target = File.ResolveLinkTarget(GetString(link, "FullPath"), returnFinalTarget: true);
+            if (Directory.Exists(target?.FullName)) return "/";
+            return target is FileInfo { Exists: true } file && IsExecutable(BuildEntryFromFsi(file)) ? "*" : "";
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return ""; }
     }
 
     /// <summary>

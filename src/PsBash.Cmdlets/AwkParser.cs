@@ -74,6 +74,7 @@ internal sealed class AwkParser
         }
         ValidateFunctions(prog);
         prog.UsesMainInput = _usesMainInput;
+        prog.UsesArgv = _t.Exists(t => t.Text is "ARGV" or "ARGC");
         return prog;
     }
 

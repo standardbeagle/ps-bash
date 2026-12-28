@@ -1,0 +1,16 @@
+PSBASH-ORACLE-CASSETTE v1
+bash-version: 5.2.21(1)-release
+exit-code: 0
+script-length: 367
+stdout-length: 16
+stderr-length: 0
+==== SCRIPT ====
+cd "$(mktemp -d)"; mkdir real; echo text > real/in; printf abc > plain; ln -s real dir; ln -s plain file; ln -s gone none; ln -s real/in deep; i() { ls -di "$1" | awk '{ print $1 }'; }; [ $(i dir) = $(i real) ] || echo own; [ $(i dir/) = $(i real) ] && echo same; [ $(ls -ai dir | awk 'NR == 1 { print $1 }') = $(i real) ] && echo dot; ls -i dir/ | awk '{ print $2 }'
+==== STDOUT ====
+own
+same
+dot
+in
+
+==== STDERR ====
+

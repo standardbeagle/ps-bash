@@ -1,0 +1,12 @@
+PSBASH-ORACLE-CASSETTE v1
+bash-version: 5.2.21(1)-release
+exit-code: 0
+script-length: 75
+stdout-length: 16
+stderr-length: 0
+==== SCRIPT ====
+IFS=:; f() { local IFS; v='a:b c'; printf '<%s>' $v; }; f; printf '<%s>' $v
+==== STDOUT ====
+<a:b><c><a><b c>
+==== STDERR ====
+

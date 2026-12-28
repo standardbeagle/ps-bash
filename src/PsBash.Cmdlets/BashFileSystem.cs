@@ -67,10 +67,40 @@ public static class BashFileSystem
         // Workspace content cache: small regular files are served from a bounded in-memory LRU (each
         // hit is checked against a fresh stat or the directory listing; links, large and zero-length files bypass it). A miss falls through to the
         // ordinary FileStream so error types, streaming and memory bounds stay unchanged.
+        if (path.Length == 0) throw new FileNotFoundException(); // open(2) of "" is ENOENT; .NET says ArgumentException
         if (WorkspaceCache.TryOpenRead(path, listed) is { } cached) return cached;
-        return new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, BinaryProbeBytes,
-            FileOptions.SequentialScan);
+        try
+        {
+            return new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, BinaryProbeBytes,
+                FileOptions.SequentialScan);
+        }
+        catch (UnauthorizedAccessException ex) when (IsReadableDirectory(path))
+        {
+            throw new IsDirectoryException(ex); // .NET opens no directory and calls that "access denied"
+        }
     }
+
+    /// <summary>Whether open(2) would succeed on the directory <paramref name="path"/>, so that only the read says EISDIR.</summary>
+    internal static bool IsReadableDirectory(string path)
+    {
+        if (!Directory.Exists(path)) return false;
+        try { using var entries = Directory.EnumerateFileSystemEntries(path).GetEnumerator(); return true; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; }
+    }
+
+    /// <summary>A file or directory that open(2) refuses (no permission) gets no header from <c>head</c> and <c>tail</c>.</summary>
+    internal static bool Opens(string path)
+    {
+        if (Directory.Exists(path)) return IsReadableDirectory(path);
+        if (!File.Exists(path)) return false;
+        // Opening a pipe to look would take it from its writer.
+        if (!IsPlainFile(path)) return true;
+        try { using var file = OpenRead(path); return true; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; }
+    }
+
+    /// <summary>A directory was opened as a file (EISDIR); the message is the system's own text for it.</summary>
+    internal sealed class IsDirectoryException(Exception inner) : IOException("Is a directory", inner);
 
     /// <summary>
     /// <paramref name="path"/> is the regular file the shell's fd 1 names (<c>exec &gt;log; sed p log</c>): what the reader

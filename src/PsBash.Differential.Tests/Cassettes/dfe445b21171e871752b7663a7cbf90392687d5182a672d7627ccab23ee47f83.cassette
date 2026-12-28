@@ -1,0 +1,16 @@
+PSBASH-ORACLE-CASSETTE v1
+bash-version: 5.2.21(1)-release
+exit-code: 0
+script-length: 81
+stdout-length: 24
+stderr-length: 0
+==== SCRIPT ====
+cd "$(mktemp -d)"; printf 'one--two\n--three' | awk -v RS='--' '{print NR": "$0}'
+==== STDOUT ====
+1: one
+2: two
+
+3: three
+
+==== STDERR ====
+

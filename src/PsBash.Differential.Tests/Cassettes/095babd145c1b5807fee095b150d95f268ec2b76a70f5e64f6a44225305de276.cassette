@@ -1,0 +1,16 @@
+PSBASH-ORACLE-CASSETTE v1
+bash-version: 5.2.21(1)-release
+exit-code: 0
+script-length: 62
+stdout-length: 10
+stderr-length: 24
+==== SCRIPT ====
+cd "$(mktemp -d)"; mkdir d; echo x > f; grep -c x d f; echo $?
+==== STDOUT ====
+d:0
+f:1
+2
+
+==== STDERR ====
+grep: d: Is a directory
+

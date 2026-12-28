@@ -972,7 +972,7 @@ public class ProgramEndToEndTests
     // and PowerShell's grouping `(...)` cannot hold a `;`-separated statement
     // list, so the host's PowerShell parser rejected it ("Missing closing ')'")
     // and EVERY Bash-tool command failed with "ps-bash: parse error" before
-    // running. Fixed in PsEmitter (multi-statement assignment -> `[void]$(...)`).
+    // running. Fixed in PsEmitter (multi-statement assignment -> `[void]($(...))`).
     //
     // This is the launcher-level "the Bash tool works" guarantee: it runs the
     // full wrapper through ps-bash.exe and asserts the inner command executed

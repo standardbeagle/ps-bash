@@ -7,7 +7,7 @@ namespace PsBash.Cmdlets;
 
 /// <summary>
 /// Everything a <see cref="SedEngine"/> needs from the outside world that is not "records in, records out":
-/// the hold space (shared by every engine of one run, so <c>-s</c>/<c>-i</c> keep it across files like GNU),
+/// the hold space (emptied before each file under <c>-s</c>/<c>-i</c>, as GNU 4.9 does),
 /// the current input file name (<c>F</c>, <c>--debug</c>), the file/command hooks behind
 /// <c>r R w W e</c> and <c>s///w</c>/<c>s///e</c>, the <c>l</c> wrap width, the <c>q</c>/<c>Q</c> exit status, and
 /// the <c>--debug</c> sink. A null runtime (the fused lane) means "legacy commands only, nothing external".
@@ -131,22 +131,16 @@ internal static class SedDebugFormat
 
     private static string Addr(SedAddress a)
     {
-        switch (a.Type)
+        string text = a.Kind switch
         {
-            case AddressType.Regex: return Rx(a.Pattern!, a.Rx);
-            case AddressType.Line: return a.Line.ToString();
-            case AddressType.Last: return "$";
-            case AddressType.Step: return a.Start + "~" + a.Step;
-            case AddressType.RangeNum:
-                return a.Start + "," + (a.End == int.MaxValue ? "$" : a.End.ToString());
-            case AddressType.RangeRegex:
-                return Rx(a.StartPattern!, a.StartRx) + "," + (a.EndPattern is null
-                    ? (a.End == int.MaxValue ? "$" : a.End.ToString())
-                    : Rx(a.EndPattern, a.EndRx));
-            case AddressType.RangeNumToRegex:
-                return a.Start + "," + Rx(a.EndPattern!, a.EndRx);
-        }
-        return "";
+            SedAddressKind.Regex => Rx(a.Pattern!, a.Rx),
+            SedAddressKind.Last => "$",
+            SedAddressKind.Step => a.Number + "~" + a.Step,
+            SedAddressKind.Plus => "+" + a.Number,
+            SedAddressKind.Multiple => "~" + a.Number,
+            _ => a.Number.ToString(),
+        };
+        return a.End is null ? text : text + "," + Addr(a.End);
     }
 
     /// <summary>A regex address as GNU lists it: <c>/RE/</c> then its flags (<c>/ab/I</c>, <c>/ab/M</c>).</summary>

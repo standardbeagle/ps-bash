@@ -42,16 +42,13 @@ internal readonly record struct SedOut(string Text, SedEnd End);
 /// lookahead queue, and when it cannot yet know (record not arrived, input not ended) the cycle PAUSES at that
 /// command and resumes on the next <see cref="Feed"/> / <see cref="Finish"/> (every pause point is idempotent: it
 /// re-evaluates the same command). <c>N</c> pauses the same way. The regex / numeric-to-regex ranges the old code
-/// recomputed by rescanning <c>allLines</c> for every line are tracked incrementally per command
-/// (<see cref="RangeState"/>), advanced over EVERY raw input record in order — including records an <c>N</c>
-/// consumed — because the old rescan saw all of them.</para>
+/// recomputed by rescanning <c>allLines</c> for every line are GNU's state machine per command
+/// (<see cref="SedRange"/>), which moves only when the command is reached.</para>
 ///
 /// <para><b>The rest of GNU's command set</b> (blocks <c>{ }</c>, <c>: b t T</c>, hold space <c>h H g G x</c>,
 /// <c>n</c>, <c>z</c>, <c>F</c>, <c>l</c>, <c>r R w W</c>, <c>e</c>, <c>s///w</c>/<c>s///e</c>, and <c>--debug</c>) runs in
-/// the same loop through a <see cref="SedRuntime"/>. A script that uses any of them runs CHRONOLOGICALLY — output
-/// of <c>p = i l F e c</c> appears at the moment the command runs, as in GNU — and a script made only of the
-/// original commands keeps the historical per-cycle order (inserts, then printed lines, then the pattern space,
-/// then appends) that the equivalence test pins.</para>
+/// the same loop through a <see cref="SedRuntime"/>. The output of <c>p = i l F e c</c> appears at the moment the
+/// command runs, as in GNU; the autoprint and then the appends end the cycle.</para>
 /// </summary>
 internal sealed class SedEngine
 {
@@ -59,21 +56,14 @@ internal sealed class SedEngine
     private readonly bool _suppress;
     private readonly Action<string, SedEnd> _emit;
     private readonly SedRuntime? _rt;
-    private readonly bool _chrono;
 
     // ---- input side ----
     private readonly Queue<SedLine> _in = new();
     private bool _eof;
-    private int _pulled;          // raw records handed to the cycle so far (cycle starts + N pulls), 1-based count
 
-    // ---- per-command address state (null where the address needs none) ----
-    private sealed class RangeState
-    {
-        public bool Active;             // RangeRegex: inside the range after the last raw line
-        public bool LineInRange;        // RangeRegex: the current line (the last one read, as GNU numbers it) is in range
-        public int ClosedAt;            // RangeNumToRegex: first line that closed the range (0 = still open)
-    }
-    private readonly RangeState?[] _range;
+    // ---- per-command range state (null where the address is no range) ----
+    private readonly SedRange?[] _range;
+    private bool? _selected;      // the current command's address test, kept while the command waits for input: a range moves once
 
     // ---- cycle state ----
     private enum Stage { Start, Commands, Done }
@@ -86,7 +76,7 @@ internal sealed class SedEngine
     private Regex? _lastRx;       // the last regex used: what the empty regex (`//`, `s//x/`) stands for
     private bool _panic;          // the empty regex ran with no regex used before it: the run ends (status 1)
     private int _ci;
-    private List<SedOut> _printed = new(), _append = new(), _insert = new();
+    private List<SedOut> _append = new();
     private bool _deleted, _restart, _paused;
     private bool _tflag;          // a substitution succeeded since the last input line / taken `t`
     private bool _announced;      // --debug: the COMMAND: line of command _ci is already out (a paused command re-runs)
@@ -104,13 +94,11 @@ internal sealed class SedEngine
             _stdoutOwed = end == SedEnd.Owed;
             emit(text, end);
         };
-        _chrono = runtime?.Debug != null || UsesNewCommands(commands);
-        _rt = runtime ?? (_chrono ? new SedRuntime() : null);
-        _range = new RangeState?[commands.Count];
+        _rt = runtime ?? (UsesNewCommands(commands) ? new SedRuntime() : null);
+        _range = new SedRange?[commands.Count];
         for (int i = 0; i < commands.Count; i++)
         {
-            var t = commands[i].Address?.Type;
-            if (t is AddressType.RangeRegex or AddressType.RangeNumToRegex) _range[i] = new RangeState();
+            if (commands[i].Address is { End: not null } range) _range[i] = new SedRange(range);
         }
     }
 
@@ -198,14 +186,12 @@ internal sealed class SedEngine
                     return;
                 }
                 Take();
-                _pulled++;
-                _lineNum = _pulled;
+                _lineNum++;
                 _quit = false;
                 _tflag = false;
-                ObserveRaw(_ps);
                 if (Dbg)
                 {
-                    _rt!.Debug!($"INPUT:   '{(_rt.FileName == "-" ? "STDIN" : _rt.FileName)}' line {_pulled}");
+                    _rt!.Debug!($"INPUT:   '{(_rt.FileName == "-" ? "STDIN" : _rt.FileName)}' line {_lineNum}");
                     DbgPattern();
                 }
                 BeginPass();
@@ -216,10 +202,7 @@ internal sealed class SedEngine
 
             if (_restart)
             {
-                // GNU writes i/p/P/= output as the command runs and dumps the append queue only when a cycle really
-                // ends: a D restart flushes the former and keeps the latter (`sed 'N;P;D'` printed only the last line).
-                foreach (var t in _insert) _emit(t.Text, t.End);
-                foreach (var p in _printed) _emit(p.Text, p.End);
+                // GNU dumps the append queue only when a cycle really ends: a D restart keeps it.
                 var appends = _append;
                 BeginPass();
                 _append = appends;
@@ -239,10 +222,9 @@ internal sealed class SedEngine
     private void BeginPass()
     {
         _ci = 0;
+        _selected = null;
         _announced = false;
-        _printed = new List<SedOut>();
         _append = new List<SedOut>();
-        _insert = new List<SedOut>();
         _deleted = false;
         _restart = false;
         _noBanner = false;
@@ -254,11 +236,9 @@ internal sealed class SedEngine
         FlushOutput();
     }
 
-    /// <summary>The cycle's queued output in order: inserts, printed lines, the autoprint, then appends.</summary>
+    /// <summary>The end of a cycle: the autoprint, then the appends.</summary>
     private void FlushOutput()
     {
-        foreach (var t in _insert) _emit(t.Text, t.End);
-        foreach (var p in _printed) _emit(p.Text, p.End);
         if (_quitWithNewline)
         {
             // GNU `q`: output_missing_newline, then the pattern space with its newline even when the input line had
@@ -270,7 +250,7 @@ internal sealed class SedEngine
         foreach (var a in _append) _emit(a.Text, a.End);
     }
 
-    // ---- output helpers: per-cycle order for the original commands, chronological once a new command is used ----
+    // ---- output helpers: each write appears when its command runs, as in GNU ----
 
     /// <summary>How a write of the pattern space ends: with its newline, or owing it (an unterminated last line).</summary>
     private SedEnd PsEnd => _psTerm ? SedEnd.Newline : SedEnd.Owed;
@@ -288,13 +268,6 @@ internal sealed class SedEngine
         _emit(start == 0 ? ps : ps.Substring(start), PsEnd);
     }
 
-    /// <summary>Output of <c>p P = s///p</c>: queued for the cycle's flush (historical) or written at once (GNU).</summary>
-    private void Out(string text, SedEnd end)
-    {
-        if (_chrono) _emit(text, end);
-        else _printed.Add(new SedOut(text, end));
-    }
-
     /// <summary>Output of <c>l</c>: possibly several lines, each ending in a newline, always written at once.</summary>
     private void OutLines(string text)
     {
@@ -310,9 +283,9 @@ internal sealed class SedEngine
         return nlIdx >= 0 ? new SedOut(ps.Substring(0, nlIdx), SedEnd.Newline) : new SedOut(ps, PsEnd);
     }
 
-    private void Next() { _ci++; _announced = false; }
+    private void Next() { _ci++; _announced = false; _selected = null; }
 
-    private void GoTo(int index) { _ci = index; _announced = false; }
+    private void GoTo(int index) { _ci = index; _announced = false; _selected = null; }
 
     // ---- --debug ----
 
@@ -345,7 +318,7 @@ internal sealed class SedEngine
             if (_panic) break;
             var cmd = _cmds[_ci];
             if (_deleted) break;
-            if (_quit && cmd.Type != 'q' && cmd.Type != 'Q') { Next(); continue; }
+            if (_quit) break; // q, Q, and n or N without a next line end the script there
 
             if (Dbg && !_announced)
             {
@@ -355,8 +328,10 @@ internal sealed class SedEngine
 
             // A regex address matches the WHOLE pattern space (after N/G it holds several lines), as GNU does;
             // testing only its first line hid `N;/b/p` and made the M flag meaningless.
-            bool matched = TestAddress(_ci, cmd, _ps);
+            bool matched = _selected ?? TestAddress(_ci, cmd);
             if (_paused) { _paused = false; return false; }
+            if (_panic) break; // the address itself failed (`2,//p` with no earlier regex): its command does not run
+            _selected = matched;
             if (cmd.Negate) matched = !matched;
             if (!matched)
             {
@@ -391,7 +366,7 @@ internal sealed class SedEngine
                         _tflag = true;
                         if (cmd.Eval && _rt?.RunCommand != null) _ps = TrimNewline(_rt.RunCommand(_ps));
                     }
-                    if (cmd.PrintOnSub && subbed) Out(PsText, PsEnd);
+                    if (cmd.PrintOnSub && subbed) _emit(PsText, PsEnd);
                     if (subbed && cmd.FileName != null) WriteTo(cmd.FileName, new SedOut(PsText, PsEnd));
                     if (Dbg) DbgPattern();
                     break;
@@ -412,7 +387,7 @@ internal sealed class SedEngine
                         _ps = string.Empty;
                         _noBanner = true;
                     }
-                    if (!_deleted && _ps.Length > 0)
+                    if (!_deleted) // also with nothing left: the cycle starts again on an empty pattern space
                     {
                         _restart = true;
                         if (Dbg) DbgPattern();
@@ -420,22 +395,24 @@ internal sealed class SedEngine
                     break;
                 }
                 case 'p':
-                    Out(PsText, PsEnd);
+                    _emit(PsText, PsEnd);
                     break;
                 case 'P':
                 {
                     var first = FirstLine();
-                    Out(first.Text, first.End);
+                    _emit(first.Text, first.End);
                     break;
                 }
                 case 'N':
                     if (_in.Count > 0)
                     {
+                        // Reading a line writes the queued a/r text and clears the t flag, as at the start of a cycle.
+                        foreach (var a in _append) _emit(a.Text, a.End);
+                        _append = new List<SedOut>();
+                        _tflag = false;
                         var (next, nextTerm, _, _) = _in.Dequeue();
-                        _pulled++;
+                        _lineNum++;
                         // GNU's line number follows the input: after N it is the pulled line (`1~2N;1p` prints nothing).
-                        _lineNum = _pulled;
-                        ObserveRaw(next);
                         _ps += "\n" + next;
                         _psTerm = nextTerm;
                         if (Dbg) DbgPattern();
@@ -456,14 +433,10 @@ internal sealed class SedEngine
                     {
                         // Print the pattern space (unless -n), flush appends, then replace it by the next line.
                         FlushOutput();
-                        _printed = new List<SedOut>();
                         _append = new List<SedOut>();
-                        _insert = new List<SedOut>();
                         Take();
-                        _pulled++;
-                        _lineNum = _pulled;
+                        _lineNum++;
                         _tflag = false;
-                        ObserveRaw(_ps);
                         if (Dbg) DbgPattern();
                     }
                     else if (_eof)
@@ -494,26 +467,21 @@ internal sealed class SedEngine
                     if (_rt != null) _rt.ExitCode = cmd.ExitCode;
                     break;
                 case '=':
-                    Out(_lineNum.ToString(), SedEnd.Newline);
+                    _emit(_lineNum.ToString(), SedEnd.Newline);
                     break;
                 case 'a':
                     _append.Add(new SedOut(cmd.Text!, SedEnd.Newline));
                     break;
                 case 'i':
-                    if (_chrono) _emit(cmd.Text!, SedEnd.Newline);
-                    else _insert.Add(new SedOut(cmd.Text!, SedEnd.Newline));
+                    _emit(cmd.Text!, SedEnd.Newline);
                     break;
                 case 'c':
                 {
-                    // A range `c` prints its text ONCE for the whole range, at its final line.
-                    bool continues = RangeContinuesPast(_ci, cmd);
+                    // A range `c` prints its text ONCE, on the line that ends the range.
+                    bool continues = _range[_ci] is { IsOpen: true } && !(cmd.Address!.End!.Kind == SedAddressKind.Last && IsLast());
                     if (_paused) { _paused = false; return false; }
                     _deleted = true;
-                    if (!continues)
-                    {
-                        if (_chrono) _emit(cmd.Text!, SedEnd.Newline);
-                        else _append.Add(new SedOut(cmd.Text!, SedEnd.Newline));
-                    }
+                    if (!continues) _emit(cmd.Text!, SedEnd.Newline);
                     break;
                 }
                 case 'y':
@@ -635,6 +603,7 @@ internal sealed class SedEngine
         {
             // GNU's panic: output already written stays, the pattern space is not printed, nothing more is read.
             _deleted = true;
+            _append = new List<SedOut>();
             _quit = true;
             Quit = true;
             _noBanner = true;
@@ -663,9 +632,6 @@ internal sealed class SedEngine
         return SedRegex.Last;
     }
 
-    /// <summary><see cref="Use"/> for a look ahead (a ranged <c>c</c> asking about the next line): resolves, records nothing.</summary>
-    private Regex Peek(Regex rx) => rx == SedRegex.Last ? _lastRx ?? SedRegex.Last : rx;
-
     private static string TrimNewline(string s) => s.EndsWith('\n') ? s.Substring(0, s.Length - 1) : s;
 
     /// <summary>Bytes sed copies verbatim (<c>r</c> file, <c>e COMMAND</c> output) as output records: a final newline ends
@@ -688,113 +654,36 @@ internal sealed class SedEngine
     // ---- addresses --------------------------------------------------------------------------------------
 
     /// <summary>
-    /// Advance every range state over one raw input record (cycle start, n or N pull), in input order. A regex end is
-    /// looked for from the line AFTER the start (GNU: <c>/a/,/a/</c> does not close on the line that opened it); a
-    /// line-number end closes on the start line when it is not past it.
+    /// Whether the current line is the last one: nothing was pulled past it and the input has ended (GNU asks whether
+    /// the INPUT is exhausted; after an N that is the pulled line). Pauses (<see cref="_paused"/>) while it is not known.
     /// </summary>
-    private void ObserveRaw(string raw)
+    private bool IsLast()
     {
-        for (int i = 0; i < _range.Length; i++)
-        {
-            var st = _range[i];
-            if (st is null) continue;
-            var cmd = _cmds[i];
-            var addr = cmd.Address!;
-            if (addr.Type == AddressType.RangeRegex)
-            {
-                bool opened = false;
-                if (!st.Active && Use(addr.StartRx!, cmd).IsMatch(raw)) { st.Active = true; opened = true; }
-                st.LineInRange = st.Active;
-                if (st.Active && (addr.EndRx is null ? _pulled >= addr.End : !opened && Use(addr.EndRx, cmd).IsMatch(raw)))
-                    st.Active = false;
-            }
-            else // RangeNumToRegex (N,/re/ and the 0,/re/ idiom)
-            {
-                int begin = Math.Max(addr.Start, 1);
-                bool canEndOnStart = addr.Start == 0;
-                if (st.ClosedAt == 0 && _pulled >= begin && (_pulled > begin || canEndOnStart)
-                    && Use(addr.EndRx!, cmd).IsMatch(raw))
-                {
-                    st.ClosedAt = _pulled;
-                }
-            }
-        }
+        if (_in.Count > 0) return false;
+        if (!_eof) _paused = true;
+        return _eof;
     }
 
-    private bool TestAddress(int ci, SedCommand cmd, string line)
+    private bool TestAddress(int ci, SedCommand cmd)
     {
         var addr = cmd.Address;
-        if (addr == null) return true;
-        int lineNum = _lineNum;
-
-        switch (addr.Type)
-        {
-            case AddressType.Regex:
-                return Use(addr.Rx!, cmd).IsMatch(line);
-            case AddressType.Line:
-                return lineNum == addr.Line;
-            case AddressType.Last:
-                // "this is the last record": nothing was pulled past it and the input has ended (GNU asks whether
-                // the INPUT is exhausted; after an N that is the pulled line).
-                if (_in.Count > 0) return false;
-                if (!_eof) { _paused = true; return false; }
-                return true;
-            case AddressType.RangeNum:
-                return lineNum >= addr.Start && lineNum <= addr.End;
-            case AddressType.Step:
-                if (addr.Step <= 0) return lineNum == addr.Start;
-                return lineNum >= Math.Max(addr.Start, 1) && (lineNum - addr.Start) % addr.Step == 0;
-            case AddressType.RangeNumToRegex:
-            {
-                int begin = Math.Max(addr.Start, 1);
-                if (lineNum < begin) return false;
-                int closed = _range[ci]!.ClosedAt;
-                return closed == 0 || lineNum <= closed;
-            }
-            case AddressType.RangeRegex:
-                return _range[ci]!.LineInRange;
-        }
-        return false;
+        if (addr is null) return true;
+        // Settled before a range moves: a test that has to wait for input is run again.
+        if (addr.Kind == SedAddressKind.Last && !IsLast() && _paused) return false;
+        return _range[ci] is { } range ? range.Selects(_lineNum, cmd, _testPlain ??= TestPlain) : TestPlain(addr, cmd);
     }
 
-    /// <summary>
-    /// True when a <c>c</c> command's address is a RANGE and the record after the current one is still inside
-    /// it. Pauses (sets <see cref="_paused"/>) while it is not yet known whether that record exists.
-    /// </summary>
-    private bool RangeContinuesPast(int ci, SedCommand cmd)
+    private Func<SedAddress, SedCommand, bool>? _testPlain;
+
+    private bool TestPlain(SedAddress addr, SedCommand cmd) => addr.Kind switch
     {
-        var addr = cmd.Address;
-        if (addr is null) return false;
-        if (addr.Type is not (AddressType.RangeNum or AddressType.RangeRegex or AddressType.RangeNumToRegex))
-            return false;
-
-        string? next = _in.Count > 0 ? _in.Peek().Text : null;
-        if (next is null)
-        {
-            if (!_eof) _paused = true;
-            return false;
-        }
-
-        int nextNum = _lineNum + 1;
-        bool nextMatched;
-        switch (addr.Type)
-        {
-            case AddressType.RangeNum:
-                nextMatched = nextNum >= addr.Start && nextNum <= addr.End;
-                break;
-            case AddressType.RangeRegex:
-                nextMatched = _range[ci]!.Active || Peek(addr.StartRx!).IsMatch(next);
-                break;
-            default: // RangeNumToRegex
-            {
-                int begin = Math.Max(addr.Start, 1);
-                int closed = _range[ci]!.ClosedAt;
-                nextMatched = nextNum >= begin && (closed == 0 || closed >= nextNum);
-                break;
-            }
-        }
-        return cmd.Negate ? !nextMatched : nextMatched;
-    }
+        SedAddressKind.Regex => Use(addr.Rx!, cmd).IsMatch(_ps),
+        SedAddressKind.Last => IsLast(),
+        SedAddressKind.Step => addr.Step <= 0
+            ? _lineNum == addr.Number
+            : _lineNum >= addr.Number && (_lineNum - addr.Number) % addr.Step == 0,
+        _ => _lineNum == addr.Number,
+    };
 
     // ---- pull-style adapter (the fused lane) ------------------------------------------------------------
 

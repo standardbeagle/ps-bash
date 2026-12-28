@@ -594,14 +594,18 @@ public sealed class InvokeBashTailCommand : BashCmdlet
             long? openedAt = null;
             if (exists)
             {
-                if (headers) WriteHeader(target.Display);
+                if (headers && BashFileSystem.Opens(filePath)) WriteHeader(target.Display);
                 try { openedAt = new FileInfo(filePath).Length; } catch { /* reported by the reader below */ }
                 if (!EmitFile(filePath, plan)) openedAt = null;
             }
             else
             {
-                // GNU prints the diagnostic at the failed open, in operand order.
-                WriteFileReadError(filePath, "tail", new FileNotFoundException());
+                // GNU prints the diagnostic at the failed open, in operand order. A directory opens and only its read
+                // fails, so its header comes first.
+                bool isDirectory = Directory.Exists(filePath), opens = BashFileSystem.IsReadableDirectory(filePath);
+                if (opens && headers) WriteHeader(target.Display);
+                WriteFileReadError(filePath, "tail", opens ? new BashFileSystem.IsDirectoryException(new IOException())
+                    : isDirectory ? new UnauthorizedAccessException() : new FileNotFoundException());
             }
             targets.Add(target);
             if (plan.Follow) target.Pos = openedAt ?? 0;
@@ -869,8 +873,7 @@ public sealed class InvokeBashTailCommand : BashCmdlet
     private void WriteFileReadError(string path, string command, Exception ex)
     {
         // GNU: tail: cannot open 'x' for reading: No such file or directory
-        FileSystemHelpers.WriteBashError(this,
-            $"{command}: cannot open '{BashPath.ToShell(path)}' for reading: {FileSystemHelpers.ReadErrorMessage(ex)}");
+        FileSystemHelpers.WriteBashError(this, FileHeaders.ReadError(command, path, ex));
     }
 
     private static PSObject MakeCatLine(int lineNumber, string content, string fileName, bool unterminated = false)

@@ -42,7 +42,7 @@ internal sealed class AwkStdout
 
     private void Line(string line)
     {
-        if (Holders == 0) { _emit(line); return; }
+        if (Holders == 0) { _emit(line + "\n"); return; }
         _held.Add(line);
         _heldChars += line.Length + 1;
         if (_heldChars > HeldCap) FlushHeld();
@@ -52,7 +52,7 @@ internal sealed class AwkStdout
     public void FlushHeld()
     {
         if (_held.Count == 0) return;
-        foreach (var l in _held) _emit(l);
+        foreach (var l in _held) _emit(l + "\n");
         _held.Clear();
         _heldChars = 0;
     }
@@ -66,7 +66,7 @@ internal sealed class AwkStdout
         for (int i = 0; i < text.Length; i++)
         {
             if (text[i] != '\n') continue;
-            _emit(text.Substring(start, i - start));
+            _emit(text.Substring(start, i + 1 - start));
             start = i + 1;
         }
         if (start < text.Length) _emit(text.Substring(start));

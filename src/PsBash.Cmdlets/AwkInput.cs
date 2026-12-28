@@ -2,140 +2,274 @@ using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Management.Automation;
 using System.Text;
+using System.Text.RegularExpressions;
 
 namespace PsBash.Cmdlets;
 
-/// <summary>A pull source of input records (the main input, or stdin).</summary>
+/// <summary>How the current value of <c>RS</c> separates records.</summary>
+internal enum AwkRsKind
+{
+    /// <summary>The default: a record is a line.</summary>
+    Newline,
+    /// <summary>Any other single character, taken literally.</summary>
+    Char,
+    /// <summary><c>RS=""</c>: records are separated by blank lines; blank lines at the start are skipped.</summary>
+    Paragraph,
+    /// <summary>More than one character: a regular expression (gawk).</summary>
+    Regex,
+}
+
+/// <summary>The current record separator (<c>AwkMachine.RecordSeparator</c>): asked for each record, since a program may change it.</summary>
+internal readonly record struct AwkRs(AwkRsKind Kind, char Char = '\n', Regex? Regex = null)
+{
+    public static readonly AwkRs Newline = new(AwkRsKind.Newline);
+}
+
+/// <summary>
+/// One input's LINES cut into records at <c>RS</c>. Every awk input (file, stdin, command) delivers lines; with the
+/// default RS a line is the record and passes straight through. Any other RS works on the text: lines are joined, with
+/// their newlines, until a separator is complete. The text already joined is kept across a change of RS.
+/// </summary>
+internal sealed class AwkRecordCutter
+{
+    // Below this a refill always looks for a separator; above it only once the text has doubled, so one long record
+    // with no separator costs O(n), not O(n^2).
+    private const int EagerChars = 1 << 16;
+
+    private string _text = "";
+    private int _pos;
+    private int _lookedAt;
+    private readonly StringBuilder _more = new();
+
+    /// <summary>True when no joined text is held: with the default RS the next line is the next record as it is.</summary>
+    public bool IsEmpty => _pos >= _text.Length && _more.Length == 0;
+
+    /// <summary>Add one line of the input; <paramref name="terminated"/> is false for a last line without its newline.</summary>
+    public void Add(string line, bool terminated)
+    {
+        _more.Append(line);
+        if (terminated) _more.Append('\n');
+    }
+
+    /// <summary>
+    /// The next record and the separator text after it (<c>RT</c>), or false when the text holds no whole record yet
+    /// (<paramref name="atEnd"/> false) or no more records (true). A separator that touches the end of the text may still
+    /// grow, so it counts only once more text or the end has come.
+    /// </summary>
+    public bool TryNext(AwkRs rs, bool atEnd, out string record, out string separator)
+    {
+        record = separator = "";
+        int held = _text.Length - _pos + _more.Length;
+        if (!atEnd && held > EagerChars && held < 2 * _lookedAt) return false;
+        if (_more.Length > 0)
+        {
+            _text = _text.Substring(_pos) + _more;
+            _pos = 0;
+            _more.Clear();
+        }
+        if (rs.Kind == AwkRsKind.Paragraph)
+            while (_pos < _text.Length && _text[_pos] == '\n') _pos++;
+        if (_pos >= _text.Length) { _lookedAt = 0; return false; }
+
+        int at = -1, length = 0;
+        switch (rs.Kind)
+        {
+            case AwkRsKind.Newline or AwkRsKind.Char:
+                at = _text.IndexOf(rs.Char, _pos);
+                length = 1;
+                break;
+            case AwkRsKind.Paragraph:
+                at = _text.IndexOf("\n\n", _pos, StringComparison.Ordinal);
+                if (at < 0) break;
+                length = 2;
+                while (at + length < _text.Length && _text[at + length] == '\n') length++;
+                if (at + length == _text.Length && !atEnd) at = -1;
+                break;
+            case AwkRsKind.Regex:
+                var m = rs.Regex!.Match(_text, _pos);
+                while (m.Success && m.Length == 0) m = m.NextMatch();
+                if (!m.Success || (m.Index + m.Length == _text.Length && !atEnd)) break;
+                at = m.Index;
+                length = m.Length;
+                break;
+        }
+        if (at < 0)
+        {
+            if (!atEnd) { _lookedAt = _text.Length - _pos; return false; }
+            at = _text.Length;
+            length = 0;
+            if (rs.Kind == AwkRsKind.Paragraph && _text[^1] == '\n') { at--; length = 1; }
+        }
+        record = _text.Substring(_pos, at - _pos);
+        separator = _text.Substring(at, length);
+        _pos = at + length;
+        _lookedAt = 0;
+        return true;
+    }
+}
+
+/// <summary>A pull source of input records (one file, stdin, a command, or the whole main input).</summary>
 internal interface IAwkRecordSource
 {
-    /// <summary>The next record, or null at end of input.</summary>
-    string? Next();
+    /// <summary>The next record at <paramref name="rs"/>, or null at end of input. <paramref name="rt"/> is the separator found (<c>RT</c>).</summary>
+    string? Next(AwkRs rs, out string rt);
+}
+
+/// <summary>A stream of lines as records.</summary>
+internal class AwkLineSource : IAwkRecordSource, IDisposable
+{
+    private readonly IEnumerator<BashFileSystem.TextLine> _lines;
+    private readonly AwkRecordCutter _cutter = new();
+    private bool _atEnd;
+
+    public AwkLineSource(IEnumerable<BashFileSystem.TextLine> lines) { _lines = lines.GetEnumerator(); }
+
+    public string? Next(AwkRs rs, out string rt)
+    {
+        if (rs.Kind == AwkRsKind.Newline && _cutter.IsEmpty)
+        {
+            bool more = MoveNext();
+            rt = more && _lines.Current.HasTrailingNewline ? "\n" : "";
+            return more ? _lines.Current.Text : null;
+        }
+        while (true)
+        {
+            if (_cutter.TryNext(rs, _atEnd, out var record, out rt)) return record;
+            if (_atEnd) return null;
+            if (MoveNext()) _cutter.Add(_lines.Current.Text, _lines.Current.HasTrailingNewline);
+        }
+    }
+
+    private bool MoveNext()
+    {
+        if (_atEnd) return false;
+        if (_lines.MoveNext()) return true;
+        _atEnd = true;
+        return false;
+    }
+
+    public void Dispose() => _lines.Dispose();
 }
 
 /// <summary>
 /// A stream a <c>getline</c> reads from and <c>close()</c> ends: an open file, a running command, or
 /// the shared stdin. Lives from its first <c>getline</c> until <c>close(name)</c> / end of program.
 /// </summary>
-internal interface IAwkLineStream
+internal interface IAwkLineStream : IAwkRecordSource
 {
-    string? ReadLine();
-
     /// <summary>Release the stream. Returns what <c>close()</c> reports: 0 for a file, the exit status for a command.</summary>
     int Close();
 }
 
 /// <summary>
-/// The main input as a pull source: the file operands in order (or, with none, the buffered stdin
-/// records), one <see cref="IEnumerator{T}"/> open at a time. <paramref name="onFile"/> fires as each
-/// input is entered so the machine can reset FNR and set FILENAME — which is why plain <c>getline</c>
-/// crossing a file boundary updates both exactly like the main loop does.
+/// The main input as a pull source: gawk's walk over <c>ARGV</c>, one input open at a time. The operands are asked for
+/// as they are reached, because the program may change <c>ARGV</c> / <c>ARGC</c>: an empty one is skipped, a
+/// <c>var=value</c> is assigned at that moment, and when none named an input, stdin is read. <c>onFile</c> fires as
+/// each input is entered so the machine can reset FNR and set FILENAME, which is why plain <c>getline</c> crossing a
+/// file boundary updates both exactly like the main loop does.
 /// </summary>
 internal sealed class AwkMainInput : IAwkRecordSource, IDisposable
 {
-    private readonly IReadOnlyList<string> _files;
-    private readonly Func<string, IEnumerator<string>?> _open;
+    private readonly Func<int, string?> _operand;
+    private readonly Func<string, bool> _assign;
+    private readonly Func<string, IAwkRecordSource?> _open;
     private readonly Action<string> _onFile;
-    private readonly IReadOnlyList<string>? _stdin;
-    private IEnumerator<string>? _cur;
-    private int _next;
-    private bool _stdinStarted;
+    private readonly IAwkRecordSource? _stdin;
+    private IAwkRecordSource? _cur;
+    private int _next = 1;
+    private bool _sawInput;
 
-    /// <param name="files">File operands; empty means stdin mode.</param>
-    /// <param name="open">Opens one operand (reporting its own failure); null = skip it.</param>
-    /// <param name="onFile">Called with the file name (empty for stdin) when an input starts.</param>
-    /// <param name="stdin">The buffered stdin records (stdin mode only).</param>
-    public AwkMainInput(
-        IReadOnlyList<string> files, Func<string, IEnumerator<string>?> open, Action<string> onFile,
-        IReadOnlyList<string>? stdin)
+    /// <param name="operand"><c>ARGV[i]</c>: "" for an element that is empty or gone, null from <c>ARGC</c> on.</param>
+    /// <param name="assign">Performs a <c>var=value</c> operand; false when the operand is a file name.</param>
+    /// <param name="open">Opens one file operand; null = skip it (a directory).</param>
+    /// <param name="onFile">Called with the name when an input starts.</param>
+    /// <param name="stdin">Read when no operand named an input.</param>
+    public AwkMainInput(Func<int, string?> operand, Func<string, bool> assign, Func<string, IAwkRecordSource?> open,
+        Action<string> onFile, IAwkRecordSource? stdin)
     {
-        _files = files;
+        _operand = operand;
+        _assign = assign;
         _open = open;
         _onFile = onFile;
         _stdin = stdin;
     }
 
-    public string? Next()
+    public string? Next(AwkRs rs, out string rt)
     {
         while (true)
         {
-            if (_cur != null)
+            if (_cur is not null)
             {
-                if (_cur.MoveNext()) return _cur.Current;
-                _cur.Dispose();
-                _cur = null;
+                if (_cur.Next(rs, out rt) is { } record) return record;
+                SkipFile();
                 continue;
             }
-
-            if (_files.Count == 0)
+            rt = "";
+            if (_operand(_next) is { } operand)
             {
-                if (_stdinStarted || _stdin is null) return null;
-                _stdinStarted = true;
-                _onFile("");
-                _cur = _stdin.GetEnumerator();
+                _next++;
+                if (operand.Length == 0 || _assign(operand)) { rs = CurrentRs?.Invoke() ?? rs; continue; }
+                _sawInput = true;
+                if (_open(operand) is { } input) { _onFile(operand); _cur = input; }
                 continue;
             }
-
-            if (_next >= _files.Count) return null;
-            string file = _files[_next++];
-            var e = _open(file);
-            if (e is null) continue;
-            _onFile(file);
-            _cur = e;
+            if (_sawInput || _stdin is null) return null;
+            _sawInput = true;
+            _onFile("-");
+            _cur = _stdin;
         }
     }
 
-    public void Dispose() { _cur?.Dispose(); _cur = null; }
-}
+    /// <summary>The separator now in force: a <c>RS=x</c> operand changes it for the record being asked for.</summary>
+    public Func<AwkRs>? CurrentRs { get; set; }
 
-/// <summary>A plain list of records as a source (the stdin a file-mode program reads via <c>getline &lt; "-"</c>).</summary>
-internal sealed class AwkListSource : IAwkRecordSource
-{
-    private readonly IReadOnlyList<string> _records;
-    private int _i;
-    public AwkListSource(IReadOnlyList<string> records) { _records = records; }
-    public string? Next() => _i < _records.Count ? _records[_i++] : null;
+    /// <summary><c>nextfile</c>: leave the current input; the next record comes from the one after it.</summary>
+    public void SkipFile()
+    {
+        if (!ReferenceEquals(_cur, _stdin)) (_cur as IDisposable)?.Dispose();
+        _cur = null;
+    }
+
+    public void Dispose() => SkipFile();
 }
 
 /// <summary>
-/// An open input file. Created by <see cref="Open"/>, which reads the first record eagerly so a
-/// missing / unreadable / directory operand is a <c>getline</c> return of -1 (no message, as gawk)
-/// rather than an exception later.
+/// An open input file. Created by <see cref="Open"/>, which reads the first line eagerly so a missing / unreadable
+/// operand fails there (the exception is the caller's to report) rather than in the middle of the program.
 /// </summary>
-internal sealed class AwkFileStream : IAwkLineStream
+internal sealed class AwkFileStream : AwkLineSource, IAwkLineStream
 {
-    private readonly IEnumerator<string>? _e;
-    private string? _first;
+    private AwkFileStream(IEnumerable<BashFileSystem.TextLine> lines) : base(lines) { }
 
-    private AwkFileStream(IEnumerator<string>? e, string? first) { _e = e; _first = first; }
-
-    public static AwkFileStream? Open(string path)
+    public static AwkFileStream Open(string path)
     {
         // /dev/null is an empty file everywhere (BashFileSystem serves it too, but a directory test
         // must not see it first).
-        if (FileSystemHelpers.IsNullDevice(path)) return new AwkFileStream(null, null);
-        if (Directory.Exists(path)) return null;
-        IEnumerator<string>? e = null;
-        try
-        {
-            e = BashFileSystem.ReadLines(path).GetEnumerator();
-            string? first = e.MoveNext() ? e.Current : null;
-            return new AwkFileStream(first is null ? null : e, first);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException
-                                       or ArgumentException or System.Security.SecurityException)
-        {
-            e?.Dispose();
-            return null;
-        }
+        if (FileSystemHelpers.IsNullDevice(path)) return new AwkFileStream([]);
+        var e = BashFileSystem.ReadTextLines(path).GetEnumerator();
+        try { return new AwkFileStream(StartedLines(e, e.MoveNext())); }
+        catch { e.Dispose(); throw; }
     }
 
-    public string? ReadLine()
+    /// <summary><see cref="Open"/> for a <c>getline &lt; file</c>: null (a return of -1, no message, as gawk) when it cannot be read.</summary>
+    public static AwkFileStream? TryOpen(string path)
     {
-        if (_first is not null) { var f = _first; _first = null; return f; }
-        return _e is not null && _e.MoveNext() ? _e.Current : null;
+        if (Directory.Exists(path)) return null;
+        try { return Open(path); }
+        catch (Exception ex) when (IsReadFailure(ex)) { return null; }
     }
 
-    public int Close() { _e?.Dispose(); return 0; }
+    internal static bool IsReadFailure(Exception ex) =>
+        ex is IOException or UnauthorizedAccessException or NotSupportedException or ArgumentException
+            or System.Security.SecurityException;
+
+    private static IEnumerable<BashFileSystem.TextLine> StartedLines(IEnumerator<BashFileSystem.TextLine> e, bool any)
+    {
+        using (e)
+            for (; any; any = e.MoveNext()) yield return e.Current;
+    }
+
+    public int Close() { Dispose(); return 0; }
 }
 
 /// <summary>A source (stdin / the main input) viewed as a <c>getline &lt;</c> stream. Closing it does not close the source.</summary>
@@ -143,7 +277,7 @@ internal sealed class AwkSourceStream : IAwkLineStream
 {
     private readonly IAwkRecordSource _src;
     public AwkSourceStream(IAwkRecordSource src) { _src = src; }
-    public string? ReadLine() => _src.Next();
+    public string? Next(AwkRs rs, out string rt) => _src.Next(rs, out rt);
     public int Close() => 0;
 }
 
@@ -216,8 +350,17 @@ internal sealed class AwkCommandStream : IAwkLineStream
         psi.StandardErrorEncoding ??= PsBash.Core.RawBytes.Encoding;
     }
 
-    /// <summary>One line: ends at LF; a CR directly before it is dropped (a Windows child ends lines CRLF).</summary>
-    public string? ReadLine()
+    private AwkLineSource? _records;
+
+    public string? Next(AwkRs rs, out string rt) => (_records ??= new AwkLineSource(Lines())).Next(rs, out rt);
+
+    /// <summary>The output as it arrives. A line ends at LF; a CR directly before it is dropped (a Windows child ends lines CRLF).</summary>
+    private IEnumerable<BashFileSystem.TextLine> Lines()
+    {
+        while (ReadLine() is { } line) yield return line;
+    }
+
+    private BashFileSystem.TextLine? ReadLine()
     {
         if (_closed) return null;
         try
@@ -228,13 +371,12 @@ internal sealed class AwkCommandStream : IAwkLineStream
             {
                 if (c == '\n')
                 {
-                    if (sb is null) return "";
-                    if (sb.Length > 0 && sb[^1] == '\r') sb.Length--;
-                    return sb.ToString();
+                    if (sb is { Length: > 0 } && sb[^1] == '\r') sb.Length--;
+                    return new(sb?.ToString() ?? "", HasTrailingNewline: true);
                 }
                 (sb ??= new StringBuilder()).Append((char)c);
             }
-            return sb is { Length: > 0 } ? sb.ToString() : null;
+            return sb is { Length: > 0 } ? new(sb.ToString(), HasTrailingNewline: false) : null;
         }
         catch (Exception ex) when (!FileSystemHelpers.IsPipelineStop(ex))
         {
@@ -242,7 +384,7 @@ internal sealed class AwkCommandStream : IAwkLineStream
         }
     }
 
-    /// <summary>Kill the process tree now (host StopProcessing); a blocked <see cref="ReadLine"/> then returns null.</summary>
+    /// <summary>Kill the process tree now (host StopProcessing); a blocked read then returns null.</summary>
     public void Kill()
     {
         try { _proc.KillTree(); } catch { /* already gone */ }

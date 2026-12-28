@@ -1,0 +1,14 @@
+PSBASH-ORACLE-CASSETTE v1
+bash-version: 5.2.21(1)-release
+exit-code: 0
+script-length: 114
+stdout-length: 2
+stderr-length: 77
+==== SCRIPT ====
+cd "$(mktemp -d)"; printf 'a 1\nb 2\n' > f; printf 'c 3\nd 4\n' > g; mkdir d; awk 'END{print "e"}' nofile; echo $?
+==== STDOUT ====
+2
+
+==== STDERR ====
+awk: fatal: cannot open file `nofile' for reading: No such file or directory
+

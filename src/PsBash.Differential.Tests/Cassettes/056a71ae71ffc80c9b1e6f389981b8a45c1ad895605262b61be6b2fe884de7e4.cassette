@@ -1,0 +1,15 @@
+PSBASH-ORACLE-CASSETTE v1
+bash-version: 5.2.21(1)-release
+exit-code: 0
+script-length: 260
+stdout-length: 22
+stderr-length: 0
+==== SCRIPT ====
+cd "$(mktemp -d)"; mkdir real; echo text > real/in; printf abc > plain; ln -s real dir; ln -s plain file; ln -s gone none; ln -s real/in deep; touch -d '2020-01-01' plain; touch -h -d '2021-02-03' file; ls -l file | awk '{ print $6, $7, $8 }'; ls -t plain file
+==== STDOUT ====
+Feb 3 2021
+file
+plain
+
+==== STDERR ====
+

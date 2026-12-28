@@ -60,8 +60,8 @@ public class SedDelimitedGuardTests
 
     [Theory]
     [InlineData("internal static List<string> SplitSedCommands(string expression, out List<int> ends)", "SedDelimited.ScanCommandFields")]
-    [InlineData("private static int SkipSedAddress(string s, int pos)", "SedDelimited.ScanRegexAddress")]
-    [InlineData("private static SedCommand? ParseExpressionCore(", "SedDelimited.ScanRegexAddress")]
+    [InlineData("private static int SkipSedAddress(string s, int pos)", "SedScannedAddress.TryRead")]
+    [InlineData("private static SedCommand? ParseExpressionCore(", "SedScannedAddress.TryRead")]
     [InlineData("private static SedCommand? ParseExpressionCore(", "SedDelimited.ScanCommandFields")]
     public void SplitterAndParser_ReadFieldsWithTheSharedScanner(string signature, string call)
     {

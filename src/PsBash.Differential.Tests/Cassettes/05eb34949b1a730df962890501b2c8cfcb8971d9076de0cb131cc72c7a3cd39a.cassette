@@ -1,0 +1,15 @@
+PSBASH-ORACLE-CASSETTE v1
+bash-version: 5.2.21(1)-release
+exit-code: 0
+script-length: 140
+stdout-length: 32
+stderr-length: 0
+==== SCRIPT ====
+cd "$(mktemp -d)"; printf '%s\n' 'a\tb c\ d' '  one\' 'two \\ x\  ' 'C:\dir\f' 'last\' > in.txt; while read x; do echo "[$x]"; done < in.txt
+==== STDOUT ====
+[atb c d]
+[onetwo \ x]
+[C:dirf]
+
+==== STDERR ====
+
