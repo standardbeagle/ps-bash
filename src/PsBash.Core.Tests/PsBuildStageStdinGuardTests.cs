@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Text;
+using PsBash.Testing;
 using Xunit;
 
 namespace PsBash.Core.Tests;
@@ -38,7 +39,7 @@ public class PsBuildStageStdinGuardTests
             if (file.Contains(Path.DirectorySeparatorChar + "obj" + Path.DirectorySeparatorChar)
                 || file.Contains(Path.DirectorySeparatorChar + "bin" + Path.DirectorySeparatorChar)) continue;
             var name = Path.GetFileName(file);
-            if (name == "PsBuild.cs") continue;
+            if (EmitterSources.IsPsBuild(file)) continue;
 
             // PsEmitter.cs is Latin-1; the token is ASCII either way.
             var lines = File.ReadAllLines(file, Encoding.Latin1);
@@ -83,7 +84,7 @@ public class PsBuildStageStdinGuardTests
             if (file.Contains(Path.DirectorySeparatorChar + "obj" + Path.DirectorySeparatorChar)
                 || file.Contains(Path.DirectorySeparatorChar + "bin" + Path.DirectorySeparatorChar)) continue;
             var name = Path.GetFileName(file);
-            if (name is "PsBuild.cs" or "PsEmitter.StdinProbe.cs") continue;
+            if (EmitterSources.IsPsBuild(file) || name == "PsEmitter.StdinProbe.cs") continue;
 
             var lines = File.ReadAllLines(file, Encoding.Latin1);
             for (int i = 0; i < lines.Length; i++)
@@ -104,14 +105,17 @@ public class PsBuildStageStdinGuardTests
     [Fact]
     public void PsBuild_NamesThePipeStageInputThroughOneConstant()
     {
-        var lines = File.ReadAllLines(Path.Combine(RepoRoot(), "src", "PsBash.Transpiler", "Parser", "PsBuild.cs"));
         var offenders = new List<string>();
-        for (int i = 0; i < lines.Length; i++)
+        foreach (var file in EmitterSources.PsBuildFiles(RepoRoot()))
         {
-            var t = lines[i].TrimStart();
-            if (t.StartsWith("//", StringComparison.Ordinal)) continue;
-            if (t.Contains("$input", StringComparison.Ordinal) && !t.StartsWith("public const string StageInput", StringComparison.Ordinal))
-                offenders.Add($"PsBuild.cs:{i + 1}: {t}");
+            var lines = File.ReadAllLines(file);
+            for (int i = 0; i < lines.Length; i++)
+            {
+                var t = lines[i].TrimStart();
+                if (t.StartsWith("//", StringComparison.Ordinal)) continue;
+                if (t.Contains("$input", StringComparison.Ordinal) && !t.StartsWith("public const string StageInput", StringComparison.Ordinal))
+                    offenders.Add($"{Path.GetFileName(file)}:{i + 1}: {t}");
+            }
         }
         Assert.True(offenders.Count == 0, "PsBuild must spell `$input` only as StageInput. Offenders:\n  " + string.Join("\n  ", offenders));
     }

@@ -1,5 +1,6 @@
 using System.Text.RegularExpressions;
 using PsBash.Core.Parser;
+using PsBash.Testing;
 using Xunit;
 
 namespace PsBash.Core.Tests;
@@ -56,7 +57,7 @@ public class RedirectGroupGuardTests
     [Fact]
     public void ErrexitWrappersPassAReturnOrAreBlockMakers()
     {
-        var text = File.ReadAllText(Path.Combine(RepoRoot(), "src", "PsBash.Transpiler", "Parser", "PsBuild.cs"));
+        var text = EmitterSources.ReadAll(EmitterSources.PsBuildFiles(RepoRoot()));
         var heads = Regex.Matches(text, @"public static string (\w*Errexit\w*|ErrTrap\w*)\s*\(([^)]*)\)\s*(?:=>|\{)");
         Assert.NotEmpty(heads);
         var blocky = new List<string>();

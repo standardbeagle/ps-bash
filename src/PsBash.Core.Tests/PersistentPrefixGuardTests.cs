@@ -5,6 +5,7 @@ using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
 using PsBash.Core.Transpiler;
+using PsBash.Testing;
 using Xunit;
 
 namespace PsBash.Core.Tests;
@@ -33,12 +34,12 @@ public class PersistentPrefixGuardTests
     }
 
     private static string EmitterSource()
-        => File.ReadAllText(Path.Combine(RepoRoot(), "src", "PsBash.Transpiler", "Parser", "PsEmitter.cs"), Encoding.Latin1);
+        => EmitterSources.ReadAll(EmitterSources.PsEmitterFiles(RepoRoot()));
 
     public static IEnumerable<object[]> SpecialBuiltins()
     {
         var m = Regex.Match(EmitterSource(), @"s_posixSpecialBuiltins = new\(StringComparer\.Ordinal\)\s*\{([^}]*)\}");
-        if (!m.Success) throw new InvalidOperationException("s_posixSpecialBuiltins not found in PsEmitter.cs");
+        if (!m.Success) throw new InvalidOperationException("s_posixSpecialBuiltins not found in PsEmitter");
         var names = Regex.Matches(m.Groups[1].Value, "\"([^\"]+)\"").Select(x => x.Groups[1].Value).ToList();
         if (names.Count < 10) throw new InvalidOperationException("s_posixSpecialBuiltins parsed to " + names.Count + " names");
         return names.Select(n => new object[] { n });

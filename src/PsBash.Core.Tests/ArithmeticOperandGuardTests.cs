@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Text.RegularExpressions;
 using PsBash.Core.Parser;
+using PsBash.Testing;
 using Xunit;
 
 namespace PsBash.Core.Tests;
@@ -174,12 +175,8 @@ public class ArithmeticOperandGuardTests
 
     // ---- files -------------------------------------------------------------------------------------------------------
 
-    private static IEnumerable<string> EmitterFiles(string root)
-    {
-        string parser = Path.Combine(root, "src", "PsBash.Transpiler", "Parser");
-        foreach (var f in Directory.EnumerateFiles(parser, "PsEmitter*.cs")) yield return f;
-        yield return Path.Combine(parser, "PsBuild.cs");
-    }
+    private static IEnumerable<string> EmitterFiles(string root) =>
+        EmitterSources.PsEmitterFiles(root).Concat(EmitterSources.PsBuildFiles(root));
 
     private static string ModuleFile(string root) => Path.Combine(root, "src", "PsBash.Module", "PsBash.psm1");
 
@@ -359,7 +356,7 @@ public class ArithmeticOperandGuardTests
     public void TheOneHelperIsUsedByEveryContext()
     {
         string root = RepoRoot();
-        string emitter = File.ReadAllText(Path.Combine(root, "src", "PsBash.Transpiler", "Parser", "PsEmitter.cs"));
+        string emitter = EmitterSources.ReadAll(EmitterSources.PsEmitterFiles(root));
         string module = File.ReadAllText(ModuleFile(root));
         Assert.Contains("BashArithmeticParser.TryPlainDecimal(", emitter, StringComparison.Ordinal);
         Assert.Contains("PsBuild.ArithPlainOrValue(", emitter, StringComparison.Ordinal);

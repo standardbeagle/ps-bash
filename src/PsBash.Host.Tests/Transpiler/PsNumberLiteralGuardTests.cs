@@ -1,6 +1,7 @@
 using System.Management.Automation.Language;
 using System.Text.RegularExpressions;
 using PsBash.Core.Parser;
+using PsBash.Testing;
 using Xunit;
 
 namespace PsBash.Host.Tests.Transpiler;
@@ -119,8 +120,7 @@ public class PsNumberLiteralGuardTests
     [Fact]
     public void Emitter_HasNoOtherBareNumberDecision()
     {
-        string src = File.ReadAllText(Path.Combine(RepoRoot(), "src", "PsBash.Transpiler", "Parser", "PsEmitter.cs"),
-            System.Text.Encoding.Latin1);
+        string src = EmitterSources.ReadAll(EmitterSources.PsEmitterFiles(RepoRoot()));
         Assert.DoesNotMatch(new Regex(@"double\.TryParse"), src);
         Assert.DoesNotMatch(new Regex(@"\bIsPlainInteger\b"), src);
         Assert.DoesNotMatch(new Regex(@"long\.TryParse\(\s*(emitted|item|word|text)\b"), src);

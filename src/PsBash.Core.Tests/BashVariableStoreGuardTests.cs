@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text.RegularExpressions;
+using PsBash.Testing;
 using Xunit;
 
 namespace PsBash.Core.Tests;
@@ -150,7 +151,7 @@ public class BashVariableStoreGuardTests
                 continue;
             var name = Path.GetFileName(file);
             // The store itself, and the emitter: the code it emits for a script's own `x=v`.
-            if (name is "BashVariableStore.cs" or "PsEmitter.cs" or "PsBuild.cs" || name.StartsWith("PsEmitter.", StringComparison.Ordinal)) continue;
+            if (name == "BashVariableStore.cs" || EmitterSources.IsPsBuild(file) || name.StartsWith("PsEmitter.", StringComparison.Ordinal)) continue;
             if (allowed.Contains(name)) continue;
             var lines = File.ReadAllLines(file);
             for (int i = 0; i < lines.Length; i++)
@@ -204,14 +205,11 @@ public class BashVariableStoreGuardTests
     {
         var direct = new Regex(@"\[(System\.)?Environment\]::(Get|Set)EnvironmentVariables?\b");
         var offenders = new List<string>();
-        foreach (var (name, text) in new[]
-                 {
-                     ("PsEmitter.cs", Src("PsBash.Transpiler", "Parser", "PsEmitter.cs")),
-                     ("PsBuild.cs", Src("PsBash.Transpiler", "Parser", "PsBuild.cs")),
-                     ("PsBash.psm1", Src("PsBash.Module", "PsBash.psm1")),
-                 })
+        foreach (var file in EmitterSources.PsEmitterFiles(RepoRoot()).Concat(EmitterSources.PsBuildFiles(RepoRoot()))
+                     .Append(Path.Combine(RepoRoot(), "src", "PsBash.Module", "PsBash.psm1")))
         {
-            var lines = text.Split('\n');
+            string name = Path.GetFileName(file);
+            var lines = File.ReadAllText(file).Split('\n');
             for (int i = 0; i < lines.Length; i++)
             {
                 var line = lines[i].TrimStart();

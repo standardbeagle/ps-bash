@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using PsBash.Testing;
 using Xunit;
 
 namespace PsBash.Core.Tests;
@@ -96,7 +97,7 @@ public class WordFieldsGuardTests
         var offenders = new List<string>();
         foreach (var file in Directory.EnumerateFiles(ParserDir(), "*.cs"))
         {
-            if (Path.GetFileName(file) == "PsBuild.cs") continue;
+            if (EmitterSources.IsPsBuild(file)) continue;
             var lines = File.ReadAllLines(file);
             for (int i = 0; i < lines.Length; i++)
                 if (lines[i].Contains(spelling, StringComparison.Ordinal) && !lines[i].TrimStart().StartsWith("//", StringComparison.Ordinal))
