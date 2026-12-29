@@ -11,6 +11,20 @@
 forwards every argument unchanged. Flag parsing lives in the runtime cmdlet. Never translate
 bash flags to PowerShell parameters in the emitter.
 
+## Project profile
+
+Decided by the owner, who alone changes a level. **baseline**: sound defaults, no document. **product**: what users of a
+product expect, with a document. **centred**: what ps-bash is judged on. Build to the level, not above it.
+
+| Quality | Level | Why, or what it covers | Standard |
+|---|---|---|---|
+| Testing | centred | being like bash is what ps-bash is judged on: oracle, cassettes, spec suite, merge gate | `docs/testing/qa-rubric.md` |
+| Performance | product | start-up and pipeline speed are reasons to use it | missing: no single document |
+| Security | product | agents run commands through it; protections come before speed | missing: no `SECURITY.md`; parts in `.claude/rules/` and `docs/specs/` |
+| Operations | baseline | `ps-bash host list` and the host log | none needed; see `docs/specs/host-lifecycle-contract.md` |
+| Design | baseline | the website and the interactive shell | none needed |
+| Accessibility | baseline | the website and the interactive shell | none needed |
+
 ## The Bash tool IS ps-bash (dogfood)
 
 The Bash tool runs `~/.local/bin/bash.exe` = the **installed release, not your build**. If
