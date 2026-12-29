@@ -110,7 +110,7 @@ internal sealed class StatFacts
             FullPath = full,
             Name = Path.GetFileName(full.TrimEnd('/', '\\')) is { Length: > 0 } n ? n : full,
         };
-        string Missing(string why) => $"stat: cannot stat {GnuQuote.Always(BashRuntime.ToShellPath(operand))}: {why}";
+        string Missing(string why) => $"stat: cannot statx {GnuQuote.Always(BashRuntime.ToShellPath(operand))}: {why}";
 
         if (full.Length == 0)
         {
