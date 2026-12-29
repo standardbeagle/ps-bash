@@ -70,4 +70,41 @@ public class ArrayKindConversionTests
         Assert.Contains("-Name 'a'", ps);
         Assert.Contains("-Name 'b'", ps);
     }
+
+    [Theory]
+    [InlineData("declare -A m", "$global:m = [PsBash.Cmdlets.BashAssoc]::Unset()")]
+    [InlineData("declare -A m=x", "$global:m = [PsBash.Cmdlets.BashAssoc]::new()")]
+    [InlineData("declare -a a", "$global:a = @()")]
+    public void Transpile_DeclareArrayAtTopLevel_KeepsGlobalVariable(string bash, string expected)
+    {
+        var ps = T(bash);
+        Assert.Contains(expected, ps);
+        Assert.DoesNotContain("ArraySlot(", ps);
+    }
+
+    [Theory]
+    [InlineData("( declare -A m )", "m", "$__psbSlot = [PsBash.Cmdlets.VarFrameStack]::ArraySlot($ExecutionContext.SessionState, 'm'); if ($__psbSlot.Value -isnot [System.Collections.IDictionary])")]
+    [InlineData("f() { n=$(declare -A s); }", "s", "$__psbSlot = [PsBash.Cmdlets.VarFrameStack]::ArraySlot($ExecutionContext.SessionState, 's'); if ($__psbSlot.Value -isnot [System.Collections.IDictionary])")]
+    [InlineData("echo hi | { declare -A pa; }", "pa", "$__psbSlot = [PsBash.Cmdlets.VarFrameStack]::ArraySlot($ExecutionContext.SessionState, 'pa'); if ($__psbSlot.Value -isnot [System.Collections.IDictionary])")]
+    [InlineData("( declare -a ia )", "ia", "[PsBash.Cmdlets.VarFrameStack]::ArraySlot($ExecutionContext.SessionState, 'ia').Value = @()")]
+    [InlineData("( declare -A m=x )", "m", "[PsBash.Cmdlets.VarFrameStack]::ArraySlot($ExecutionContext.SessionState, 'm').Value = [PsBash.Cmdlets.BashAssoc]::new()")]
+    public void Transpile_DeclareArrayInSubshell_UsesJournaledSlotOnce(string bash, string name, string expected)
+    {
+        var ps = T(bash);
+        Assert.Contains(expected, ps);
+        Assert.DoesNotContain("$global:" + name, ps);
+        Assert.Single(System.Text.RegularExpressions.Regex.Matches(ps, System.Text.RegularExpressions.Regex.Escape("[PsBash.Cmdlets.VarFrameStack]::ArraySlot(")));
+    }
+
+    [Theory]
+    [InlineData("g() { declare -gA ga; }", "$__psbSlot = [PsBash.Cmdlets.VarFrameStack]::GlobalArraySlot($ExecutionContext.SessionState, 'ga'); if ($__psbSlot.Value -isnot [System.Collections.IDictionary])")]
+    [InlineData("g() { declare -ga ga; }", "[PsBash.Cmdlets.VarFrameStack]::GlobalArraySlot($ExecutionContext.SessionState, 'ga').Value = @()")]
+    [InlineData("g() { declare -gA ga=x; }", "[PsBash.Cmdlets.VarFrameStack]::GlobalArraySlot($ExecutionContext.SessionState, 'ga').Value = [PsBash.Cmdlets.BashAssoc]::new()")]
+    public void Transpile_DeclareGlobalArrayInFunction_UsesGlobalArraySlotOnce(string bash, string expected)
+    {
+        var ps = T(bash);
+        Assert.Contains(expected, ps);
+        Assert.DoesNotContain("$global:ga", ps);
+        Assert.Single(System.Text.RegularExpressions.Regex.Matches(ps, System.Text.RegularExpressions.Regex.Escape("[PsBash.Cmdlets.VarFrameStack]::GlobalArraySlot(")));
+    }
 }
