@@ -1,6 +1,6 @@
 # docs/specs index
 
-Per-subsystem deep references. Browse here; the few auto-loaded ones are `@`-linked in CLAUDE.md.
+Per-subsystem deep references. Browse here; none is loaded into a session by itself.
 Nav starts at /CODE_MAP.md. Keep this index complete — a guard test fails on any unlisted spec.
 
 - [agent-output.md](agent-output.md) — long shell results shortened for agents by a Claude Code hook (`tools/agent-output`, tried, not in use)

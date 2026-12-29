@@ -11,7 +11,7 @@ first; a deliberate difference is listed there with its reason.
 host and interactive shell (`src/PsBash.Host`), the commands (`src/PsBash.Cmdlets`, one
 `*Command.cs` per command) and the launcher (`src/PsBash.Shell`). The design specs are in
 [`docs/specs/`](docs/specs/README.md). The emitter only maps a command name to its cmdlet
-and forwards the arguments; flag parsing belongs in the cmdlet.
+and forwards the arguments; flag parsing belongs in the cmdlet. [GLOSSARY.md](GLOSSARY.md) says what the project's words mean.
 
 ## Build and test
 
@@ -28,7 +28,7 @@ and corrupt each other's output. A build can also fail to replace DLLs that a st
 `ps-bash-host` from your build holds open; stop that process and build again.
 
 The maintainers run these commands through `tman`, a local job queue that serializes builds
-and tests across checkouts. [CLAUDE.md](CLAUDE.md) holds those instructions; you do not need
+and tests across checkouts. [AGENTS.md](AGENTS.md) holds those instructions; you do not need
 `tman` to contribute.
 
 No test ever starts a command that deletes, moves or overwrites on a root, a home folder, or a

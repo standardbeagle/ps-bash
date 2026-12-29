@@ -1,6 +1,6 @@
 Publish a new version of PsBash to PSGallery + NuGet.
 
-This is the single source for the release process (CLAUDE.md only points here).
+This is the single source for the release process (AGENTS.md only points here).
 
 ## The gate (know it before you tag)
 
