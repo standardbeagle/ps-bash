@@ -207,7 +207,7 @@ public static partial class PsEmitter
     /// Mixed or non-numeric forms are not handled here (non-numeric keys are the associative form).</summary>
     private static bool TryEmitIndexedLiteral(ArrayWord array, out string literal)
     {
-        // The subscript/value entries, comma-joined (PsBuild.SparseLiteral, PsBuild.IntegerEntriesStore).
+        // The subscript/value entries, comma-joined (PsBuild.SparseLiteral, PsBuild.EntriesStore).
         literal = "";
         if (array.Elements.IsDefaultOrEmpty) return false;
         var entries = new List<string>(array.Elements.Length * 2);

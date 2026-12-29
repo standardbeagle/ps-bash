@@ -85,7 +85,6 @@ public class ArrayKindConversionTests
         Assert.DoesNotContain("$m = @()", unsure);
 
         string indexed = T("m=(1 2); m+=([5]=x)");
-        Assert.DoesNotContain("BashAssoc]::Merge(", indexed);
         Assert.Contains("Set-BashElement", indexed);
         Assert.DoesNotContain("$m = @()", indexed);
     }

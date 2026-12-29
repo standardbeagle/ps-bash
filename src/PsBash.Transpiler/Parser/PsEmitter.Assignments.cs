@@ -460,17 +460,20 @@ public static partial class PsEmitter
                 if (!knownAssoc && !askKind && BraceExpandedKeyedElements(pair.ArrayValue) is { } plainElements)
                     pair = pair with { ArrayValue = plainElements };
                 // A mixed `b=([n]=x [0]=z)` has a numeric key too: it takes this path (all-numeric ones the sparse literal below).
-                bool keyedNumericOk = knownAssoc || askKind || pair.Op is AssignOp.Equal or AssignOp.PlusEqual && HasNonNumericSubscript(pair.ArrayValue);
+                bool keyedNumericOk = knownAssoc || askKind || pair.Op == AssignOp.PlusEqual || HasNonNumericSubscript(pair.ArrayValue);
                 string arrTarget = BindArrayTarget(sb, GlobalDeclarationTarget(cmd, pair.Name) ?? ArrayWriteTarget(pair.Name, declares: cmd.IsLocal));
                 if (pair.Op is AssignOp.Equal or AssignOp.PlusEqual && TryEmitAssocLiteral(pair.ArrayValue, out var assoc, out var assocIndexedEntries, keyedNumericOk))
                 {
                     if (pair.Op == AssignOp.PlusEqual)
                     {
+                        // `a+=([k]=v)` merges into an associative table (a changed value keeps its place, a new key joins); on any
+                        // other array each pair is an element write, its subscript arithmetic. REGRESSION: `m=(1 2); m+=([5]=x)`
+                        // lost 1 and 2, or appended the text `[5]=x`.
                         string scalar = ScalarValueOf(kindName, braced: true);
                         string merge = arrTarget + " = [PsBash.Cmdlets.BashAssoc]::Merge(" + PsBuild.ArrayAppendBase(arrTarget, scalar) + ", " + ElementValues(pair.Name, assoc) + ")";
                         string indexedAppend = PsBuild.SeedArrayFromScalar(arrTarget, scalar) + "; "
-                            + PsBuild.IntegerEntriesStore(arrTarget, assocIndexedEntries, _nounsetMode, clear: false, integer: IsIntegerArray(pair.Name));
-                        sb.Append(knownAssoc ? merge : PsBuild.AssocOrIndexedStatement(arrTarget, merge, indexedAppend));
+                            + PsBuild.EntriesStore(arrTarget, assocIndexedEntries, _nounsetMode, clear: false, integer: IsIntegerArray(pair.Name));
+                        sb.Append(knownAssoc ? merge : PsBuild.IfAssoc(arrTarget, merge, indexedAppend));
                     }
                     else
                     {
@@ -482,13 +485,10 @@ public static partial class PsEmitter
                     continue;
                 }
                 // `a=([2]=p [5]=q)`: explicit numeric subscripts; the gaps stay UNSET (a sparse array), as in bash.
-                if (pair.Op is AssignOp.Equal or AssignOp.PlusEqual && !cmd.IsAssoc && !askKind && _assocVars?.Contains(kindName) != true && TryEmitIndexedLiteral(pair.ArrayValue, out var indexedEntries))
+                if (pair.Op == AssignOp.Equal && !cmd.IsAssoc && !askKind && _assocVars?.Contains(kindName) != true && TryEmitIndexedLiteral(pair.ArrayValue, out var indexedEntries))
                 {
-                    // An integer array stores the elements one at a time, in written order (PsBuild.IntegerEntriesStore).
-                    sb.Append(pair.Op == AssignOp.PlusEqual
-                        ? PsBuild.SeedArrayFromScalar(arrTarget, ScalarValueOf(kindName, braced: true)) + "; "
-                          + PsBuild.IntegerEntriesStore(arrTarget, indexedEntries, _nounsetMode, clear: false, integer: IsIntegerArray(pair.Name))
-                        : IsIntegerArray(pair.Name) ? PsBuild.IntegerEntriesStore(arrTarget, indexedEntries, _nounsetMode)
+                    // An integer array stores the elements one at a time, in written order (PsBuild.EntriesStore).
+                    sb.Append(IsIntegerArray(pair.Name) ? PsBuild.EntriesStore(arrTarget, indexedEntries, _nounsetMode)
                         : arrTarget + " = " + PsBuild.SparseLiteral(indexedEntries));
                     continue;
                 }

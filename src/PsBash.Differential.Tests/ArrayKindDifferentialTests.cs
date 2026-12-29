@@ -156,5 +156,7 @@ public class ArrayKindDifferentialTests
         g11() { m11+=([5]=x); }
         f11a() { local -A m11=([a]=1); g11; echo "11a ${m11[a]}|${m11[5]}|${#m11[@]}"; }; f11a
         f11b() { local -a m11=(1 2); g11; echo "11b ${!m11[*]}|${m11[*]}"; }; f11b
+        declare -A m12=([a]=1); eval 'm12+=([010]=x)'; echo "12 ${m12[010]}|${#m12[@]}"
+        i=0; m13=(a); m13+=([i++]=x [i++]=y); echo "13 $i|${m13[*]}"
         """);
 }

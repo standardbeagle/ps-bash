@@ -76,7 +76,7 @@ public static partial class PsBuild
     /// container back to <paramref name="target"/>. <paramref name="integer"/>: NAME has the integer attribute
     /// (<c>declare -ai</c>), so the value is arithmetic, evaluated after the subscript, and <c>+=</c> adds. Every element
     /// write the emitter makes goes through here, and every array-literal write through <see cref="IntegerListStore"/>,
-    /// <see cref="IntegerEntriesStore"/> or <see cref="IntegerElements"/> (PsEmitter.ElementValues, IntegerArrayAround):
+    /// <see cref="EntriesStore"/> or <see cref="IntegerElements"/> (PsEmitter.ElementValues, IntegerArrayAround):
     /// the attribute is decided in one place (guard IntegerArrayWriteGuardTests).
     /// </summary>
     public static string SetElement(string target, string key, string value, bool append, bool integer, string? written = null)
@@ -92,7 +92,7 @@ public static partial class PsBuild
     /// (<c>ConvertTo-BashIntegerArray</c>). <paramref name="keepStatus"/>: the command's status stands (read, mapfile).
     /// <paramref name="sinceBefore"/>: only the elements that differ from <see cref="IntegerBefore"/>'s copy
     /// (<c>mapfile -O N</c> keeps the others). A list write stores its elements one at a time instead
-    /// (<see cref="IntegerListStore"/>, <see cref="IntegerEntriesStore"/>).
+    /// (<see cref="IntegerListStore"/>, <see cref="EntriesStore"/>).
     /// </summary>
     public static string IntegerElements(string elementsExpr, bool keepStatus = false, bool sinceBefore = false)
         => "(" + IntegerElementsFunction + " (" + elementsExpr + ")" + (keepStatus ? " -KeepStatus" : "")
@@ -125,9 +125,10 @@ public static partial class PsBuild
     /// An integer array's keyed list write (<c>a=([2]=i++ [0]=i++)</c>): the subscript/value
     /// <paramref name="entries"/> (comma-joined, every word expanded first), then the array emptied and each value
     /// evaluated and stored in written order (bash: a[2]=5, a[0]=6 for i=5). REGRESSION: the values were evaluated in
-    /// subscript order.
+    /// subscript order. <paramref name="clear"/> false is <c>+=</c>: the array keeps its elements;
+    /// <paramref name="integer"/> false stores the values as written.
     /// </summary>
-    public static string IntegerEntriesStore(string target, string entries, bool nounset, bool clear = true, bool integer = true)
+    public static string EntriesStore(string target, string entries, bool nounset, bool clear = true, bool integer = true)
         => "$__psbash_ie = @(" + entries + "); " + (clear ? target + " = @(); " : "")
            + "for ($__psbash_ii = 0; $__psbash_ii + 1 -lt $__psbash_ie.Count; $__psbash_ii += 2) { "
            + SetElement(target, "($__psbash_ie[$__psbash_ii])",
@@ -156,7 +157,8 @@ public static partial class PsBuild
     public static string AssocOrIndexed(string arrayTarget, string assocExpr, string indexedExpr) =>
         "$(if (" + arrayTarget + " -is [PsBash.Cmdlets.BashAssoc]) { " + assocExpr + " } else { ,(" + indexedExpr + ") })";
 
-    public static string AssocOrIndexedStatement(string arrayTarget, string assocStmt, string indexedStmt) =>
+    /// <summary><see cref="AssocOrIndexed"/> for two statements: <paramref name="assocStmt"/> runs when the target is associative.</summary>
+    public static string IfAssoc(string arrayTarget, string assocStmt, string indexedStmt) =>
         "if (" + arrayTarget + " -is [PsBash.Cmdlets.BashAssoc]) { " + assocStmt + " } else { " + indexedStmt + " }";
     /// <summary>
     /// <c>declare -A a</c> when <c>a</c> is an indexed array (<c>declare -a</c> when it is associative): bash reports
