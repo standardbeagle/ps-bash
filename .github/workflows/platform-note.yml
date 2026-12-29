@@ -1,0 +1,39 @@
+name: Platform note
+
+# A push to a pull request starts no macOS job (quick.yml), so green checks say nothing about macOS until the label
+# `merge-ready` starts the long jobs (merge.yml). This says so where the change touches code that differs by system.
+# The label `mac` starts nothing: it records that somebody has looked at macOS, and turns the note off.
+# A note, not a gate: it never fails, starts no macOS machine and writes nothing to the pull request.
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, labeled, unlabeled]
+    paths: # a change of an OS branch elsewhere is not seen
+      - 'src/PsBash.Transpiler/Platform/**'
+      - 'src/PsBash.Transpiler/Processes/**'
+      - 'src/PsBash.Core/Runtime/Ipc/**'
+      - 'src/PsBash.Core/Runtime/PosixIdentity.cs'
+      - 'src/PsBash.Host/InheritedFdDetach.cs'
+      - 'src/PsBash.Shell/Pty/**'
+      - 'src/PsBash.Cmdlets/FileLinks.cs'
+      - 'src/PsBash.Cmdlets/FileTimes.cs'
+      - 'src/PsBash.Cmdlets/FindIdentity.cs'
+      - 'src/PsBash.Cmdlets/NativeStdinBridge.cs'
+      - '.github/workflows/platform-note.yml' # so that a change of the note shows the note
+
+concurrency:
+  group: platform-note-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions: {}
+
+jobs:
+  note:
+    name: macOS note
+    if: ${{ !contains(github.event.pull_request.labels.*.name, 'mac') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: |
+          note='This pull request touches platform code, and a push runs nothing on macOS. The macOS suites run once, when the label merge-ready is set. To look earlier, start the workflow "Single Test (manual)" on this branch with platform macos. The label mac turns this note off; it starts no job.'
+          echo "::warning title=Not run on macOS yet::$note"
+          printf '### Not run on macOS yet\n\n%s\n' "$note" >> "$GITHUB_STEP_SUMMARY"
