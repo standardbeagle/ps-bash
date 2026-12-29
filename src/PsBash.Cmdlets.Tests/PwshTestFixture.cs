@@ -1,6 +1,7 @@
 using System.Management.Automation;
 using System.Management.Automation.Runspaces;
 using System.Reflection;
+using PsBash.Core;
 
 namespace PsBash.Cmdlets.Tests;
 
@@ -51,10 +52,10 @@ namespace PsBash.Cmdlets.Tests;
 ///   - $global:ErrorActionPreference -> 'Continue' (runspace default; isolates
 ///     error-path tests that flip it)
 ///   - BashErrorMode -> 'PowerShell' (so Write-Error surfaces to in-process tests)
+///   - $env:* variables the tests before set or unset (the runspace's own, see TestVariables)
 ///
 /// What is NOT reset (intentional):
 ///   - Loaded modules / cmdlets / psm1 functions (that's the entire speed win)
-///   - $env:* variables (process-global — resetting them would race other tests)
 ///   - File system state created by the test (each test cleans its own temp dirs)
 /// ----------------------------------------------------------------------------
 /// </summary>
@@ -155,7 +156,7 @@ public static class PwshTestFixture
     // any machine with an installed PsBash. C# counterpart of tests/EnsureCleanRunspace.ps1.
     private const string CleanInstalledPsBashScript = @"
         $sep = [System.IO.Path]::PathSeparator
-        $kept = foreach ($dir in ($env:PSModulePath -split $sep)) {
+        $kept = foreach ($dir in ([Environment]::GetEnvironmentVariable('PSModulePath') -split $sep)) {
             if ([string]::IsNullOrWhiteSpace($dir)) { continue }
             # Test-Path throws on an existing-but-unreadable dir (e.g. a root-owned copy on
             # a CI runner). Such a copy is unloadable anyway — keep the entry.
@@ -163,7 +164,8 @@ public static class PwshTestFixture
             if ($shipsPsBash) { continue }
             $dir
         }
-        $env:PSModulePath = ($kept | Where-Object { $_ }) -join $sep
+        # The process's, which PowerShell's module lookup reads: $env: is the runspace's own (TestVariables).
+        [Environment]::SetEnvironmentVariable('PSModulePath', ($kept | Where-Object { $_ }) -join $sep)
         # Drop any installed PsBash *script* module a prior pipeline auto-loaded — its
         # functions are what shadow our binary cmdlets. Our source module is run as a
         # script body (never Import-Module'd), so nothing named 'PsBash' is legitimately
@@ -192,12 +194,18 @@ public static class PwshTestFixture
     }
 
     /// <summary><see cref="Create()"/>, with <paramref name="configure"/> applied to the session state before the runspace
-    /// opens (an embedding's own setup, such as <c>ShellSecretsSession.UseShellEnvironmentDrive</c>).</summary>
+    /// opens (an embedding's own setup, such as <c>ShellSecretsSession.UseShellEnvironmentDrive</c>). Its variables are the
+    /// process environment unless the caller attaches a store.</summary>
     public static PowerShell Create(Action<InitialSessionState> configure)
     {
         ArgumentNullException.ThrowIfNull(configure);
         return CreateInternal(AppContext.BaseDirectory, configure);
     }
+
+    /// <summary><see cref="Create()"/> as ps-bash's own foreground: its variables ARE the process environment, behind
+    /// PowerShell's <c>Env:</c> drive. For a test of what only the foreground does; one that sets a variable in it writes
+    /// the process environment (<see cref="ProcessEnvironmentCollection"/>).</summary>
+    public static PowerShell CreateForeground() => Create(static _ => { });
 
     // Runs one load step; any terminating exception or error record aborts with the step named.
     // `tolerateErrorRecords`: the psm1 is run as a SCRIPT body (see step 1), so its module-scope
@@ -270,10 +278,11 @@ public static class PwshTestFixture
         // throws PlatformNotSupportedException during runspace.Open().
         if (OperatingSystem.IsWindows())
             iss.ExecutionPolicy = Microsoft.PowerShell.ExecutionPolicy.Bypass;
-        configure?.Invoke(iss);
+        (configure ?? ShellSecretsSession.UseShellEnvironmentDrive).Invoke(iss);
 
         var runspace = RunspaceFactory.CreateRunspace(iss);
         runspace.Open();
+        if (configure is null) ShellVariablesSession.Attach(runspace, new TestVariables());
 
         var pwsh = PowerShell.Create();
         pwsh.Runspace = runspace;
@@ -336,6 +345,34 @@ public static class PwshTestFixture
         }
 
         return pwsh;
+    }
+}
+
+/// <summary>
+/// The shell variables of ONE test runspace: what its scripts set or unset stays here, and any other name reads the
+/// process environment (so a test's <c>ProcessEnv.Set</c> reaches its script). Test classes run in parallel in one
+/// process: with the process environment as the store, one class's loop over <c>i</c> moved another's counter.
+/// </summary>
+internal sealed class TestVariables : IShellVariables
+{
+    private readonly object _gate = new();
+    private readonly Dictionary<string, string?> _written = new(ShellExports.NameComparer); // null: unset here
+
+    public string? Get(string name)
+    {
+        lock (_gate) return _written.TryGetValue(name, out var value) ? value : ProcessScalars.Get(name);
+    }
+
+    public void Set(string name, string? value) { lock (_gate) _written[name] = value; }
+
+    public IReadOnlyCollection<KeyValuePair<string, string>> Entries()
+    {
+        var all = new Dictionary<string, string>(ProcessScalars.Entries(), ShellExports.NameComparer);
+        lock (_gate)
+            foreach (var (name, value) in _written)
+                if (value is null) all.Remove(name);
+                else all[name] = value;
+        return all;
     }
 }
 
@@ -458,6 +495,7 @@ try { Set-BashErrorMode -Mode PowerShell -ErrorAction SilentlyContinue } catch {
     {
         _pwsh.Commands.Clear();
         _pwsh.Streams.ClearStreams();
+        ShellVariablesSession.Attach(_pwsh.Runspace, new TestVariables());
 
         // ResetScript:
         //   (a) clears LASTEXITCODE + bash-specific globals
@@ -503,6 +541,7 @@ try { Set-BashErrorMode -Mode PowerShell -ErrorAction SilentlyContinue } catch {
 
     public void Dispose()
     {
+        ShellVariablesSession.Detach(_pwsh.Runspace);
         try { _pwsh.Runspace?.Close(); } catch { }
         try { _pwsh.Runspace?.Dispose(); } catch { }
         try { _pwsh.Dispose(); } catch { }

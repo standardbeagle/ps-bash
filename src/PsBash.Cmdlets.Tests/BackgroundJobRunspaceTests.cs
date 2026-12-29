@@ -47,7 +47,8 @@ public class BackgroundJobRunspaceTests : IClassFixture<SharedPwshFixture>
     [Fact]
     public void TheShellsRunspace_KeepsPowerShellsEnvDrive()
     {
-        var r = CmdResult.Run(_fixture.AcquireFresh(), "(Get-PSDrive env).Provider.Name").AssertSuccess();
+        using var pwsh = PwshTestFixture.CreateForeground();
+        var r = CmdResult.Run(pwsh, "(Get-PSDrive env).Provider.Name").AssertSuccess();
         Assert.Equal("Environment", r.Lines[^1]);
     }
 

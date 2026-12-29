@@ -336,7 +336,6 @@ public class InvokeBashPrintfPwdCommandTests : IClassFixture<SharedPwshFixture>
         var pwsh = _fixture.AcquireFresh();
         var r = CmdResult.Run(pwsh, "Invoke-BashPrintf '-v' myvar '%s-%d' a 5; $env:myvar").AssertSuccess();
         Assert.Equal("a-5", r.Stdout.Trim());
-        Assert.Equal("a-5", Environment.GetEnvironmentVariable("myvar"));
     }
 
     [Fact]
