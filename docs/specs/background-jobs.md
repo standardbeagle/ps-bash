@@ -737,6 +737,9 @@ paid this:
    before the body, no `AddScript` in `BashJobRunspaces`) and
    `BackgroundJobLiveOutputTests.LiveJobBody_RunsWhileTheAmsiLockIsHeldFromTheJobsStart` (Host.Tests: the AMSI lock is
    held from the job's start and the job's line must still arrive).
+   The function's `catch` reports an error that ends the job by its message alone. With `PSBASH_JOB_ERROR_LOG` naming a
+   file (a full path), `JobScript.RecordError` first appends the error's .NET stack, the statement and the job's body to it;
+   the Differential suite sets it, beside the host log that CI uploads when the suite fails. Tests: `JobErrorRecordTests`.
 8. *Script on the launch path.* After cause 7 the gap between two `&` was the launch itself: about 4 ms of psm1 script
    per job (`Invoke-BashBackground`, `Start-BashBgJob`), with five script→.NET calls, each an AMSI report that waited
    10-35 ms whenever another command compiled. "wait for N parallel jobs" needs its three launches under 10 ms apart.

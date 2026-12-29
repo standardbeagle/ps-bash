@@ -136,3 +136,68 @@ public class JobScriptTests
         throw new InvalidOperationException("Repo root (the dir with CLAUDE.md) not found.");
     }
 }
+
+/// <summary>
+/// The record of a job that failed with an error nobody expected (<see cref="JobScript.RecordError"/>): its stack and the
+/// script block it was in, in the file <c>PSBASH_JOB_ERROR_LOG</c> names. Once in 5068 tests a job's whole error was the
+/// line <c>index</c>, and nothing said where it came from.
+/// <para>Oracle note (qa-rubric Directive 1): bash has no such record; the job's own output is asserted unchanged.</para>
+/// </summary>
+[Collection(ProcessEnvironmentCollection.Name)]
+public class JobErrorRecordTests : IDisposable
+{
+    private readonly string _dir = Directory.CreateTempSubdirectory("psbash-job-error-").FullName;
+    private string Log => Path.Combine(_dir, "job-errors.log");
+
+    public void Dispose() => Directory.Delete(_dir, recursive: true);
+
+    /// <summary>Run <paramref name="body"/> as a job runs it (the function every job calls) and return the job's errors.</summary>
+    private static string[] RunJob(string body, string? log)
+    {
+        using var env = PsBash.Testing.ProcessEnv.Set("PSBASH_JOB_ERROR_LOG", log);
+        using var rs = System.Management.Automation.Runspaces.RunspaceFactory.CreateRunspace(BashJobRunspaces.InitialState(null));
+        rs.Open();
+        using var ps = PowerShell.Create(rs);
+        ps.AddScript("function Enter-BashJobTurn { }").Invoke();
+        ps.Commands.Clear();
+        var status = PSObject.AsPSObject(new System.Collections.Hashtable());
+        ps.AddCommand(JobScript.FunctionName, useLocalScope: false)
+            .AddParameter("__bgStatus", status).AddParameter("__bgBody", JobScript.Body(body)).Invoke();
+        Assert.Equal(1, ((System.Collections.Hashtable)status.BaseObject)["Code"]);
+        return ps.Streams.Error.Select(e => e.ToString()).ToArray();
+    }
+
+    [Fact]
+    public void FailedJob_RecordsTheStackAndTheScriptBlock_AndPrintsWhatItPrintedBefore()
+    {
+        const string body = "$before = 1\n& { [int]::Parse('no number') }";
+
+        var without = RunJob(body, log: null);
+        Assert.False(File.Exists(Log));
+        var with = RunJob(body, Log);
+
+        Assert.Single(without);
+        Assert.Equal(without, with);
+        var record = File.ReadAllText(Log);
+        Assert.Contains("System.FormatException", record);          // the cause, not only PowerShell's wrapper
+        Assert.Matches(@"(?m)^\s+at System\.", record);             // with its .NET stack
+        Assert.Contains("At line:2 char:", record);                 // the statement that failed
+        Assert.Contains(body, record);                              // in this job
+    }
+
+    [Fact]
+    public void EveryFailedJob_IsRecorded()
+    {
+        RunJob("throw 'first'", Log);
+        RunJob("throw 'second'", Log);
+
+        var record = File.ReadAllText(Log);
+        Assert.Contains("throw 'first'", record);
+        Assert.Contains("throw 'second'", record);
+    }
+
+    /// <summary>A record that cannot be written changes nothing for the job.</summary>
+    [Fact]
+    public void LogThatCannotBeWritten_LeavesTheJobsErrorAsItWas()
+        => Assert.Equal(["boom"], RunJob("throw 'boom'", _dir));
+}

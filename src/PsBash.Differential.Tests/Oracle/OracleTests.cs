@@ -310,6 +310,9 @@ public class OracleTests
         // daemon (a cold host per spawn would reintroduce the timeout).
         Assert.True(env.ContainsKey(IpcTransportFactory.EndpointEnvVar),
             $"warm-host spawn env must carry {IpcTransportFactory.EndpointEnvVar}");
+        // A background job that fails for a reason nobody expected leaves its stack here (JobScript.RecordError).
+        Assert.Equal(BashOracleFixture.JobErrorLog, env["PSBASH_JOB_ERROR_LOG"]);
+        Assert.True(Path.IsPathFullyQualified(BashOracleFixture.JobErrorLog));
     }
 
     // Regression (01M3GWY9AX7BY4MDB7YFVWP4BZ, residual): GoldenAsync was the one
