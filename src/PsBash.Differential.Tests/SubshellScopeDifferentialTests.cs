@@ -62,4 +62,23 @@ public class SubshellScopeDifferentialTests
     [SkippableFact]
     public Task Stderr_UnterminatedRecord_HasNoNewline()
         => Eq("printf x >&2; echo y >&2; f=$(mktemp); { printf z >&2; } 2>\"$f\"; wc -c < \"$f\"; rm -f \"$f\"");
+
+    // An array declared inside a subshell, command substitution or pipe stage does not exist after it; one that
+    // existed before keeps its kind and value. REGRESSION: `( declare -A m )` and `n=$(declare -A s; ...)` wrote
+    // `$global:` directly, bypassing the subshell's journal, so `declare -p` still found them after the subshell ended
+    // and a later `m=(k v)` saw the leaked associative table and stored one pair.
+    [SkippableFact]
+    public Task Subshell_DeclaredArrays_DoNotOutliveTheSubshell()
+        => Eq(
+            """
+            ( declare -A m ); declare -p m; echo "1 $?"
+            f() { n=$(declare -A s; s[a]=1; echo x); }; f; declare -p s; echo "2 $?"
+            f2() { local -A m2; }; f2; ( declare -A m2; m2[a]=1 ); m2=(k v); echo "3 ${m2[*]}|${#m2[@]}"
+            ( declare -a ia; ia[0]=1 ); declare -p ia; echo "4 $?"
+            echo hi | { declare -A pa; pa[k]=1; }; declare -p pa; echo "5 $?"
+            declare -A pre=([k]=old); ( declare -A pre; pre[k]=new; pre[x]=2 ); declare -p pre; echo "6 $?"
+            declare -a prea=(old); ( declare -a prea; prea[0]=new; prea[1]=2 ); declare -p prea; echo "7 $?"
+            g() { declare -gA ga; ga[k]=1; }; ( g ); declare -p ga; echo "8 $?"
+            ( eval 'declare -A ea; ea[k]=1' ); declare -p ea; echo "9 $?"
+            """);
 }
