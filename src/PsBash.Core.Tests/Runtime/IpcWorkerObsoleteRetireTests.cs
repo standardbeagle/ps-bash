@@ -194,6 +194,27 @@ public sealed class IpcWorkerObsoleteRetireTests
         await AssertFinishesUndisturbed(old, longCommand);
     }
 
+    // The long command keeps the machine so busy that no health probe is answered in time. The sidecar names a live process.
+    [Fact]
+    public async Task BusyHostOfAnotherRelease_TooSlowForTheHealthProbes_IsAskedBeforeItIsKilled()
+    {
+        var baseEndpoint = NewBase();
+        await using var old = new ScriptedHost(baseEndpoint, PayloadOf(OtherBuild));
+        await using var next = new ScriptedHost(Slot(baseEndpoint, 1), HostProtocol.HealthPayload);
+        await old.StartAsync();
+        await next.StartAsync();
+        old.WriteSidecar();
+        var longCommand = await old.StartLongCommandAsync();
+        old.Unanswered = 3;   // the first probe, and the two under the spawn lock
+        using var env = ProcessEnv.Set(IpcTransportFactory.EndpointEnvVar, "unix:" + baseEndpoint);
+        using var cts = new CancellationTokenSource(HangGuard.Limit);
+
+        await using var launcher = await IpcWorker.StartAsync(MissingBinary, lifetime: Lifetime.Daemon, ct: cts.Token);
+
+        Assert.Equal(next.Endpoint, launcher.Endpoint);
+        await AssertFinishesUndisturbed(old, longCommand);
+    }
+
     [Theory]
     [InlineData(OtherBuild)]
     [InlineData(OtherProtocol)]
