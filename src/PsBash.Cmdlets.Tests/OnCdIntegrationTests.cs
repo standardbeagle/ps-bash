@@ -98,7 +98,7 @@ public class OnCdIntegrationTests : IDisposable
         var fnm = FindTool("fnm");
         Skip.If(fnm is null, "fnm not installed");
 
-        using var pwsh = PwshTestFixture.Create();
+        using var pwsh = PwshTestFixture.CreateForeground();
 
         // Collect fnm env output — this is what `eval "$(fnm env --use-on-cd --shell bash)"` does.
         // We verify the hook registration mechanism, not the actual node version switch,
@@ -154,7 +154,7 @@ public class OnCdIntegrationTests : IDisposable
         var fnm = FindTool("fnm");
         Skip.If(fnm is null, "fnm not installed");
 
-        using var pwsh = PwshTestFixture.Create();
+        using var pwsh = PwshTestFixture.CreateForeground();
         var hookName = N("fnm-chpwd-twice");
 
         try
@@ -206,7 +206,7 @@ public class OnCdIntegrationTests : IDisposable
         var fnm = FindTool("fnm");
         Skip.If(fnm is null, "fnm not installed");
 
-        using var pwsh = PwshTestFixture.Create();
+        using var pwsh = PwshTestFixture.CreateForeground();
         var hookName = N("fnm-chpwd-nofire");
 
         try
@@ -267,7 +267,7 @@ public class OnCdIntegrationTests : IDisposable
         Skip.If(!DirenvSupportsPwshExport(tempC), "installed direnv lacks `direnv export pwsh` support (added after 2.32)");
 
         using var env = PsBash.Testing.ProcessEnv.PreserveAll(); // direnv exports the marker and its DIRENV_* state
-        using var pwsh = PwshTestFixture.Create();
+        using var pwsh = PwshTestFixture.CreateForeground();
         var hookName = N("direnv-load");
 
         try
@@ -328,7 +328,7 @@ public class OnCdIntegrationTests : IDisposable
         Skip.If(!allowed, "direnv allow failed — possibly sandboxed or direnv config blocked");
 
         using var env = PsBash.Testing.ProcessEnv.PreserveAll(); // direnv exports the marker and its DIRENV_* state
-        using var pwsh = PwshTestFixture.Create();
+        using var pwsh = PwshTestFixture.CreateForeground();
         var hookName = N("direnv-unload");
 
         try
@@ -394,7 +394,7 @@ public class OnCdIntegrationTests : IDisposable
         var direnv = FindTool("direnv");
         Skip.If(direnv is null, "direnv not installed");
 
-        using var pwsh = PwshTestFixture.Create();
+        using var pwsh = PwshTestFixture.CreateForeground();
         var hookName = N("direnv-nofire");
 
         try
