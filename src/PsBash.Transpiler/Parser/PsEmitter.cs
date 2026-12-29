@@ -1649,7 +1649,7 @@ public static partial class PsEmitter
         _errexitMode = false; _errexitSetMode = false; _errexitExemptDepth = 0; _negatedDepth = 0; _negationGuardedAtRuntime = false;
         _errtraceMode = false; _lineBase = 0; _priorTrapLine = 0; _redirectLine = 0; _scriptRoot = false;
         _loopReachesPastLine1 = false; _statementLine = 0; _bashLinenoMode = false; _debugSuppress = 0; _dqNestDepth = 0; _splitWord = null;
-        _captureBody = null; _pipeStageFeedsInput = false; _loopLabels = null; _loopBarrier = default;
+        _captureBody = null; _pipeStageFeedsInput = false; _splatBlock = null; _loopLabels = null; _loopBarrier = default;
         _evalAtScriptTop = false; _runsDynamicCode = false; _canSetTrap = false; _functionDepth = 0;
         _evalStdinSeq = 0; _lastpipeStageDepth = 0; _unitFunctions = null; t_testGroupDepth = 0;
         _inArrayKindGuard = false; _keyOnlyGuardedPair = null; _outputProcSubCounter = 0;
@@ -4709,7 +4709,8 @@ public static partial class PsEmitter
         var tail = new StringBuilder();
         if (TryAppendModelledRedirectTail(tail, output))
         {
-            result = EmitSimple(innerCmd) + tail;
+            string inner = EmitSimple(innerCmd);
+            result = WithTailAfterWords(inner, _splatBlock, tail.ToString());
             return true;
         }
 
@@ -5366,6 +5367,7 @@ public static partial class PsEmitter
         }
 
         string? specialResult = null;
+        string wordsText = ""; // what specialResult starts with to expand the words (WithRedirectTailOn)
         // A form that only reports (top-level `return`, `exit 1 2`) takes the command's redirects too: `return 3 2>/dev/null`
         // printed its message anyway.
         bool reportOnly = false;
@@ -5509,7 +5511,7 @@ public static partial class PsEmitter
             specialResult = $"$global:LASTEXITCODE = {EmitExitCodeValue(cmd.Words[1])}; " + ShellExit("$global:LASTEXITCODE");
 
         else if (cmd0 == "cd")
-            specialResult = EmitCd(cmd.Words.RemoveAt(0));
+            specialResult = EmitCd(cmd.Words.RemoveAt(0), out wordsText);
 
         // read [-r] [-p "prompt"] VAR -> Invoke-BashRead [-p "prompt"] VAR
         else if (cmd0 == "read")
@@ -5524,7 +5526,7 @@ public static partial class PsEmitter
         // inside the eval body raise a ParseException; there is no runtime
         // eval path.
         else if (cmd0 == "eval")
-            specialResult = EmitEval(cmd.Words.RemoveAt(0));
+            specialResult = EmitEval(cmd.Words.RemoveAt(0), out wordsText);
 
         else if (cmd0 == "fc")
             specialResult = EmitFc(cmd.Words.RemoveAt(0));
@@ -5542,7 +5544,13 @@ public static partial class PsEmitter
                 ImmutableArray.Create(new CompoundWord(ImmutableArray.Create<WordPart>(new WordPart.Literal("--bare-list"))))));
 
         else if (cmd0 == "set" && cmd.Words.Length >= 2)
+        {
             specialResult = WithAllExport(cmd, EmitSet(cmd));
+            // `set -- $(f)`: the assignment of the parameters expands the words; only `set`'s own status follows it.
+            if (specialResult?.StartsWith("$global:BashPositional = ", StringComparison.Ordinal) == true
+                && specialResult.EndsWith(PsBuild.SetStatus(0), StringComparison.Ordinal))
+                wordsText = specialResult[..^PsBuild.SetStatus(0).Length];
+        }
 
         // A bare `local` reached PowerShell as the unknown command `local` (127), also through `run local`.
         else if (cmd0 == "local" && cmd.Words.Length == 1)
@@ -5554,7 +5562,17 @@ public static partial class PsEmitter
                 + PsBuild.StderrLine(cmd0 + ": usage: " + cmd0 + " filename [arguments]") + "; " + PsBuild.SetStatus(2);
 
         else if ((cmd0 == "source" || cmd0 == ".") && cmd.Words.Length >= 2)
+        {
             specialResult = EmitSourceOrDot(cmd);
+            // `. $(Invoke-BashSource ...)` is one call: PowerShell expands its operands before a redirect on it applies.
+            if (!cmd.Redirects.IsDefaultOrEmpty && cmd.Words.Any(w => ContainsCommandSub(w.Parts)))
+            {
+                var call = new StringBuilder(specialResult);
+                AppendRedirectTail(call, cmd.Redirects);
+                result = call.ToString();
+                return true;
+            }
+        }
 
         // Standalone mapped commands: rewrite through TryEmitMappedCommand.
         // Under TranspileContext.Eval the rewrite is mandatory for every
@@ -5580,7 +5598,7 @@ public static partial class PsEmitter
             // Dot-source keeps their side effects (variables, functions, cwd) in the caller's scope.
             result = (reportOnly || cmd0 is "cd" or "read" or "eval" or "fc" or "readonly" or "set" or "source" or "." or "local")
                 && !cmd.Redirects.IsDefaultOrEmpty
-                    ? WithRedirectTailOn(specialResult, cmd.Redirects)
+                    ? WithRedirectTailOn(specialResult, cmd.Words.Any(w => ContainsCommandSub(w.Parts)) ? wordsText : "", cmd.Redirects)
                     : specialResult;
             return true;
         }
@@ -6002,9 +6020,16 @@ public static partial class PsEmitter
     /// takes the tail itself. Grouped, `Invoke-BashCat f | . { Invoke-BashRead w } 2>$null` read nothing: the group does
     /// not hand its pipe to the command inside (`read w &lt; f 2>/dev/null` was status 1 with w empty).
     /// </summary>
-    private static string WithRedirectTailOn(string emitted, ImmutableArray<Redirect> redirects)
+    /// <param name="emitted">The form's text.</param>
+    /// <param name="words">The statements <paramref name="emitted"/> starts with that expand the command's words. They stay
+    /// outside the redirected group, for bash expands the words first: <c>cd $(cmd) 2>/dev/null</c> prints cmd's errors.</param>
+    /// <param name="redirects">The command's redirects.</param>
+    private static string WithRedirectTailOn(string emitted, string words, ImmutableArray<Redirect> redirects)
     {
-        if (!IsSingleRuntimeCommand(emitted))
+        if (words.Length > 0)
+            return RedirectGroup(emitted[words.Length..], body => ". { " + words
+                + PsBuild.WithRedirectTail(body, tail => AppendRedirectTail(tail, redirects)) + " }");
+        if (!IsSingleRuntimeCommand(emitted) && emitted != _splatBlock)
             return RedirectGroup(emitted, body => PsBuild.WithRedirectTail(body, tail => AppendRedirectTail(tail, redirects)));
         var sb = new StringBuilder(emitted);
         AppendRedirectTail(sb, redirects);
@@ -6025,7 +6050,8 @@ public static partial class PsEmitter
         foreach (var w in cmd.Words) wordsRunCommands |= ContainsCommandSub(w.Parts);
         bool onlyStdoutFiles = true;
         foreach (var r in cmd.Redirects) onlyStdoutFiles &= r.Fd == 1 && r.Op is ">" or ">>";
-        if (wordsRunCommands && onlyStdoutFiles) mapped = "@(" + mapped + ")";
+        bool wordsRunFirst = _splatBlock is { } block && mapped.EndsWith(block, StringComparison.Ordinal);
+        if (wordsRunCommands && onlyStdoutFiles && !wordsRunFirst) mapped = "@(" + mapped + ")";
         var mappedSb = new StringBuilder(mapped);
         EmitPipeTargetRedirects(cmd, mappedSb);
         return mappedSb.ToString();
@@ -8824,8 +8850,22 @@ public static partial class PsEmitter
         if (programHead is not null && splats.Length > 0)
             call.Remove(nameAt, commandName.Length).Insert(nameAt, "& (Resolve-BashProgram " + programHead + splats + ")");
 
-        return $"& {{ {prelude}{call} }}";
+        return _splatBlock = $"& {{ {prelude}{call} }}";
     }
+
+    /// <summary>The last <c>&amp; { words; call }</c> of <see cref="EmitCommandWithSplatArgs"/> in this unit (<see cref="WithTailAfterWords"/>).</summary>
+    [ThreadStatic] private static string? _splatBlock;
+
+    /// <summary>
+    /// <paramref name="command"/> with a redirect tail. bash expands a command's words before it applies its redirects, so
+    /// where the command ends in the block that expands the words first (<paramref name="splatBlock"/>), the tail goes on
+    /// the call inside: <c>echo $(ls nofile) 2>/dev/null</c> prints the error of ls, <c>echo $(cat f) x > f</c> reads the
+    /// old f.
+    /// </summary>
+    private static string WithTailAfterWords(string command, string? splatBlock, string tail) =>
+        splatBlock is not null && command.EndsWith(splatBlock, StringComparison.Ordinal)
+            ? command[..^2] + tail + " }"
+            : command + tail;
 
     /// <summary>True when expanding the word assigns a shell variable: `$((n+=2))`, `$((i++))`, `${w=q}`, `${w:=q}`.</summary>
     private static bool MutatesShellState(CompoundWord word) => PartsMutateShellState(word.Parts);
@@ -10191,9 +10231,12 @@ public static partial class PsEmitter
     {
         // A dup onto itself (`<&0`, `2>&2`) changes nothing: dropped first, the rest of the list can still be modelled.
         var list = redirects.Where(r => !IsSelfDup(r)).Select(AsDupWhenMove).ToList();
-        if (TryAppendModelledRedirectTail(sb, list))
-            return;
-        AppendLegacyRedirectTail(sb, list);
+        string? splatBlock = _splatBlock; // a target emitted below may set its own
+        var tail = new StringBuilder();
+        if (!TryAppendModelledRedirectTail(tail, list))
+            AppendLegacyRedirectTail(tail, list);
+        string redirected = WithTailAfterWords(sb.ToString(), splatBlock, tail.ToString());
+        sb.Clear().Append(redirected);
     }
 
     // One fd's destination while a redirect list is applied: the terminal default, the null
@@ -10534,8 +10577,11 @@ public static partial class PsEmitter
             : ". { " + PsBuild.FdOpensGated(namedFds, result, clearsNested: !innerReports && highFds.Count == 0) + " }";
     }
 
-    private static string EmitCd(ImmutableArray<CompoundWord> args)
+    /// <param name="args">The operands.</param>
+    /// <param name="words">The statement the text starts with that expands the operand (<see cref="WithRedirectTailOn"/>).</param>
+    private static string EmitCd(ImmutableArray<CompoundWord> args, out string words)
     {
+        words = "";
         // Leading options: `--` ends them (`cd -- "$dir"` is the safe spelling for a dir that starts with `-`);
         // -L / -P pick logical / physical symlink handling, which this cd does not distinguish, so they are accepted.
         // Any other option is bash's usage error (`cd: --: invalid option` + usage, status 2), not a directory name.
@@ -10652,7 +10698,8 @@ public static partial class PsEmitter
         if (!known && !isDash) resolveAndAct = PsBuild.CdUnlessEmpty(resolveAndAct, args.IsEmpty);
 
         // Relative targets resolve against the session's own folder, bash's logical $PWD (BashRuntime.CdBase), never the process's.
-        var prefix = (known || isDash ? "" : "$__psbash_cd_target = $null; ") + "$__psbash_cd_target = " + targetExpr + "; $__psbash_cd_base = [PsBash.Cmdlets.BashRuntime]::CdBase($ExecutionContext.SessionState); " + (useCdPath
+        words = (known || isDash ? "" : "$__psbash_cd_target = $null; ") + "$__psbash_cd_target = " + targetExpr + "; ";
+        var prefix = words + "$__psbash_cd_base = [PsBash.Cmdlets.BashRuntime]::CdBase($ExecutionContext.SessionState); " + (useCdPath
             ? "$__psbash_cd_via = [PsBash.Cmdlets.BashRuntime]::CdPathLookup([string]$__psbash_cd_target, $__psbash_cd_base); "
               + "if ($__psbash_cd_via) { $__psbash_cd_target = $__psbash_cd_via }; "
             : "");
@@ -11215,7 +11262,7 @@ public static partial class PsEmitter
                 result = EmitPassthrough("Invoke-BashAlias", args, cmdletSwitch: " -u");
                 return true;
             case "eval":
-                result = EmitEval(args);
+                result = EmitEval(args, out _);
                 return true;
             case "shift":
                 result = EmitPassthrough("Invoke-BashShift", args);
@@ -11681,8 +11728,11 @@ public static partial class PsEmitter
     /// Empty <c>eval</c> with no args is a no-op (bash exits 0).
     /// </para>
     /// </remarks>
-    private static string EmitEval(ImmutableArray<CompoundWord> args)
+    /// <param name="args">The operands.</param>
+    /// <param name="words">The statement the text starts with that expands the operands (<see cref="WithRedirectTailOn"/>).</param>
+    private static string EmitEval(ImmutableArray<CompoundWord> args, out string words)
     {
+        words = "";
         // `eval -- body`: `--` ends eval's own options and is not part of the evaluated text.
         if (!args.IsEmpty && GetLiteralValue(args[0]) == "--") args = args.RemoveAt(0);
         else if (!args.IsEmpty && GetLiteralValue(args[0]) is { Length: > 1 } badOpt && badOpt[0] == '-')
@@ -11753,8 +11803,9 @@ public static partial class PsEmitter
             a.Parts.Any(p => p is WordPart.EscapedLiteral)
                 ? EmitWord(new CompoundWord(ImmutableArray.Create<WordPart>(new WordPart.DoubleQuoted(a.Parts))))
                 : FormatForItem(EmitWord(a))));
+        words = "$__psbash_eval_src = @(" + emittedArgs + ") -join ' '; ";
         return
-            "$__psbash_eval_src = @(" + emittedArgs + ") -join ' '; " +
+            words +
             // Assembly-qualified type names: BashTranspiler/TranspileContext live
             // in PsBash.Transpiler.dll (assembly name differs from the namespace
             // since REFACTOR-5a's project split, commit 1f23039). This runtime

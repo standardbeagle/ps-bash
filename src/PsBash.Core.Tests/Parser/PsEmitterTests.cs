@@ -90,10 +90,10 @@ public class PsEmitterTests
     [InlineData("echo $(cat F) world >> F")]
     public void Transpile_CommandSubInWordsOfRedirectedCommand_RunsBeforeTheRedirectOpens(string src)
     {
-        // bash expands the words first; the redirect stage truncates its file as the pipeline starts.
-        var ps = PsEmitter.Transpile(src)!;
-        Assert.Contains("@(", ps);
-        Assert.StartsWith("@(", ps.TrimStart());
+        // bash expands the words first; the redirect stage truncates its file as the pipeline starts. So the statement
+        // that runs cat stands before the call, and the redirect stage on the call itself.
+        Assert.Matches(@"(?s)^& \{ \$__bashsplat0 = .*Invoke-BashCat.*; Invoke-BashEcho @__bashsplat0 \S+ \| Invoke-BashRedirect ",
+            PsEmitter.Transpile(src)!.TrimStart());
     }
 
     [Fact]

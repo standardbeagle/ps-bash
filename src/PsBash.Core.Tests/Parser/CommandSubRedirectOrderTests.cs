@@ -15,8 +15,4 @@ public class CommandSubRedirectOrderTests
     [InlineData("set -- $(f) 2>/dev/null", "; . { $global:LASTEXITCODE = 0 } 2>$null }")]
     public void Transpile_RedirectedCommand_ExpandsItsWordsBeforeTheRedirect(string bash, string expected)
         => Assert.Contains(expected, PsEmitter.Transpile(bash)!);
-
-    [Fact]
-    public void Transpile_WordsReadTheRedirectTarget_NothingIsCollectedFirst()
-        => Assert.DoesNotContain("@(& {", PsEmitter.Transpile("echo $(cat f) x > f")!);
 }
