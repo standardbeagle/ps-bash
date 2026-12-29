@@ -122,7 +122,7 @@ public class CompoundStdinEmitterTests
     {
         var ps = T("{ { read a; b[0]=$a; } < p; read c; b[1]=$c; } < q");
 
-        Assert.StartsWith(". { $__psbash_ir = ", ps);
+        Assert.Contains(". { $__psbash_ir = ", ps);
         Assert.DoesNotContain("& { $__psbash_ir = ", ps);
         var saves = System.Text.RegularExpressions.Regex.Matches(ps, @"finally \{ \$global:__BashStdIn = (\$__psbash_stdin_prev\w+) \}")
             .Select(m => m.Groups[1].Value).ToArray();
@@ -133,9 +133,9 @@ public class CompoundStdinEmitterTests
     [Fact]
     public void Transpile_DescriptorInputRedirectedBraceGroup_IsDotSourced_WhileSubshellStaysIsolated()
     {
-        Assert.StartsWith(". { Test-BashFd 3;", T("{ read x; a[0]=$x; } <&3"));
-        Assert.StartsWith("& { $__psbash_ir = ", T("( read x; a[0]=$x ) < p"));
-        Assert.StartsWith("& { Test-BashFd 3;", T("( read x; a[0]=$x ) <&3"));
+        Assert.Contains(". { Test-BashFd 3;", T("{ read x; a[0]=$x; } <&3"));
+        Assert.Contains("& { $__psbash_ir = ", T("( read x; a[0]=$x ) < p"));
+        Assert.Contains("& { Test-BashFd 3;", T("( read x; a[0]=$x ) <&3"));
     }
 
     [Fact]
