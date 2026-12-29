@@ -26,8 +26,8 @@ public class ShellExpandedOperandTests : IClassFixture<SharedPwshFixture>
     [Theory]
     [InlineData("Invoke-BashHead 'two-*'", "head: cannot open 'two-*'")]
     [InlineData("Invoke-BashTail 'two-*'", "tail: cannot open 'two-*'")]
-    [InlineData("Invoke-BashCat 'two-*'", "cat: two-*")]
-    [InlineData("Invoke-BashWc -l 'two-?ar'", "wc: two-?ar")]
+    [InlineData("Invoke-BashCat 'two-*'", "cat: 'two-*'")]
+    [InlineData("Invoke-BashWc -l 'two-?ar'", "wc: 'two-?ar'")]
     [InlineData("Invoke-BashNl 'two-*'", "two-*")]
     public void ShellExpanded_PatternOperand_IsLiteral(string command, string stderr)
     {
