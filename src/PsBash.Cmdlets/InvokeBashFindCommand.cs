@@ -694,8 +694,9 @@ public sealed class InvokeBashFindCommand : BashCmdlet
             try
             {
                 string rootPath = FileSystemHelpers.ProviderPath(this, rootSearchPath);
-                if (rootPath.Length == 0) throw new FileNotFoundException(); // the empty name, never the current folder
-                rootItem = ProviderPaths.LiteralItem(SessionState, rootPath);
+                if (rootPath.Length == 0) throw new FileNotFoundException(); // the empty name has no file
+                rootItem = Directory.Exists(rootPath) ? new DirectoryInfo(rootPath) : new FileInfo(rootPath);
+                if (!rootItem.Exists && rootItem.LinkTarget is null) throw new FileNotFoundException();
             }
             catch (Exception ex) when (!FileSystemHelpers.IsPipelineStop(ex))
             {

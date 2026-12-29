@@ -50,7 +50,7 @@ internal static class FileSystemHelpers
         psPath = NormalizeOperandPath(psPath);
         string resolved;
         try { resolved = ProviderPaths.Unresolved(cmdlet.SessionState, psPath); }
-        catch (System.Management.Automation.DriveNotFoundException) when (OperatingSystem.IsWindows()) { return psPath; }
+        catch (System.Management.Automation.DriveNotFoundException) when (OperatingSystem.IsWindows()) { resolved = psPath; }
         // Off Windows `a:b` is an ordinary name in the session's folder; as typed, .NET looks it up in the process's.
         catch (System.Management.Automation.DriveNotFoundException) { resolved = SessionDirectory.FullPath(cmdlet.SessionState, psPath); }
         catch (ArgumentException) when (ClimbsPastRoot(cmdlet, psPath) is { } clamped)

@@ -82,7 +82,7 @@ internal static class OperandDisplay
         if (start < 0 || !QuotesNames.Contains(message[..start])) return 0;
         start += 2;
         const string sortPrefix = "cannot read: ";
-        if (message.AsSpan(start).StartsWith(sortPrefix, StringComparison.Ordinal)) start += sortPrefix.Length;
+        if (message.StartsWith("sort: ", StringComparison.Ordinal) && message.AsSpan(start).StartsWith(sortPrefix, StringComparison.Ordinal)) start += sortPrefix.Length;
 
         for (int end = message.LastIndexOf(": ", StringComparison.Ordinal); end >= start;
              end = end == 0 ? -1 : message.LastIndexOf(": ", end - 1, StringComparison.Ordinal))

@@ -351,6 +351,8 @@ public class InvokeBashCatHeadTailWcCommandTests : IClassFixture<SharedPwshFixtu
     [InlineData("Invoke-BashCat '{0}:\\'", "cat: ")]
     [InlineData("Invoke-BashWc '{0}:\\nope'", "wc: ")]
     [InlineData("Invoke-BashHead '{0}:\\nope'", "head: ")]
+    [InlineData("Invoke-BashFind '{0}:\\nope'", "find: ‘")]
+    [InlineData("Invoke-BashBase64 '{0}:\\a*'", "base64: '")]
     public void MissingDrive_ReportsNoSuchFile_Status1(string scriptFormat, string prefix)
     {
         Skip.IfNot(OperatingSystem.IsWindows(), "drive letters are Windows-only");

@@ -117,7 +117,12 @@ public class ReaderOperandDisplayTests : IDisposable, IClassFixture<SharedPwshFi
 
     [Fact]
     public void Wc_NameWithGlobCharacters_IsQuoted()   // `wc ''` has a wording of its own in GNU
-        => Assert.Contains("wc: '*.zz': No such file or directory", Run("wc '*.zz'").Stderr, StringComparison.Ordinal);
+    {
+        Assert.Contains("wc: '*.zz': No such file or directory", Run("wc '*.zz'").Stderr, StringComparison.Ordinal);
+        // "cannot read: " is sort's wording; anywhere else it is part of the name.
+        Assert.Contains("wc: 'cannot read': No such file or directory", Run("wc 'cannot read'").Stderr, StringComparison.Ordinal);
+        Assert.Contains("wc: 'cannot read: a*': No such file or directory", Run("wc 'cannot read: a*' 'a*'").Stderr, StringComparison.Ordinal);
+    }
 
     [Theory]
     [InlineData("grep x", "grep: *.zz: No such file or directory")]
