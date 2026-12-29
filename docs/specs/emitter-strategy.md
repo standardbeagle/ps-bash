@@ -1453,7 +1453,10 @@ backtick before a raw CR is a line continuation. `PsBuild.IsPsWordBreak` is that
 the tokenizer over the whole BMP. A `$` before a character that cannot start a bash name (`$^`, `$:`, `$é`) is a
 literal `$` and is escaped (`$^` is a PowerShell automatic variable). Inside a string's `"$( )"` PowerShell
 counts parens without honouring quotes, so a `${…}` operand or subscript holding `(`, `)`, a backtick or a
-quote mark (`PsBuild.HostileInStringSubexpression`) leaves the string (`BracedVarLeavesString`).
+quote mark (`PsBuild.HostileInStringSubexpression`) leaves the string (`BracedVarLeavesString`). For the same reason a
+program's operand that has to be quoted because its value may hold a glob character, and that contains a command
+substitution, such a variable or a process substitution, is not wrapped in `"$( )"`: it is assigned to `$__bashsplatN`
+first and passed as `"$__bashsplatN"` (`NeedsHoistedQuoteForProgram`, `Parser/PsEmitter.ProgramArguments.cs`).
 
 Guard: `Host.Tests/Transpiler/BashDataNeverCodeGuardTests` (the primitives against PowerShell's tokenizer for
 every BMP character; a corpus of ~90 syntactic positions × every hostile class, asserting the emission parses

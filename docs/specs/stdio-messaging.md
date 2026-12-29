@@ -319,12 +319,15 @@ the call, only in the foreground and one at a time (`SetStdHandle` / `dup2(fd, 0
 `PipeHandoff` (`Transpiler/Platform/PipeHandoff.cs`) is the only way a pipe goes into a process already running:
 Windows `DuplicateHandle` into the receiver (inheritable there, token `w:<handle>`); Linux the receiver opens
 `/proc/<sender>/fd/<fd>` (token `p:<pid>:<fd>`) NON-BLOCKING, since a FIFO open waits for a writer and the pump has
-closed its writer once the input ended, then clears `O_NONBLOCK`. The receiver's cursor is ADOPTED (`CursorPipe.Adopt`):
+closed its writer once the input ended, then clears `O_NONBLOCK`; macOS, which has no `/proc`, sends the descriptor
+itself (`SCM_RIGHTS`) over a Unix socket (token `u:<socket path>`). The receiver's cursor is ADOPTED (`CursorPipe.Adopt`):
 no pump, never torn down, every read and every program (`ForChild` hands the adopted handle itself) reads the shell's
 pipe at the shared position. A job that cannot get the pipe reads end of input.
 
-**Known gap (macOS).** No `/proc`; a handoff would need `SCM_RIGHTS` over a socket. `OfferTo` is null there and a job in
-its own host reads end of input, as before. `nohup prog &` is not affected (a spawn's fd 0).
+**The macOS socket.** One offer is one socket, `/tmp/psb-ph-<pid>-<n>.s`, mode 0600. The sender duplicates the read end,
+serves it to the first caller only, and only when `getpeereid` names its own user, then closes and unlinks the socket; an
+offer nobody takes ends after 30 seconds. The receiver sets close-on-exec on what it gets. A socket that cannot be made or
+reached gives no pipe, and the job reads end of input. `nohup prog &` needs none of this (a spawn's fd 0).
 
 **nohup and stdout.** GNU nohup leaves a non-terminal stdin alone, so `nohup` passes the shell's stdin when there is
 one (message `nohup: appending output to 'nohup.out'` without "ignoring input"). A background `nohup prog &` whose

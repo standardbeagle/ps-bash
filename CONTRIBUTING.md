@@ -36,6 +36,23 @@ variable that may be empty, not even to see it refused: the day the code it test
 test deletes the machine it runs on. Test the decision with strings, and run the command only on
 a temp folder the test made itself. `NoTestTouchesARootGuardTests` checks this.
 
+## Checks on a pull request
+
+A push runs the quick checks, on Windows and Linux only. The long suites, and everything on macOS, run once: when a
+maintainer sets the label `merge-ready`. Their result is the check `merge-gate`. Green checks without a `merge-gate` say
+nothing about macOS.
+
+A pull request that touches platform code gets a warning about this from `platform-note.yml`. To look at macOS before the
+merge, start the workflow "Single Test (manual)" on the branch with platform `macos`. The label `mac` turns the warning off
+once somebody has looked; it starts no job. What differs on macOS in tests is listed in
+[`docs/specs/platform-dependencies.md`](docs/specs/platform-dependencies.md).
+
+## Editing PsEmitter.cs
+
+`src/PsBash.Transpiler/Parser/PsEmitter.cs` holds three raw `0x85` bytes, in two comment lines, that are not valid UTF-8. A
+script that reads the file as text and writes it back changes them. Edit it as bytes and check that `git diff` shows only
+your lines. `PsEmitterRawBytesGuardTests` counts the bytes.
+
 ## Documentation
 
 The user documentation is the website, built from `site/src/content/docs/`. Run
