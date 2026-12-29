@@ -352,16 +352,20 @@ shutdown can end is the claim. A busy host is left alone:
 - **Launcher.** Any host that answers `ps-bash-host ...` with another build
   identity or protocol is asked with the claim first (its body is one plain
   line, which every protocol with executor slots reads alike), and retired only
-  when the claim succeeds. When it is busy the launcher releases the spawn lock
-  and goes to the next executor slot at once; past the last slot to an overflow
-  slot of its own ticket, and past that to a private host. It never sends its
-  command to such a host, not even to be refused: the host could be idle by
-  then, and protocol 3 runs a `BODY:` line as text. A later launcher retires the
-  host once it is idle. A host that answers the health request but not the claim
-  (nothing within 10 s, or from before executor slots) still takes the
-  graceful-shutdown-then-kill path. A host of another build that answers after
-  our own connection broke or timed out is not taken for a stuck one.
-  Model: `models/races/host-retire-obsolete.kdl`, its states in
+  when the claim succeeds. So is a live host its sidecar names that answers no
+  health request in time: a long command can keep the machine that busy. When it
+  is busy the launcher releases the spawn lock and goes to the next executor
+  slot at once; past the last slot to an overflow slot of its own ticket, and
+  past that to a private host. Once it has seen that a host is of another
+  release it never sends its command there, not even to be refused: the host
+  could be idle by then, and protocol 3 runs a `BODY:` line as text. A later
+  launcher retires the host once it is idle. Not covered: launchers of two
+  releases that keep replacing each other's idle hosts in one session, where a
+  host can change between the look and our command. A host that answers the
+  health request but not the claim (nothing within 10 s, or from before executor
+  slots) still takes the graceful-shutdown-then-kill path. A host of another
+  build that answers after our own connection broke or timed out is not taken
+  for a stuck one. Model: `models/races/host-retire-obsolete.kdl`, its states in
   `models/races/host-retire-obsolete.md`.
 - **Install.** `install-local.ps1` records the old build's daemon hosts before
   it swaps the binaries, then runs `ps-bash host drain --host PID=ENDPOINT ...`,

@@ -502,7 +502,9 @@ public sealed class IpcWorker : IWorker
             decision = HostOwnership.CleanupDecision.SafeArtifactCleanup;
         }
 
-        if (state == HostHealthState.Obsolete)
+        // Also a live host of ours by its sidecar that gave no health answer in time: a long command can keep the machine
+        // too busy for that. (Such a host of our own build is not looked at here: ShouldReuseLocally.)
+        if (state == HostHealthState.Obsolete || decision == HostOwnership.CleanupDecision.SafeProcessShutdown)
         {
             // Retire it only while it runs no one's command (HostRetire). The claim is one plain line, which hosts of
             // every protocol with executor slots read alike. A later launcher retires a busy one once it is idle.
@@ -516,7 +518,7 @@ public sealed class IpcWorker : IWorker
                 case HostRetire.Outcome.Retired:
                     await WaitForListenerGoneAsync(GetShutdownDeadline(), ct).ConfigureAwait(false);
                     break;
-                case HostRetire.Outcome.Unreachable:
+                case HostRetire.Outcome.Unreachable when state == HostHealthState.Obsolete:
                     // It answers a health request but not the claim: give it a chance to drain and exit cleanly before
                     // we touch the endpoint. The wait is bounded, so an unresponsive host cannot block startup forever.
                     await TryRequestGracefulShutdownAsync(GetShutdownDeadline(), ct).ConfigureAwait(false);
