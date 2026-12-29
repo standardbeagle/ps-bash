@@ -136,4 +136,45 @@ public class ArrayKindDifferentialTests
         declare -n q6=z6; declare -A q6; q6=(k v); echo "6 ${z6[k]}|${#z6[@]}"
         z7=s; declare -n q7=z7; declare -A q7; q7[k]=v; echo "7 ${z7[0]}|${z7[k]}|${#z7[@]}"
         """);
+
+    // In a function, redeclaring a local array with a scalar initializer (`local w; w=(a b); local w=z`, also with
+    // `local -a` and `+=`) keeps the array and writes element 0, while a first-time `local w=z` shadows a caller's
+    // array with a scalar.
+    [SkippableFact]
+    public Task LocalRedeclareWithScalar_WritesElementZeroOfLocalArray() => AssertOracle.EqualAsync(
+        """
+        f1() { local w; w=(a b); local w=z; declare -p w; }; f1
+        f2() { local -a w; w=(a b); local w=z; declare -p w; }; f2
+        f3() { local -a w=(a b); local -a w=z; declare -p w; }; f3
+        f4() { local -a w=(a b); local w=z; declare -p w; }; f4
+        f5() { local w; w=(a b); local w+=z; declare -p w; }; f5
+        f6() { local -a w=(a b); local w+=z; declare -p w; }; f6
+        f7() { local -a w=z; declare -p w; }; f7
+        f8() { local w; w=(a b); local -i w=2+3; declare -p w; }; f8
+        w=(outer1 outer2); f9() { local w=z; declare -p w; }; f9; declare -p w
+        w2=(o1 o2); f10() { local -a w2=z; declare -p w2; }; f10; declare -p w2
+        """);
+
+    // `m+=([5]=x)` on an indexed array keeps the existing elements and applies the subscripts (whether or not the name
+    // was associative in another function). REGRESSION: after a function's `local -A m`, `BashAssoc.Merge` dropped the
+    // indexed elements (0 1); without the function, `[5]=x` was appended as literal text.
+    [SkippableFact]
+    public Task KeyedAppend_OnAnIndexedArray_PreservesElementsAndAppliesSubscripts() => AssertOracle.EqualAsync(
+        """
+        f1() { local -A m; m[a]=1; }; f1; m=(1 2); m+=([5]=x); echo "1 ${!m[*]}|${m[*]}"
+        m2=(1 2); m2+=([5]=x); echo "2 ${!m2[*]}|${m2[*]}"
+        m3=([1]=a [3]=b); m3+=([5]=x [1]=c); echo "3 ${!m3[*]}|${m3[*]}"
+        s4=hi; s4+=([2]=x); echo "4 ${!s4[*]}|${s4[*]}"
+        m5=(a b); m5+=([0]=z); echo "5 ${!m5[*]}|${m5[*]}"
+        m6=(a b); m6+=([-1]=z); echo "6 ${!m6[*]}|${m6[*]}"
+        m7=(1 2); n=5; m7+=([n]=x [0]=a); echo "7 ${!m7[*]}|${m7[*]}"
+        m8=(1 2); i=3; m8+=([$i]=x); echo "8 ${!m8[*]}|${m8[*]}"
+        m9=(a b); m9+=([010]=x); echo "9 ${!m9[*]}|${m9[*]}"
+        declare -ai m10=(1 2); m10+=([5]=2+3); echo "10 ${!m10[*]}|${m10[*]}"
+        g11() { m11+=([5]=x); }
+        f11a() { local -A m11=([a]=1); g11; echo "11a ${m11[a]}|${m11[5]}|${#m11[@]}"; }; f11a
+        f11b() { local -a m11=(1 2); g11; echo "11b ${!m11[*]}|${m11[*]}"; }; f11b
+        declare -A m12=([a]=1); eval 'm12+=([010]=x)'; echo "12 ${m12[010]}|${#m12[@]}"
+        i=0; m13=(a); m13+=([i++]=x [i++]=y); echo "13 $i|${m13[*]}"
+        """);
 }

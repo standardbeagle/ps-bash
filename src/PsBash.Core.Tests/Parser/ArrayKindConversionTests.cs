@@ -70,4 +70,80 @@ public class ArrayKindConversionTests
         Assert.Contains("-Name 'a'", ps);
         Assert.Contains("-Name 'b'", ps);
     }
+
+    // Redeclaring a function-local array with a scalar (`local w; w=(a b); local w=z`, `local -a w=z`) checks Scope 0
+    // and writes element 0 via Set-BashElement; plain scalar locals stay unchanged.
+    [Fact]
+    public void Transpile_LocalScalarRedeclare_ChecksScopeZeroOnlyForArrays()
+    {
+        string redecl = T("f() { local w; w=(a b); local w=z; }");
+        Assert.Contains("Get-Variable -Name 'w' -Scope 0", redecl);
+        Assert.Contains("$w = Set-BashElement $w '0' (\"z\")", redecl);
+
+        string intRedecl = T("f() { local w; w=(a b); local -i w=2+3; }");
+        Assert.Contains("$w = Set-BashElement $w '0' (\"2+3\") -Integer", intRedecl);
+
+        string indexed = T("f() { local -a w=z; }");
+        Assert.Contains("Get-Variable -Name 'w' -Scope 0", indexed);
+        Assert.Contains("$w = Set-BashElement $w '0'", indexed);
+
+        string plain = T("f() { local w=a; local w=b; }");
+        Assert.DoesNotContain("Set-BashElement", plain);
+        Assert.DoesNotContain("Get-Variable -Name 'w' -Scope 0", plain);
+    }
+
+    [Theory]
+    [InlineData("declare -A m", "$global:m = [PsBash.Cmdlets.BashAssoc]::Unset()")]
+    [InlineData("declare -A m=x", "$global:m = [PsBash.Cmdlets.BashAssoc]::new()")]
+    [InlineData("declare -a a", "$global:a = @()")]
+    public void Transpile_DeclareArrayAtTopLevel_KeepsGlobalVariable(string bash, string expected)
+    {
+        var ps = T(bash);
+        Assert.Contains(expected, ps);
+        Assert.DoesNotContain("ArraySlot(", ps);
+    }
+
+    [Theory]
+    [InlineData("( declare -A m )", "m", "$__psbSlot = [PsBash.Cmdlets.VarFrameStack]::ArraySlot($ExecutionContext.SessionState, 'm'); if ($__psbSlot.Value -isnot [System.Collections.IDictionary])")]
+    [InlineData("f() { n=$(declare -A s); }", "s", "$__psbSlot = [PsBash.Cmdlets.VarFrameStack]::ArraySlot($ExecutionContext.SessionState, 's'); if ($__psbSlot.Value -isnot [System.Collections.IDictionary])")]
+    [InlineData("echo hi | { declare -A pa; }", "pa", "$__psbSlot = [PsBash.Cmdlets.VarFrameStack]::ArraySlot($ExecutionContext.SessionState, 'pa'); if ($__psbSlot.Value -isnot [System.Collections.IDictionary])")]
+    [InlineData("( declare -a ia )", "ia", "[PsBash.Cmdlets.VarFrameStack]::ArraySlot($ExecutionContext.SessionState, 'ia').Value = @()")]
+    [InlineData("( declare -A m=x )", "m", "[PsBash.Cmdlets.VarFrameStack]::ArraySlot($ExecutionContext.SessionState, 'm').Value = [PsBash.Cmdlets.BashAssoc]::new()")]
+    public void Transpile_DeclareArrayInSubshell_UsesJournaledSlotOnce(string bash, string name, string expected)
+    {
+        var ps = T(bash);
+        Assert.Contains(expected, ps);
+        Assert.DoesNotContain("$global:" + name, ps);
+        Assert.Single(System.Text.RegularExpressions.Regex.Matches(ps, System.Text.RegularExpressions.Regex.Escape("[PsBash.Cmdlets.VarFrameStack]::ArraySlot(")));
+    }
+
+    [Theory]
+    [InlineData("g() { declare -gA ga; }", "$__psbSlot = [PsBash.Cmdlets.VarFrameStack]::GlobalArraySlot($ExecutionContext.SessionState, 'ga'); if ($__psbSlot.Value -isnot [System.Collections.IDictionary])")]
+    [InlineData("g() { declare -ga ga; }", "[PsBash.Cmdlets.VarFrameStack]::GlobalArraySlot($ExecutionContext.SessionState, 'ga').Value = @()")]
+    [InlineData("g() { declare -gA ga=x; }", "[PsBash.Cmdlets.VarFrameStack]::GlobalArraySlot($ExecutionContext.SessionState, 'ga').Value = [PsBash.Cmdlets.BashAssoc]::new()")]
+    public void Transpile_DeclareGlobalArrayInFunction_UsesGlobalArraySlotOnce(string bash, string expected)
+    {
+        var ps = T(bash);
+        Assert.Contains(expected, ps);
+        Assert.DoesNotContain("$global:ga", ps);
+        Assert.Single(System.Text.RegularExpressions.Regex.Matches(ps, System.Text.RegularExpressions.Regex.Escape("[PsBash.Cmdlets.VarFrameStack]::GlobalArraySlot(")));
+    }
+
+    [Fact]
+    public void Transpile_KeyedAppend_DispatchesByKnownOrRunTimeKind()
+    {
+        string assoc = T("declare -A m; m+=([k]=v)");
+        Assert.Contains("[PsBash.Cmdlets.BashAssoc]::Merge(", assoc);
+        Assert.DoesNotContain("-is [PsBash.Cmdlets.BashAssoc]", assoc);
+
+        string unsure = T("f() { local -A m; }; m+=([5]=x)");
+        Assert.Contains("if ($m -is [PsBash.Cmdlets.BashAssoc])", unsure);
+        Assert.Contains("[PsBash.Cmdlets.BashAssoc]::Merge(", unsure);
+        Assert.Contains("Set-BashElement", unsure);
+        Assert.DoesNotContain("$m = @()", unsure);
+
+        string indexed = T("m=(1 2); m+=([5]=x)");
+        Assert.Contains("Set-BashElement", indexed);
+        Assert.DoesNotContain("$m = @()", indexed);
+    }
 }

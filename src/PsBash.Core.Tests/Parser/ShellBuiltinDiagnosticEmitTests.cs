@@ -101,7 +101,7 @@ public class ShellBuiltinDiagnosticEmitTests
     [InlineData("echo a\nfor i in 1; do\n  { :; } < nofile\ndone", 2)]
     [InlineData("echo a\ncase x in\n  x) { :; } < nofile ;;\nesac", 2)]
     public void Transpile_RedirectErrorInACompoundCommand_RecordsTheLineBashNames(string bash, int line)
-        => Assert.Contains(PsBuild.SetCallLine(line) + "& { $__psbash_ir = [string](Write-Output nofile)", T(bash));
+        => Assert.Contains(PsBuild.SetCallLine(line) + ". { $__psbash_ir = [string](Write-Output nofile)", T(bash));
 
     // ── the parser stamps where a compound command ends ─────────────────────────────────────────
 
