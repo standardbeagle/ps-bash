@@ -2294,7 +2294,7 @@ public static partial class PsBuild
         + "; " + LowerRedirectFailure
         + " } else { " + InputRedirectFailure(failTail, onFail) + " }";
     /// <summary>
-    /// A compound command's <c>&lt; file</c> that cannot be opened fails the command: bash reports
+    /// A subshell's <c>&lt; file</c> that cannot be opened fails the command: bash reports
     /// <c>file: No such file or directory</c>, sets status 1 and never runs the body. The failure raises
     /// <see cref="RedirectFailedVariable"/>, as a failed output open does, for the ERR trap / errexit check that
     /// <see cref="RedirectFailureChecked"/> puts after the statement (a check inside this <c>&amp; { }</c> block could
@@ -2350,7 +2350,7 @@ public static partial class PsBuild
     /// at that point of the list (<paramref name="failTail"/>, <see cref="RedirectFailure"/>: <c>cat 2&gt;/dev/null &lt;&amp;5</c>
     /// is silent), status 1, and the command never runs. It ran with an empty stdin and status 0, after a
     /// <c>5: invalid file descriptor</c> message. <paramref name="dotSourced"/> as <see cref="SimpleInputRedirectGuard"/> (a
-    /// simple command) or <see cref="InputRedirectGuard"/> (a compound one, which also <paramref name="clearsNested"/>).
+    /// current-shell command) or <see cref="InputRedirectGuard"/> (a subshell); compounds also set <paramref name="clearsNested"/>.
     /// </summary>
     public static string DescriptorInputGuard(int fd, string ok, string? failTail, bool dotSourced, bool clearsNested)
     {
@@ -2432,9 +2432,9 @@ public static partial class PsBuild
     public static string EndOfEvalText(string body) => body + "\n$global:__BashFailGlob = $false";
 
     /// <summary>
-    /// A simple command's <c>&lt; file</c> that cannot be opened: bash reports it, sets status 1 and never runs the
-    /// command (<c>echo potato &lt; /missing || echo hello</c> prints only hello). Dot-sourced, so what the command
-    /// assigns (<c>read x &lt; f</c> in a function, whose locals are PowerShell variables) stays in the caller's scope,
+    /// A current-shell command's (simple or compound) <c>&lt; file</c> that cannot be opened: bash reports it, sets status 1
+    /// and never runs it (<c>echo potato &lt; /missing || echo hello</c> prints only hello). Dot-sourced, so what it assigns
+    /// (arrays, and <c>read x &lt; f</c> locals in a function — PowerShell variables) stays in the caller's scope,
     /// and still one pipeline element for a following <c>| …</c> or <c>|| …</c>.
     /// </summary>
     /// <para>The failure raises <see cref="RedirectFailedVariable"/>: a builtin whose own status errexit ignores

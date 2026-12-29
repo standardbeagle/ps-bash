@@ -1,0 +1,55 @@
+PSBASH-ORACLE-CASSETTE v1
+bash-version: 5.2.21(1)-release
+exit-code: 0
+script-length: 1271
+stdout-length: 115
+stderr-length: 50
+==== SCRIPT ====
+cd "$(mktemp -d)"
+printf '1\n2\n' > p
+a=(); { while read l; do a+=("$l"); done; } < p; echo "1 ${#a[@]} ${a[*]}"
+a=(); { read x; a[0]=$x; } < p; echo "2 ${#a[@]} ${a[*]}"
+f=p
+a=(); { while read l; do a+=("$l"); done; } < "$f"; echo "3 ${#a[@]} ${a[*]}"
+a=(); { read x; a[0]=$x; } < "$f"; echo "4 ${#a[@]} ${a[*]}"
+declare -A m=(); { while read l; do m[$l]="v$l"; done; } < p; echo "5 ${#m[@]} ${m[1]} ${m[2]}"
+declare -A m2=(); { while read l; do m2[$l]="v$l"; done; } < "$f"; echo "6 ${#m2[@]} ${m2[1]} ${m2[2]}"
+fn() {
+  local -a la=()
+  { while read l; do la+=("$l"); done; } < p
+  echo "7 ${#la[@]} ${la[*]}"
+  { read y; return 6; } < p
+  echo "never"
+}
+fn; echo "8 $?"
+ran=0; { ran=1; a=(bad); } < missing 2>/dev/null; echo "9 $? $ran ${#a[@]}"
+a=(); ( while read l; do a+=("$l"); done ) < p; echo "10 ${#a[@]}"
+declare -A m3=(); ( while read l; do m3[$l]=x; done ) < p; echo "11 ${#m3[@]}"
+printf 'q1\nq2\n' > q
+printf 'r1\n' > r
+b=(); { { { read a; b[0]=$a; } < p; read c; b[1]=$c; } < q; read d; b[2]=$d; } < r; echo "12 ${#b[@]} ${b[*]}"
+exec 3< p
+a=(); { read x; a[0]=$x; read y; a[1]=$y; } <&3; echo "13 ${#a[@]} ${a[*]}"
+exec 3<&-
+a=(); { read x; a[0]=$x; echo "$x"; } < p > out; echo "14 ${#a[@]} ${a[*]} $(cat out)"
+printf 'hi\n' | { read x; echo "15 $x"; }
+==== STDOUT ====
+1 2 1 2
+2 1 1
+3 2 1 2
+4 1 1
+5 2 v1 v2
+6 2 v1 v2
+7 2 1 2
+8 6
+9 1 0 1
+10 0
+11 0
+12 3 1 q1 r1
+13 2 1 2
+14 1 1 1
+15 hi
+
+==== STDERR ====
+bash: line 18: missing: No such file or directory
+

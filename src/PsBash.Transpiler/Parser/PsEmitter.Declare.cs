@@ -720,6 +720,16 @@ public static partial class PsEmitter
         return lower == upper ? '\0' : lower ? 'l' : 'u';
     }
 
+    /// <summary>
+    /// The array a <c>declare -A NAME</c> / <c>declare -a NAME</c> that is no function's local writes: the shell's global, but
+    /// through a slot where a subshell may run it, so the subshell's journal takes the array away when it ends.
+    /// REGRESSION: <c>( declare -A m ); m=(k v)</c> found the subshell's m and stored the pair k -&gt; v.
+    /// </summary>
+    private static string DeclareArrayTarget(Command.Simple cmd, string name) =>
+        HasDeclareFlag(cmd, 'g') && (_functionDepth > 0 || EvalTextAtTop) ? PsBuild.GlobalArraySlot(name)
+        : _subshellDepth > 0 || EvalTextAtTop ? ArrayWriteTarget(name)
+        : "$global:" + name;
+
     private static bool TryEmitDeclareCore(Command.Simple cmd, out string result)
     {
         result = "";
@@ -938,7 +948,7 @@ public static partial class PsEmitter
                 isInt = true;
             if (isAssoc)
             {
-                result = "$global:" + declName + " = [PsBash.Cmdlets.BashAssoc]::new()";
+                result = DeclareArrayTarget(cmd, declName) + " = [PsBash.Cmdlets.BashAssoc]::new()";
                 return true;
             }
             if (isInt)
@@ -965,8 +975,11 @@ public static partial class PsEmitter
             if (ResolveNameref(varName) is var assocTarget && IsValidVarName(assocTarget)) varName = assocTarget;
             // Re-declaring an existing associative array keeps its entries (bash: `declare -A d` twice).
             // `x=1; declare -A x`: the scalar becomes the element keyed 0.
-            result = "if ($global:" + varName + " -isnot [System.Collections.IDictionary]) { $global:" + varName + " = [PsBash.Cmdlets.BashAssoc]::Unset()"
-                + "; if ($null -ne $env:" + varName + ") { $global:" + varName + "['0'] = $env:" + varName + " } }";
+            string target = DeclareArrayTarget(cmd, varName);
+            string bind = PsBuild.IsArraySlot(target) ? PsBuild.BindArraySlot(target) + "; " : "";
+            if (bind.Length > 0) target = PsBuild.BoundArraySlot;
+            result = bind + "if (" + target + " -isnot [System.Collections.IDictionary]) { " + target + " = [PsBash.Cmdlets.BashAssoc]::Unset()"
+                + "; if ($null -ne $env:" + varName + ") { " + target + "['0'] = $env:" + varName + " } }";
             if (_functionDepth == 0) result = PsBuild.ArrayKindGuard(GetLiteralValue(cmd.Words[0]) ?? "declare", varName, toAssoc: true, result + "; " + PsBuild.SetStatus(0));
             return true;
         }
@@ -981,7 +994,7 @@ public static partial class PsEmitter
             // makes the empty array; a plain `declare x` only records the mark (declare -p: `declare -- x`). REGRESSION: it
             // made an empty array too, which then hid the scalar a later `x=v` wrote (`declare -p x` lost the value).
             : "if ($null -eq $env:" + varName + " -and $null -eq (Get-Variable -Name " + PsBuild.SingleQuote(varName) + " -Scope Global -ValueOnly -ErrorAction Ignore)) { "
-              + (indexedFlag ? "$global:" + varName + " = @(); " : "")
+              + (indexedFlag ? DeclareArrayTarget(cmd, varName) + " = @(); " : "")
               + "[PsBash.Cmdlets.BashShellState]::MarkAttribute(" + PsBuild.SingleQuote(varName) + ", '" + (indexedFlag ? "~" : "-") + "')" + " }";
         // `declare -a m` on an associative m is refused.
         if (indexedFlag && _functionDepth == 0) result = PsBuild.ArrayKindGuard(GetLiteralValue(cmd.Words[0]) ?? "declare", varName, toAssoc: false, result + "; " + PsBuild.SetStatus(0));

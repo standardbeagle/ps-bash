@@ -374,7 +374,8 @@ public class StageStdinMatrixTests
     /// <summary>Every <c>$input</c> in the emitted text is one of the PsBuild stage-stdin primitives.</summary>
     private static void AssertEveryInputIsAPrimitive(string bash, string ps)
     {
-        string rest = ps
+        // A redirected group's scope is StdinScope with a save variable of its own (`$__psbash_stdin_prev123`).
+        string rest = System.Text.RegularExpressions.Regex.Replace(ps, @"(\$__psbash_stdin_prev)\d+", "$1")
             .Replace(ScopeOpen, "")
             .Replace(PsBuild.DrainStageInput("\u0001").Split('\u0001')[0], "")
             .Replace(PsBuild.FunctionStdinScope("\u0001").Split('\u0001')[0], "")
