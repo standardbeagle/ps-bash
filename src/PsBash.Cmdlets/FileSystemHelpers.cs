@@ -156,6 +156,7 @@ internal static class FileSystemHelpers
 
         if (matched.Count == 0)
         {
+            OperandDisplay.Remember(cmdlet, raw, typed);
             yield return raw;
         }
         else

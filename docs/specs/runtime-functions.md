@@ -145,8 +145,10 @@ whatever path it holds; the wording is per tool (head/tail `cannot open 'x' for 
 to open`, sed `can't read x`, rev `cannot open x`, strings `'x': No such file`, awk gawk-style
 `fatal: cannot open file \`x' for reading`, gzip -d names `x.gz`). The strerror text comes from
 `FileSystemHelpers.ReadErrorMessage` (also maps Windows' invalid-name error for an unmatched `*`/`?`
-to "No such file or directory"). Known gap: GNU shell-quotes names with special characters
-(`cat: '*.zz': ...`). Tests: `ReaderOperandDisplayTests` (table over the commands, GNU 9.4 oracle).
+to "No such file or directory"). Where GNU names the file with `quotef` (`OperandDisplay.QuotesNames`: cat, wc,
+sort, md5sum, ...), `Rewrite` also quotes a name the shell would need quoted, and the empty name
+(`cat: '*.zz': ...`, `cat: '': ...`); grep, sed and gzip print it bare, as GNU does. Tests:
+`ReaderOperandDisplayTests` (table over the commands, GNU 9.4 oracle).
 
 **One file, two spellings.** The table maps a resolved path to ONE typed name, the latest remembered, so a name
 recovered from a path is wrong when two operands name one file (`wc ./f f`). A cmdlet therefore names its operands

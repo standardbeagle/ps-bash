@@ -1,0 +1,88 @@
+PSBASH-ORACLE-CASSETTE v1
+bash-version: 5.2.21(1)-release
+exit-code: 0
+script-length: 315
+stdout-length: 3074
+stderr-length: 0
+==== SCRIPT ====
+d=$(mktemp -d); cd "$d" || exit; echo x > f; for op in 'a*' 'b? c' '[x]' ''; do for c in cat nl uniq fold expand unexpand paste 'cut -c1' sort od 'comm f' 'join f' base64 md5sum sha256sum 'grep x' 'sed p' stat; do $c "$op"; done; done 2>&1; wc 'a*' 2>&1; LC_ALL=C.UTF-8 find 'a*' nofile '' 2>&1; cd / && rm -rf "$d"
+==== STDOUT ====
+cat: 'a*': No such file or directory
+nl: 'a*': No such file or directory
+uniq: 'a*': No such file or directory
+fold: 'a*': No such file or directory
+expand: 'a*': No such file or directory
+unexpand: 'a*': No such file or directory
+paste: 'a*': No such file or directory
+cut: 'a*': No such file or directory
+sort: cannot read: 'a*': No such file or directory
+od: 'a*': No such file or directory
+comm: 'a*': No such file or directory
+join: 'a*': No such file or directory
+base64: 'a*': No such file or directory
+md5sum: 'a*': No such file or directory
+sha256sum: 'a*': No such file or directory
+grep: a*: No such file or directory
+sed: can't read a*: No such file or directory
+stat: cannot statx 'a*': No such file or directory
+cat: 'b? c': No such file or directory
+nl: 'b? c': No such file or directory
+uniq: 'b? c': No such file or directory
+fold: 'b? c': No such file or directory
+expand: 'b? c': No such file or directory
+unexpand: 'b? c': No such file or directory
+paste: 'b? c': No such file or directory
+cut: 'b? c': No such file or directory
+sort: cannot read: 'b? c': No such file or directory
+od: 'b? c': No such file or directory
+comm: 'b? c': No such file or directory
+join: 'b? c': No such file or directory
+base64: 'b? c': No such file or directory
+md5sum: 'b? c': No such file or directory
+sha256sum: 'b? c': No such file or directory
+grep: b? c: No such file or directory
+sed: can't read b? c: No such file or directory
+stat: cannot statx 'b? c': No such file or directory
+cat: '[x]': No such file or directory
+nl: '[x]': No such file or directory
+uniq: '[x]': No such file or directory
+fold: '[x]': No such file or directory
+expand: '[x]': No such file or directory
+unexpand: '[x]': No such file or directory
+paste: '[x]': No such file or directory
+cut: '[x]': No such file or directory
+sort: cannot read: '[x]': No such file or directory
+od: '[x]': No such file or directory
+comm: '[x]': No such file or directory
+join: '[x]': No such file or directory
+base64: '[x]': No such file or directory
+md5sum: '[x]': No such file or directory
+sha256sum: '[x]': No such file or directory
+grep: [x]: No such file or directory
+sed: can't read [x]: No such file or directory
+stat: cannot statx '[x]': No such file or directory
+cat: '': No such file or directory
+nl: '': No such file or directory
+uniq: '': No such file or directory
+fold: '': No such file or directory
+expand: '': No such file or directory
+unexpand: '': No such file or directory
+paste: '': No such file or directory
+cut: '': No such file or directory
+sort: cannot read: '': No such file or directory
+od: '': No such file or directory
+comm: '': No such file or directory
+join: '': No such file or directory
+base64: '': No such file or directory
+md5sum: '': No such file or directory
+sha256sum: '': No such file or directory
+grep: : No such file or directory
+sed: can't read : No such file or directory
+stat: cannot statx '': No such file or directory
+wc: 'a*': No such file or directory
+find: ‘a*’: No such file or directory
+find: ‘nofile’: No such file or directory
+find: ‘’: No such file or directory
+
+==== STDERR ====
+
