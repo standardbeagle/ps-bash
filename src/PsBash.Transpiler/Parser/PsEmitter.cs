@@ -10525,7 +10525,7 @@ public static partial class PsEmitter
                 ? PsBuild.DescriptorStdinScope(EmitArgWord(inputRedirect.Target), body, "__psbash_fdin_prev" + _unitNameSalt + (++_evalStdinSeq))
                 : opensByName
                     ? PsBuild.FileStdinScopeBody(PsBuild.InputRedirectPath, body, "__psbash_fin_prev" + _unitNameSalt + (++_evalStdinSeq))
-                    : PsBuild.StdinScope(body));
+                    : PsBuild.StdinScope(body, "__psbash_stdin_prev" + _unitNameSalt + (++_evalStdinSeq)));
         sb.Append(" }");
         int tailStart = sb.Length;
         WithFdPrelude(redirects, null, () => AppendRedirectTail(sb, tailRedirects));
@@ -10542,7 +10542,7 @@ public static partial class PsEmitter
             // `while read l; do ...; done <&5`: the body's stdin is descriptor 5, which must be open
             // (PsBuild.DescriptorInputGuard). The body already reads the descriptor lazily via DescriptorStdinScope.
             result = PsBuild.DescriptorInputGuard(inFd, result, InputFailTail(redirects, inputRedirect),
-                dotSourced: false, clearsNested: !tailReports);
+                dotSourced: true, clearsNested: !tailReports);
         }
         else if (inputRedirect is not null && !IsDescriptorInput(inputRedirect))
         {
@@ -10550,7 +10550,7 @@ public static partial class PsEmitter
             // /dev/null maps to $null; `Get-Content $null` errors. Its stdin is EMPTY (EOF), which
             // for a stdin scope must still replace any outer pipe, so feed it nothing explicitly.
             if (inTarget != "$null")
-                result = PsBuild.InputRedirectGuard(inTarget, opensByName ? result : $"Invoke-BashCat {inTarget} -RawStdinBytes | {result}",
+                result = PsBuild.SimpleInputRedirectGuard(inTarget, opensByName ? result : $"Invoke-BashCat {inTarget} -RawStdinBytes | {result}",
                     InputFailTail(redirects, inputRedirect), clearsNested: !tailReports);
             else if (stdinScope)
                 result = $"@() | {result}";
