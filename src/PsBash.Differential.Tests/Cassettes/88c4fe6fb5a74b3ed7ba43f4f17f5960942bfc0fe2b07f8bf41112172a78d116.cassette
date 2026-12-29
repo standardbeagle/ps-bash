@@ -1,0 +1,16 @@
+PSBASH-ORACLE-CASSETTE v1
+bash-version: 5.2.21(1)-release
+exit-code: 0
+script-length: 121
+stdout-length: 46
+stderr-length: 12
+==== SCRIPT ====
+s() { echo "err-$1" >&2; shift; echo "$@"; }; echo $(s 1 a) 2>&1 | sed 's/^/P:/'; cat $(s 2 missing) 2>&1 | sed 's/^/P:/'
+==== STDOUT ====
+P:a
+P:cat: missing: No such file or directory
+
+==== STDERR ====
+err-1
+err-2
+
