@@ -67,8 +67,9 @@ public static partial class PsBuild
     /// `a=z` / `a+=z` where a may be an array: an array (or associative array) takes the value as element 0 (key "0");
     /// otherwise <paramref name="scalarWrite"/>, the ordinary scalar assignment, runs.
     /// </summary>
-    public static string WriteElementZeroOrScalar(string arrayVar, string value, bool append, string scalarWrite, bool integer)
-        => "if (" + arrayVar + " -is [System.Collections.IList] -or " + arrayVar + " -is [System.Collections.IDictionary]) { "
+    public static string WriteElementZeroOrScalar(string arrayVar, string value, bool append, string scalarWrite, bool integer, bool scopeZero = false) =>
+        (scopeZero ? "$__psbLa = (Get-Variable -Name " + SingleQuote(arrayVar[1..]) + " -Scope 0 -ErrorAction Ignore).Value; " : "")
+        + "if (" + (scopeZero ? "$__psbLa" : arrayVar) + " -is [System.Collections.IList] -or " + (scopeZero ? "$__psbLa" : arrayVar) + " -is [System.Collections.IDictionary]) { "
            + SetElement(arrayVar, "'0'", "(" + value + ")", append, integer) + " } else { " + scalarWrite + " }";
 
     /// <summary>

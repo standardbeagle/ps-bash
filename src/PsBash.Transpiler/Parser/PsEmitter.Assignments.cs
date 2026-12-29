@@ -405,6 +405,7 @@ public static partial class PsEmitter
                 sb.Append(PsBuild.RunTimeLocal(pair.Name, keepsValue: pair.Value is not null, inWrittenFunction: writtenLocal));
                 if (pair.Value is not null)
                 {
+                    int localStart = sb.Length;
                     sb.Append($"; $env:{pair.Name} = ");
                     string localAssigned = EmitAssignmentValue(pair.Value);
                     // `local s+=x` appends to the value already there (the caller's, or this function's earlier one).
@@ -413,6 +414,19 @@ public static partial class PsEmitter
                         : pair.Op == AssignOp.PlusEqual
                             ? "$__psbashLocBase + (" + localAssigned + ")"
                             : CaseAttr(pair.Name, localAssigned));
+                    bool localArrayCheck = (_functionDepth > 0 || _evalLocalArrays) && IsValidVarName(pair.Name)
+                        && ResolveNameref(pair.Name) == pair.Name && !PowerShellOwnedVariables.Contains(pair.Name)
+                        && (cmd.IsIndexed || _arrayVars?.Contains(pair.Name) == true && _functionLocalNames?.Contains(pair.Name) == true);
+                    if (localArrayCheck)
+                    {
+                        if (cmd.IsIndexed) _arrayVars?.Add(pair.Name);
+                        string elemVal = pair.Op == AssignOp.Equal ? CaseAttr(pair.Name, localAssigned) : localAssigned;
+                        string fallback = cmd.IsIndexed
+                            ? "$__psbLv = (" + elemVal + "); $" + pair.Name + " = @(); " + PsBuild.SetElement("$" + pair.Name, "'0'", "($__psbLv)", pair.Op == AssignOp.PlusEqual, IsIntegerArray(pair.Name))
+                            : sb.ToString(localStart + 2, sb.Length - localStart - 2);
+                        sb.Length = localStart;
+                        sb.Append("; ").Append(PsBuild.WriteElementZeroOrScalar("$" + pair.Name, elemVal, pair.Op == AssignOp.PlusEqual, fallback, IsIntegerArray(pair.Name), scopeZero: true));
+                    }
                 }
                 // `local -i n`: declare -p shows the letters (VarFrameStack puts the caller's back at the return).
                 if (cmd.Attrs is { } localAttrs)
@@ -420,7 +434,7 @@ public static partial class PsEmitter
                         sb.Append("; [PsBash.Cmdlets.BashShellState]::MarkAttribute(").Append(PsBuild.SingleQuote(pair.Name)).Append(", '").Append(letter).Append("')");
                 // An array of the name may be the caller's: this local hides it, and an array write finds the function's own.
                 // After the value, which may still read the caller's (`local w=${w[k]}`).
-                if (KindIsUnsure(pair.Name) && !PowerShellOwnedVariables.Contains(pair.Name))
+                if ((KindIsUnsure(pair.Name) || _arrayVars?.Contains(pair.Name) == true) && !PowerShellOwnedVariables.Contains(pair.Name))
                     sb.Append("; ").Append(PsBuild.OwnArrayVariable(pair.Name));
                 else (_localsWithoutArray ??= new HashSet<string>(VarNameKeys)).Add(pair.Name);
                 continue;
