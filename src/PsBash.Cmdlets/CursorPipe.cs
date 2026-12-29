@@ -47,7 +47,7 @@ internal sealed class CursorPipe : IStdinTap
     private readonly object _lock = new();
     // One shell reader at a time takes a whole line (two `read`s, the job's and the shell's, never interleave bytes).
     private readonly object _readLock = new();
-    // Records the shell put back (or Count looked at) ahead of the pipe's bytes.
+    // Lines the shell put back (or Count looked at) ahead of the pipe's bytes: a take gets one line, as from the pipe.
     private readonly LinkedList<object> _front = new();
     private int _holders = 1;
     private int _readers;
@@ -216,16 +216,8 @@ internal sealed class CursorPipe : IStdinTap
         {
             lock (_readLock)
             {
-                lock (_lock)
-                {
-                    if (_front.First is { } first)
-                    {
-                        record = first.Value;
-                        _front.RemoveFirst();
-                        return true;
-                    }
-                }
-                return ReadLine(out record);
+                // Another reader can put lines back while this one waits in the pipe: look again at its end.
+                return TakeFront(out record) || ReadLine(out record) || TakeFront(out record);
             }
         }
         finally { ExitRead(); }
@@ -238,9 +230,8 @@ internal sealed class CursorPipe : IStdinTap
         {
             lock (_readLock)
             {
-                lock (_lock)
-                    if (_front.First is not null) return true;
-                if (!ReadLine(out var record)) return false;
+                if (HasFront()) return true;
+                if (!ReadLine(out var record)) return HasFront(); // put back while this read waited in the pipe
                 lock (_lock) _front.AddLast(record!);
                 return true;
             }
@@ -248,13 +239,30 @@ internal sealed class CursorPipe : IStdinTap
         finally { ExitRead(); }
     }
 
+    private bool HasFront()
+    {
+        lock (_lock) return _front.First is not null;
+    }
+
+    private bool TakeFront(out object? record)
+    {
+        lock (_lock)
+        {
+            record = _front.First?.Value;
+            if (record is null) return false;
+            _front.RemoveFirst();
+            return true;
+        }
+    }
+
     bool IStdinTap.TryPushFront(IList<object> items)
     {
+        var lines = items.SelectMany(item => NativeStdinBridge.Records(BashRuntime.WrittenBytes(item))).ToList();
         lock (_lock)
         {
             while (_state == State.Closing) Monitor.Wait(_lock);
             if (_state == State.Closed) return false;
-            for (int i = items.Count - 1; i >= 0; i--) _front.AddFirst(items[i]);
+            for (int i = lines.Count - 1; i >= 0; i--) _front.AddFirst(lines[i]);
             return true;
         }
     }

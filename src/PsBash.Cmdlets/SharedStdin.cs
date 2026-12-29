@@ -77,37 +77,46 @@ internal static class SharedStdin
         terminated = true;
         if (stdin is not null && PSObject.AsPSObject(stdin).BaseObject is var b && b is StdinCursor or Queue<object>) stdin = b;
         if (stdin is not (StdinCursor or Queue<object>)) return false;
-        if (!TryTake(stdin, out var item)) return false;
+        if (!TryTakeLine(stdin, out var item)) return false;
         var text = CrLf.ToLf(BashRuntime.GetBashText(item));
         bool unterminated = BashRuntime.IsUnterminated(item);
-        // Join the records that continue an unterminated one until a newline arrives (or the input ends).
-        while (unterminated && text.IndexOf('\n') < 0 && TryTake(stdin, out var next))
+        // Join the records that continue an unterminated one until a line ends (or the input does).
+        while (unterminated && TryTakeLine(stdin, out var next))
         {
             text += CrLf.ToLf(BashRuntime.GetBashText(next));
             unterminated = BashRuntime.IsUnterminated(next);
         }
-        int nl = text.IndexOf('\n');
-        if (nl < 0 && unterminated) terminated = false;
+        terminated = !unterminated;
         // A plain record is a whole line (its boundary is the LF), so a CR it ends in is a CRLF's (CrLf); an unterminated
         // end of input keeps its CR.
-        if (nl < 0 || nl == text.Length - 1)
-        {
-            line = nl < 0 ? text : text.Substring(0, nl);
-            if (terminated) line = CrLf.TrimLineEnd(line);
-            return true;
-        }
-        line = CrLf.TrimLineEnd(text.Substring(0, nl));
-        object rest = BashRuntime.TextRecord(text.Substring(nl + 1), unterminated);
-        switch (stdin)
-        {
-            case StdinCursor c: c.PushFront(new[] { rest }); break;
-            case Queue<object> q:
-                var all = new List<object> { rest };
-                while (q.Count > 0) all.Add(q.Dequeue());
-                foreach (var o in all) q.Enqueue(o);
-                break;
-        }
+        line = terminated ? CrLf.TrimLineEnd(text) : text;
         return true;
+    }
+
+    // The next record up to its first newline; what follows stays in front, in one step with the take (a program can
+    // start beside this read: StdinCursor.TryDequeuePart).
+    private static bool TryTakeLine(object stdin, out object? line)
+    {
+        if (stdin is StdinCursor cursor) return cursor.TryDequeuePart(FirstLine, out line);
+        if (!TryTake(stdin, out line)) return false;
+        (line, var rest) = FirstLine(line!);
+        if (rest is null) return true;
+        var q = (Queue<object>)stdin;
+        var all = new List<object> { rest };
+        while (q.Count > 0) all.Add(q.Dequeue());
+        foreach (var o in all) q.Enqueue(o);
+        return true;
+    }
+
+    // A record without a newline is taken as it is (it keeps its unterminated flag); else its first line, as a plain record.
+    private static (object Taken, object? Left) FirstLine(object record)
+    {
+        var text = CrLf.ToLf(BashRuntime.GetBashText(record));
+        int nl = text.IndexOf('\n');
+        if (nl < 0) return (record, null);
+        if (nl == text.Length - 1) return (text[..nl], null);
+        var rest = text[(nl + 1)..];
+        return (text[..nl], BashRuntime.IsExactBytes(record) ? BashRuntime.BytesRecord(rest) : BashRuntime.TextRecord(rest, unterminated: false));
     }
 
     /// <summary>
