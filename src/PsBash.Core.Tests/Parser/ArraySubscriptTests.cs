@@ -62,6 +62,31 @@ public class ArraySubscriptTests
         Assert.DoesNotContain("b']", ps, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void Transpile_ScalarWordOrVarSubscript_EvaluatesSubscriptOnceAndFallsBackToScalar()
+    {
+        string wordPs = PsEmitter.Transpile("echo \"${s[k]}\"")!;
+        Assert.Contains("$__psbI = ", wordPs, StringComparison.Ordinal);
+        Assert.Contains("elseif ($__psbI -eq 0) { $env:s }", wordPs, StringComparison.Ordinal);
+        Assert.Equal(1, Regex.Matches(wordPs, "Invoke-BashArith").Count);
+
+        string varPs = PsEmitter.Transpile("echo \"${s[$i]}\"")!;
+        Assert.Contains("$__psbI = ", varPs, StringComparison.Ordinal);
+        Assert.Contains("elseif ($__psbI -eq 0) { $env:s }", varPs, StringComparison.Ordinal);
+        Assert.Equal(1, Regex.Matches(varPs, "Invoke-BashArith").Count);
+    }
+
+    [Theory]
+    [InlineData("echo \"${m[a.b]}\"")]
+    [InlineData("echo \"${BASH_REMATCH[k]}\"")]
+    [InlineData("echo \"${BASH_VERSINFO[k]}\"")]
+    [InlineData("echo \"${FUNCNAME[k]}\"")]
+    public void Transpile_NonArithKeyOrSpecialArray_KeepsNullSafeArrayOnlyForm(string bash)
+    {
+        string ps = PsEmitter.Transpile(bash)!;
+        Assert.DoesNotContain("$__psbI", ps, StringComparison.Ordinal);
+    }
+
     // GUARD: the subscript of a `NAME[...]=` word or a `[KEY]=` element is found by BashLexer.SubscriptClose only. A
     // search for `]=` (a string literal "]=", or a regex `...+\]=`) in transpiler code is a quote-blind second reader.
     [Fact]

@@ -78,5 +78,10 @@ public class ArraySubscriptWordTests
         s4=''; k0=0; echo "6 ${s4[k0]-def}|${s4[k0]:-def}|${u4[k0]-def}|${u4[k0]:-def}"
         s5=abc; echo "7 ${#s5[k]}|${#s5[k0]}"
         declare -A w8=([k]=outer); f8() { local w8=v; echo "8 $w8|${w8[k]}"; }; f8; echo "8o ${w8[k]}"
+        kn=-1; echo "9 ${s[-1]}|${s[kn]}|${s[-1]-def}|${s[kn]:-def}"
+        unset u5; echo "10 ${u5[k]}|${u5[0]}|${u5[$i]}|${u5[1]}|${u5[-1]}"
+        ( set -u; s6=hi; k=0; echo "11 ${s6[k]}|${u6[k]-def}|${u6[k]:-def}" )
+        a=(x y); sp=([2]=p [5]=q); declare -A am=([k]=v [-1]=neg [a.b]=dot)
+        echo "12 ${a[1]}|${a[-1]}|${sp[5]}|${sp[-1]}|${am[k]}|${am[-1]}|${am[a.b]}"
         """);
 }
