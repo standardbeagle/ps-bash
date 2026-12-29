@@ -179,8 +179,11 @@ public sealed class InvokeBashWhichCommand : BashCmdlet
         }
         if (value is null) return null;
         if (OperatingSystem.IsWindows()) value = PsBash.Core.ExecutableLookup.ToWindowsPathList(value);
-        var dirs = value.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        var processDirs = PsBash.Core.ExecutableLookup.PathDirectories();
-        return dirs.SequenceEqual(processDirs) ? null : dirs;
+        var dirs = Split(value);
+        // Not ExecutableLookup.PathDirectories(): in a host's session that is the session's PATH, never different from it.
+        return dirs.SequenceEqual(Split(PsBash.Core.ProcessScalars.Get("PATH") ?? "")) ? null : dirs;
+
+        static string[] Split(string path)
+            => path.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
     }
 }
