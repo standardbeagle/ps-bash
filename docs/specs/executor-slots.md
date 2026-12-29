@@ -33,7 +33,9 @@ path would overflow: only under an explicit endpoint or a chosen session name, s
   run on that ticket's **overflow slot** `-x<MaxExecSlots+1+i>` (`IpcTransportFactory.OverflowSlot`): a slot daemon
   like the others (session anchor, 60 s idle window), so the next overflow command reuses it warm. Only the ticket
   holder sends it commands; BUSY there is the previous holder's command still stopping, so the launcher waits on it.
-  Otherwise go round again. Memory bound per session: 7 slot hosts + the ticket cap. A slot host is ~70-150 MB
+  Otherwise go round again. A slot whose busy host is of another release is passed over at once, and from the last slot on
+  that means an overflow slot without the grace or, with no ticket free, a private host: until the old hosts have finished,
+  a session can hold more hosts than the bound that follows. Memory bound per session: 7 slot hosts + the ticket cap. A slot host is ~70-150 MB
   private fresh and can grow toward ~840 MB warm, capped by `HostMemoryGuard`. REGRESSION: going round was the only
   option, so six long builds made every further `bash -c` wait minutes. REGRESSION: the overflow then ran on a
   private host started and killed for the one command (~3 CPU-seconds, ~5 s of wall each); one Claude session running

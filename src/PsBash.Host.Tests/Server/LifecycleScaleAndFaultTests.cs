@@ -577,10 +577,11 @@ public sealed class LifecycleScaleAndFaultTests
 
     /// <summary>
     /// A host one protocol version behind (same build identity: a dev rebuild, or the release before the BODY:
-    /// framing) answers the health frame with its own payload. The launcher must classify it Obsolete, ask it to shut
-    /// down and go on to spawn a replacement (here a missing binary, so StartAsync throws "binary not found"), and
-    /// must never send it a Command: an old host runs each <c>BODY:&lt;base64&gt;</c> line as bash text. With a sidecar
-    /// the optimistic fast path must not trust it either (the sidecar names the old protocol); without one, the health
+    /// framing) answers the health frame with its own payload. The launcher must classify it Obsolete, ask for its
+    /// lease (this one gives no answer a host with executor slots would), ask it to shut down and go on to spawn a
+    /// replacement (here a missing binary, so StartAsync throws "binary not found"), and must never send it our command:
+    /// an old host runs each <c>BODY:&lt;base64&gt;</c> line as bash text. With a sidecar the optimistic
+    /// fast path must not trust it either (the sidecar names the old protocol); without one, the health
     /// payload alone decides.
     /// </summary>
     [Theory]
@@ -592,7 +593,7 @@ public sealed class LifecycleScaleAndFaultTests
         using var env = ProcessEnv.Set(IpcTransportFactory.EndpointEnvVar, spec);
 
         int oldProtocol = HostProtocol.ProtocolVersion - 1;
-        var requests = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        var requests = new System.Collections.Concurrent.ConcurrentQueue<Mode>();
         using var shutDown = new ManualResetEventSlim();
         using var fakeCts = new CancellationTokenSource();
         Task? fakeTask = null;
@@ -623,7 +624,7 @@ public sealed class LifecycleScaleAndFaultTests
                         s = await transport.AcceptAsync(fakeCts.Token);
                         if (shutDown.IsSet) continue; // gone: close without an answer
                         var mode = await HostProtocol.ReadRequestAsync(s, fakeCts.Token);
-                        requests.Enqueue(mode.GetType().Name);
+                        requests.Enqueue(mode);
                         if (mode is Mode.Shutdown) shutDown.Set();
                         else if (mode is Mode.Health)
                             await HostProtocol.WriteResponseLineAsync(
@@ -647,11 +648,10 @@ public sealed class LifecycleScaleAndFaultTests
                 await ipc.ExecuteAsync("echo reached-the-old-host", startCts.Token);
             });
 
-            var seen = string.Join(",", requests);
             Assert.Contains("binary not found", ex.Message); // went on to spawn the replacement
-            Assert.Contains(nameof(Mode.Health), seen);
-            Assert.Contains(nameof(Mode.Shutdown), seen);
-            Assert.DoesNotContain(nameof(Mode.Command), seen);
+            Assert.Contains(requests, r => r is Mode.Health);
+            Assert.Contains(requests, r => r is Mode.Shutdown);
+            Assert.All(requests.OfType<Mode.Command>(), c => Assert.Equal(HostRetire.HoldBody, c.Body)); // the claim only
         }
         finally
         {
