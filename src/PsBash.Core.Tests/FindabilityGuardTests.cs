@@ -40,7 +40,7 @@ public class FindabilityGuardTests
             return;
         }
 
-        // The index is the findability surface for specs (keeps CLAUDE.md small per Finding A);
+        // The index is the findability surface for specs (keeps AGENTS.md small per Finding A);
         // every spec must appear in it so none becomes an orphan.
         var indexPath = Path.Combine(specsDir, "README.md");
         Assert.True(File.Exists(indexPath), "docs/specs/README.md index is missing.");
@@ -58,13 +58,14 @@ public class FindabilityGuardTests
     }
 
     [Fact]
-    public void CodeMap_ExistsAndIsReferencedFromClaudeMd()
+    public void CodeMap_ExistsAndIsLoadedThroughAgentsMd()
     {
         var root = RepoRoot();
         Assert.True(File.Exists(Path.Combine(root, "CODE_MAP.md")),
             "CODE_MAP.md is missing — it is the top-of-context navigation index.");
-        var claude = File.ReadAllText(Path.Combine(root, "CLAUDE.md"));
-        Assert.Contains("CODE_MAP.md", claude, StringComparison.Ordinal);
+        // Claude reads CLAUDE.md, which imports AGENTS.md, which imports the map.
+        Assert.Contains("@AGENTS.md", File.ReadAllText(Path.Combine(root, "CLAUDE.md")), StringComparison.Ordinal);
+        Assert.Contains("@CODE_MAP.md", File.ReadAllText(Path.Combine(root, "AGENTS.md")), StringComparison.Ordinal);
     }
 
     [Fact]
