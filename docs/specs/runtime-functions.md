@@ -456,6 +456,21 @@ foreach ($filePath in (Resolve-BashGlob -Paths $operands)) {
 `Resolve-BashGlob` expands `*` and `?` patterns and resolves relative paths against
 PowerShell's `$PWD`.
 
+### Transpiler types in `PsBash.psm1`
+
+In a plain PowerShell session (`Import-Module PsBash`, which is how Pester runs) `PsBash.Transpiler.dll` is not loaded until
+a cmdlet calls into it, and PowerShell never looks in the module's folder for a type literal. Until then
+`[PsBash.Core.Parser.X, PsBash.Transpiler]` throws "Unable to find type", even with the DLL beside the module. In the host the
+assembly is always loaded, so tests that go through the host do not show the fault. Code that can run first therefore does
+one of these:
+
+- calls a forwarder in `[PsBash.Cmdlets.BashRuntime]`, which loads the transpiler (`NormalizeWindowsPath`);
+- looks the type up with `'PsBash.Core.Parser.X, PsBash.Transpiler' -as [type]`, which gives `$null`, and does without it
+  (`Resolve-BashCommand`).
+
+A literal is right only where the transpiler has already run, such as behind a successful `-as [type]`. Guard:
+`tests/PsBash.Tests.ps1`, "Module in a fresh PowerShell session".
+
 ### Wrapper commands (a command that runs a command by name)
 
 INVARIANT: `command`, `env`, `flock` and a foreground `nohup` run NAME ARGS through ONE runner,

@@ -124,3 +124,18 @@ it. The guards fail on, outside `Platform/`:
 - a `/proc` path or an `ioctl` declaration (`PlatformProbeGuardTests`).
 
 Not yet in `Platform/`: `ps`'s `clkTck = 100`.
+
+## Tests on macOS and on GitHub's machines
+
+A push to a pull request runs nothing on macOS; when it does run is in `CONTRIBUTING.md`, "Checks on a pull request". What
+has broken a test that passed on Linux:
+
+| Difference | Write instead |
+|---|---|
+| BSD `head -c1` reads a whole buffer, so the next reader of the pipe gets nothing | `dd bs=1 count=1` |
+| `true` is `/usr/bin/true`; there is no `/bin/true` | `/usr/bin/true`, or `true` by PATH |
+| `/bin/bash` is 3.2: its "command not found" has no `line 1:` | compare the prefix and the message, not the line number |
+| the system's `sed`, `date`, `stat`, ... are BSD's | a test that compares with a GNU tool runs only where `OperatingSystem.IsLinux()`, with a skip reason |
+
+GitHub's Ubuntu machines have ApacheBench as `/usr/bin/ab` (exit 22), so a test that needs a command that does not exist
+must not call it `ab`.

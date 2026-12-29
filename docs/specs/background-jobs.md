@@ -810,8 +810,8 @@ shell.** That is:
 `command NAME` and `builtin NAME` are judged by NAME (`command cat &` stays in-process, `command cd x &` does not):
 sending `command cat &` to a job host made it read none of the compound's stdin (`echo in | { command cat & wait; }`
 printed nothing). A job that must go to a host now gets the compound's stdin pipe handed to the running host
-(`PipeHandoff`, `stdio-messaging.md` §4.7): `seq 3 | { cd / && read a & wait; read b; }` gives b=2, as bash. Still a
-gap on macOS (no handoff there: the job reads end of input).
+(`PipeHandoff`, `stdio-messaging.md` §4.7): `seq 3 | { cd / && read a & wait; read b; }` gives b=2, as bash, on
+macOS too.
 
 Writing a scalar or an array is not on the list. An in-process job's scalars are its own copy (§3, `ScalarOverlay`)
 and its arrays are globals of its own runspace, so an assignment, `FOO=1 prog`, a loop variable, `${x=1}`,
