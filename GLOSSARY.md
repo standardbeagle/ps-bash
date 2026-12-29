@@ -26,7 +26,7 @@ A pipeline of text commands that runs as one compiled loop over lines, with no o
 - Avoid: fused lane, compiled lane, fast path. The compiled plan lane is a design that would follow it, not another name for it.
 
 **PowerShell fallback**
-Running a text that does not parse as bash as PowerShell instead. It is the only way bash input becomes PowerShell unchanged (`PowerShellFallback`).
+Running a text as PowerShell when it does not parse as bash and clearly looks like PowerShell. Nothing else a script holds is ever run as PowerShell code (`PowerShellFallback`).
 - Avoid: raw mode, bypass.
 
 ## Commands and what flows between them
