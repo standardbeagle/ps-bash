@@ -23,8 +23,10 @@ namespace PsBash.Cmdlets;
 /// <para><b>Semantics are Set-Location's, unchanged.</b> Arguments are splatted through verbatim,
 /// so <c>cd</c> (home), <c>cd -</c> / <c>cd +</c>, <c>cd ~</c>, and named forms like
 /// <c>cd -LiteralPath 'weird[1]'</c> all behave exactly as they did when <c>cd</c> was the bare
-/// alias. A failed move (missing directory) propagates PowerShell's own error and, having not
-/// moved, syncs nothing.</para>
+/// alias. A failed move (missing directory) writes the bash-style error
+/// (<c>cd: OPERAND: No such file or directory</c>) through the cmdlet, sets the status to 1
+/// (<c>$?</c> false, <c>$LASTEXITCODE</c> 1, as bash's <c>cd</c> does), and, having not moved,
+/// syncs nothing.</para>
 /// </remarks>
 [Cmdlet(VerbsLifecycle.Invoke, "BashCd")]
 public sealed class InvokeBashCdCommand : BashCmdlet
@@ -52,9 +54,32 @@ public sealed class InvokeBashCdCommand : BashCmdlet
             return;
         }
         var here = SessionDirectory.Here(SessionState);
-        InvokeCommand.InvokeScript("param($a) Set-Location @a", new object[] { args });
 
-        // Only reached when the move succeeded — a throwing Set-Location propagates above. Set-Location also enters a
+        // Capture Set-Location's error stream instead of letting it print PowerShell's own
+        // error: a failed move is a non-terminating error of the inner script, so without
+        // this the cmdlet reported success ($? true, $LASTEXITCODE 0) for a cd that went
+        // nowhere (issue #30). The captured record becomes the bash-style error below.
+        var failures = new List<ErrorRecord>();
+        try
+        {
+            foreach (var record in InvokeCommand.InvokeScript(
+                         "param($a) Set-Location @a" + InnerCommand.ErrorCapture(this), new object[] { args }))
+            {
+                if (record?.BaseObject is ErrorRecord error) failures.Add(error);
+            }
+        }
+        catch (Exception ex) when (!FileSystemHelpers.IsPipelineStop(ex))
+        {
+            // A terminating failure (for example -ErrorAction Stop among the operands).
+            failures.Add(new ErrorRecord(ex, "BashCdFailed", ErrorCategory.NotSpecified, operand));
+        }
+        if (failures.Count > 0)
+        {
+            FileSystemHelpers.WriteBashError(this, FailureMessage(operand, failures[0]));
+            return;
+        }
+
+        // Only reached when the move succeeded. Set-Location also enters a
         // directory the OS refuses as a working directory: go back, or relative names would mean two places.
         if (before is not null && InvokeBashPushdCommand.LogicalLocation(this) is { } now && WorkingDirectory.TryEnter(now) is { } refused)
         {
@@ -94,5 +119,22 @@ public sealed class InvokeBashCdCommand : BashCmdlet
             SessionState.PSVariable.Set("global:__PsBashCwd", full);
         }
         InvokeBashPushdCommand.PublishMove(before, full);
+    }
+
+    /// <summary>The bash-style diagnostic for a failed move: <c>cd: OPERAND: REASON</c>, with the
+    /// reason bash gives for the common cases and Set-Location's own message otherwise.</summary>
+    private string FailureMessage(string? operand, ErrorRecord failure)
+    {
+        if (operand is "-") return "cd: OLDPWD not set";
+        if (operand is not null and not "+")
+        {
+            string? full = null;
+            try { full = SessionState.Path.GetUnresolvedProviderPathFromPSPath(operand); }
+            catch { /* a provider path with no filesystem spelling: fall through to the message */ }
+            if (full is not null && !Directory.Exists(full))
+                return $"cd: {operand}: {(File.Exists(full) ? "Not a directory" : "No such file or directory")}";
+        }
+        var message = failure.Exception?.Message ?? failure.ToString();
+        return operand is null ? $"cd: {message}" : $"cd: {operand}: {message}";
     }
 }

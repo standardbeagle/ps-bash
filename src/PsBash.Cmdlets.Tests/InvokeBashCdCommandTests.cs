@@ -1,3 +1,4 @@
+using System.Linq;
 using Xunit;
 
 namespace PsBash.Cmdlets.Tests;
@@ -91,6 +92,23 @@ public class InvokeBashCdCommandTests : IClassFixture<SharedPwshFixture>, IDispo
         var result = RunOneShot("cd 'no-such-dir' -ErrorAction SilentlyContinue");
 
         AssertBothHalves(_dir, result);
+    }
+
+    [Fact]
+    public void Cd_MissingDirectory_ReportsFailureLikeBash()
+    {
+        // Issue #30: a failed move printed PowerShell's error but reported success
+        // ($? true, $LASTEXITCODE 0). Bash's cd exits 1 with its own diagnostic.
+        var q = _dir.Replace("'", "''");
+        var pwsh = _fixture.AcquireFresh();
+        var result = pwsh.AddScript(
+            $"[System.Environment]::CurrentDirectory = '{q}'; Set-Location -LiteralPath '{q}'; " +
+            "$global:LASTEXITCODE = 0; cd 'no-such-dir' 2>&1 | Out-String; " +
+            "\"status=$LASTEXITCODE\"").Invoke();
+
+        var text = string.Join("\n", result.Select(r => r?.ToString() ?? string.Empty));
+        Assert.Contains("cd: no-such-dir: No such file or directory", text);
+        Assert.Contains("status=1", text);
     }
 
     /// <summary>
