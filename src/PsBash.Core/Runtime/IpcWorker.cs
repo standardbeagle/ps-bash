@@ -300,7 +300,33 @@ public sealed class IpcWorker : IWorker
         await SpawnAndWaitAsync(ct).ConfigureAwait(false);
     }
 
+    /// <summary>
+    /// Settles on an endpoint where a host of our build answers, starting one where none does. A slot whose host is of
+    /// another build or protocol and runs someone's command is passed over: that host finishes, a later launcher retires
+    /// it, and our command is never sent there (it could be idle by then, and an older protocol reads a request
+    /// differently). Past the last slot: an overflow slot of our own ticket, and past that a private host.
+    /// </summary>
     private async Task EnsureHostReachableAsync(CancellationToken ct)
+    {
+        while (!await TryReachHostAsync(ct).ConfigureAwait(false))
+        {
+            if (_overflowTicket is not null)
+            {
+                await MoveToPrivateHostAsync(ct).ConfigureAwait(false);
+                return;
+            }
+            if (_slot >= IpcTransportFactory.MaxExecSlots)
+            {
+                await MoveToOverflowOrPrivateHostAsync(ct).ConfigureAwait(false);
+                return;
+            }
+            _slot++;
+            (_scheme, _endpoint) = IpcTransportFactory.ResolveSlotEndpoint(_scheme, _baseEndpoint, _slot);
+        }
+    }
+
+    /// <summary>Reaches or starts a host of our build at the current endpoint; false when another build's busy host has it.</summary>
+    private async Task<bool> TryReachHostAsync(CancellationToken ct)
     {
         // 0) OPTIMISTIC LOCAL REUSE (A). If the sidecar names a LIVE process
         // running OUR build, skip the health round-trip entirely — the command's
@@ -321,18 +347,18 @@ public sealed class IpcWorker : IWorker
         if (ShouldReuseLocally(localMeta, _hostBinaryPath))
         {
             _cachedHostPid = localMeta!.Pid; // (B) skip the per-command sidecar re-read
-            return;
+            return true;
         }
 
         // 1) Probe the canonical socket. If a compatible host answers the health
         // handshake, reuse it. A host that answers but is Starting is waited out;
         // an obsolete (protocol/build mismatch) host is handled under the spawn
-        // lock below (graceful shutdown → replace).
+        // lock below (retired and replaced once idle, passed over while busy).
         var initial = await CheckHealthAsync(TimeSpan.FromMilliseconds(750), ct).ConfigureAwait(false);
         if (initial == HostHealthState.Healthy && CurrentHostMatchesLauncher())
-            return;
+            return true;
         if (initial == HostHealthState.Starting && await WaitForHealthyAsync(ct).ConfigureAwait(false))
-            return;
+            return true;
 
         // 2) No reusable host answered. Single-flight the spawn: when N launchers
         // race from cold, exactly ONE runs the classify→graceful→retire→spawn path
@@ -351,8 +377,7 @@ public sealed class IpcWorker : IWorker
                 if (spawnLock is not null)
                 {
                     // We hold the spawn right — run the full replace-or-spawn path.
-                    await SpawnOrReplaceHostAsync(ct).ConfigureAwait(false);
-                    return;
+                    return await SpawnOrReplaceHostAsync(ct).ConfigureAwait(false);
                 }
                 if (lockUnavailable)
                 {
@@ -360,8 +385,7 @@ public sealed class IpcWorker : IWorker
                     // No lock-holder will ever appear, so waiting-for-winner below would
                     // hang forever with a misleading error. Degrade to an unguarded
                     // spawn — never worse than the pre-lock behavior.
-                    await SpawnOrReplaceHostAsync(ct).ConfigureAwait(false);
-                    return;
+                    return await SpawnOrReplaceHostAsync(ct).ConfigureAwait(false);
                 }
             }
 
@@ -369,7 +393,7 @@ public sealed class IpcWorker : IWorker
             // up instead of spawning our own; reuse the moment it answers healthy.
             var state = await CheckHealthAsync(TimeSpan.FromMilliseconds(750), ct).ConfigureAwait(false);
             if (state == HostHealthState.Healthy && CurrentHostMatchesLauncher())
-                return;
+                return true;
 
             // The lock holder's host is the one starting: wait on while it is (PendingHostSpawn names it).
             if (!deadline.Continue(() => HostStartupDeadline.CpuOf(PendingHostSpawn.TryRead(_endpoint))))
@@ -425,12 +449,13 @@ public sealed class IpcWorker : IWorker
     /// The spawn/replace path, run ONLY by the launcher holding the
     /// <see cref="HostSpawnLock"/>. Re-probes under the lock (a prior winner may
     /// have brought a host up while we waited to acquire), then classifies
-    /// ownership, gracefully retires an obsolete host, kills a wedged owned host,
+    /// ownership, retires an idle obsolete host, kills a wedged owned host,
     /// cleans endpoint+sidecar artifacts, and spawns a fresh host. All the
     /// ownership-safety gates from docs/specs/host-lifecycle-contract.md are
     /// preserved — single-flight only ensures one launcher executes them at a time.
+    /// False when an obsolete host runs someone's command: it is left alone, and the caller goes elsewhere.
     /// </summary>
-    private async Task SpawnOrReplaceHostAsync(CancellationToken ct)
+    private async Task<bool> SpawnOrReplaceHostAsync(CancellationToken ct)
     {
         // Re-derive health under the lock. A compatible host that appeared while we
         // waited for the lock means there is nothing to spawn.
@@ -444,17 +469,17 @@ public sealed class IpcWorker : IWorker
                 ? HostHealthState.Healthy
                 : await CheckHealthAsync(TimeSpan.FromMilliseconds(250), ct).ConfigureAwait(false);
         }
-        else if (state == HostHealthState.Unhealthy && await WaitForPendingSpawnAsync(ct).ConfigureAwait(false))
+        else if (state == HostHealthState.Unhealthy)
         {
-            return; // a host a killed launcher started came up; nothing to spawn
+            if (await WaitForPendingSpawnAsync(ct).ConfigureAwait(false))
+                return true; // a host a killed launcher started came up; nothing to spawn
+            // What came up instead may be a host of another build, with someone's command on it by now.
+            state = await CheckHealthAsync(TimeSpan.FromMilliseconds(250), ct).ConfigureAwait(false);
         }
-        // An older build that still answers our health payload speaks our protocol (same frames, same BUSY).
-        bool speaksOurProtocol = false;
         if (state == HostHealthState.Healthy)
         {
-            if (CurrentHostMatchesLauncher()) return;
-            state = HostHealthState.Obsolete; // answered but wrong build/protocol
-            speaksOurProtocol = true;
+            if (CurrentHostMatchesLauncher()) return true;
+            state = HostHealthState.Obsolete; // answered but wrong build
         }
 
         // Classify what cleanup we are allowed to do BEFORE touching anything. The
@@ -477,23 +502,26 @@ public sealed class IpcWorker : IWorker
             decision = HostOwnership.CleanupDecision.SafeArtifactCleanup;
         }
 
-        if (state == HostHealthState.Obsolete && speaksOurProtocol)
+        if (state == HostHealthState.Obsolete)
         {
-            // Retire it only while it runs no one's command (HostRetire). A busy one is left to finish: our command
-            // is refused BUSY there and spills to another slot, and a later launcher retires it once it is idle.
+            // Retire it only while it runs no one's command (HostRetire). The claim is one plain line, which hosts of
+            // every protocol with executor slots read alike. A later launcher retires a busy one once it is idle.
             // REGRESSION: after every install, the first launcher to reach each older-build slot host shut it down and
             // killed it mid-command, ending another agent's long command with exit 125.
-            var outcome = await HostRetire.TryRetireIdleAsync(
-                NewTransport, HostProtocol.DefaultShutdownDeadlineMs, ct).ConfigureAwait(false);
-            if (outcome == HostRetire.Outcome.Busy) return;
-            await WaitForListenerGoneAsync(GetShutdownDeadline(), ct).ConfigureAwait(false);
-        }
-        else if (state == HostHealthState.Obsolete)
-        {
-            // The current host responded — give it a chance to drain and exit
-            // cleanly before we touch the endpoint or spawn a replacement. Bound
-            // the wait so an unresponsive host cannot block startup forever.
-            await TryRequestGracefulShutdownAsync(GetShutdownDeadline(), ct).ConfigureAwait(false);
+            // REGRESSION: a host of another RELEASE (its payload names another build or protocol) was still ended so.
+            switch (await HostRetire.TryRetireIdleAsync(NewTransport, HostProtocol.DefaultShutdownDeadlineMs, ct).ConfigureAwait(false))
+            {
+                case HostRetire.Outcome.Busy:
+                    return false;
+                case HostRetire.Outcome.Retired:
+                    await WaitForListenerGoneAsync(GetShutdownDeadline(), ct).ConfigureAwait(false);
+                    break;
+                case HostRetire.Outcome.Unreachable:
+                    // It answers a health request but not the claim: give it a chance to drain and exit cleanly before
+                    // we touch the endpoint. The wait is bounded, so an unresponsive host cannot block startup forever.
+                    await TryRequestGracefulShutdownAsync(GetShutdownDeadline(), ct).ConfigureAwait(false);
+                    break;
+            }
         }
 
         // Re-probe after graceful attempt.
@@ -534,6 +562,7 @@ public sealed class IpcWorker : IWorker
                 $"ps-bash-host binary not found at '{_hostBinaryPath}'. Cannot start host.");
 
         await SpawnAndWaitAsync(ct).ConfigureAwait(false);
+        return true;
     }
 
     /// <summary>
@@ -1627,10 +1656,11 @@ public sealed class IpcWorker : IWorker
             // A fresh, short probe on a NEW connection. A host that is single-
             // flighted and wedged on our timed-out call cannot answer this either
             // (→ Unhealthy → retire); a concurrent host that is merely busy still
-            // answers (→ Healthy/Starting → leave alone).
+            // answers (→ Healthy/Starting → leave alone), and so does a host of another
+            // build that has taken the endpoint since (→ Obsolete → leave alone).
             var state = await CheckHealthAsync(TimeSpan.FromMilliseconds(750), CancellationToken.None)
                 .ConfigureAwait(false);
-            if (state is HostHealthState.Healthy or HostHealthState.Starting)
+            if (state != HostHealthState.Unhealthy)
                 return;
 
             // PerInvocation's owned host is killed by DisposeAsync; nothing to
@@ -1650,10 +1680,10 @@ public sealed class IpcWorker : IWorker
 
             // Re-probe under the lock before killing. The host may have recovered,
             // or a lock-holder we queued behind may have already replaced it — in
-            // either case a fresh probe now answers healthy and we must not kill it.
+            // either case a fresh probe now answers and we must not kill it.
             var confirm = await CheckHealthAsync(TimeSpan.FromMilliseconds(750), CancellationToken.None)
                 .ConfigureAwait(false);
-            if (confirm is HostHealthState.Healthy or HostHealthState.Starting)
+            if (confirm != HostHealthState.Unhealthy)
                 return;
 
             // Still wedged. Kill the recorded owner if (and only if) we can prove

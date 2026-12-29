@@ -29,11 +29,11 @@ public sealed class HostRetireIntegrationTests
         private readonly CancellationTokenSource _cts = new();
         private Task? _run;
 
-        public LiveHost()
+        public LiveHost(string? endpoint = null)
         {
             var dir = Path.Combine(Path.GetTempPath(), "ps-bash");
             Directory.CreateDirectory(dir);
-            Endpoint = Path.Combine(dir, $"host-retire-{Guid.NewGuid().ToString("N")[..8]}.sock");
+            Endpoint = endpoint ?? Path.Combine(dir, $"host-retire-{Guid.NewGuid().ToString("N")[..8]}.sock");
             _transport = new UnixSocketTransport(Endpoint);
             _pool = new WorkerPool<SdkWorker>(1, 2, SdkWorker.Create);
             Server = new HostServer(_transport, _pool);
@@ -142,12 +142,16 @@ public sealed class HostRetireIntegrationTests
         await host.ShutdownRequestedAsync();
     }
 
-    // The launcher side: a new-build launcher reaching an older-build host that is running someone's command.
+    // The launcher side: a new-build launcher reaching an older-build host that is running someone's command. Its own
+    // command runs on the next slot, never on the old host, even once that is idle.
     [Fact]
-    public async Task Launcher_OlderBuildHostRunningACommand_LeavesItRunning()
+    public async Task Launcher_OlderBuildHostRunningACommand_LeavesItRunning_RunsOnTheNextSlot()
     {
         await using var host = new LiveHost();
+        await using var next = new LiveHost(IpcTransportFactory.ResolveSlotEndpoint(host.Scheme, host.Endpoint, 1).Endpoint);
         await host.StartAsync();
+        await next.StartAsync();
+        await next.WaitUntilWarmAsync();
         using var env = ProcessEnv.Set(IpcTransportFactory.EndpointEnvVar, host.Spec);
         var other = await host.StartLongCommandAsync();
         // After the command starts: the host reaps sidecars it cannot match to a ps-bash-host (this one names testhost).
@@ -160,7 +164,8 @@ public sealed class HostRetireIntegrationTests
                          lifetime: Lifetime.Daemon, ct: startCts.Token))
         {
             Assert.False(host.Server.ShutdownRequested);
-            Assert.Equal(host.Endpoint, launcher.Endpoint);
+            Assert.Equal(next.Endpoint, launcher.Endpoint);
+            Assert.Contains("ours", await launcher.QueryAsync("'ours'", startCts.Token));
         }
 
         var (exit, lines) = await other.WaitAsync(TimeSpan.FromMinutes(1));

@@ -342,18 +342,27 @@ ownership is proven; it must not kill the process.
 ## Retiring a host never interrupts a command
 
 A host runs one command at a time under its execution lease. To retire a host
-that still speaks the current protocol (an older build after an install),
+of another build or another protocol (after an install or an update),
 `HostRetire` first **claims** that lease with a command of its own
 (`Start-Sleep`, sent with an environment block so a busy host refuses it with
 exit 76 instead of queueing it). Only once the host has STARTED the claim is it
 told to shut down; the claim's connection then closes. The only command the
 shutdown can end is the claim. A busy host is left alone:
 
-- **Launcher.** An older-build host that answers our health payload is retired
-  only when the claim succeeds. When it is busy the launcher leaves it running;
-  its command is refused BUSY there and spills to another slot, and a later
-  launcher retires the host once it is idle. A host on another protocol still
-  takes the graceful-shutdown-then-kill path.
+- **Launcher.** Any host that answers `ps-bash-host ...` with another build
+  identity or protocol is asked with the claim first (its body is one plain
+  line, which every protocol with executor slots reads alike), and retired only
+  when the claim succeeds. When it is busy the launcher releases the spawn lock
+  and goes to the next executor slot at once; past the last slot to an overflow
+  slot of its own ticket, and past that to a private host. It never sends its
+  command to such a host, not even to be refused: the host could be idle by
+  then, and protocol 3 runs a `BODY:` line as text. A later launcher retires the
+  host once it is idle. A host that answers the health request but not the claim
+  (nothing within 10 s, or from before executor slots) still takes the
+  graceful-shutdown-then-kill path. A host of another build that answers after
+  our own connection broke or timed out is not taken for a stuck one.
+  Model: `models/races/host-retire-obsolete.kdl`, its states in
+  `models/races/host-retire-obsolete.md`.
 - **Install.** `install-local.ps1` records the old build's daemon hosts before
   it swaps the binaries, then runs `ps-bash host drain --host PID=ENDPOINT ...`,
   which retries each busy host every second until it is idle, up to
@@ -371,7 +380,8 @@ shutdown can end is the claim. A busy host is left alone:
 REGRESSION: the install shut down the canonical host and force-killed every
 other daemon host, and the first new-build launcher to reach each older-build
 slot host shut it down and killed it. Either way, agents' long commands ended
-with exit 125.
+with exit 125. After that was fixed, the launcher still did so to every host of
+another release, because only a rebuild of the same version answers our payload.
 
 ## Concurrency
 
@@ -553,8 +563,8 @@ Steps 1-6 are implemented by `IpcWorker.EnsureHostReachableAsync` (the
   herd — the next launcher's `TryAcquire` simply succeeds. A file handle (unlike
   `System.Threading.Mutex`) is not thread-affine, so it survives the `await` in the
   spawn path.
-- The lock holder runs `SpawnOrReplaceHostAsync` (classify → graceful-retire
-  obsolete → kill wedged owned host → retire artifacts → spawn); losers poll health
+- The lock holder runs `SpawnOrReplaceHostAsync` (classify → retire an idle
+  obsolete host, or leave a busy one and go to the next slot → kill wedged owned host → retire artifacts → spawn); losers poll health
   and reuse the winner's host the moment it answers.
 - **A lock holder can die mid-spawn** (Claude Code cancels a status-line command still
   waiting on a cold host, which takes 2-8 s). The lock goes with it while its host is
