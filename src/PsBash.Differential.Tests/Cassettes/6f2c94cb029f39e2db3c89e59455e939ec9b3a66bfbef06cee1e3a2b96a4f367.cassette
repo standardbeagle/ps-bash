@@ -1,0 +1,22 @@
+PSBASH-ORACLE-CASSETTE v1
+bash-version: 5.2.21(1)-release
+exit-code: 0
+script-length: 328
+stdout-length: 44
+stderr-length: 30
+==== SCRIPT ====
+s() { echo "err-$1" >&2; shift; echo "$@"; }; echo 'echo "$# $1 $2 $3"' >my-s.sh; f=my-s; . ./'my-s.sh' $(s 1 a b) 2>/dev/null; . ./"$f".sh "$(s 2 c d)" 2>/dev/null; . ./my\-s.sh a"b"c 5 "$(s 3 e)" 2>/dev/null; for g in my-s.sh; do . ./$g "$f $f" $(s 4 h) 2>/dev/null; done; set -- p 'q r'; . ./my-s.sh "$@" "$(s 5)" 2>/dev/null
+==== STDOUT ====
+2 a b
+1 c d
+3 abc 5 e
+2 my-s my-s h
+3 p q r
+
+==== STDERR ====
+err-1
+err-2
+err-3
+err-4
+err-5
+

@@ -96,6 +96,14 @@ public class CommandSubRedirectOrderDifferentialTests
         => Eq("eval 'echo $(s 1 a)' 2>/dev/null; echo old >f; eval 'echo $(cat f) x' >f; cat f");
 
     [SkippableFact]
+    public Task StaticEval_RedirectCoversItsText_Quoted()
+        => Eq("eval 'echo \"$(s 1 a)\"' 2>/dev/null; echo old >f; eval 'echo \"$(cat f)\" x' >f; cat f; echo in | eval 'cat' 2>/dev/null; eval 'cat' <f 2>/dev/null");
+
+    [SkippableFact]
+    public Task Source_WordsWithQuotesAndExpansions()
+        => Eq("echo 'echo \"$# $1 $2 $3\"' >my-s.sh; f=my-s; . ./'my-s.sh' $(s 1 a b) 2>/dev/null; . ./\"$f\".sh \"$(s 2 c d)\" 2>/dev/null; . ./my\\-s.sh a\"b\"c 5 \"$(s 3 e)\" 2>/dev/null; for g in my-s.sh; do . ./$g \"$f $f\" $(s 4 h) 2>/dev/null; done; set -- p 'q r'; . ./my-s.sh \"$@\" \"$(s 5)\" 2>/dev/null");
+
+    [SkippableFact]
     public Task Source_OwnErrorsStayRedirected()
         => Eq(". $(s 1 ./nofile) 2>/dev/null; echo \"rc=$?\"; . \"$(s 2 ./nofile)\" 2>/dev/null; echo \"rc=$?\"");
 

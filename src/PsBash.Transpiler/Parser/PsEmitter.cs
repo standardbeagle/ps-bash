@@ -5576,7 +5576,7 @@ public static partial class PsEmitter
             // Under a redirect the words are expanded first; finding and reading the file stays under it.
             if (!cmd.Redirects.IsDefaultOrEmpty && cmd.Words.Any(w => ContainsCommandSub(w.Parts)))
             {
-                wordsText = "$__psbash_source_words = " + EmitWordArray(cmd.Words.Skip(1).ToList()) + "; ";
+                wordsText = "$__psbash_source_words = @(" + FormatForInList(cmd.Words.RemoveAt(0)) + "); ";
                 specialResult = wordsText + ". $(" + LoopModeForCallSite() + "Invoke-BashSource -AsScriptBlock @__psbash_source_words)";
             }
             else
@@ -5609,7 +5609,7 @@ public static partial class PsEmitter
             // Dot-source keeps their side effects (variables, functions, cwd) in the caller's scope.
             result = (reportOnly || cmd0 is "cd" or "read" or "eval" or "fc" or "readonly" or "set" or "source" or "." or "local")
                 && !cmd.Redirects.IsDefaultOrEmpty
-                    ? WithRedirectTailOn(specialResult, cmd.Words.Any(w => ContainsCommandSub(w.Parts)) ? wordsText : "", cmd.Redirects)
+                    ? WithRedirectTailOn(specialResult, cmd.Words.Any(w => ContainsCommandSub(w.Parts)) ? wordsText : "", cmd.Redirects, alwaysGroup: cmd0 == "eval")
                     : specialResult;
             return true;
         }
@@ -5727,14 +5727,10 @@ public static partial class PsEmitter
         return false;
     }
 
-    private static string EmitSetPositionals(List<CompoundWord> positionalWords) =>
-        "$global:BashPositional = " + EmitWordArray(positionalWords);
-
-    /// <summary>The words expanded, as one PowerShell array: <c>a "$b" *.txt</c> -> <c>@('a'; "$b"; ...)</c>.</summary>
-    private static string EmitWordArray(List<CompoundWord> positionalWords)
+    private static string EmitSetPositionals(List<CompoundWord> positionalWords)
     {
         if (positionalWords.Count == 0)
-            return "@()";
+            return "$global:BashPositional = @()";
         else
         {
             // Quote each element so that bare literals like `a`, `b`, `c`
@@ -5754,7 +5750,7 @@ public static partial class PsEmitter
                 // Bare literal — wrap in single quotes.
                 return PsBuild.SingleQuote(emitted);
             }));
-            return $"@({items})";
+            return $"$global:BashPositional = @({items})";
     }
     }
 
@@ -6039,7 +6035,9 @@ public static partial class PsEmitter
     /// <param name="words">The statements <paramref name="emitted"/> starts with that expand the command's words. They stay
     /// outside the redirected group, for bash expands the words first: <c>cd $(cmd) 2>/dev/null</c> prints cmd's errors.</param>
     /// <param name="redirects">The command's redirects.</param>
-    private static string WithRedirectTailOn(string emitted, string words, ImmutableArray<Redirect> redirects)
+    /// <param name="alwaysGroup">For <c>eval</c>: a single command is its text, whose words expand under the redirect
+    /// (<c>eval 'echo "$(ls nofile)"' 2>/dev/null</c> prints nothing).</param>
+    private static string WithRedirectTailOn(string emitted, string words, ImmutableArray<Redirect> redirects, bool alwaysGroup)
     {
         if (words.Length > 0)
         {
@@ -6049,7 +6047,7 @@ public static partial class PsEmitter
             return RedirectGroup(rest, body => ". { " + words + (body == rest ? "" : PsBuild.GroupReturnVar + " = $false; ")
                 + PsBuild.WithRedirectTail(body, tail => AppendRedirectTail(tail, redirects)) + " }");
         }
-        if (!IsSingleRuntimeCommand(emitted) && emitted != _splatBlock)
+        if (alwaysGroup || !IsSingleRuntimeCommand(emitted) && emitted != _splatBlock)
             return RedirectGroup(emitted, body => PsBuild.WithRedirectTail(body, tail => AppendRedirectTail(tail, redirects)));
         var sb = new StringBuilder(emitted);
         AppendRedirectTail(sb, redirects);
