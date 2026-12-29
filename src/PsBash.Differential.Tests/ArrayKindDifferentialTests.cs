@@ -136,4 +136,22 @@ public class ArrayKindDifferentialTests
         declare -n q6=z6; declare -A q6; q6=(k v); echo "6 ${z6[k]}|${#z6[@]}"
         z7=s; declare -n q7=z7; declare -A q7; q7[k]=v; echo "7 ${z7[0]}|${z7[k]}|${#z7[@]}"
         """);
+
+    // In a function, redeclaring a local array with a scalar initializer (`local w; w=(a b); local w=z`, also with
+    // `local -a` and `+=`) keeps the array and writes element 0, while a first-time `local w=z` shadows a caller's
+    // array with a scalar.
+    [SkippableFact]
+    public Task LocalRedeclareWithScalar_WritesElementZeroOfLocalArray() => AssertOracle.EqualAsync(
+        """
+        f1() { local w; w=(a b); local w=z; declare -p w; }; f1
+        f2() { local -a w; w=(a b); local w=z; declare -p w; }; f2
+        f3() { local -a w=(a b); local -a w=z; declare -p w; }; f3
+        f4() { local -a w=(a b); local w=z; declare -p w; }; f4
+        f5() { local w; w=(a b); local w+=z; declare -p w; }; f5
+        f6() { local -a w=(a b); local w+=z; declare -p w; }; f6
+        f7() { local -a w=z; declare -p w; }; f7
+        f8() { local w; w=(a b); local -i w=2+3; declare -p w; }; f8
+        w=(outer1 outer2); f9() { local w=z; declare -p w; }; f9; declare -p w
+        w2=(o1 o2); f10() { local -a w2=z; declare -p w2; }; f10; declare -p w2
+        """);
 }
