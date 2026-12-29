@@ -1360,9 +1360,6 @@ public static partial class PsEmitter
         _ => LastSimpleLine(cmd),
     };
 
-    private static bool IsTrapCommand(Command.Simple simple)
-        => simple.Words.Length > 0 && TryGetStaticArgValue(simple.Words[0]) == "trap";
-
     private static string EmitStatementBody(Command cmd)
     {
         if (!_errexitMode || _errexitExemptDepth > 0)
@@ -2131,30 +2128,6 @@ public static partial class PsEmitter
         {
             _context = prior;
         }
-    }
-
-    private static string? TryGetLastArgWord(Command cmd)
-    {
-        Command target = cmd;
-        if (cmd is Command.CommandList list && list.Commands.Length > 0)
-            target = list.Commands[^1];
-        else if (cmd is Command.AndOrList andOr && andOr.Commands.Length > 0)
-            target = andOr.Commands[^1];
-
-        CompoundWord? lastWordObj = null;
-        if (target is Command.Simple simple && simple.Words.Length > 0)
-            lastWordObj = simple.Words[^1];
-        else if (target is Command.Pipeline pipeline && pipeline.Commands.Length > 0 && pipeline.Commands[^1] is Command.Simple lastSimple && lastSimple.Words.Length > 0)
-            lastWordObj = lastSimple.Words[^1];
-
-        if (lastWordObj is null)
-            return null;
-
-        // Only track plain literal words to avoid breaking complex expressions
-        if (lastWordObj.Parts.Length == 1 && lastWordObj.Parts[0] is WordPart.Literal lit)
-            return $"'{SqEsc(lit.Value)}'";
-
-        return null;
     }
 
     /// <summary>
@@ -4924,15 +4897,6 @@ public static partial class PsEmitter
     /// <summary>The parts of a word that is not expanded (<c>[[ ]]</c>): <c>*</c> is a character.</summary>
     private static ImmutableArray<WordPart> PatternsAsText(ImmutableArray<WordPart> parts)
         => parts.Select(p => p is WordPart.GlobPart g ? new WordPart.Literal(g.Pattern) : p).ToImmutableArray();
-
-    private static string StripQuotes(string value)
-    {
-        if (value.Length >= 2 && value[0] == '"' && value[^1] == '"')
-            return value[1..^1];
-        if (value.Length >= 2 && value[0] == '\'' && value[^1] == '\'')
-            return value[1..^1];
-        return value;
-    }
 
     private readonly record struct LogicalSegment(
         ImmutableArray<CompoundWord> Words,
@@ -11644,15 +11608,6 @@ public static partial class PsEmitter
     }
 
     /// <summary>
-    /// The pattern text of an UNQUOTED literal part. A bracket in it is pattern syntax: in <c>[$set]</c> the parser sees
-    /// <c>[</c>, the expansion and <c>]</c>, and with set=ab bash matches a or b. The parser makes a <see cref="WordPart.GlobPart"/>
-    /// of every other unquoted pattern character, so one left here is text.
-    /// </summary>
-    private static string EscapeUnquotedText(string text) =>
-        text.AsSpan().IndexOfAny("*?\\") < 0 ? text
-            : text.Replace("\\", "\\\\").Replace("*", "\\*").Replace("?", "\\?");
-
-    /// <summary>
     /// A PowerShell expression for the glob pattern TEXT of <paramref name="word"/> (guard with
     /// <see cref="IsGlobWord"/>), in bash's dialect: glob parts verbatim, everything quoted or escaped
     /// backslash-escaped, unquoted expansions spliced in active (their glob characters match, as in bash),
@@ -16146,22 +16101,6 @@ public static partial class PsEmitter
         if (arg.Length < 2 || arg[0] != '-')
             return false;
         return arg.Contains(',') || arg.Contains('{') || arg.Contains('}') || arg.Contains(':');
-    }
-
-    private static string? ExtractNumericFlag(ImmutableArray<CompoundWord> args, string flag)
-    {
-        for (int i = 0; i < args.Length; i++)
-        {
-            var val = GetLiteralValue(args[i]);
-            if (val is null) continue;
-
-            if (val == flag && i + 1 < args.Length)
-                return GetLiteralValue(args[i + 1]);
-
-            if (val.StartsWith(flag) && val.Length > flag.Length)
-                return val[flag.Length..];
-        }
-        return null;
     }
 
     // Double ' for safe embedding inside a PowerShell single-quoted string literal.
