@@ -19,6 +19,8 @@ namespace PsBash.Cmdlets;
 /// <item>Any other path below the working directory (a cmdlet that resolves on its own) loses the
 /// directory prefix: relative, forward slashes.</item>
 /// </list>
+/// Where GNU prints the name with <c>quotef</c> (<see cref="QuotesNames"/>), it is quoted here too
+/// (<c>cat: 'a*': ...</c>, <c>cat: '': ...</c>): <see cref="GnuQuote.IfNeeded"/>.
 /// A path that is already as typed (a mutator's message, an absolute operand outside the working
 /// directory) contains no unmapped cwd prefix and passes through untouched.
 /// </summary>
@@ -54,9 +56,48 @@ internal static class OperandDisplay
         if (string.IsNullOrEmpty(cwd)) return message;
 
         Table.TryGetValue(cmdlet, out var names);
-        return PathInMessage(cwd).Replace(message, m =>
-            message.AsSpan(0, m.Index).EndsWith(SessionDirectory.FolderGoneException.Says, StringComparison.Ordinal)
+        int done = QuoteName(message, names, out string quoted);
+        return quoted + PathInMessage(cwd).Replace(message[done..], m =>
+            message.AsSpan(0, done + m.Index).EndsWith(SessionDirectory.FolderGoneException.Says, StringComparison.Ordinal)
                 ? m.Value : Display(m.Value, m.Groups["rest"].Value, names));
+    }
+
+    /// <summary>The coreutils commands that name a file with <c>quotef</c> after <c>CMD: </c>. Those that always quote it
+    /// (<c>head: cannot open 'x'</c>) and the tools outside coreutils (grep, sed, gzip: the bare name) are not here.</summary>
+    private static readonly HashSet<string> QuotesNames = new(StringComparer.Ordinal)
+    {
+        "base64", "cat", "comm", "cut", "expand", "fold", "join", "md5sum", "nl", "od", "paste", "sha1sum", "sha256sum",
+        "sort", "unexpand", "uniq", "wc",
+    };
+
+    /// <summary>
+    /// For a message <c>CMD: NAME: why</c> of a <see cref="QuotesNames"/> command, <paramref name="quoted"/> is its start up
+    /// to and with NAME, as typed and quoted; the result is how much of the message that covers (0: no operand there).
+    /// NAME is looked up, longest first, because it may itself hold <c>": "</c> or a space.
+    /// </summary>
+    private static int QuoteName(string message, Names? names, out string quoted)
+    {
+        quoted = string.Empty;
+        int start = message.IndexOf(": ", StringComparison.Ordinal);
+        if (start < 0 || !QuotesNames.Contains(message[..start])) return 0;
+        start += 2;
+        const string sortPrefix = "cannot read: ";
+        if (message.StartsWith("sort: ", StringComparison.Ordinal) && message.AsSpan(start).StartsWith(sortPrefix, StringComparison.Ordinal)) start += sortPrefix.Length;
+
+        for (int end = message.LastIndexOf(": ", StringComparison.Ordinal); end >= start;
+             end = end == 0 ? -1 : message.LastIndexOf(": ", end - 1, StringComparison.Ordinal))
+        {
+            string name = message[start..end];
+            if (name.Length > 0)
+            {
+                if (names is null) continue;
+                if (names.ResolvedToTyped.TryGetValue(Key(name), out var typed)) name = typed;
+                else if (!names.Typed.Contains(Key(name))) continue;
+            }
+            quoted = message[..start] + GnuQuote.IfNeeded(name);
+            return end;
+        }
+        return 0;
     }
 
     private static string Display(string full, string rest, Names? names)
@@ -72,7 +113,7 @@ internal static class OperandDisplay
     }
 
     // cwd (either slash style, case-insensitive on Windows) then an optional separator + remainder
-    // that runs to the closing quote / ": " / whitespace / end of message.
+    // that runs to the closing quote (’ of GnuQuote.Locale before a ": ") / ": " / whitespace / end of message.
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, Regex> Patterns = new();
 
     private static Regex PathInMessage(string cwd)
@@ -92,7 +133,7 @@ internal static class OperandDisplay
         // The cwd must start a path token (not sit inside a longer one), and end at a separator or
         // delimiter so /tmp/abc does not match inside /tmp/abcd.
         var re = new Regex(
-            @"(?<![\w.\-])" + sb + @"(?:[\\/](?<rest>[^'`\r\n]*?))?(?=['`]|: |\s|$)",
+            @"(?<![\w.\-])" + sb + @"(?:[\\/](?<rest>[^'`\r\n]*?))?(?=['`]|’?: |\s|$)",
             options);
         Patterns[dir] = re;
         return re;

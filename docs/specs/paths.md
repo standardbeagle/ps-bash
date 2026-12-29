@@ -144,7 +144,8 @@ every OS, in `GetUnresolvedProviderPathFromPSPath`, `GetResolvedProviderPathFrom
   empty operand and device names behave as before. A direct-call wildcard (`Invoke-BashLs '*\*'`) asks the provider
   with `?` in place of each `\` and keeps only the matches that have the `\`.
 - The emitted file tests call module helpers instead of `Test-Path` / `Get-Item`. `[ -e/-f/-d/-s/-h x ]` call
-  `Test-BashPath`, and `-nt`/`-ot`/`-ef` call `Get-BashTestItem`. `stat` and the `find` roots use `Get-BashItem`.
+  `Test-BashPath`, and `-nt`/`-ot`/`-ef` call `Get-BashTestItem`. `stat` and the `find` roots resolve
+  through `FileSystemHelpers.ProviderPath`.
   Each helper is the PowerShell cmdlet it replaced, on the literal name, except for a name PowerShell would read as
   another one (`BashRuntime.MisreadsName`: `\` off Windows, the names of the next section, and a relative name in the
   folder of the next item): that name is answered by `Invoke-BashTest` / `BashRuntime.LiteralItem`.
