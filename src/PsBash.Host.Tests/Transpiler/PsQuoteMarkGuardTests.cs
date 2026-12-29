@@ -1,6 +1,7 @@
 using System.Management.Automation.Language;
 using System.Text.RegularExpressions;
 using PsBash.Core.Parser;
+using PsBash.Testing;
 using Xunit;
 
 namespace PsBash.Host.Tests.Transpiler;
@@ -151,7 +152,7 @@ public class PsQuoteMarkGuardTests
             {
                 if (file.Contains(Path.DirectorySeparatorChar + "obj" + Path.DirectorySeparatorChar)
                     || file.Contains(Path.DirectorySeparatorChar + "bin" + Path.DirectorySeparatorChar)
-                    || Path.GetFileName(file) == "PsBuild.cs") continue;
+                    || EmitterSources.IsPsBuild(file)) continue;
                 int n = 0;
                 foreach (var line in File.ReadLines(file))
                 {

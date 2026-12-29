@@ -5,6 +5,57 @@ namespace PsBash.Core.Parser;
 
 public static partial class PsEmitter
 {
+    /// <summary><c>declare -n ref=target</c> in the script being emitted: <c>ref</c> reads and writes <c>target</c>.
+    /// Static only (a literal target, resolved at emit time); a nameref set at run time is not modelled.</summary>
+    [ThreadStatic]
+    private static Dictionary<string, string>? _namerefs;
+
+    /// <summary>Namerefs declared without a target (`typeset -n ref`): the next literal assignment names it.</summary>
+    [ThreadStatic]
+    private static HashSet<string>? _pendingNamerefs;
+
+    /// <summary>
+    /// Namerefs whose target is known only at run time: one declared with no target, then written with a value the
+    /// transpiler cannot see (`r=$1`, `r=$(cmd)`), or a `for` variable that is a nameref (each word re-targets it). Their
+    /// reads and writes go through the run-time table (PsBuild.ReadThroughNameref / AssignThroughNameref), where
+    /// BashShellState.WriteTarget names the target on the first write, for every writer alike.
+    /// </summary>
+    [ThreadStatic]
+    private static HashSet<string>? _runtimeNamerefs;
+
+    /// <summary>A nameref the run time resolves: target known only then, or none yet (pending).</summary>
+    private static bool IsRuntimeNameref(string name) =>
+        (_runtimeNamerefs?.Contains(name) == true || _pendingNamerefs?.Contains(name) == true) && _namerefs?.ContainsKey(name) != true;
+
+    /// <summary>A nameref of any kind: target known now, known only at run time, or none yet.</summary>
+    private static bool IsAnyNameref(string name) =>
+        _namerefs?.ContainsKey(name) == true || _pendingNamerefs?.Contains(name) == true || _runtimeNamerefs?.Contains(name) == true;
+
+    /// <summary>`a[2]` / `a[i+1]`: a nameref target that names one array element.</summary>
+    private static bool IsNamerefElementTarget(string target) =>
+        target.Length > 3 && target[^1] == ']' && target.IndexOf('[') is var lb and > 0 && IsValidVarName(target[..lb]);
+
+    private static string ResolveNameref(string name)
+    {
+        // A target taken from word text (`declare -n ref=path`) is a bash name: the variable is its store name (BashNameCase).
+        for (int hops = 0; hops < 8 && _namerefs is not null && _namerefs.TryGetValue(name, out var target); hops++)
+            name = BashNameCase.ToStore(target);
+        return name;
+    }
+
+    private static string NamerefMark(string name, string target) =>
+        "[PsBash.Cmdlets.BashShellState]::SetNameref(" + PsBuild.SingleQuote(name) + ", " + PsBuild.SingleQuote(target) + ")"
+        // No target: it is named at run time, and the array forms of the name read `$name` (BashVariableLookup.ViewNameref).
+        + (target.Length == 0 ? "; " + PsBuild.ViewNameref(name) : "");
+
+    /// <summary>
+    /// <c>$r</c> / <c>${r}</c> / <c>${#r}</c> of a nameref the run time resolves: its target's value, and under nounset an
+    /// unset target, or none yet, is r's unbound variable (bash: <c>typeset -n ref; set -u; echo $ref</c> is
+    /// "ref: unbound variable", status 1). REGRESSION: it expanded to nothing and the script went on.
+    /// </summary>
+    private static string RuntimeNamerefRead(string name, bool strict)
+        => strict && _nounsetMode ? StrictRead(name, PsBuild.ReadThroughNameref(name)) : PsBuild.ReadThroughNameref(name);
+
     // `local -n ref=$1` names its target only at run time, but the script usually calls the function with
     // literal names (`setv foo`). The function body is emitted once per such name, with `ref` resolved to it
     // statically (the same machinery as `declare -n ref=foo`), and the variant is picked by the argument.

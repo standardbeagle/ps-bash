@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using PsBash.Testing;
 using Xunit;
 
 namespace PsBash.Core.Tests;
@@ -96,7 +97,7 @@ public class WordFieldsGuardTests
         var offenders = new List<string>();
         foreach (var file in Directory.EnumerateFiles(ParserDir(), "*.cs"))
         {
-            if (Path.GetFileName(file) == "PsBuild.cs") continue;
+            if (EmitterSources.IsPsBuild(file)) continue;
             var lines = File.ReadAllLines(file);
             for (int i = 0; i < lines.Length; i++)
                 if (lines[i].Contains(spelling, StringComparison.Ordinal) && !lines[i].TrimStart().StartsWith("//", StringComparison.Ordinal))
@@ -147,9 +148,9 @@ public class WordFieldsGuardTests
         // shopt/set scans of a static word.
         "PsEmitter.ShellOptions.cs:IsQuotedWholeWord", "PsEmitter.ShellOptions.cs:IsLoopWord",
         // Command words and binding forms (how a word is passed, never how many fields it has).
-        "PsEmitter.cs:IsPositionalAllWord", "PsEmitter.cs:IsArrayAllWord", "PsEmitter.cs:IsPlainVarRefWord", "PsEmitter.cs:IsEmptyQuotedWord",
-        "PsEmitter.cs:IsPureUnquotedVarWord", "PsEmitter.cs:IsUnquotedPositionalListWord", "PsEmitter.cs:IsArrayValuedWord",
-        "PsEmitter.cs:IsQuotedArrayAllWord", "PsEmitter.cs:IsPlainBraceWord", "PsEmitter.cs:IsUnquotedArrayAllWord",
+        "PsEmitter.cs:IsPositionalAllWord", "PsEmitter.Arrays.cs:IsArrayAllWord", "PsEmitter.cs:IsPlainVarRefWord", "PsEmitter.cs:IsEmptyQuotedWord",
+        "PsEmitter.cs:IsPureUnquotedVarWord", "PsEmitter.cs:IsUnquotedPositionalListWord", "PsEmitter.Arrays.cs:IsArrayValuedWord",
+        "PsEmitter.Arrays.cs:IsQuotedArrayAllWord", "PsEmitter.Declare.cs:IsPlainBraceWord", "PsEmitter.Arrays.cs:IsUnquotedArrayAllWord",
         "PsEmitter.cs:IsGlobWord", "PsEmitter.cs:IsBraceGlobWord", "PsEmitter.cs:IsQuotedCommandWord", "PsEmitter.cs:IsVariableCommandWord",
         "PsEmitter.cs:IsBareVariableCommandWord", "PsEmitter.cs:IsExpandedCommandWord", "PsEmitter.cs:IsPureProcessSubWord",
     };

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text.RegularExpressions;
+using PsBash.Testing;
 using Xunit;
 
 namespace PsBash.Core.Tests;
@@ -177,7 +178,7 @@ public class PatternCompilerGuardTests
         foreach (var file in SourceFiles("PsBash.Transpiler"))
         {
             var name = Path.GetFileName(file);
-            if (!name.StartsWith("PsEmitter", StringComparison.Ordinal) && name != "PsBuild.cs") continue;
+            if (!name.StartsWith("PsEmitter", StringComparison.Ordinal) && !EmitterSources.IsPsBuild(file)) continue;
             foreach (var (line, code, _) in CodeLines(File.ReadAllLines(file, System.Text.Encoding.Latin1)))
             {
                 if (!ForbiddenEmitted.IsMatch(code)) continue;
@@ -201,7 +202,7 @@ public class PatternCompilerGuardTests
         Assert.All(AllowedSource.Keys, k => Assert.True(keys.Contains(k), $"{k} is allow-listed but no longer matches: remove it from the list."));
 
         var emitted = string.Join("\n", SourceFiles("PsBash.Transpiler")
-            .Where(f => Path.GetFileName(f) is var n && (n.StartsWith("PsEmitter", StringComparison.Ordinal) || n == "PsBuild.cs"))
+            .Where(f => Path.GetFileName(f) is var n && (n.StartsWith("PsEmitter", StringComparison.Ordinal) || EmitterSources.IsPsBuild(f)))
             .Select(f => File.ReadAllText(f, System.Text.Encoding.Latin1)));
         Assert.All(AllowedEmittedLines, a => Assert.True(emitted.Contains(a, StringComparison.Ordinal),
             $"'{a}' is allow-listed but no longer emitted: remove it from the list."));

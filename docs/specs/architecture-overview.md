@@ -335,6 +335,8 @@ src/PsBash.Transpiler/Parser/
 ├── BashLexer.cs             # Tokenization
 ├── BashParser.cs            # AST construction
 ├── PsEmitter.cs             # Bash → PowerShell
+├── PsEmitter.*.cs           # its parts, one subject each (Arrays, Assignments, ...)
+├── PsBuild.cs, PsBuild.*.cs # the PowerShell text the emitter writes
 └── Ast/
     ├── Commands.cs          # AST node types
     ├── Words.cs

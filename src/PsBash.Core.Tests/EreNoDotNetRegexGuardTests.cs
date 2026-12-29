@@ -5,6 +5,7 @@ using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
 using PsBash.Core.Parser;
+using PsBash.Testing;
 using Xunit;
 
 namespace PsBash.Core.Tests;
@@ -330,7 +331,7 @@ public class EreNoDotNetRegexGuardTests
         ["BashRuntime"] = Read("src", "PsBash.Cmdlets", "BashRuntime.cs"),
         ["BashPatternMatch"] = Read("src", "PsBash.Cmdlets", "BashPatternMatch.cs"),
         ["BashPattern"] = Read("src", "PsBash.Transpiler", "Parser", "BashPattern.cs"),
-        ["PsBuild"] = Read("src", "PsBash.Transpiler", "Parser", "PsBuild.cs"),
+        ["PsBuild"] = Normalize(EmitterSources.ReadAll(EmitterSources.PsBuildFiles(RepoRoot()))),
     };
 
     [Fact]
@@ -365,7 +366,7 @@ public class EreNoDotNetRegexGuardTests
     [Fact]
     public void EreEmitAndRuntimeEntryPoints_DoNotUseDotNetRegex()
     {
-        var emitter = Read("src", "PsBash.Transpiler", "Parser", "PsEmitter.cs");
+        var emitter = Normalize(EmitterSources.ReadAll(EmitterSources.PsEmitterFiles(RepoRoot())));
         var classes = HelperClasses();
         var reach = RegexHelpers(classes);
 

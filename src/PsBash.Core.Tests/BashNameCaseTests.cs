@@ -9,6 +9,7 @@ using System.Text.RegularExpressions;
 using PsBash.Core.Parser;
 using PsBash.Core.Parser.Ast;
 using PsBash.Core.Transpiler;
+using PsBash.Testing;
 using Xunit;
 
 namespace PsBash.Core.Tests;
@@ -227,7 +228,7 @@ public class BashNameCaseTests
     [Fact]
     public void EmitterVariableNameTables_CompareByStoreName()
     {
-        string src = File.ReadAllText(Path.Combine(RepoRoot(), "src", "PsBash.Transpiler", "Parser", "PsEmitter.cs"), Encoding.Latin1);
+        string src = EmitterSources.ReadAll(EmitterSources.PsEmitterFiles(RepoRoot()));
         Assert.Contains("IEqualityComparer<string> VarNameKeys = BashNameCase.StoreNameComparer;", src);
         foreach (var field in EmitterNameTables.Where(n => n.StartsWith('_')))
             Assert.True(Regex.IsMatch(src, @"private static [\w<>, ]+\? " + field + ";"), field + " is no longer declared: update EmitterNameTables");

@@ -1,5 +1,6 @@
 using System.Text.RegularExpressions;
 using PsBash.Core.Parser;
+using PsBash.Testing;
 using Xunit;
 
 namespace PsBash.Core.Tests;
@@ -56,7 +57,7 @@ public class RedirectGroupGuardTests
     [Fact]
     public void ErrexitWrappersPassAReturnOrAreBlockMakers()
     {
-        var text = File.ReadAllText(Path.Combine(RepoRoot(), "src", "PsBash.Transpiler", "Parser", "PsBuild.cs"));
+        var text = EmitterSources.ReadAll(EmitterSources.PsBuildFiles(RepoRoot()));
         var heads = Regex.Matches(text, @"public static string (\w*Errexit\w*|ErrTrap\w*)\s*\(([^)]*)\)\s*(?:=>|\{)");
         Assert.NotEmpty(heads);
         var blocky = new List<string>();
@@ -86,7 +87,7 @@ public class RedirectGroupGuardTests
         ["PsEmitter.cs:WithScopedHighFds"] = "the scoped-fd block itself; its callers pass it to RedirectGroup",
         ["PsEmitter.cs:EmitSubshell"] = "a subshell's body returns from its own block (its exits are the subshell's, counted apart)",
         ["PsEmitter.cs:ApplyCompoundRedirectsCore"] = "the construct ApplyCompoundRedirects hands to RedirectGroup",
-        ["PsEmitter.cs:TryEmitInvalidIdentifiers"] = "diagnostics only (`declare 1a=3 2>/dev/null`): no return in the body",
+        ["PsEmitter.Declare.cs:TryEmitInvalidIdentifiers"] = "diagnostics only (`declare 1a=3 2>/dev/null`): no return in the body",
         ["PsEmitter.cs:TryEmitInvalidBuiltinOption"] = "diagnostics only (`read -Z 2>/dev/null`): no return in the body",
         ["PsEmitter.cs:TryEmitMappedCommand"] = "`builtin NAME 2>x` when NAME is not a builtin: a diagnostic only",
         ["PsEmitter.cs:EmitPipeline"] = "a pipeline: each stage is a subshell, whose return ends only the stage",

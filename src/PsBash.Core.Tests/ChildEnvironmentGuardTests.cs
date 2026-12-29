@@ -165,7 +165,7 @@ public class ChildEnvironmentGuardTests
         foreach (var file in Directory.EnumerateFiles(parser, "*.cs", SearchOption.AllDirectories))
         {
             string name = Path.GetFileName(file);
-            if (name == "PsBuild.cs") continue;
+            if (EmitterSources.IsPsBuild(file)) continue;
             if (literal.IsMatch(File.ReadAllText(file, System.Text.Encoding.Latin1))) offenders.Add(name);
         }
         Assert.True(offenders.Count == 0,
