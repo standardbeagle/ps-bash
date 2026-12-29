@@ -96,7 +96,6 @@ not in normal use.
 | `PSBASH_TIMING` | unset | `1`: the launcher prints the milliseconds since it started at each phase (`transpiled`, `host connected`, `executed`), each line starting with `[ps-bash-timing]`. |
 | `PSBASH_TRACE_STARTUP` | unset | `1`: a host reports how long each step of building a runspace takes. |
 | `PSBASH_HOST_LOG` | `~/.psbash/host.log` | Path of the host's log file. The log is rotated at 4 MiB. |
-| `PSBASH_JOB_ERROR_LOG` | unset | The full path of a file. When an unexpected error ends a background job that runs inside the host, the host appends the error with its .NET stack, the statement and the job's body. The job's own output does not change. |
 | `PSBASH_FUSED` | on | `0`, `false`, `no` or `off` turns off the fused pipeline, which runs a chain such as `cat \| grep \| sort` as one stage. Use it to rule the fused pipeline out when a pipeline misbehaves. |
 | `PSBASH_NO_TTY` | off | Flag. A confirmation prompt (`rm -i`, `cp -i`, `mv -i`, `ln -i`, `find -ok`) gets end of input instead of reading the keyboard, so the answer is no, and commands treat standard input as not a terminal. The test suite sets it so a prompt cannot wait for a key. |
 | `PSBASH_NO_BATCH` | off | Flag. The host sends each output line on its own instead of in batches. |
