@@ -12,7 +12,7 @@ Launcher `ps-bash.exe` (**Shell**) talks IPC to `ps-bash-host.exe` (**Host**).
 
 | Project | Role | Key files |
 |---|---|---|
-| **Transpiler** | bash → PS | `Parser/BashLexer.cs`, `Parser/BashParser{,.Simple,.Words}.cs`, `Parser/Ast/*`, `Parser/PsEmitter.cs`, `Parser/FusedLane.cs`, `Parser/PsBuild.cs`, `Transpiler/BashTranspiler.cs` |
+| **Transpiler** | bash → PS | `Parser/BashLexer.cs`, `Parser/BashParser{,.Simple,.Words}.cs`, `Parser/Ast/*`, `Parser/PsEmitter{,.*}.cs`, `Parser/FusedLane.cs`, `Parser/PsBuild{,.*}.cs`, `Transpiler/BashTranspiler.cs` |
 | **Core** | IPC + module plumbing | `Runtime/IpcWorker.cs`, `Runtime/ModuleExtractor.cs`, `Runtime/Compaction/*`, `Runtime/Ipc/*` |
 | **Host** | SDK runspace + interactive shell | `Runtime/{SdkRunspace,SdkWorker,WorkerPool}.cs`, `Resources/SdkRunspaceSetup.ps1`, `Shell/*` (LineEditor, CompletionEngine, …) |
 | **Cmdlets** | ~100 binary `Invoke-Bash*` (**commands live here**) | `*Command.cs`, `Args/*`, `LineStream/*`, `BashRuntime.cs`, `FileSystemHelpers.cs`, `Media/*` |
@@ -25,7 +25,8 @@ Tests: `*.Tests`, `Differential.Tests` (bash oracle), `Canary.Tests`, `Escalatio
 ## Where to find X
 
 - **bash cmd → cmdlet**: `PsEmitter.TryEmitMappedCommand` (passthrough only).
-- **Emitted PS text** (quoting incl. Unicode quote/dash marks, exit-code, `[void]`, splat): `Parser/PsBuild.cs` — never hand-concat in PsEmitter (guard `PsQuoteMarkGuardTests`). Bare-or-quoted for number-shaped words (`1e5`, `08`): `Parser/PsNumberLiteral.cs` only. Bash quote removal on raw text: `Transpiler/BashQuoting.cs`.
+- **Emitted PS text** (quoting incl. Unicode quote/dash marks, exit-code, `[void]`, splat): `Parser/PsBuild{,.*}.cs` — never hand-concat in PsEmitter (guard `PsQuoteMarkGuardTests`). Bare-or-quoted for number-shaped words (`1e5`, `08`): `Parser/PsNumberLiteral.cs` only. Bash quote removal on raw text: `Transpiler/BashQuoting.cs`.
+- **Variables, arrays, assignment (emission)**: `Parser/PsEmitter.*.cs`: `Variables` (`$x`, `${x...}`), `Arrays` (literals, elements, slices), `Assignments` (`x=v`, `x=v cmd`), `Declare` (`local`/`declare`/`readonly`/`export`), `Namerefs`, `VariableTables` (what the emitter knows of each name; subshell/function scope); their PS text `PsBuild.Variables.cs`, `PsBuild.Arrays.cs`. A guard that reads these sources: `PsBash.Testing/EmitterSources.cs`.
 - **Bash data never becomes PS code** (psm1 builds no code from values; unparseable text runs as PS only via `Transpiler/PowerShellFallback.cs`): guard `BashDataNeverCodeGuardTests`. Spec `emitter-strategy.md` §Bash data never becomes PowerShell code.
 - **Command flags**: `Cmdlets/*Command.cs`; shared argv parser `Cmdlets/Args/{ArgParser,OptSpec,ParsedArgs}.cs` + emitter opt-in `PsEmitter.OrderedArgCommands`.
 - **Destructive FS / spawn**: `FileSystemHelpers.Delete*Force`/`ClearReadOnly`; `BashRuntime.RunChildProcess`.

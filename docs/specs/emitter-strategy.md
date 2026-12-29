@@ -1,7 +1,8 @@
 # Emitter Strategy Specification
 
 This document describes how `PsEmitter` translates parsed bash AST nodes into
-PowerShell text. The emitter lives in `src/PsBash.Transpiler/Parser/PsEmitter.cs`.
+PowerShell text. The emitter lives in `src/PsBash.Transpiler/Parser/PsEmitter.cs` and one
+`PsEmitter.<Subject>.cs` per subject (variables, arrays, assignment, declarations, ...).
 
 ---
 

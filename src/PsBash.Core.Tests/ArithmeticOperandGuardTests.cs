@@ -88,7 +88,7 @@ public class ArithmeticOperandGuardTests
         new("PsEmitter.cs", "Write-BashFd ([int]$__psbFd)", "a redirection's fd number"),
         new("PsEmitter.cs", "Read-BashFd ([int]$__psbFd)", "a redirection's fd number"),
         new("PsEmitter.cs", "([long]$__psb_r % 256)", "return's status, after its decimal test"),
-        new("PsEmitter.cs", "[int]$__ind", "${!n} with n a positional number (decimal, not arithmetic)"),
+        new("PsEmitter.Variables.cs", "[int]$__ind", "${!n} with n a positional number (decimal, not arithmetic)"),
         new("PsBuild.cs", "BashSubshellExitException]::new([int]$__psbash_xc)", "a subshell's exit status"),
         new("PsBuild.cs", "BashSubshellExitException]::new([int]$global:LASTEXITCODE)", "a subshell's exit status"),
         new("PsBuild.cs", "[long]$__psbash_al", "ArithCompare's left operand: an Invoke-BashArith value"),
@@ -96,7 +96,7 @@ public class ArithmeticOperandGuardTests
         new("PsBuild.cs", "[int](-not (", "a boolean as a status"),
         new("PsBuild.cs", "[int]((([decimal]$__psb_es", "an exit status wrapped to 0-255"),
         new("PsBuild.cs", "$__psbash_eval_depth = [int](Get-Variable", "the eval depth counter"),
-        new("PsBuild.cs", "[long][System.Security.Principal.WindowsIdentity]", "UID / EUID"),
+        new("PsBuild.Variables.cs", "[long][System.Security.Principal.WindowsIdentity]", "UID / EUID"),
         new("PsBuild.cs", "$global:PIPESTATUS = @([int]$global:LASTEXITCODE)", "RecordStatusAsPipeStatus: PIPESTATUS from a status"),
         new("PsBuild.cs", "$global:LASTEXITCODE -is [int]", "a type check on the exit status, not a cast of an operand"),
     ];
@@ -139,7 +139,7 @@ public class ArithmeticOperandGuardTests
     [
         new("PsEmitter.cs", "$__psbFd -match '^[0-9]+$'", "a redirection's fd number"),
         new("PsEmitter.cs", "$__psb_r -match '^-?[0-9]+$'", "return's status"),
-        new("PsEmitter.cs", "$__ind -match '^[0-9]+$'", "${!n} with n a positional number (decimal, not arithmetic)"),
+        new("PsEmitter.Variables.cs", "$__ind -match '^[0-9]+$'", "${!n} with n a positional number (decimal, not arithmetic)"),
         new("PsBash.psm1", "$n -match '^[0-9]+$'", "${!n} with n a positional number (decimal, not arithmetic)"),
         new("PsBash.psm1", "$st -notmatch '^-?[0-9]+$'", "a builtin's return status"),
         new("PsBash.psm1", "[int]::TryParse($lp", "Compare-Version"),

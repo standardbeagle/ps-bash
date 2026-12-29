@@ -236,7 +236,7 @@ public class IntegerArrayWriteGuardTests
             {
                 string line = lines[i].TrimStart();
                 if (line.StartsWith("//", StringComparison.Ordinal) || !line.Contains("= Set-BashElement", StringComparison.Ordinal)) continue;
-                bool isPrimitive = Path.GetFileName(file) == "PsBuild.cs" && line.Contains("\" = Set-BashElement \" + TargetArg(target)", StringComparison.Ordinal);
+                bool isPrimitive = Path.GetFileName(file) == "PsBuild.Arrays.cs" && line.Contains("\" = Set-BashElement \" + TargetArg(target)", StringComparison.Ordinal);
                 if (!isPrimitive) offenders.Add($"{Path.GetFileName(file)}:{i + 1}: {line.Trim()}");
             }
         }
