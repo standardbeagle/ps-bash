@@ -286,20 +286,20 @@ public sealed class InvokeBashJqCommand : BashCmdlet
             try { path = FileSystemHelpers.ProviderPath(this, file); }
             catch (Exception ex) when (!FileSystemHelpers.IsPipelineStop(ex))
             {
-                Say($"jq: error: Could not open {file}: {ex.Message}");
+                Say($"jq: error: Could not open file {file}: {ex.Message}");
                 missingFile = true;
                 continue;
             }
             if (!File.Exists(path))
             {
-                Say($"jq: error: Could not open {file}: No such file or directory");
+                Say($"jq: error: Could not open file {file}: No such file or directory");
                 missingFile = true;
                 continue;
             }
             try { sources.Add(new InputSource { File = file, Text = BashFileSystem.ReadAllTextRaw(path) }); }
             catch (Exception ex) when (!FileSystemHelpers.IsPipelineStop(ex))
             {
-                Say($"jq: error: Could not open {file}: {ex.Message}");
+                Say($"jq: error: Could not open file {file}: {ex.Message}");
                 missingFile = true;
             }
         }

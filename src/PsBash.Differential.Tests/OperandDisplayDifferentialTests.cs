@@ -50,4 +50,17 @@ public class OperandDisplayDifferentialTests
             + "cat -n u f; cat -b u h; cat -sn u h h; { printf q; echo a; echo; echo b; } | cat -bE; "
             + "paste -s nosuch f ./nosuch 2>/dev/null; echo \"rc=$?\"; cd / && rm -rf \"$d\"",
             timeout: TimeSpan.FromSeconds(30));
+
+    /// <summary>
+    /// A name the shell would need quoted is quoted by coreutils (quotef), and the empty name is <c>''</c>; grep and sed
+    /// print it bare, find between ‘ and ’.
+    /// </summary>
+    [SkippableFact]
+    public Task MissingOperand_WithGlobCharactersOrEmpty_IsQuotedAsTheToolDoes()
+        => AssertOracle.EqualAsync(
+            "d=$(mktemp -d); cd \"$d\" || exit; echo x > f; "
+            + "for op in 'a*' 'b? c' '[x]' ''; do for c in cat nl uniq fold expand unexpand paste 'cut -c1' sort od 'comm f' 'join f' "
+            + "base64 md5sum sha256sum 'grep x' 'sed p' stat; do $c \"$op\"; done; done 2>&1; wc 'a*' 2>&1; "
+            + "LC_ALL=C.UTF-8 find 'a*' nofile '' 2>&1; cd / && rm -rf \"$d\"",
+            timeout: TimeSpan.FromSeconds(60));
 }

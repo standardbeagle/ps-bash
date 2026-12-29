@@ -689,20 +689,20 @@ public sealed class InvokeBashFindCommand : BashCmdlet
         foreach (var rootSearchPath in searchPaths)
         {
             if (_quit) break;
-            var rootResult = InvokeCommand.InvokeScript(
-                "param($p) Get-BashItem -Path $p -Command 'find' 2>&1", rootSearchPath);
-            FileSystemInfo? rootItem = null;
-            foreach (var r in rootResult)
+            string display = BashPath.ToShell(rootSearchPath);
+            FileSystemInfo rootItem;
+            try
             {
-                if (r?.BaseObject is FileSystemInfo fsi) { rootItem = fsi; break; }
-                if (r?.BaseObject is ErrorRecord innerEr) FileSystemHelpers.WriteBashError(this, innerEr.ToString());
+                string rootPath = FileSystemHelpers.ProviderPath(this, rootSearchPath);
+                if (rootPath.Length == 0) throw new FileNotFoundException(); // the empty name has no file
+                rootItem = Directory.Exists(rootPath) ? new DirectoryInfo(rootPath) : new FileInfo(rootPath);
+                if (!rootItem.Exists && rootItem.LinkTarget is null) throw new FileNotFoundException();
             }
-            if (rootItem == null)
+            catch (Exception ex) when (!FileSystemHelpers.IsPipelineStop(ex))
             {
-                _exit = 1;
+                EmitError($"find: {GnuQuote.Locale(display)}: {FileSystemHelpers.ReadErrorMessage(ex)}");
                 continue;
             }
-            string display = BashPath.ToShell(rootSearchPath);
             _ancestors.Clear();
             WalkItem(rootItem, display, display, 0);
         }
