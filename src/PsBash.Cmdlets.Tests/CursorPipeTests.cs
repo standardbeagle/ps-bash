@@ -1,4 +1,7 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.IO.Pipes;
+using System.Management.Automation;
 using PsBash.Core;
 using Xunit;
 
@@ -193,6 +196,164 @@ public class CursorPipeTests
             got.AddRange(ReadAll(cursor));
             Assert.True(got.SequenceEqual(["1", "2", "3", "4", "5"]), $"round {round}: {string.Join(' ', got)}");
         }
+    }
+
+    // `printf 'a\nb\nc\n' | { prog & read x; ... }`: the program starts while the read divides the record of several lines
+    // (the text getter is that moment). REGRESSION: the rest was put back in front of the pipe, where only the shell reads,
+    // and the program got the record behind it.
+    [Fact]
+    public void ALineOfALongerRecord_AsAProgramStarts_LeavesTheRestToTheProgram()
+    {
+        var cursor = new StdinCursor();
+        NativeStdinBridge? program = null;
+        int asked = 0; // the program's own pump asks for the text too
+        var record = new PSObject();
+        record.Properties.Add(new PSTextProperty("BashText", () =>
+        {
+            if (Interlocked.Increment(ref asked) == 1) program = NativeStdinBridge.ForChild(cursor);
+            return "a\nb\nc";
+        }));
+        cursor.Enqueue(record);
+        cursor.Enqueue("d");
+
+        Assert.True(SharedStdin.TryDequeueLine(cursor, out var line, out _));
+        Assert.Equal("a", line);
+        Assert.NotNull(program);
+        // Not disposed: the handle is the pipe's own.
+        var stdin = new AnonymousPipeClientStream(PipeDirection.In, program!.ChildStdin);
+        Assert.Equal('b', stdin.ReadByte());
+        Assert.Equal('\n', stdin.ReadByte());
+        program.Exit();
+        Assert.Equal(["c", "d"], ReadAll(cursor));
+    }
+
+    // What the shell puts back while a program holds the pipe is read a line at a time, as the pipe is.
+    [Fact]
+    public void ARecordOfSeveralLines_PutBackBesideAProgram_IsTakenLineByLine()
+    {
+        var cursor = Lines("d");
+        var program = NativeStdinBridge.ForChild(cursor);
+        cursor.PushFront(["a\nb", "c"]);
+        Assert.True(SharedStdin.TryDequeueLine(cursor, out var first, out _));
+        Assert.Equal("a", first);
+        Assert.True(cursor.TryDequeue(out var second));
+        Assert.Equal("b", BashRuntime.GetBashText(second));
+        program!.Exit();
+        Assert.Equal(["c", "d"], ReadAll(cursor));
+    }
+
+    // A reader waits in the pipe, another puts a line back, and then the input ends: that line is still to be read.
+    // The sleep only makes sure the first reader is there; a late one passes too.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ALinePutBackWhileAnotherReaderWaits_IsNotLostAtTheEndOfInput(bool count)
+    {
+        var source = new SourceFedByTheTest();
+        var cursor = new StdinCursor(source);
+        var program = NativeStdinBridge.ForChild(cursor);
+        int? counted = null;
+        object? record = null;
+        var reader = InThread(() =>
+        {
+            if (count) counted = cursor.Count;
+            else cursor.TryDequeue(out record);
+        });
+        Thread.Sleep(200);
+        cursor.PushFront(["x"]);
+        source.Records.CompleteAdding();
+        Assert.True(reader.Join(TimeSpan.FromSeconds(30)), "the reader did not end");
+        if (count)
+        {
+            Assert.Equal(1, counted);
+            Assert.True(cursor.TryDequeue(out record));
+        }
+        Assert.Equal("x", BashRuntime.GetBashText(record));
+        program!.Exit();
+        Assert.False(cursor.TryDequeue(out _));
+    }
+
+    // A job's `cat` waits at the silent source, and a foreground program comes and goes: its pump waits behind the `cat`
+    // and must not keep the program's end waiting for the next record.
+    [Fact]
+    public void AProgramsEnd_WhileAnotherReaderIsAtTheSilentSource_DoesNotWait()
+    {
+        var source = new SourceFedByTheTest();
+        var cursor = new StdinCursor(source);
+        object? record = null;
+        var cat = InThread(() => cursor.TryDequeue(out record));
+        Assert.True(source.Asked.Wait(TimeSpan.FromSeconds(30)), "the reader never came to the source");
+        var program = NativeStdinBridge.ForChild(cursor);
+        var exit = InThread(() => program!.Exit());
+        Assert.True(exit.Join(TimeSpan.FromSeconds(30)), "the program's end waits for the source's next record");
+        Assert.True(cat.IsAlive, "the reader left the source: the test shows nothing");
+        source.Records.Add("a");
+        Assert.True(cat.Join(TimeSpan.FromSeconds(30)), "the reader did not get the record");
+        Assert.Equal("a", record);
+    }
+
+    // Count pulls a record, and a program attaches, takes it and is gone again: there is more input, so Count is not 0.
+    [Fact]
+    public void ACount_WhoseRecordAProgramTook_CountsTheNext()
+    {
+        var source = new SourceWhoseFirstRecordAProgramTakes();
+        var cursor = new StdinCursor(source);
+        source.Cursor = cursor;
+        Assert.Equal(1, cursor.Count);
+        Assert.Equal("1", source.TakenByTheProgram);
+        Assert.True(cursor.TryDequeue(out var record));
+        Assert.Equal("2", record);
+        Assert.Equal(0, cursor.Count);
+    }
+
+    private sealed class PSTextProperty(string name, Func<string> text) : PSNoteProperty(name, null)
+    {
+        public override object Value { get => text(); set => throw new NotSupportedException(); }
+        public override PSMemberInfo Copy() => new PSTextProperty(Name, text);
+    }
+
+    // What the test adds; the end once it completes the adding.
+    private sealed class SourceFedByTheTest : IStdinRecordSource
+    {
+        public BlockingCollection<object> Records { get; } = new();
+        public ManualResetEventSlim Asked { get; } = new();
+
+        public bool TryReadNext(CancellationToken ct, out object? record)
+        {
+            Asked.Set();
+            return Records.TryTake(out record, Timeout.Infinite, ct);
+        }
+
+        public void Dispose() { }
+    }
+
+    // As the first record is pulled a program's pipe attaches; asked for it, the pipe has the record taken and ends.
+    private sealed class SourceWhoseFirstRecordAProgramTakes : IStdinRecordSource, IStdinTap
+    {
+        private int _pulls;
+        public StdinCursor? Cursor { get; set; }
+        public object? TakenByTheProgram { get; private set; }
+
+        public bool TryReadNext(CancellationToken ct, out object? record)
+        {
+            if (++_pulls == 1) Assert.True(Cursor!.TryAttachTap(this));
+            record = _pulls.ToString();
+            return _pulls <= 2;
+        }
+
+        public bool? HasNext()
+        {
+            Assert.True(Cursor!.TryTakeUpstream(CancellationToken.None, out var taken));
+            TakenByTheProgram = taken;
+            Cursor.DetachTap(this);
+            return null;
+        }
+
+        public bool? TryTake(out object? record) => throw new InvalidOperationException("only counted here");
+
+        public bool TryPushFront(IList<object> items) => throw new InvalidOperationException("only counted here");
+
+        public void Dispose() { }
     }
 
     // Nothing comes, until the wait is cancelled.

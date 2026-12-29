@@ -110,7 +110,18 @@ public sealed class StdinCursor
     /// Take the next record, waiting for one until <paramref name="ct"/> is cancelled. False at end of input.
     /// Cancellation throws <see cref="OperationCanceledException"/> and consumes nothing.
     /// </summary>
-    public bool TryDequeue(CancellationToken ct, out object? record)
+    public bool TryDequeue(CancellationToken ct, out object? record) => TryDequeue(cut: null, ct, out record);
+
+    /// <summary>
+    /// Take the first PART of the next record (<c>read</c>: one line of a record of several): <paramref name="cut"/> says
+    /// what is taken and what stays (null: nothing). The rest stays in front in the SAME step as the take, so a program
+    /// that starts beside the read finds it in its pipe. A pipe's records are single lines, and are taken whole.
+    /// <paramref name="cut"/> runs outside the lock (a record's text can run a script) and can run more than once.
+    /// </summary>
+    public bool TryDequeuePart(Func<object, (object Taken, object? Left)> cut, out object? record)
+        => TryDequeue(cut, CancellationToken.None, out record);
+
+    private bool TryDequeue(Func<object, (object Taken, object? Left)>? cut, CancellationToken ct, out object? record)
     {
         // A tap that has ended has already put its rest back and detached, and one can come at any moment: look again.
         while (true)
@@ -119,7 +130,7 @@ public sealed class StdinCursor
             {
                 if (tap.TryTake(out record) is { } read) return read;
             }
-            else if (Take(pastTap: false, ct, out record) is { } took) return took;
+            else if (Take(pastTap: false, cut, ct, out record) is { } took) return took;
         }
     }
 
@@ -127,7 +138,7 @@ public sealed class StdinCursor
     /// <see cref="TryDequeue(CancellationToken, out object?)"/> past the tap: the records themselves. Only the tap's
     /// owner takes this way (the pump that fills its pipe); every other reader reads the pipe.
     /// </summary>
-    public bool TryTakeUpstream(CancellationToken ct, out object? record) => Take(pastTap: true, ct, out record)!.Value;
+    public bool TryTakeUpstream(CancellationToken ct, out object? record) => Take(pastTap: true, cut: null, ct, out record)!.Value;
 
     /// <summary>
     /// Take the next record from the buffer, pulling from the source while it is empty: false at end of input. Null, and
@@ -136,8 +147,13 @@ public sealed class StdinCursor
     /// already moved the records, and the shell's read found "end of input" with all of it unread
     /// (<c>seq 5 | { sleep 1 &amp; read a; read b; }</c> gave a= b=1). Model: models/races/stdin-tap.kdl.
     /// </summary>
-    private bool? Take(bool pastTap, CancellationToken ct, out object? record)
+    private bool? Take(bool pastTap, Func<object, (object Taken, object? Left)>? cut, CancellationToken ct, out object? record)
     {
+        // The record `cut` has divided, and its parts: taken only while that record is still the first (a node is never
+        // put back, so the same node is the same record). REGRESSION: the whole record was taken and its rest put back
+        // afterwards. A program's pipe that came in between never got the rest: it read the records behind it.
+        LinkedListNode<object>? divided = null;
+        (object Taken, object? Left) parts = default;
         // Check-and-take is ONE step under the lock, and an empty buffer means end of input only once the source is
         // done: another reader (a background job shares the cursor) can take the record this thread just pulled, and
         // then this one pulls the next instead of reporting a false end of input. `Count` then `Dequeue` raced exactly
@@ -153,15 +169,26 @@ public sealed class StdinCursor
                 }
                 if (_buffer.First is { } first)
                 {
-                    record = first.Value;
-                    _buffer.RemoveFirst();
-                    return true;
+                    if (cut is null || ReferenceEquals(first, divided))
+                    {
+                        record = cut is null ? first.Value : parts.Taken;
+                        _buffer.RemoveFirst();
+                        if (parts.Left is { } left) _buffer.AddFirst(left);
+                        return true;
+                    }
+                    divided = first;
                 }
-                if (_sourceDone)
+                else if (_sourceDone)
                 {
                     record = null;
                     return false;
                 }
+                else divided = null;
+            }
+            if (divided is not null)
+            {
+                parts = cut!(divided.Value);
+                continue;
             }
             ct.ThrowIfCancellationRequested();
             FillOne(pastTap, ct);
@@ -211,7 +238,7 @@ public sealed class StdinCursor
         }
     }
 
-    /// <summary>Put records back at the FRONT (the unread rest of a record <c>read</c> took one line from), in order.</summary>
+    /// <summary>Put records back at the FRONT (what <c>read -n</c> or <c>read -d</c> took too much), in order.</summary>
     public void PushFront(IEnumerable<object> items)
     {
         var list = items as IList<object> ?? items.ToList();
