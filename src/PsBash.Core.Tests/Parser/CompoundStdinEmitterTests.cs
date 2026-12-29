@@ -118,6 +118,27 @@ public class CompoundStdinEmitterTests
     }
 
     [Fact]
+    public void Transpile_NestedInputRedirectedBraceGroup_DotSourcesWithDistinctStdinSaveVars()
+    {
+        var ps = T("{ { read a; b[0]=$a; } < p; read c; b[1]=$c; } < q");
+
+        Assert.StartsWith(". { $__psbash_ir = ", ps);
+        Assert.DoesNotContain("& { $__psbash_ir = ", ps);
+        var saves = System.Text.RegularExpressions.Regex.Matches(ps, @"finally \{ \$global:__BashStdIn = (\$__psbash_stdin_prev\w+) \}")
+            .Select(m => m.Groups[1].Value).ToArray();
+        Assert.Equal(2, saves.Length);
+        Assert.NotEqual(saves[0], saves[1]);
+    }
+
+    [Fact]
+    public void Transpile_DescriptorInputRedirectedBraceGroup_IsDotSourced_WhileSubshellStaysIsolated()
+    {
+        Assert.StartsWith(". { Test-BashFd 3;", T("{ read x; a[0]=$x; } <&3"));
+        Assert.StartsWith("& { $__psbash_ir = ", T("( read x; a[0]=$x ) < p"));
+        Assert.StartsWith("& { Test-BashFd 3;", T("( read x; a[0]=$x ) <&3"));
+    }
+
+    [Fact]
     public void Transpile_WhileReadInsideScope_ReadsTheSharedQueueNotInput()
     {
         var ps = T("{ while read l; do echo $l; done; } < f");

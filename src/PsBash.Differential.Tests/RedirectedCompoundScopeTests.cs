@@ -42,5 +42,13 @@ public class RedirectedCompoundScopeTests
         ran=0; { ran=1; a=(bad); } < missing 2>/dev/null; echo "9 $? $ran ${#a[@]}"
         a=(); ( while read l; do a+=("$l"); done ) < p; echo "10 ${#a[@]}"
         declare -A m3=(); ( while read l; do m3[$l]=x; done ) < p; echo "11 ${#m3[@]}"
+        printf 'q1\nq2\n' > q
+        printf 'r1\n' > r
+        b=(); { { { read a; b[0]=$a; } < p; read c; b[1]=$c; } < q; read d; b[2]=$d; } < r; echo "12 ${#b[@]} ${b[*]}"
+        exec 3< p
+        a=(); { read x; a[0]=$x; read y; a[1]=$y; } <&3; echo "13 ${#a[@]} ${a[*]}"
+        exec 3<&-
+        a=(); { read x; a[0]=$x; echo "$x"; } < p > out; echo "14 ${#a[@]} ${a[*]} $(cat out)"
+        printf 'hi\n' | { read x; echo "15 $x"; }
         """);
 }
