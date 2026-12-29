@@ -66,6 +66,7 @@ public static partial class PsBuild
     /// <summary>
     /// `a=z` / `a+=z` where a may be an array: an array (or associative array) takes the value as element 0 (key "0");
     /// otherwise <paramref name="scalarWrite"/>, the ordinary scalar assignment, runs.
+    /// <paramref name="scopeZero"/>: only an array of the running function itself counts, not one of a caller.
     /// </summary>
     public static string WriteElementZeroOrScalar(string arrayVar, string value, bool append, string scalarWrite, bool integer, bool scopeZero = false) =>
         (scopeZero ? "$__psbLa = (Get-Variable -Name " + SingleQuote(arrayVar[1..]) + " -Scope 0 -ErrorAction Ignore).Value; " : "")

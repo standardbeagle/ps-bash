@@ -414,6 +414,9 @@ public static partial class PsEmitter
                         : pair.Op == AssignOp.PlusEqual
                             ? "$__psbashLocBase + (" + localAssigned + ")"
                             : CaseAttr(pair.Name, localAssigned));
+                    // `local w; w=(a b); local w=z`: this function's own array stays one and takes the value as element 0;
+                    // `local -a w=z` makes it one. A caller's array is only hidden, so the check looks at scope 0.
+                    // REGRESSION: z went to the scalar, which the array then hid (`declare -p w` showed a b).
                     bool localArrayCheck = (_functionDepth > 0 || _evalLocalArrays) && IsValidVarName(pair.Name)
                         && ResolveNameref(pair.Name) == pair.Name && !PowerShellOwnedVariables.Contains(pair.Name)
                         && (cmd.IsIndexed || _arrayVars?.Contains(pair.Name) == true && _functionLocalNames?.Contains(pair.Name) == true);
