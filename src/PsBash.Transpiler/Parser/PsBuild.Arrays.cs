@@ -9,8 +9,10 @@ public static partial class PsBuild
     /// throws "Cannot index into a null array" (it aborted the whole command line); bash reads an element of an
     /// unset array as empty.
     /// </summary>
-    public static string NullSafeElement(string arrayVar, string index)
-        => "$(if ($null -ne " + arrayVar + ") { " + arrayVar + "[" + index + "] })";
+    public static string NullSafeElement(string arrayVar, string index, string? scalarExpr = null, string? badSubscriptName = null)
+        => scalarExpr is not null
+            ? $"$($__psbI = {index}; if ($null -ne {arrayVar}) {{ {arrayVar}[$__psbI] }} elseif ($__psbI -eq 0) {{ {scalarExpr} }}{(badSubscriptName is null ? "" : " elseif ($__psbI -lt 0) { " + ShellDiagnosticLine(SingleQuote(badSubscriptName + ": bad array subscript")) + " }")})"
+            : $"$(if ($null -ne {arrayVar}) {{ {arrayVar}[{index}] }}{(badSubscriptName is null ? "" : " else { " + ShellDiagnosticLine(SingleQuote(badSubscriptName + ": bad array subscript")) + " }")})";
 
     /// <summary>
     /// `c=s; c[1]=t`: before an element write, a variable that so far holds only a scalar becomes an array whose

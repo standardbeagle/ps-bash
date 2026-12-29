@@ -278,6 +278,7 @@ public static partial class PsEmitter
                 string subOp = bvs.Suffix[(close + 1)..]; // trailing operator, "" if none
                 // Special bash array vars use their mapped name, not $Name
                 string arrayVar = PsBuild.ShellArrayExpr(bvs.Name) ?? $"${bvs.Name}";
+                string? plainScalar = bvs.Name != "BASH_REMATCH" && arrayVar == "$" + bvs.Name && IsValidVarName(bvs.Name) && EmitSimpleVar(bvs.Name, arrayElem0: false) is var sVar && sVar != arrayVar ? sVar : null;
 
                 if (subOp.Length == 0)
                 {
@@ -303,16 +304,17 @@ public static partial class PsEmitter
                     // ${m[$k]} / ${a[$i]}: the subscript is a variable's value.
                     if (System.Text.RegularExpressions.Regex.Match(subscript, @"^\$\{?(\w+)\}?$") is { Success: true } sv)
                     {
-                        return PsBuild.NullSafeElement(arrayVar, EmitVarSubscript(arrayVar, EmitSimpleVar(sv.Groups[1].Value)));
+                        return PsBuild.NullSafeElement(arrayVar, EmitVarSubscript(arrayVar, EmitSimpleVar(sv.Groups[1].Value)), plainScalar, plainScalar is null ? null : bvs.Name);
                     }
                     // An element of an unset array is empty (indexing $null threw "Cannot index into a null array").
-                    if (IsPlainIndex(subscript, out _))
+                    if (IsPlainIndex(subscript, out int plainIdx))
                     {
                         // $Matches (BASH_REMATCH) is keyed by int; every other array reads by the string key.
                         string key = bvs.Name == "BASH_REMATCH" ? subscript : $"'{subscript}'";
-                        return PsBuild.NullSafeElement(arrayVar, key);
+                        return PsBuild.NullSafeElement(arrayVar, key, badSubscriptName: plainIdx < 0 && plainScalar is not null ? bvs.Name : null);
                     }
-                    return PsBuild.NullSafeElement(arrayVar, EmitWordSubscript(arrayVar, subscript));
+                    string wordSub = EmitWordSubscript(arrayVar, subscript);
+                    return PsBuild.NullSafeElement(arrayVar, wordSub, !wordSub.StartsWith('\'') ? plainScalar : null, !wordSub.StartsWith('\'') && plainScalar is not null ? bvs.Name : null);
                 }
 
                 // Whole-array operator: only slicing (${arr[@]:off:len}) maps cleanly to
@@ -382,20 +384,20 @@ public static partial class PsEmitter
 
                 // Single element: the indexed value is a scalar string — apply the same
                 // scalar suffix operator the plain-variable path uses.
-                string elemRef = IsPlainIndex(subscript, out _)
-                    ? $"{arrayVar}[{subscript}]"
+                bool plainSub = IsPlainIndex(subscript, out int scalarIdx);
+                string subExpr = plainSub ? subscript
                     // ${m[$k]:-0}: a variable subscript is the variable's value, as in the operator-less form above.
                     : System.Text.RegularExpressions.Regex.Match(subscript, @"^\$\{?(\w+)\}?$") is { Success: true } subVar
-                        ? $"{arrayVar}[{EmitVarSubscript(arrayVar, EmitSimpleVar(subVar.Groups[1].Value))}]"
-                        : $"{arrayVar}[{EmitWordSubscript(arrayVar, subscript)}]";
+                        ? EmitVarSubscript(arrayVar, EmitSimpleVar(subVar.Groups[1].Value))
+                        : EmitWordSubscript(arrayVar, subscript);
+                string elemRef = $"{arrayVar}[{subExpr}]";
                 // A SCALAR (`s=pq`) has no PowerShell variable, and indexing $null throws ("Cannot index into a null
                 // array"). bash treats it as a one-element array: ${s[0]-w} is pq, ${s[1]-w} is w. The assigning forms
                 // keep the plain element reference AssignDefault parses.
                 if (arrayVar == "$" + bvs.Name && subOp.Length > 0 && subOp[0] != '=' && !subOp.StartsWith(":=", StringComparison.Ordinal))
-                    elemRef = IsPlainIndex(subscript, out int scalarIdx)
+                    elemRef = plainSub && scalarIdx >= 0
                         ? $"$(if ($null -eq {arrayVar}) {{ {(scalarIdx == 0 ? EmitSimpleVar(bvs.Name) : "$null")} }} else {{ {elemRef} }})"
-                        // `${u[i]:-d}` / `${u[$k]-d}` of an unset array: unset, not an indexing error.
-                        : $"$(if ($null -eq {arrayVar}) {{ $null }} else {{ {elemRef} }})";
+                        : PsBuild.NullSafeElement(arrayVar, subExpr, !plainSub && !subExpr.StartsWith('\'') ? plainScalar : null, !subExpr.StartsWith('\'') && plainScalar is not null ? bvs.Name : null);
                 return EmitScalarSuffix(elemRef, subOp, inDoubleQuote, bvs.ArgWord, bvs.Name + "[" + subscript + "]")
                     ?? (inDoubleQuote ? $"$({elemRef})" : elemRef);
             }
