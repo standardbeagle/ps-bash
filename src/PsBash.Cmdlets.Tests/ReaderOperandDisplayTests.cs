@@ -86,13 +86,57 @@ public class ReaderOperandDisplayTests : IDisposable, IClassFixture<SharedPwshFi
         Assert.DoesNotContain(Path.GetTempPath().TrimEnd('\\', '/'), r.Stderr, StringComparison.OrdinalIgnoreCase);
     }
 
-    [Fact]
-    public void Wildcard_NoMatch_IsNoSuchFileNotAWindowsSyntaxError()
+    // GNU coreutils 9.4 names a file with quotef: quoted when the shell would need it, the empty name always. The tools
+    // outside coreutils print the bare name.
+    [Theory]
+    [InlineData("cat", "cat: {0}: No such file or directory")]
+    [InlineData("nl", "nl: {0}: No such file or directory")]
+    [InlineData("uniq", "uniq: {0}: No such file or directory")]
+    [InlineData("fold", "fold: {0}: No such file or directory")]
+    [InlineData("expand", "expand: {0}: No such file or directory")]
+    [InlineData("unexpand", "unexpand: {0}: No such file or directory")]
+    [InlineData("paste", "paste: {0}: No such file or directory")]
+    [InlineData("cut -c1", "cut: {0}: No such file or directory")]
+    [InlineData("sort", "sort: cannot read: {0}: No such file or directory")]
+    [InlineData("od", "od: {0}: No such file or directory")]
+    [InlineData("comm f", "comm: {0}: No such file or directory")]
+    [InlineData("join f", "join: {0}: No such file or directory")]
+    [InlineData("base64", "base64: {0}: No such file or directory")]
+    [InlineData("md5sum", "md5sum: {0}: No such file or directory")]
+    [InlineData("sha1sum", "sha1sum: {0}: No such file or directory")]
+    [InlineData("sha256sum", "sha256sum: {0}: No such file or directory")]
+    public void CoreutilsName_IsQuotedWhenTheShellWouldNeedIt(string cmd, string template)
     {
-        // GNU also shell-quotes special names ('*.zz'); that quotearg rule is a separate gap. What must
-        // hold here is the strerror text, not Windows' "filename ... syntax is incorrect".
-        var r = Run("cat '*.zz'");
-        Assert.Contains("*.zz: No such file or directory", r.Stderr, StringComparison.Ordinal);
+        foreach (var (operand, shown) in new[]
+                 { ("'*.zz'", "'*.zz'"), ("'a* b'", "'a* b'"), ("'/psb-no: dir/[x]'", "'/psb-no: dir/[x]'"), ("''", "''"), ("plain", "plain") })
+        {
+            var r = Run($"{cmd} {operand}");
+            Assert.Contains(string.Format(template, shown), r.Stderr, StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
+    public void Wc_NameWithGlobCharacters_IsQuoted()   // `wc ''` has a wording of its own in GNU
+        => Assert.Contains("wc: '*.zz': No such file or directory", Run("wc '*.zz'").Stderr, StringComparison.Ordinal);
+
+    [Theory]
+    [InlineData("grep x", "grep: *.zz: No such file or directory")]
+    [InlineData("sed p", "sed: can't read *.zz: No such file or directory")]
+    [InlineData("gzip", "gzip: *.zz: No such file or directory")]
+    [InlineData("head", "head: cannot open '*.zz' for reading: No such file or directory")]
+    [InlineData("jq .", "jq: error: Could not open file *.zz: No such file or directory")]
+    [InlineData("stat", "stat: cannot statx '*.zz': No such file or directory")]
+    [InlineData("find", "find: ‘*.zz’: No such file or directory")]
+    public void OtherNames_KeepTheToolsOwnForm(string cmd, string expected)
+        => Assert.Contains(expected, Run($"{cmd} '*.zz'").Stderr, StringComparison.Ordinal);
+
+    [Fact]
+    public void Find_MissingRoot_IsNamedAsTyped()
+    {
+        Assert.Contains("find: ‘nofile’: No such file or directory", Run("find nofile").Stderr, StringComparison.Ordinal);
+        Assert.Contains("find: ‘’: No such file or directory", Run("find ''").Stderr, StringComparison.Ordinal);
+        string full = _dir.Replace('\\', '/') + "/nofile";
+        Assert.Contains($"find: ‘{full}’: No such file or directory", Run($"find '{full}'").Stderr, StringComparison.Ordinal);
     }
 
     [Fact]
