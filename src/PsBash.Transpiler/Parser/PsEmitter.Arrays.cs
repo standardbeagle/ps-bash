@@ -278,17 +278,17 @@ public static partial class PsEmitter
     }
 
     /// <summary>
-    /// <paramref name="indexedLiteral"/>: the same pairs as an INDEXED array, each subscript evaluated as arithmetic
-    /// (bash: <c>a=([k1]=v1 [k2]=v2)</c> on a variable that is not associative stores both at <c>a[0]</c>, k1 and k2
-    /// being unset).
+    /// <paramref name="indexedEntries"/>: the same pairs as comma-joined subscript/value entries for an INDEXED array,
+    /// each subscript evaluated as arithmetic (bash: <c>a=([k1]=v1 [k2]=v2)</c> on a variable that is not associative
+    /// stores both at <c>a[0]</c>, k1 and k2 being unset).
     /// </summary>
-    private static bool TryEmitAssocLiteral(ArrayWord array, out string literal, out string indexedLiteral, bool numericKeysAllowed = false)
+    private static bool TryEmitAssocLiteral(ArrayWord array, out string literal, out string indexedEntries, bool numericKeysAllowed = false)
     {
         literal = "";
-        indexedLiteral = "";
+        indexedEntries = "";
         if (array.Elements.IsDefaultOrEmpty) return false;
         var entries = new List<string>(array.Elements.Length);
-        var indexedEntries = new List<string>(array.Elements.Length);
+        var indexed = new List<string>(array.Elements.Length);
         foreach (var elem in array.Elements)
         {
             string keyExpr, head;
@@ -304,10 +304,10 @@ public static partial class PsEmitter
                 parts = parts.Select(p => p is WordPart.SingleQuoted { Tilde: { } written } ? new WordPart.Literal(written) : p is WordPart.TildeSub ts ? (WordPart)new WordPart.Literal("~" + ts.User + (ts.SlashConsumed ? "/" : "")) : p).ToImmutableArray();
             string valueExpr = "(" + EmitAssignmentValue(new CompoundWord(parts)) + ")";
             entries.Add(keyExpr + ", " + valueExpr);
-            indexedEntries.Add("[string](Invoke-BashArith ([string]" + keyExpr + ")), " + valueExpr);
+            indexed.Add("[string](Invoke-BashArith ([string]" + keyExpr + ")), " + valueExpr);
         }
         literal = "[PsBash.Cmdlets.BashAssoc]::FromPairs(" + string.Join(", ", entries) + ")";   // bash's key order and case-sensitive keys, not a @{} literal
-        indexedLiteral = "[PsBash.Cmdlets.BashSparseArray]::FromEntries(" + string.Join(", ", indexedEntries) + ")";
+        indexedEntries = string.Join(", ", indexed);
         return true;
     }
 

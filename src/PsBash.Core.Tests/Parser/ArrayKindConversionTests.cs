@@ -70,4 +70,23 @@ public class ArrayKindConversionTests
         Assert.Contains("-Name 'a'", ps);
         Assert.Contains("-Name 'b'", ps);
     }
+
+    [Fact]
+    public void Transpile_KeyedAppend_DispatchesByKnownOrRunTimeKind()
+    {
+        string assoc = T("declare -A m; m+=([k]=v)");
+        Assert.Contains("[PsBash.Cmdlets.BashAssoc]::Merge(", assoc);
+        Assert.DoesNotContain("-is [PsBash.Cmdlets.BashAssoc]", assoc);
+
+        string unsure = T("f() { local -A m; }; m+=([5]=x)");
+        Assert.Contains("if ($m -is [PsBash.Cmdlets.BashAssoc])", unsure);
+        Assert.Contains("[PsBash.Cmdlets.BashAssoc]::Merge(", unsure);
+        Assert.Contains("Set-BashElement", unsure);
+        Assert.DoesNotContain("$m = @()", unsure);
+
+        string indexed = T("m=(1 2); m+=([5]=x)");
+        Assert.DoesNotContain("BashAssoc]::Merge(", indexed);
+        Assert.Contains("Set-BashElement", indexed);
+        Assert.DoesNotContain("$m = @()", indexed);
+    }
 }

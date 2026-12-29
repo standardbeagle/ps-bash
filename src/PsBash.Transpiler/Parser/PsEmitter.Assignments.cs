@@ -460,24 +460,35 @@ public static partial class PsEmitter
                 if (!knownAssoc && !askKind && BraceExpandedKeyedElements(pair.ArrayValue) is { } plainElements)
                     pair = pair with { ArrayValue = plainElements };
                 // A mixed `b=([n]=x [0]=z)` has a numeric key too: it takes this path (all-numeric ones the sparse literal below).
-                bool keyedNumericOk = knownAssoc || askKind || pair.Op == AssignOp.Equal && HasNonNumericSubscript(pair.ArrayValue);
+                bool keyedNumericOk = knownAssoc || askKind || pair.Op is AssignOp.Equal or AssignOp.PlusEqual && HasNonNumericSubscript(pair.ArrayValue);
                 string arrTarget = BindArrayTarget(sb, GlobalDeclarationTarget(cmd, pair.Name) ?? ArrayWriteTarget(pair.Name, declares: cmd.IsLocal));
-                if (pair.Op is AssignOp.Equal or AssignOp.PlusEqual && TryEmitAssocLiteral(pair.ArrayValue, out var assoc, out var assocAsIndexed, keyedNumericOk))
+                if (pair.Op is AssignOp.Equal or AssignOp.PlusEqual && TryEmitAssocLiteral(pair.ArrayValue, out var assoc, out var assocIndexedEntries, keyedNumericOk))
                 {
-                    // `a+=([k]=v)` merges into the existing table (a changed value keeps its place, a new key joins).
-                    sb.Append(arrTarget).Append(" = ");
-                    sb.Append(pair.Op == AssignOp.PlusEqual
-                        ? "[PsBash.Cmdlets.BashAssoc]::Merge(" + PsBuild.ArrayAppendBase(arrTarget, ScalarValueOf(ResolveNameref(pair.Name), braced: true)) + ", " + ElementValues(pair.Name, assoc) + ")"
+                    if (pair.Op == AssignOp.PlusEqual)
+                    {
+                        string scalar = ScalarValueOf(kindName, braced: true);
+                        string merge = arrTarget + " = [PsBash.Cmdlets.BashAssoc]::Merge(" + PsBuild.ArrayAppendBase(arrTarget, scalar) + ", " + ElementValues(pair.Name, assoc) + ")";
+                        string indexedAppend = PsBuild.SeedArrayFromScalar(arrTarget, scalar) + "; "
+                            + PsBuild.IntegerEntriesStore(arrTarget, assocIndexedEntries, _nounsetMode, clear: false, integer: IsIntegerArray(pair.Name));
+                        sb.Append(knownAssoc ? merge : PsBuild.AssocOrIndexedStatement(arrTarget, merge, indexedAppend));
+                    }
+                    else
+                    {
                         // `a=([k1]=v1)` with no `declare -A a` in sight: indexed (arithmetic subscripts) unless a is
                         // associative at run time.
-                        : ElementValues(pair.Name, knownAssoc ? assoc : PsBuild.AssocOrIndexed(arrTarget, assoc, assocAsIndexed)));
+                        sb.Append(arrTarget).Append(" = ")
+                          .Append(ElementValues(pair.Name, knownAssoc ? assoc : PsBuild.AssocOrIndexed(arrTarget, assoc, PsBuild.SparseLiteral(assocIndexedEntries))));
+                    }
                     continue;
                 }
                 // `a=([2]=p [5]=q)`: explicit numeric subscripts; the gaps stay UNSET (a sparse array), as in bash.
-                if (pair.Op == AssignOp.Equal && !cmd.IsAssoc && !askKind && _assocVars?.Contains(kindName) != true && TryEmitIndexedLiteral(pair.ArrayValue, out var indexedEntries))
+                if (pair.Op is AssignOp.Equal or AssignOp.PlusEqual && !cmd.IsAssoc && !askKind && _assocVars?.Contains(kindName) != true && TryEmitIndexedLiteral(pair.ArrayValue, out var indexedEntries))
                 {
                     // An integer array stores the elements one at a time, in written order (PsBuild.IntegerEntriesStore).
-                    sb.Append(IsIntegerArray(pair.Name) ? PsBuild.IntegerEntriesStore(arrTarget, indexedEntries, _nounsetMode)
+                    sb.Append(pair.Op == AssignOp.PlusEqual
+                        ? PsBuild.SeedArrayFromScalar(arrTarget, ScalarValueOf(kindName, braced: true)) + "; "
+                          + PsBuild.IntegerEntriesStore(arrTarget, indexedEntries, _nounsetMode, clear: false, integer: IsIntegerArray(pair.Name))
+                        : IsIntegerArray(pair.Name) ? PsBuild.IntegerEntriesStore(arrTarget, indexedEntries, _nounsetMode)
                         : arrTarget + " = " + PsBuild.SparseLiteral(indexedEntries));
                     continue;
                 }

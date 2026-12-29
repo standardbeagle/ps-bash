@@ -127,10 +127,11 @@ public static partial class PsBuild
     /// evaluated and stored in written order (bash: a[2]=5, a[0]=6 for i=5). REGRESSION: the values were evaluated in
     /// subscript order.
     /// </summary>
-    public static string IntegerEntriesStore(string target, string entries, bool nounset)
-        => "$__psbash_ie = @(" + entries + "); " + target + " = @(); "
+    public static string IntegerEntriesStore(string target, string entries, bool nounset, bool clear = true, bool integer = true)
+        => "$__psbash_ie = @(" + entries + "); " + (clear ? target + " = @(); " : "")
            + "for ($__psbash_ii = 0; $__psbash_ii + 1 -lt $__psbash_ie.Count; $__psbash_ii += 2) { "
-           + SetElement(target, "($__psbash_ie[$__psbash_ii])", "(" + IntegerValue("$__psbash_ie[$__psbash_ii + 1]", nounset) + ")",
+           + SetElement(target, "($__psbash_ie[$__psbash_ii])",
+               integer ? "(" + IntegerValue("$__psbash_ie[$__psbash_ii + 1]", nounset) + ")" : "($__psbash_ie[$__psbash_ii + 1])",
                append: false, integer: false)
            + " }";
 
@@ -154,6 +155,9 @@ public static partial class PsBuild
     /// </summary>
     public static string AssocOrIndexed(string arrayTarget, string assocExpr, string indexedExpr) =>
         "$(if (" + arrayTarget + " -is [PsBash.Cmdlets.BashAssoc]) { " + assocExpr + " } else { ,(" + indexedExpr + ") })";
+
+    public static string AssocOrIndexedStatement(string arrayTarget, string assocStmt, string indexedStmt) =>
+        "if (" + arrayTarget + " -is [PsBash.Cmdlets.BashAssoc]) { " + assocStmt + " } else { " + indexedStmt + " }";
     /// <summary>
     /// <c>declare -A a</c> when <c>a</c> is an indexed array (<c>declare -a</c> when it is associative): bash reports
     /// <c>declare: a: cannot convert indexed to associative array</c> (the <paramref name="builtin"/> as invoked, after
