@@ -39,6 +39,21 @@ public class JobStdinDifferentialTests
             """ + "\n");
     }
 
+    // The rest of a record of several lines is the next reader's, whoever that is. REGRESSION: a background program that
+    // started while `read` took one line kept the rest from the next program, which read on behind it. The moment is
+    // short, so the first loop only sometimes shows it; Cmdlets.Tests CursorPipeTests has it every time.
+    [SkippableFact] public Task TheRestOfALongerRecord_IsTheNextProgramsInput()
+    {
+        Skip.IfNot(OperatingSystem.IsLinux(), "Linux-only: scripts invoke GNU coreutils at /usr/bin/{cat,sleep,echo,md5sum,wc,head} (macOS uses /bin and BSD utilities; Windows lacks Unix paths)");
+        return AssertOracle.EqualAsync("""
+            for i in 1 2 3 4 5 6 7 8 9 10; do { printf 'a\nb\nc\n'; echo d; } | { /usr/bin/sleep 0.1 & read x; echo "x=$x"; /usr/bin/cat; wait; }; done
+            { printf 'a\nb\nc\n'; echo d; } | { /usr/bin/sleep 1 & sleep 0.3; read x; echo "x=$x"; /usr/bin/cat; wait; }
+            printf 'a\nb\n\n' | { read x; echo "x=$x"; /usr/bin/cat; echo end; }
+            printf 'a\nb\n\n' | { read x; echo "x=$x"; cat; echo end; }
+            printf 'a\nb' | { read x; echo "x=$x"; /usr/bin/cat; echo; }
+            """ + "\n");
+    }
+
     // REGRESSION: a program that `env`, `command` or `time` runs read the process stdin, not the compound's (nothing); a
     // `command prog &` job went to a job host, which reads none of it.
     [SkippableFact] public Task ProgramsRunByACommand_ReadTheCompoundsStdin()

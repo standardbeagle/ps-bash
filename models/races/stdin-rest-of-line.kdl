@@ -1,0 +1,88 @@
+// A shell's read of one line of a record of several, beside a background program that starts
+// (`printf 'a\nb\n' | { sleep 1 & read x; /usr/bin/cat; }`).
+//
+// The record lies in the cursor's buffer. The read divides it: the first line is taken, the rest is the next reader's. A
+// program's pipe can attach at any moment, and its pump then moves what the buffer holds into the pipe.
+//
+// The protection (src/PsBash.Transpiler/StdinCursor.cs, Take with a `cut`): the line is taken and the rest left in ONE step,
+// only while no pipe is attached and the record is still the first. The variant takes the whole record and puts the rest
+// back afterwards: with a pipe attached by then it goes in front of the pipe, where only the shell's own reads look.
+//
+// The same steps with the real cursor and pipe: Cmdlets.Tests/CursorPipeTests; beside bash: Differential JobStdinDifferentialTests.
+//
+//   statewalk check models/races/stdin-rest-of-line.kdl --variants    exit 0
+model "stdin-rest-of-line"
+fixture "one-record-of-two-lines-unread"
+
+actor "shell" role="shell"
+actor "program" role="program"
+
+machine "Pipe" {
+    state "None" initial=#true terminal=#true observe="no program reads the input"
+    state "Attached" terminal=#true observe="a program holds the input's pipe"
+    instance "p"
+
+    action "attach" environment=#true description="a background program starts (CursorPipe.Hold)" {
+        move from="None" to="Attached"
+        roles "program"
+    }
+}
+
+machine "Rest" {
+    state "InRecord" initial=#true observe="the second line is in the undivided record"
+    state "Held" observe="the read holds it, outside the cursor"
+    state "Buffered" terminal=#true observe="it is first in the cursor's buffer"
+    state "Piped" terminal=#true observe="it is in the pipe, for whoever reads next"
+    state "BesidePipe" terminal=#true observe="it is in front of the pipe, where no program finds it"
+    instance "b"
+
+    action "pumpRest" environment=#true description="the pump moves it into the pipe" {
+        move from="Buffered" to="Piped"
+        roles "program"
+        requires "p is Attached" bound=#true
+    }
+}
+
+machine "Read" {
+    state "Start" initial=#true observe="the shell's read begins"
+    state "Got" terminal=#true observe="it has the first line"
+    instance "r"
+
+    action "takeLine" environment=#true description="no pipe: the line is taken and the rest left, in one step" {
+        move from="Start" to="Got"
+        roles "shell"
+        requires "p is None and b is InRecord" bound=#true
+        effect instance="b" from="InRecord" to="Buffered"
+    }
+    action "takeFromPipe" environment=#true description="a pipe is attached: the read takes the line's bytes there and no more" {
+        move from="Start" to="Got"
+        roles "shell"
+        requires "p is Attached and b is InRecord" bound=#true
+        effect instance="b" from="InRecord" to="Piped"
+    }
+}
+
+invariant "the-rest-is-where-programs-read" "count(Rest, BesidePipe) == 0"
+
+variant "puts-the-rest-back" expect="the-rest-is-where-programs-read" description="the whole record is taken, and the rest put back afterwards" {
+    add "Read" {
+        action "takeRecord" environment=#true description="no pipe: the whole record is taken" {
+            move from="Start" to="Got"
+            roles "shell"
+            requires "p is None and b is InRecord" bound=#true
+            effect instance="b" from="InRecord" to="Held"
+        }
+    }
+    add "Rest" {
+        action "putBack" environment=#true description="still no pipe: back into the buffer" {
+            move from="Held" to="Buffered"
+            roles "shell"
+            requires "p is None" bound=#true
+        }
+        action "putBackBesidePipe" environment=#true description="a pipe has come: in front of it" {
+            move from="Held" to="BesidePipe"
+            roles "shell"
+            requires "p is Attached" bound=#true
+        }
+    }
+}

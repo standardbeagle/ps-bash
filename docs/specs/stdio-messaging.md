@@ -287,6 +287,10 @@ reads the cursor past its tap (`TryTakeUpstream`/`PushFrontUpstream`). "No tap" 
 follows from it are one step under the cursor's lock: a tap that attached in between had the pump move the records away,
 and the shell's `read` reported an end of input that was not there. One reader pulls from the source at a time; one that
 waits its turn there is woken by an attached tap and reads the pipe, as the pump may stay at a silent source for good. Model: `models/races/stdin-tap.kdl`.
+A `read` that takes one line of a record of several leaves the rest in the cursor in the same step
+(`StdinCursor.TryDequeuePart`): taken whole and put back, the rest missed the pipe of a program that attached in between,
+which read the records behind it. Model: `models/races/stdin-rest-of-line.kdl`. What `PushFront` puts back while a tap is
+attached (`read -n`, `read -d`) stays in front of the pipe, where only the shell's reads find it.
 
 **Holders and teardown.** A second program, a job's program, `env`/`command`/`time`'s program: each holds the SAME pipe
 (holder count). A shell read while programs hold it counts as a reader. The last one out tears down: cancel the pump,
