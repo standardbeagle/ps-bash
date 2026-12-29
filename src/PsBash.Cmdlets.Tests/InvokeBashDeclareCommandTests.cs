@@ -78,8 +78,10 @@ public class InvokeBashDeclareCommandTests : IClassFixture<SharedPwshFixture>, I
                 "  VariablesToExport = @()\n" +
                 "}\n");
 
+            // The process's: PowerShell's module lookup reads it there, not from the runspace's own $env:.
+            using var env = PsBash.Testing.ProcessEnv.Set("PSModulePath",
+                root + Path.PathSeparator + Environment.GetEnvironmentVariable("PSModulePath"));
             var r = Run(
-                $"$env:PSModulePath = '{root.Replace("'", "''")}' + [IO.Path]::PathSeparator + $env:PSModulePath; " +
                 $"Invoke-BashDeclare '-f' {name}; " +
                 "\"imported=[$global:PsbAutoImported]\"");
 

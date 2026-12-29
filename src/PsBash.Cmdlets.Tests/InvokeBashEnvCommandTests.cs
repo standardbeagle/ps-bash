@@ -108,12 +108,12 @@ public class InvokeBashEnvCommandTests : IClassFixture<SharedPwshFixture>, IDisp
 
     // ps-bash-specific surface (no bash equivalent: bash's env is its own process): the PROCESS environment of the host
     // while `env -i` runs. It is shared by every runspace of the process; env cleared it around its command, so a
-    // parallel test resolved its temp dir to C:\WINDOWS (TEMP/TMP unset). Get-Item Env: reads that process environment.
+    // parallel test resolved its temp dir to C:\WINDOWS (TEMP/TMP unset).
     [Fact]
     public void Env_IgnoreEnvironment_LeavesTheProcessEnvironmentAloneWhileItsCommandRuns()
     {
         string path = Environment.GetEnvironmentVariable("PATH")!;
-        var r = CmdResult.Run(_fixture.AcquireFresh(), "env -i Get-Item Env:PATH | ForEach-Object Value").AssertSuccess();
+        var r = CmdResult.Run(_fixture.AcquireFresh(), "env -i Invoke-Expression \"[Environment]::GetEnvironmentVariable('PATH')\"").AssertSuccess();
         Assert.Equal(path, r.Stdout);
     }
 
@@ -317,15 +317,16 @@ public class InvokeBashEnvConcurrentCommandTests
         string path = Environment.GetEnvironmentVariable("PATH")!;
         string? temp = Environment.GetEnvironmentVariable("TEMP");
         using var other = PwshTestFixture.Create();
+        var own = PsBash.Core.ScalarOverlay.Of(other.Runspace);
         BoundedPipeline.StopWhenReady(other, "env -i Wait-Event psb-env-gate | Out-Null", () =>
         {
             // Started: its own store is attached (or, the bug, the process environment lost PATH).
-            Assert.True(PsBash.Testing.HangGuard.SpinUntil(() => PsBash.Core.ScalarOverlay.Of(other.Runspace) is not null
+            Assert.True(PsBash.Testing.HangGuard.SpinUntil(() => PsBash.Core.ScalarOverlay.Of(other.Runspace) != own
                     || Environment.GetEnvironmentVariable("PATH") != path), "env's command never started");
             Assert.Equal(path, Environment.GetEnvironmentVariable("PATH"));
             Assert.Equal(temp, Environment.GetEnvironmentVariable("TEMP"));
         }, "env -i's waiting command");
         // Stopped mid-command, env still detaches the command's own store.
-        Assert.Null(PsBash.Core.ScalarOverlay.Of(other.Runspace));
+        Assert.Same(own, PsBash.Core.ScalarOverlay.Of(other.Runspace));
     }
 }

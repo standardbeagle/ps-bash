@@ -39,7 +39,7 @@ public sealed class InvokeBashWhichSessionPathTests : IDisposable
     [Fact]
     public void Which_UnderEnvPath_FindsTheProgramInThatPath()
     {
-        using var pwsh = PwshTestFixture.Create();
+        using var pwsh = PwshTestFixture.CreateForeground();
         var lines = pwsh.AddScript($"Invoke-BashEnv 'PATH={_dir}' which {Probe} | ForEach-Object {{ $_.BashText }}")
             .Invoke().Select(o => o?.ToString() ?? "").ToArray();
         Assert.Equal([Expected], lines);

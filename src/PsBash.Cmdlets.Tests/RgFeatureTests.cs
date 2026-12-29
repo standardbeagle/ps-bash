@@ -326,9 +326,10 @@ public class RgFeatureTests : IClassFixture<SharedPwshFixture>, IDisposable
         var p = Run("Invoke-BashRg '-p' foo a.txt").AssertSuccess().Lines.ToArray();
         Assert.Equal(Ln(1) + ":" + M("foo") + " bar", p[0]);   // one file: no path, no heading line
         // `auto` colours only on a real terminal (PSBASH_PTY_ATTACHED); PSBASH_RG_TTY alone is a layout override
-        using var env = PsBash.Testing.ProcessEnv.Preserve("PSBASH_RG_TTY", "PSBASH_RG_COLOR");
-        Assert.Equal("foo bar", Run("$env:PSBASH_RG_TTY='1'; try { Invoke-BashRg '-N' foo a.txt } finally { Remove-Item Env:PSBASH_RG_TTY }").AssertSuccess().Lines[0]);
-        Assert.Equal(M("foo") + " bar", Run("$env:PSBASH_RG_COLOR='1'; try { Invoke-BashRg '-N' foo a.txt } finally { Remove-Item Env:PSBASH_RG_COLOR }").AssertSuccess().Lines[0]);
+        using (PsBash.Testing.ProcessEnv.Set("PSBASH_RG_TTY", "1"))
+            Assert.Equal("foo bar", Run("Invoke-BashRg '-N' foo a.txt").AssertSuccess().Lines[0]);
+        using (PsBash.Testing.ProcessEnv.Set("PSBASH_RG_COLOR", "1"))
+            Assert.Equal(M("foo") + " bar", Run("Invoke-BashRg '-N' foo a.txt").AssertSuccess().Lines[0]);
     }
 
     // ------------------------------------------------------------------ --json / --stats
