@@ -1,7 +1,7 @@
 ---
 paths:
-  - "src/PsBash.Transpiler/Parser/PsEmitter.cs"
-  - "src/PsBash.Transpiler/Parser/PsBuild.cs"
+  - "src/PsBash.Transpiler/Parser/PsEmitter*.cs"
+  - "src/PsBash.Transpiler/Parser/PsBuild*.cs"
 ---
 
 # EMITTER. Ref: `docs/specs/emitter-strategy.md`
