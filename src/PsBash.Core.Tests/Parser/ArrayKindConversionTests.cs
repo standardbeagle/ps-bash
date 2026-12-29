@@ -107,4 +107,22 @@ public class ArrayKindConversionTests
         Assert.DoesNotContain("$global:ga", ps);
         Assert.Single(System.Text.RegularExpressions.Regex.Matches(ps, System.Text.RegularExpressions.Regex.Escape("[PsBash.Cmdlets.VarFrameStack]::GlobalArraySlot(")));
     }
+
+    [Fact]
+    public void Transpile_KeyedAppend_DispatchesByKnownOrRunTimeKind()
+    {
+        string assoc = T("declare -A m; m+=([k]=v)");
+        Assert.Contains("[PsBash.Cmdlets.BashAssoc]::Merge(", assoc);
+        Assert.DoesNotContain("-is [PsBash.Cmdlets.BashAssoc]", assoc);
+
+        string unsure = T("f() { local -A m; }; m+=([5]=x)");
+        Assert.Contains("if ($m -is [PsBash.Cmdlets.BashAssoc])", unsure);
+        Assert.Contains("[PsBash.Cmdlets.BashAssoc]::Merge(", unsure);
+        Assert.Contains("Set-BashElement", unsure);
+        Assert.DoesNotContain("$m = @()", unsure);
+
+        string indexed = T("m=(1 2); m+=([5]=x)");
+        Assert.Contains("Set-BashElement", indexed);
+        Assert.DoesNotContain("$m = @()", indexed);
+    }
 }
