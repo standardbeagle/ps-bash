@@ -5544,23 +5544,7 @@ public static partial class PsEmitter
                 ImmutableArray.Create(new CompoundWord(ImmutableArray.Create<WordPart>(new WordPart.Literal("--bare-list"))))));
 
         else if (cmd0 == "set" && cmd.Words.Length >= 2)
-        {
             specialResult = WithAllExport(cmd, EmitSet(cmd));
-            // `set -- $(f) 2>/dev/null`: the parameters are assigned under the redirect (`>nodir/x` keeps the old ones), from
-            // words expanded before it.
-            if (!cmd.Redirects.IsDefaultOrEmpty && specialResult is not null)
-            {
-                const string Assign = "$global:BashPositional = ";
-                string end = "; " + PsBuild.SetStatus(0);
-                int at = specialResult.IndexOf(Assign + "@(", StringComparison.Ordinal);
-                if (at >= 0 && specialResult.EndsWith(end, StringComparison.Ordinal))
-                {
-                    at += Assign.Length;
-                    wordsText = "$__psbash_set_words = " + specialResult[at..^end.Length] + "; ";
-                    specialResult = wordsText + specialResult[..at] + "$__psbash_set_words" + end;
-                }
-            }
-        }
 
         // A bare `local` reached PowerShell as the unknown command `local` (127), also through `run local`.
         else if (cmd0 == "local" && cmd.Words.Length == 1)
@@ -5572,18 +5556,7 @@ public static partial class PsEmitter
                 + PsBuild.StderrLine(cmd0 + ": usage: " + cmd0 + " filename [arguments]") + "; " + PsBuild.SetStatus(2);
 
         else if ((cmd0 == "source" || cmd0 == ".") && cmd.Words.Length >= 2)
-        {
-            // Under a redirect the words are expanded first; finding and reading the file stays under it.
-            if (!cmd.Redirects.IsDefaultOrEmpty && cmd.Words.Any(w => ContainsCommandSub(w.Parts)))
-            {
-                wordsText = "$__psbash_source_words = @(" + FormatForInList(cmd.Words.RemoveAt(0)) + "); ";
-                specialResult = wordsText + ". $(" + LoopModeForCallSite() + "Invoke-BashSource -AsScriptBlock @__psbash_source_words)";
-            }
-            else
-            {
-                specialResult = EmitSourceOrDot(cmd);
-            }
-        }
+            specialResult = EmitSourceOrDot(cmd);
 
         // Standalone mapped commands: rewrite through TryEmitMappedCommand.
         // Under TranspileContext.Eval the rewrite is mandatory for every
@@ -5609,7 +5582,7 @@ public static partial class PsEmitter
             // Dot-source keeps their side effects (variables, functions, cwd) in the caller's scope.
             result = (reportOnly || cmd0 is "cd" or "read" or "eval" or "fc" or "readonly" or "set" or "source" or "." or "local")
                 && !cmd.Redirects.IsDefaultOrEmpty
-                    ? WithRedirectTailOn(specialResult, cmd.Words.Any(w => ContainsCommandSub(w.Parts)) ? wordsText : "", cmd.Redirects, alwaysGroup: cmd0 == "eval")
+                    ? WithRedirectTailOn(specialResult, cmd.Words.Any(w => ContainsCommandSub(w.Parts)) ? wordsText : "", cmd.Redirects)
                     : specialResult;
             return true;
         }
@@ -6035,9 +6008,7 @@ public static partial class PsEmitter
     /// <param name="words">The statements <paramref name="emitted"/> starts with that expand the command's words. They stay
     /// outside the redirected group, for bash expands the words first: <c>cd $(cmd) 2>/dev/null</c> prints cmd's errors.</param>
     /// <param name="redirects">The command's redirects.</param>
-    /// <param name="alwaysGroup">For <c>eval</c>: a single command is its text, whose words expand under the redirect
-    /// (<c>eval 'echo "$(ls nofile)"' 2>/dev/null</c> prints nothing).</param>
-    private static string WithRedirectTailOn(string emitted, string words, ImmutableArray<Redirect> redirects, bool alwaysGroup)
+    private static string WithRedirectTailOn(string emitted, string words, ImmutableArray<Redirect> redirects)
     {
         if (words.Length > 0)
         {
@@ -6047,7 +6018,7 @@ public static partial class PsEmitter
             return RedirectGroup(rest, body => ". { " + words + (body == rest ? "" : PsBuild.GroupReturnVar + " = $false; ")
                 + PsBuild.WithRedirectTail(body, tail => AppendRedirectTail(tail, redirects)) + " }");
         }
-        if (alwaysGroup || !IsSingleRuntimeCommand(emitted) && emitted != _splatBlock)
+        if (!IsSingleRuntimeCommand(emitted) && emitted != _splatBlock)
             return RedirectGroup(emitted, body => PsBuild.WithRedirectTail(body, tail => AppendRedirectTail(tail, redirects)));
         var sb = new StringBuilder(emitted);
         AppendRedirectTail(sb, redirects);

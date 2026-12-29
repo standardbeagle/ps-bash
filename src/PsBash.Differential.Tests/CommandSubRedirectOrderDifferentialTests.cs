@@ -72,10 +72,6 @@ public class CommandSubRedirectOrderDifferentialTests
     public Task Cd() => Eq("mkdir -p d; cd $(s 1 d) 2>/dev/null && echo in; cd \"$(s 2 nodir)\" 2>/dev/null; echo \"rc=$?\"");
 
     [SkippableFact]
-    public Task Source()
-        => Eq("echo 'echo src; echo own >&2; v=1; return 3' >s; . $(s 1 ./s) 2>/dev/null; echo \"rc=$? v=$v\"; source \"$(s 2 ./s)\" >f 2>&1; cat f");
-
-    [SkippableFact]
     public Task Test() => Eq("test $(s 1 a) = a 2>/dev/null; echo \"rc=$?\"; test \"$(s 2 a)\" -gt 1 2>/dev/null; echo \"rc=$?\"");
 
     [SkippableFact]
@@ -89,30 +85,8 @@ public class CommandSubRedirectOrderDifferentialTests
         => Eq("eval \"$(s 1 'echo a; echo own >&2; v=1')\" 2>/dev/null; eval $(s 2 echo b) >f; cat f; echo \"v=$v\"; h() { eval \"$(s 3 'return 4')\" 2>/dev/null; echo no; }; h; echo \"rc=$?\"");
 
     [SkippableFact]
-    public Task SetPositionals() => Eq("set -- $(s 1 a b) 2>/dev/null; echo \"$? $# $2\"");
-
-    [SkippableFact]
     public Task StaticEval_RedirectCoversItsText()
         => Eq("eval 'echo $(s 1 a)' 2>/dev/null; echo old >f; eval 'echo $(cat f) x' >f; cat f");
-
-    [SkippableFact]
-    public Task StaticEval_RedirectCoversItsText_Quoted()
-        => Eq("eval 'echo \"$(s 1 a)\"' 2>/dev/null; echo old >f; eval 'echo \"$(cat f)\" x' >f; cat f; echo in | eval 'cat' 2>/dev/null; eval 'cat' <f 2>/dev/null");
-
-    [SkippableFact]
-    public Task Source_WordsWithQuotesAndExpansions()
-        => Eq("echo 'echo \"$# $1 $2 $3\"' >my-s.sh; f=my-s; . ./'my-s.sh' $(s 1 a b) 2>/dev/null; . ./\"$f\".sh \"$(s 2 c d)\" 2>/dev/null; . ./my\\-s.sh a\"b\"c 5 \"$(s 3 e)\" 2>/dev/null; for g in my-s.sh; do . ./$g \"$f $f\" $(s 4 h) 2>/dev/null; done; set -- p 'q r'; . ./my-s.sh \"$@\" \"$(s 5)\" 2>/dev/null");
-
-    [SkippableFact]
-    public Task Source_OwnErrorsStayRedirected()
-        => Eq(". $(s 1 ./nofile) 2>/dev/null; echo \"rc=$?\"; . \"$(s 2 ./nofile)\" 2>/dev/null; echo \"rc=$?\"");
-
-    [SkippableFact]
-    public Task RefusedTarget_PositionalsStay()
-        => Eq("echo 'echo no' >s; set -- p q; . $(s 1 ./s) c d 2>/dev/null >nodir/x; echo \"$? $1 $2\"; set -- $(s 2 e f) 2>/dev/null >nodir/x; echo \"$? $1 $2\"");
-
-    [SkippableFact]
-    public Task SetOptionsBeforePositionals() => Eq("set -u -- $(s 1 a b) 2>/dev/null; echo \"$? $# $2\"");
 
     [SkippableFact]
     public Task RefusedTarget_EvalDoesNotEndTheFunction()

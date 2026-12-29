@@ -919,8 +919,9 @@ records become stdout TEXT, so an enclosing stage no longer reads them as stderr
 **Invariant: the words expand before the redirects apply.** PowerShell evaluates a call's arguments before its redirects,
 as bash does, but not the statements of a block: a tail behind `& { $__bashsplat0 = …; cmd @__bashsplat0 }` also took the
 errors of the `$( )` in the words (`echo $(ls nofile) 2>/dev/null` said nothing). So `WithTailAfterWords` puts the tail on
-the call inside that block, and `WithRedirectTailOn` leaves the statement that expands the words of `cd`, `eval` and `set`
-in front of the redirected group. Guard: `CommandSubRedirectOrderTests`; behavior: `CommandSubRedirectOrderDifferentialTests`.
+the call inside that block, and `WithRedirectTailOn` leaves the statement that expands the words of `cd` and `eval` in
+front of the redirected group. `set`, `source` and `[ ]` still expand theirs under the redirect.
+Guard: `CommandSubRedirectOrderTests`; behavior: `CommandSubRedirectOrderDifferentialTests`.
 
 ### `set`
 
