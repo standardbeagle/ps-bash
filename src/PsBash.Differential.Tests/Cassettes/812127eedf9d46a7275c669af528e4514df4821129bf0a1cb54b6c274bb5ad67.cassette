@@ -1,0 +1,15 @@
+PSBASH-ORACLE-CASSETTE v1
+bash-version: 5.2.21(1)-release
+exit-code: 0
+script-length: 106
+stdout-length: 0
+stderr-length: 14
+==== SCRIPT ====
+s() { echo "err-$1" >&2; shift; echo "$@"; }; echo $(s 1 a) >&2 2>/dev/null; echo $(s 2 b) 2>/dev/null >&2
+==== STDOUT ====
+
+==== STDERR ====
+err-1
+a
+err-2
+

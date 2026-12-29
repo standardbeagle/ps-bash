@@ -1,0 +1,19 @@
+PSBASH-ORACLE-CASSETTE v1
+bash-version: 5.2.21(1)-release
+exit-code: 0
+script-length: 215
+stdout-length: 13
+stderr-length: 18
+==== SCRIPT ====
+s() { echo "err-$1" >&2; shift; echo "$@"; }; eval "$(s 1 'echo a; echo own >&2; v=1')" 2>/dev/null; eval $(s 2 echo b) >f; cat f; echo "v=$v"; h() { eval "$(s 3 'return 4')" 2>/dev/null; echo no; }; h; echo "rc=$?"
+==== STDOUT ====
+a
+b
+v=1
+rc=4
+
+==== STDERR ====
+err-1
+err-2
+err-3
+

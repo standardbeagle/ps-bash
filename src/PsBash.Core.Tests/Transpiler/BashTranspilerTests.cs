@@ -405,11 +405,11 @@ public class BashTranspilerTests
     {
         // RC-7: bare unquoted $FOO operand → word-split splat (oracle:
         // Differential_UnquotedVar_WordSplitsOnSpaces). The 2>$null redirect
-        // is appended after the splat command wrapper.
+        // stands on the call, after the words are expanded (CommandSubRedirectOrderTests).
         var result = BashTranspiler.Transpile("echo $FOO 2> /dev/null");
         Assert.Equal(
             "& { $__bashsplat0 = " + PsBuild.WordSplitArray("$env:FOO") + "; " +
-            "Invoke-BashEcho @__bashsplat0 } 2>$null",
+            "Invoke-BashEcho @__bashsplat0 2>$null }",
             result);
     }
 

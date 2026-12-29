@@ -174,7 +174,7 @@ public static partial class PsEmitter
         }
         if (!anyDynamic) return false;
         if (name == "readonly") _runtimeReadonly = true; // `readonly $names`: the names are known only at run time
-        result = EmitEval(evalWords.ToImmutable());
+        result = EmitEval(evalWords.ToImmutable(), out _);
         // `readonly $names 2>/dev/null`: the redirect belongs to the declaration the eval runs.
         var redirects = cmd.Redirects;
         if (!redirects.IsDefaultOrEmpty)

@@ -1,0 +1,16 @@
+PSBASH-ORACLE-CASSETTE v1
+bash-version: 5.2.21(1)-release
+exit-code: 0
+script-length: 137
+stdout-length: 8
+stderr-length: 12
+==== SCRIPT ====
+s() { echo "err-$1" >&2; shift; echo "$@"; }; mkdir -p d; cd $(s 1 d) 2>/dev/null && echo in; cd "$(s 2 nodir)" 2>/dev/null; echo "rc=$?"
+==== STDOUT ====
+in
+rc=1
+
+==== STDERR ====
+err-1
+err-2
+
