@@ -11,12 +11,8 @@ namespace PsBash.Cmdlets.Tests;
 /// These pin ps-bash's own surface (a lookup hook's stand-in, the process stdin); behavior vs bash is Differential
 /// <c>RawBytesDifferentialTests</c> and Shell.Tests <c>JobStdinEndToEndTests</c> (qa-rubric Directive 1).
 /// </summary>
-public class ProgramLookupTests : IClassFixture<SharedPwshFixture>
+public class ProgramLookupTests
 {
-    private readonly SharedPwshFixture _fixture;
-
-    public ProgramLookupTests(SharedPwshFixture fixture) => _fixture = fixture;
-
     // A program that exists on every platform the suite runs on.
     private static readonly string Program = OperatingSystem.IsWindows()
         ? Path.Combine(Environment.SystemDirectory, "cmd.exe")
@@ -28,7 +24,7 @@ public class ProgramLookupTests : IClassFixture<SharedPwshFixture>
     [Fact]
     public void ALookupHooksStandIn_IsSeenByGetCommandOnly_AndProgramLookupSeesPastIt()
     {
-        var pwsh = _fixture.AcquireFresh();
+        using var pwsh = PwshTestFixture.CreateForeground();
         pwsh.AddScript("""
             param($p)
             $ExecutionContext.InvokeCommand.PostCommandLookupAction = {
@@ -56,7 +52,7 @@ public class ProgramLookupTests : IClassFixture<SharedPwshFixture>
     public void Plain_AnArgumentWithAnInvalidByte_IsNotForPowerShellsLauncher()
     {
         Skip.If(ProcessScalars.EnvironmentHoldsEveryString, "Windows: a child gets UTF-16 here: no byte is lost by PowerShell's launcher");
-        var pwsh = _fixture.AcquireFresh();
+        using var pwsh = PwshTestFixture.CreateForeground();
         pwsh.AddScript("param($p, $a) [PsBash.Cmdlets.ProgramLookup]::Plain($ExecutionContext, $p, [string[]]@($a)) -eq $null")
             .AddArgument(Program).AddArgument("a" + RawBytes.ToMarker(0xFF));
         Assert.True((bool)pwsh.Invoke().Single().BaseObject);

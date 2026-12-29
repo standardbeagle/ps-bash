@@ -56,7 +56,7 @@ public class NativeStdinBridgeTests : IClassFixture<SharedPwshFixture>
     [Fact]
     public void ProgramThatIgnoresStdin_OpenSilentStdin_FinishesAndTakesNothing()
     {
-        var pwsh = _fixture.AcquireFresh();
+        using var pwsh = PwshTestFixture.CreateForeground();
         var source = new HandFedSource();
         var cursor = new StdinCursor(source);
         pwsh.Runspace.SessionStateProxy.SetVariable("__BashStdIn", cursor);
@@ -79,7 +79,7 @@ public class NativeStdinBridgeTests : IClassFixture<SharedPwshFixture>
     [Fact]
     public void ProgramThatIgnoresStdin_PendingInput_IsPutBackForTheNextCommand()
     {
-        var pwsh = _fixture.AcquireFresh();
+        using var pwsh = PwshTestFixture.CreateForeground();
         var queue = new Queue<object>(new object[] { "kept1", "kept2" });
         pwsh.Runspace.SessionStateProxy.SetVariable("__BashStdIn", queue);
         try
@@ -97,7 +97,7 @@ public class NativeStdinBridgeTests : IClassFixture<SharedPwshFixture>
     [Fact]
     public void ProgramThatReadsStdin_GetsTheSharedStdinAndSeesEndOfInput()
     {
-        var pwsh = _fixture.AcquireFresh();
+        using var pwsh = PwshTestFixture.CreateForeground();
         var source = new HandFedSource();
         source.Items.Add("alpha");
         source.Items.Add("beta");
@@ -127,7 +127,7 @@ public class NativeStdinBridgeTests : IClassFixture<SharedPwshFixture>
     {
         // A function of the same name runs instead of the program and reads its stdin through the pipeline;
         // its stdin must not be pumped away underneath it.
-        var pwsh = _fixture.AcquireFresh();
+        using var pwsh = PwshTestFixture.CreateForeground();
         pwsh.Runspace.SessionStateProxy.SetVariable("__BashStdIn", new Queue<object>(new object[] { "x" }));
         try
         {
@@ -142,7 +142,7 @@ public class NativeStdinBridgeTests : IClassFixture<SharedPwshFixture>
     [Fact]
     public void Enter_NoSharedStdin_InstallsNothing()
     {
-        var pwsh = _fixture.AcquireFresh();
+        using var pwsh = PwshTestFixture.CreateForeground();
         pwsh.Runspace.SessionStateProxy.SetVariable("__BashStdIn", null);
 
         Assert.Empty(Invoke(pwsh, "Enter-BashNativeStdin '" + Ignorer.Name + "'"));

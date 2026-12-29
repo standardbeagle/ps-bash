@@ -29,12 +29,7 @@ public class RgBehaviorTests : IClassFixture<SharedPwshFixture>, IDisposable
         try { Directory.Delete(_dir, recursive: true); } catch { /* best-effort */ }
     }
 
-    // Tty() scripts write $env:PSBASH_RG_TTY; the scope puts back whatever value was there before.
-    private CmdResult Run(string script)
-    {
-        using var env = PsBash.Testing.ProcessEnv.Preserve("PSBASH_RG_TTY");
-        return CmdResult.Run(_fixture.AcquireFresh(), script);
-    }
+    private CmdResult Run(string script) => CmdResult.Run(_fixture.AcquireFresh(), script);
 
     private string F(string name, string content)
     {
@@ -178,34 +173,38 @@ public class RgBehaviorTests : IClassFixture<SharedPwshFixture>, IDisposable
         Assert.Equal(new[] { "2:b", "3:b" }, Run("'a','b','b' | Invoke-BashRg '-n' b").AssertSuccess().Lines);
     }
 
-    private string Tty(string body) => $"$env:PSBASH_RG_TTY='1'; try {{ {body} }} finally {{ Remove-Item Env:PSBASH_RG_TTY }}";
+    private CmdResult RunTty(string script)
+    {
+        using var env = PsBash.Testing.ProcessEnv.Set("PSBASH_RG_TTY", "1");
+        return Run(script);
+    }
 
     [Fact]
     public void Terminal_SingleFile_LineNumbersOnByDefault_NoPath()
     {
-        Assert.Equal(new[] { "3:c3" }, Run(Tty($"Invoke-BashRg c3 {_g}")).AssertSuccess().Lines);
-        Assert.Equal(new[] { "c3" }, Run(Tty($"Invoke-BashRg '-N' c3 {_g}")).AssertSuccess().Lines);
+        Assert.Equal(new[] { "3:c3" }, RunTty($"Invoke-BashRg c3 {_g}").AssertSuccess().Lines);
+        Assert.Equal(new[] { "c3" }, RunTty($"Invoke-BashRg '-N' c3 {_g}").AssertSuccess().Lines);
     }
 
     [Fact]
     public void Terminal_MultiFile_HeadingGroupsWithBlankLineBetween()
     {
         var h = F("h.txt", "x\nc3\n");
-        var lines = Run(Tty($"Invoke-BashRg c3 {_g} {h}")).AssertSuccess().Lines;
+        var lines = RunTty($"Invoke-BashRg c3 {_g} {h}").AssertSuccess().Lines;
         Assert.Equal(new[] { "g.txt", "3:c3", "", "h.txt", "2:c3" }, lines.Select(l => Name(l)).ToArray());
-        var nh = Run(Tty($"Invoke-BashRg '--no-heading' c3 {_g} {h}")).AssertSuccess().Lines;
+        var nh = RunTty($"Invoke-BashRg '--no-heading' c3 {_g} {h}").AssertSuccess().Lines;
         Assert.Equal(new[] { "g.txt:3:c3", "h.txt:2:c3" }, nh.Select(l => Name(l)).ToArray());
-        var nn = Run(Tty($"Invoke-BashRg '-N' c3 {_g} {h}")).AssertSuccess().Lines;
+        var nn = RunTty($"Invoke-BashRg '-N' c3 {_g} {h}").AssertSuccess().Lines;
         Assert.Equal(new[] { "g.txt", "c3", "", "h.txt", "c3" }, nn.Select(l => Name(l)).ToArray());
     }
 
     [Fact]
     public void Terminal_Stdin_NoLineNumbers_CountAndFilesUnaffected()
     {
-        Assert.Equal(new[] { "b" }, Run(Tty("'a','b' | Invoke-BashRg b")).AssertSuccess().Lines);
+        Assert.Equal(new[] { "b" }, RunTty("'a','b' | Invoke-BashRg b").AssertSuccess().Lines);
         var h = F("h.txt", "x\nc3\n");
-        Assert.Equal(new[] { "g.txt:1", "h.txt:1" }, Run(Tty($"Invoke-BashRg '-c' c3 {_g} {h}")).AssertSuccess().Lines.Select(l => Name(l)).ToArray());
-        Assert.Equal(new[] { "g.txt", "h.txt" }, Run(Tty($"Invoke-BashRg '-l' c3 {_g} {h}")).AssertSuccess().Lines.Select(l => Name(l)).ToArray());
+        Assert.Equal(new[] { "g.txt:1", "h.txt:1" }, RunTty($"Invoke-BashRg '-c' c3 {_g} {h}").AssertSuccess().Lines.Select(l => Name(l)).ToArray());
+        Assert.Equal(new[] { "g.txt", "h.txt" }, RunTty($"Invoke-BashRg '-l' c3 {_g} {h}").AssertSuccess().Lines.Select(l => Name(l)).ToArray());
     }
 
     // ---- context output (oracle: ripgrep 14.1.0, pipe and `script` terminal) ----
@@ -254,7 +253,7 @@ public class RgBehaviorTests : IClassFixture<SharedPwshFixture>, IDisposable
     {
         var f = F("f.txt", CtxF);
         var g = F("g.txt", "x\nmatch\ny\n");
-        var lines = Run(Tty($"Invoke-BashRg '-C1' match {f} {g}")).AssertSuccess().Lines.Select(Name).ToArray();
+        var lines = RunTty($"Invoke-BashRg '-C1' match {f} {g}").AssertSuccess().Lines.Select(Name).ToArray();
         Assert.Equal(new[]
         {
             "f.txt", "2-b2", "3:match3", "4-c4", "--", "6-e6", "7:match7", "8-f8", "",
@@ -262,9 +261,9 @@ public class RgBehaviorTests : IClassFixture<SharedPwshFixture>, IDisposable
         }, lines);
         // single file on a terminal: line numbers on, no path
         Assert.Equal(new[] { "2-b2", "3:match3", "4-c4", "--", "6-e6", "7:match7", "8-f8" },
-            Run(Tty($"Invoke-BashRg '-C1' match {f}")).AssertSuccess().Lines);
+            RunTty($"Invoke-BashRg '-C1' match {f}").AssertSuccess().Lines);
         // --no-heading puts the path back on every line
-        var nh = Run(Tty($"Invoke-BashRg '--no-heading' '-C1' match {f} {g}")).AssertSuccess().Lines.Select(Name).ToArray();
+        var nh = RunTty($"Invoke-BashRg '--no-heading' '-C1' match {f} {g}").AssertSuccess().Lines.Select(Name).ToArray();
         Assert.Equal("f.txt-2-b2", nh[0]);
         Assert.Equal("--", nh[7]);
         Assert.Equal("g.txt-1-x", nh[8]);
