@@ -71,6 +71,27 @@ public class ArrayKindConversionTests
         Assert.Contains("-Name 'b'", ps);
     }
 
+    // Redeclaring a function-local array with a scalar (`local w; w=(a b); local w=z`, `local -a w=z`) checks Scope 0
+    // and writes element 0 via Set-BashElement; plain scalar locals stay unchanged.
+    [Fact]
+    public void Transpile_LocalScalarRedeclare_ChecksScopeZeroOnlyForArrays()
+    {
+        string redecl = T("f() { local w; w=(a b); local w=z; }");
+        Assert.Contains("Get-Variable -Name 'w' -Scope 0", redecl);
+        Assert.Contains("$w = Set-BashElement $w '0' (\"z\")", redecl);
+
+        string intRedecl = T("f() { local w; w=(a b); local -i w=2+3; }");
+        Assert.Contains("$w = Set-BashElement $w '0' (\"2+3\") -Integer", intRedecl);
+
+        string indexed = T("f() { local -a w=z; }");
+        Assert.Contains("Get-Variable -Name 'w' -Scope 0", indexed);
+        Assert.Contains("$w = Set-BashElement $w '0'", indexed);
+
+        string plain = T("f() { local w=a; local w=b; }");
+        Assert.DoesNotContain("Set-BashElement", plain);
+        Assert.DoesNotContain("Get-Variable -Name 'w' -Scope 0", plain);
+    }
+
     [Theory]
     [InlineData("declare -A m", "$global:m = [PsBash.Cmdlets.BashAssoc]::Unset()")]
     [InlineData("declare -A m=x", "$global:m = [PsBash.Cmdlets.BashAssoc]::new()")]

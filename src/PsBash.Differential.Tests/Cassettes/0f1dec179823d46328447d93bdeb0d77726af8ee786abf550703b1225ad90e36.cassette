@@ -1,0 +1,33 @@
+PSBASH-ORACLE-CASSETTE v1
+bash-version: 5.2.21(1)-release
+exit-code: 0
+script-length: 588
+stdout-length: 359
+stderr-length: 0
+==== SCRIPT ====
+f1() { local w; w=(a b); local w=z; declare -p w; }; f1
+f2() { local -a w; w=(a b); local w=z; declare -p w; }; f2
+f3() { local -a w=(a b); local -a w=z; declare -p w; }; f3
+f4() { local -a w=(a b); local w=z; declare -p w; }; f4
+f5() { local w; w=(a b); local w+=z; declare -p w; }; f5
+f6() { local -a w=(a b); local w+=z; declare -p w; }; f6
+f7() { local -a w=z; declare -p w; }; f7
+f8() { local w; w=(a b); local -i w=2+3; declare -p w; }; f8
+w=(outer1 outer2); f9() { local w=z; declare -p w; }; f9; declare -p w
+w2=(o1 o2); f10() { local -a w2=z; declare -p w2; }; f10; declare -p w2
+==== STDOUT ====
+declare -a w=([0]="z" [1]="b")
+declare -a w=([0]="z" [1]="b")
+declare -a w=([0]="z" [1]="b")
+declare -a w=([0]="z" [1]="b")
+declare -a w=([0]="az" [1]="b")
+declare -a w=([0]="az" [1]="b")
+declare -a w=([0]="z")
+declare -ai w=([0]="5" [1]="b")
+declare -- w="z"
+declare -a w=([0]="outer1" [1]="outer2")
+declare -a w2=([0]="z")
+declare -a w2=([0]="o1" [1]="o2")
+
+==== STDERR ====
+

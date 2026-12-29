@@ -137,6 +137,24 @@ public class ArrayKindDifferentialTests
         z7=s; declare -n q7=z7; declare -A q7; q7[k]=v; echo "7 ${z7[0]}|${z7[k]}|${#z7[@]}"
         """);
 
+    // In a function, redeclaring a local array with a scalar initializer (`local w; w=(a b); local w=z`, also with
+    // `local -a` and `+=`) keeps the array and writes element 0, while a first-time `local w=z` shadows a caller's
+    // array with a scalar.
+    [SkippableFact]
+    public Task LocalRedeclareWithScalar_WritesElementZeroOfLocalArray() => AssertOracle.EqualAsync(
+        """
+        f1() { local w; w=(a b); local w=z; declare -p w; }; f1
+        f2() { local -a w; w=(a b); local w=z; declare -p w; }; f2
+        f3() { local -a w=(a b); local -a w=z; declare -p w; }; f3
+        f4() { local -a w=(a b); local w=z; declare -p w; }; f4
+        f5() { local w; w=(a b); local w+=z; declare -p w; }; f5
+        f6() { local -a w=(a b); local w+=z; declare -p w; }; f6
+        f7() { local -a w=z; declare -p w; }; f7
+        f8() { local w; w=(a b); local -i w=2+3; declare -p w; }; f8
+        w=(outer1 outer2); f9() { local w=z; declare -p w; }; f9; declare -p w
+        w2=(o1 o2); f10() { local -a w2=z; declare -p w2; }; f10; declare -p w2
+        """);
+
     // `m+=([5]=x)` on an indexed array keeps the existing elements and applies the subscripts (whether or not the name
     // was associative in another function). REGRESSION: after a function's `local -A m`, `BashAssoc.Merge` dropped the
     // indexed elements (0 1); without the function, `[5]=x` was appended as literal text.

@@ -2360,8 +2360,9 @@ public class PsEmitterTests
     public void Transpile_AssocElementAlternative_AppliesScalarOpToKey()
     {
         var result = PsEmitter.Transpile("echo ${m[key]:+yes}");
-        // The element read is guarded: an unset `m` is unset, not "Cannot index into a null array".
-        Assert.Equal(PsBuild.DiscardLineScope(SplitEcho("($(if ($null -eq $m) { $null } else { $m[$(if ($m -is [System.Collections.IDictionary]) { 'key' } else { [long]$(Invoke-BashArith 'key' -Subscript) })] }) ? \"yes\" : \"\")")), result);
+        // The element read is guarded: an unset `m` is unset, not "Cannot index into a null array"; a plain string is element 0.
+        Assert.Equal(PsBuild.DiscardLineScope(SplitEcho("($($__psbI = $(if ($m -is [System.Collections.IDictionary]) { 'key' } else { [long]$(Invoke-BashArith 'key' -Subscript) }); if ($null -ne $m) { $m[$__psbI] } elseif ($__psbI -eq 0) { $env:m } elseif ($__psbI -lt 0) { " + PsBuild.ShellDiagnosticLine("'m: bad array subscript'")
+            + " }) ? \"yes\" : \"\")")), result);
     }
 
     [Fact]
@@ -5293,7 +5294,7 @@ public class PsEmitterTests
     public void Transpile_AssociativeArrayAccess_EmitsHashtableAccess()
     {
         var result = PsEmitter.Transpile("echo \"${map[key]}\"");
-        Assert.Contains("$map[$(if ($map -is [System.Collections.IDictionary]) { 'key' } else { [long]$(Invoke-BashArith 'key' -Subscript) })]", result);
+        Assert.Contains("$($__psbI = $(if ($map -is [System.Collections.IDictionary]) { 'key' } else { [long]$(Invoke-BashArith 'key' -Subscript) }); if ($null -ne $map) { $map[$__psbI] } elseif ($__psbI -eq 0) { $env:map } elseif ($__psbI -lt 0) { ", result);
     }
 
     [Fact]

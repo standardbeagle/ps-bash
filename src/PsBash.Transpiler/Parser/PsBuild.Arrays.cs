@@ -8,9 +8,14 @@ public static partial class PsBuild
     /// One element of an array that may be unset: <c>$(if ($null -ne $a) { $a[index] })</c>. Indexing <c>$null</c>
     /// throws "Cannot index into a null array" (it aborted the whole command line); bash reads an element of an
     /// unset array as empty.
+    /// <paramref name="scalarExpr"/>: `s=abc; ${s[k]}`, a name that may hold a plain string, which is its own element 0;
+    /// the subscript is evaluated once. <paramref name="badSubscriptName"/>: a negative subscript of such a name has no
+    /// element to count back from, which bash reports as `s: bad array subscript`.
     /// </summary>
-    public static string NullSafeElement(string arrayVar, string index)
-        => "$(if ($null -ne " + arrayVar + ") { " + arrayVar + "[" + index + "] })";
+    public static string NullSafeElement(string arrayVar, string index, string? scalarExpr = null, string? badSubscriptName = null)
+        => scalarExpr is not null
+            ? $"$($__psbI = {index}; if ($null -ne {arrayVar}) {{ {arrayVar}[$__psbI] }} elseif ($__psbI -eq 0) {{ {scalarExpr} }}{(badSubscriptName is null ? "" : " elseif ($__psbI -lt 0) { " + ShellDiagnosticLine(SingleQuote(badSubscriptName + ": bad array subscript")) + " }")})"
+            : $"$(if ($null -ne {arrayVar}) {{ {arrayVar}[{index}] }}{(badSubscriptName is null ? "" : " else { " + ShellDiagnosticLine(SingleQuote(badSubscriptName + ": bad array subscript")) + " }")})";
 
     /// <summary>
     /// `c=s; c[1]=t`: before an element write, a variable that so far holds only a scalar becomes an array whose
@@ -66,9 +71,11 @@ public static partial class PsBuild
     /// <summary>
     /// `a=z` / `a+=z` where a may be an array: an array (or associative array) takes the value as element 0 (key "0");
     /// otherwise <paramref name="scalarWrite"/>, the ordinary scalar assignment, runs.
+    /// <paramref name="scopeZero"/>: only an array of the running function itself counts, not one of a caller.
     /// </summary>
-    public static string WriteElementZeroOrScalar(string arrayVar, string value, bool append, string scalarWrite, bool integer)
-        => "if (" + arrayVar + " -is [System.Collections.IList] -or " + arrayVar + " -is [System.Collections.IDictionary]) { "
+    public static string WriteElementZeroOrScalar(string arrayVar, string value, bool append, string scalarWrite, bool integer, bool scopeZero = false) =>
+        (scopeZero ? "$__psbLa = (Get-Variable -Name " + SingleQuote(arrayVar[1..]) + " -Scope 0 -ErrorAction Ignore).Value; " : "")
+        + "if (" + (scopeZero ? "$__psbLa" : arrayVar) + " -is [System.Collections.IList] -or " + (scopeZero ? "$__psbLa" : arrayVar) + " -is [System.Collections.IDictionary]) { "
            + SetElement(arrayVar, "'0'", "(" + value + ")", append, integer) + " } else { " + scalarWrite + " }";
 
     /// <summary>

@@ -64,4 +64,24 @@ public class ArraySubscriptWordTests
         + "key=K; ref='A[$key]'; echo \"1 ${!ref}\"\nref='A[\"$key\"]'; echo \"2 ${!ref}\"\nref='A[${key}]'; echo \"3 ${!ref}\"\n"
         + "ref=\"A['\\$key']\"; echo \"4 ${!ref}\"\nk2='a b'; ref='A[$k2]'; echo \"5 ${!ref}\"\n"
         + "a=(p q r); i=1; ref='a[$i+1]'; echo \"7 ${!ref}\"");
+
+    // A plain scalar behaves as a one-element indexed array: a word or dynamic subscript evaluates as arithmetic
+    // (once, keeping any side effect) and returns the scalar when it evaluates to 0, or empty/unset otherwise.
+    // REGRESSION: `f7() { local w7=v; echo "$w7|${w7[k]}"; }` printed `v|` (bash: `v|v`).
+    [SkippableFact]
+    public Task ScalarIndexedByWordOrDynamicSubscript_ReadsScalarForZero() => AssertOracle.EqualAsync(
+        """
+        f7() { local w7=v; echo "1 $w7|${w7[k]}|${w7[0]}"; }; f7
+        s=hello; i=0; j=1; echo "2 ${s[k]}|${s[i]}|${s[$i]}|${s[j]}|${s[$j]}|${s[1-1]}|${s[00]}"
+        s2=hi; n=0; echo "3 ${s2[n++]}|$n"; echo "4 ${s2[n++]}|$n"
+        s3=ok; k0=0; k1=1; echo "5 ${s3[k0]:-def}|${s3[$k0]:-def}|${s3[k1]:-def}|${s3[$k1]:-def}|${s3[unsetk]:-def}"
+        s4=''; k0=0; echo "6 ${s4[k0]-def}|${s4[k0]:-def}|${u4[k0]-def}|${u4[k0]:-def}"
+        s5=abc; echo "7 ${#s5[k]}|${#s5[k0]}"
+        declare -A w8=([k]=outer); f8() { local w8=v; echo "8 $w8|${w8[k]}"; }; f8; echo "8o ${w8[k]}"
+        kn=-1; echo "9 ${s[-1]}|${s[kn]}|${s[-1]-def}|${s[kn]:-def}"
+        unset u5; echo "10 ${u5[k]}|${u5[0]}|${u5[$i]}|${u5[1]}|${u5[-1]}"
+        ( set -u; s6=hi; k=0; echo "11 ${s6[k]}|${u6[k]-def}|${u6[k]:-def}" )
+        a=(x y); sp=([2]=p [5]=q); declare -A am=([k]=v [-1]=neg [a.b]=dot)
+        echo "12 ${a[1]}|${a[-1]}|${sp[5]}|${sp[-1]}|${am[k]}|${am[-1]}|${am[a.b]}"
+        """);
 }
