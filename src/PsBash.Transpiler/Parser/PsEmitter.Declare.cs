@@ -720,6 +720,11 @@ public static partial class PsEmitter
         return lower == upper ? '\0' : lower ? 'l' : 'u';
     }
 
+    /// <summary>
+    /// The array a <c>declare -A NAME</c> / <c>declare -a NAME</c> that is no function's local writes: the shell's global, but
+    /// through a slot where a subshell may run it, so the subshell's journal takes the array away when it ends.
+    /// REGRESSION: <c>( declare -A m ); m=(k v)</c> found the subshell's m and stored the pair k -&gt; v.
+    /// </summary>
     private static string DeclareArrayTarget(Command.Simple cmd, string name) =>
         HasDeclareFlag(cmd, 'g') && (_functionDepth > 0 || EvalTextAtTop) ? PsBuild.GlobalArraySlot(name)
         : _subshellDepth > 0 || EvalTextAtTop ? ArrayWriteTarget(name)
