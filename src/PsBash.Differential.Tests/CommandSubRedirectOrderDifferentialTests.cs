@@ -36,13 +36,24 @@ public class CommandSubRedirectOrderDifferentialTests
         => Eq("g() { v=$1; echo \"g $1\"; echo own >&2; return 3; }; g $(s 1 a) 2>/dev/null; echo \"rc=$? v=$v\"");
 
     [SkippableFact]
-    public Task Program_Unquoted() => Eq("/bin/echo $(s 1 a b) 2>/dev/null; /bin/cat $(s 2 missing) 2>/dev/null; echo \"rc=$?\"");
+    public Task Program_Unquoted()
+    {
+        Skip.If(OperatingSystem.IsWindows(), "Windows: no /bin/echo, /bin/cat");
+        return Eq("/bin/echo $(s 1 a b) 2>/dev/null; /bin/cat $(s 2 missing) 2>/dev/null; echo \"rc=$?\"");
+    }
 
     [SkippableFact]
     public Task RunTimeName_Unquoted() => Eq("c=echo; $c $(s 1 a) 2>/dev/null; $(s 2 echo) b 2>/dev/null");
 
     [SkippableFact]
-    public Task PipeStage_KeepsItsInput() => Eq("echo in | cat $(s 1 -) 2>/dev/null; echo in | /bin/cat $(s 2 -) 2>/dev/null");
+    public Task PipeStage_KeepsItsInput() => Eq("echo in | cat $(s 1 -) 2>/dev/null");
+
+    [SkippableFact]
+    public Task ProgramStage_KeepsItsInput()
+    {
+        Skip.If(OperatingSystem.IsWindows(), "Windows: no /bin/cat");
+        return Eq("echo in | /bin/cat $(s 1 -) 2>/dev/null");
+    }
 
     [SkippableFact]
     public Task FirstStage_MergeTakesOnlyTheCommandsErrors() => Eq("echo $(s 1 a) 2>&1 | sed 's/^/P:/'; cat $(s 2 missing) 2>&1 | sed 's/^/P:/'");
@@ -79,6 +90,25 @@ public class CommandSubRedirectOrderDifferentialTests
 
     [SkippableFact]
     public Task SetPositionals() => Eq("set -- $(s 1 a b) 2>/dev/null; echo \"$? $# $2\"");
+
+    [SkippableFact]
+    public Task StaticEval_RedirectCoversItsText()
+        => Eq("eval 'echo $(s 1 a)' 2>/dev/null; echo old >f; eval 'echo $(cat f) x' >f; cat f");
+
+    [SkippableFact]
+    public Task Source_OwnErrorsStayRedirected()
+        => Eq(". $(s 1 ./nofile) 2>/dev/null; echo \"rc=$?\"; . \"$(s 2 ./nofile)\" 2>/dev/null; echo \"rc=$?\"");
+
+    [SkippableFact]
+    public Task RefusedTarget_PositionalsStay()
+        => Eq("echo 'echo no' >s; set -- p q; . $(s 1 ./s) c d 2>/dev/null >nodir/x; echo \"$? $1 $2\"; set -- $(s 2 e f) 2>/dev/null >nodir/x; echo \"$? $1 $2\"");
+
+    [SkippableFact]
+    public Task SetOptionsBeforePositionals() => Eq("set -u -- $(s 1 a b) 2>/dev/null; echo \"$? $# $2\"");
+
+    [SkippableFact]
+    public Task RefusedTarget_EvalDoesNotEndTheFunction()
+        => Eq("w() { { false && return 0; } 2>/dev/null; echo 'echo hi'; }; h() { eval \"$(w)\" 2>/dev/null >nodir/x; echo on; }; h");
 
     [SkippableFact]
     public Task EnclosingRedirect_StillCovers() => Eq("{ echo $(s 1 a); } 2>/dev/null; ( echo $(s 2 b) ) 2>/dev/null; echo $(s 3 c 2>/dev/null) 2>/dev/null");

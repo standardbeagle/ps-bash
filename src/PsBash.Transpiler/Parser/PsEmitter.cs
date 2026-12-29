@@ -5546,10 +5546,20 @@ public static partial class PsEmitter
         else if (cmd0 == "set" && cmd.Words.Length >= 2)
         {
             specialResult = WithAllExport(cmd, EmitSet(cmd));
-            // `set -- $(f)`: the assignment of the parameters expands the words; only `set`'s own status follows it.
-            if (specialResult?.StartsWith("$global:BashPositional = ", StringComparison.Ordinal) == true
-                && specialResult.EndsWith(PsBuild.SetStatus(0), StringComparison.Ordinal))
-                wordsText = specialResult[..^PsBuild.SetStatus(0).Length];
+            // `set -- $(f) 2>/dev/null`: the parameters are assigned under the redirect (`>nodir/x` keeps the old ones), from
+            // words expanded before it.
+            if (!cmd.Redirects.IsDefaultOrEmpty && specialResult is not null)
+            {
+                const string Assign = "$global:BashPositional = ";
+                string end = "; " + PsBuild.SetStatus(0);
+                int at = specialResult.IndexOf(Assign + "@(", StringComparison.Ordinal);
+                if (at >= 0 && specialResult.EndsWith(end, StringComparison.Ordinal))
+                {
+                    at += Assign.Length;
+                    wordsText = "$__psbash_set_words = " + specialResult[at..^end.Length] + "; ";
+                    specialResult = wordsText + specialResult[..at] + "$__psbash_set_words" + end;
+                }
+            }
         }
 
         // A bare `local` reached PowerShell as the unknown command `local` (127), also through `run local`.
@@ -5563,14 +5573,15 @@ public static partial class PsEmitter
 
         else if ((cmd0 == "source" || cmd0 == ".") && cmd.Words.Length >= 2)
         {
-            specialResult = EmitSourceOrDot(cmd);
-            // `. $(Invoke-BashSource ...)` is one call: PowerShell expands its operands before a redirect on it applies.
+            // Under a redirect the words are expanded first; finding and reading the file stays under it.
             if (!cmd.Redirects.IsDefaultOrEmpty && cmd.Words.Any(w => ContainsCommandSub(w.Parts)))
             {
-                var call = new StringBuilder(specialResult);
-                AppendRedirectTail(call, cmd.Redirects);
-                result = call.ToString();
-                return true;
+                wordsText = "$__psbash_source_words = " + EmitWordArray(cmd.Words.Skip(1).ToList()) + "; ";
+                specialResult = wordsText + ". $(" + LoopModeForCallSite() + "Invoke-BashSource -AsScriptBlock @__psbash_source_words)";
+            }
+            else
+            {
+                specialResult = EmitSourceOrDot(cmd);
             }
         }
 
@@ -5716,10 +5727,14 @@ public static partial class PsEmitter
         return false;
     }
 
-    private static string EmitSetPositionals(List<CompoundWord> positionalWords)
+    private static string EmitSetPositionals(List<CompoundWord> positionalWords) =>
+        "$global:BashPositional = " + EmitWordArray(positionalWords);
+
+    /// <summary>The words expanded, as one PowerShell array: <c>a "$b" *.txt</c> -> <c>@('a'; "$b"; ...)</c>.</summary>
+    private static string EmitWordArray(List<CompoundWord> positionalWords)
     {
         if (positionalWords.Count == 0)
-            return "$global:BashPositional = @()";
+            return "@()";
         else
         {
             // Quote each element so that bare literals like `a`, `b`, `c`
@@ -5739,7 +5754,7 @@ public static partial class PsEmitter
                 // Bare literal — wrap in single quotes.
                 return PsBuild.SingleQuote(emitted);
             }));
-            return $"$global:BashPositional = @({items})";
+            return $"@({items})";
     }
     }
 
@@ -6027,8 +6042,13 @@ public static partial class PsEmitter
     private static string WithRedirectTailOn(string emitted, string words, ImmutableArray<Redirect> redirects)
     {
         if (words.Length > 0)
-            return RedirectGroup(emitted[words.Length..], body => ". { " + words
+        {
+            string rest = emitted[words.Length..];
+            // A block that ran in the words may have left the return flag raised, and a refused redirect skips the body that
+            // clears it (`h() { eval "$(f)" >nodir/x; echo on; }`).
+            return RedirectGroup(rest, body => ". { " + words + (body == rest ? "" : PsBuild.GroupReturnVar + " = $false; ")
                 + PsBuild.WithRedirectTail(body, tail => AppendRedirectTail(tail, redirects)) + " }");
+        }
         if (!IsSingleRuntimeCommand(emitted) && emitted != _splatBlock)
             return RedirectGroup(emitted, body => PsBuild.WithRedirectTail(body, tail => AppendRedirectTail(tail, redirects)));
         var sb = new StringBuilder(emitted);
@@ -11785,6 +11805,7 @@ public static partial class PsEmitter
                 string? inner;
                 try { _inlineEvalText = true; inner = Transpile(joined, TranspileContext.Eval); }
                 finally { _inlineEvalText = false; _envPrefixShadow = shadow; _loopBarrier = priorBarrier; _evalAtScriptTop = priorTop; _lineBase = priorLineBase; }
+                _splatBlock = null; // the text's, not eval's: `eval 'echo $(ls nofile)' 2>/dev/null` prints nothing
                 if (inner is not null)
                     return inner;
             }
