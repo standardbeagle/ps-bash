@@ -8,6 +8,9 @@ public static partial class PsBuild
     /// One element of an array that may be unset: <c>$(if ($null -ne $a) { $a[index] })</c>. Indexing <c>$null</c>
     /// throws "Cannot index into a null array" (it aborted the whole command line); bash reads an element of an
     /// unset array as empty.
+    /// <paramref name="scalarExpr"/>: `s=abc; ${s[k]}`, a name that may hold a plain string, which is its own element 0;
+    /// the subscript is evaluated once. <paramref name="badSubscriptName"/>: a negative subscript of such a name has no
+    /// element to count back from, which bash reports as `s: bad array subscript`.
     /// </summary>
     public static string NullSafeElement(string arrayVar, string index, string? scalarExpr = null, string? badSubscriptName = null)
         => scalarExpr is not null
