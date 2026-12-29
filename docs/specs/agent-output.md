@@ -1,8 +1,8 @@
 # Long shell results for agents
 
-**Status: on trial.** `tools/agent-output/agent-output-hook.py` shortens long results of the Bash tool in Claude Code.
-It stands alone, outside ps-bash. If the trial shows a lower cost per finished task it moves into ps-bash, under the
-rules of [compact-output.md](compact-output.md), and the copy in `tools/` goes. If not, it goes without a successor.
+**Status: tried for a day, not in use.** `tools/agent-output/agent-output-hook.py` shortens long results of the Bash
+tool in Claude Code. The cost per finished task did not go down (see [The result](#the-result)), so it does not move into
+ps-bash and is installed nowhere.
 
 ## What it does
 
@@ -110,3 +110,31 @@ dev-setup gives the token view.
 What it can show is limited: the work of a lane changes from day to day by more than the few percent expected here.
 A small difference in cost is no result. Characters per call, cuts and second fetches are firmer, and a clear loss
 would show.
+
+### The result
+
+27 Dec, 5:30 PM to 28 Dec, 5:30 PM:
+
+| | hook | turns | cost | finished | cost each | before | cost of a call | before | characters a call | before |
+|---|---|---|---|---|---|---|---|---|---|---|
+| unblocker | yes | 44 | $53.88 | 11 | $4.90 | $2.68 | 5.5 c | 6.0 c | 5,970 | 6,307 |
+| tman | yes | 5 | $6.44 | 0 | - | $10.68 | 7.0 c | 7.0 c | 6,347 | 8,130 |
+| loop | no | 12 | $9.79 | 2 | $4.89 | $5.76 | 6.6 c | 7.0 c | 7,499 | 7,177 |
+| backlog-flow | no | 7 | $10.96 | 2 | $5.48 | $13.65 | 7.0 c | 7.2 c | 7,708 | 7,572 |
+
+With the hook $3.84 became $5.48 for a finished task, without it $7.45 became $5.19. This does not prove that the hook
+costs money: `tman` finished nothing, the other side finished four, `backlog-flow` closed at noon, and the work of
+`unblocker` was of another kind than before. It shows no gain, and a gain was the condition. The cost of a call fell by
+9 % and 0 % with the hook, by 5 % and 3 % without it.
+
+Why little was to be gained:
+
+- 121 results were cut. After 24 the agent read the saved copy. After about 58 more it soon opened a file named in the
+  command again; that count is a guess, since long results that were not cut score about half as well.
+  `trial-report.py` counts only reads of the saved copy.
+- 68 of the 121 were the lane's own files (brief, state, rules), read at the start of a turn because all of it is needed.
+  There the cut added a call and saved nothing. These files are better made shorter.
+- No case was found of an agent misled by a cut: where it needed the rest, it said so and fetched it. Not every turn was
+  read through for this.
+
+Another try would leave printed files whole and shorten only the output of programs, and would need several days.
