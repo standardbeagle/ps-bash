@@ -49,7 +49,7 @@ try {
     # redirects apply; thrown on, it surfaced from EndInvoke in `wait` and the job's output was lost. Status 1, as bash's.
     $__bgReported = $false
     for ($__bgE = $_.Exception; $__bgE; $__bgE = $__bgE.InnerException) { if ($__bgE.Data['psbash.reported']) { $__bgReported = $true } }
-    if (-not $__bgReported) { Write-Error -ErrorRecord $_ -ErrorAction Continue }
+    if (-not $__bgReported) { [PsBash.Cmdlets.JobScript]::RecordError($_, $__bgBody); Write-Error -ErrorRecord $_ -ErrorAction Continue }
     $global:LASTEXITCODE = 1
 } finally {
     # A body that ended early (`exit N` is `return` in a job body) leaves its status in LASTEXITCODE; an error with none is 1.
@@ -104,6 +104,37 @@ try {
         }
         return compiled;
     }
+
+    /// <summary>
+    /// Diagnosis, off unless <c>PSBASH_JOB_ERROR_LOG</c> names a file (a full path): append the error that ended a job, with
+    /// its .NET stack, the statement it came from and the job's body. The job prints only the error's message, and one such
+    /// as <c>index</c> (PowerShell failing to compile a script block) names neither. Never fails the job.
+    /// </summary>
+    public static void RecordError(ErrorRecord error, ScriptBlock body)
+    {
+        if (Environment.GetEnvironmentVariable("PSBASH_JOB_ERROR_LOG") is not { } path || !Path.IsPathFullyQualified(path)) return;
+        try
+        {
+            string record = $"""
+                === job error {DateTime.UtcNow:O} pid={Environment.ProcessId}
+                {error.Exception}
+                --- statement
+                {error.InvocationInfo?.PositionMessage}
+                {error.ScriptStackTrace}
+                --- job body
+                {body}
+
+
+                """;
+            lock (ErrorLogGate) BashRuntime.WriteRawText(path, record, append: true);
+        }
+        catch (Exception)
+        {
+            // The job's own error is reported either way.
+        }
+    }
+
+    private static readonly object ErrorLogGate = new();
 
     private const string BackgroundCommand = "Invoke-BashBackground";
 

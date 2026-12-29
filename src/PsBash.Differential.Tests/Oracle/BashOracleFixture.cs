@@ -94,7 +94,14 @@ public sealed class BashOracleFixture
         // Memory cap: the host's guard cancels a command past this (default is half of RAM, which never trips).
         // GC tuning lives in the host's runtimeconfig; a warm host plateaus near 770 MB, so 1536 is a real ceiling.
         ["PSBASH_HOST_MAX_MB"] = "1536",
+        // A background job that fails prints only its error's message; its stack and script block go here.
+        ["PSBASH_JOB_ERROR_LOG"] = JobErrorLog,
     };
+
+    /// <summary>Beside the host log, which CI uploads when the suite fails (scripts/ci-suite.sh); else beside the tests.</summary>
+    internal static string JobErrorLog { get; } = Path.Combine(
+        Path.GetDirectoryName(Environment.GetEnvironmentVariable("PSBASH_HOST_LOG")) is { Length: > 0 } diag ? diag : AppContext.BaseDirectory,
+        "job-errors.log");
 
     public BashOracleFixture(
         OracleRunMode? mode = null,
