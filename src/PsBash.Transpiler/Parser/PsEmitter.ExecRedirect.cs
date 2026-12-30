@@ -79,6 +79,31 @@ public static partial class PsEmitter
         }, c => c is not Command.Subshell);
         return found;
     }
+
+    /// <summary>
+    /// True when every <c>exec</c> in the text of <paramref name="bash"/> is a command that only redirects
+    /// (<c>exec 3&gt;g</c>, <c>exec 2&gt;&amp;1</c>, <c>exec 3&gt;&amp;-</c>): none can replace the shell with a program. Counted against
+    /// the words in the text, so an <c>exec</c> this does not see as a command of its own (in <c>eval</c> text, a
+    /// <c>$( )</c>, <c>find -exec</c>, a comment, a function's name) makes it false. Throws <see cref="ParseException"/>
+    /// when the text does not parse.
+    /// </summary>
+    public static bool ExecOnlyRedirects(string bash)
+    {
+        int words = ExecWord.Count(bash);
+        if (words == 0) return true;
+        int redirecting = 0;
+        VisitCommands(BashParser.Parse(bash), c =>
+        {
+            if (c is Command.Simple { Words.Length: 1 } s && GetLiteralValue(s.Words[0]) == "exec"
+                && !(s.Redirects.IsDefaultOrEmpty && s.HereDocs.IsDefaultOrEmpty))
+                redirecting++;
+        });
+        return redirecting == words;
+    }
+
+    private static readonly System.Text.RegularExpressions.Regex ExecWord = new(
+        @"\bexec\b", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
     /// <summary>The statements after a standard-descriptor <c>exec</c>, as one brace group under its redirections.</summary>
     private static Command RestUnderExecRedirects(ImmutableArray<Command> rest, ImmutableArray<Redirect> redirects)
         => new Command.BraceGroup(rest.Length == 1 ? rest[0] : new Command.CommandList(rest), redirects);
