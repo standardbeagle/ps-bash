@@ -291,7 +291,8 @@ Rules:
   `DeviceChokePointTests.FdTable_ABurstOfWrites_*`, `ByteFilterStreamingDifferentialTests.ExecFd_*`.
 - **stdin is the cmdlet's pipeline input**, read by the cmdlet, not opened: a cmdlet treats the operand
   through `FileSystemHelpers.IsStdinOperand` (`-`, `/dev/stdin`, `/dev/fd/0`); the parser drops a literal
-  `cmd < /dev/stdin` (`BashParser.AddRedirect`: the command keeps its pipe) and the emitter feeds a command
+  `cmd < /dev/stdin` (`BashParser.ReopensOwnStdin`: the command keeps its pipe; a redirect with no command stays,
+  for `$(< /dev/stdin)`) and the emitter feeds a command
   with such an operand (`StdinReaders.ShouldFeed`). `BashFileSystem.OpenRead` refuses the name.
 - **A name known only at run time** (`done < "${1:-/dev/stdin}"`, `cat "$f"`), or a quoted `"/dev/stdin"`, is the
   stdin around the command, never opened. A compound opens its scope with `New-BashFileStdin`, which returns
@@ -309,7 +310,6 @@ oracle: `DeviceNameDifferentialTests`):
 - `/dev/stdin` / `/dev/fd/0` as a file OPERAND is read only by `cat` and awk's `getline < "/dev/stdin"`.
   `head`, `tail`, `sort`, `uniq`, `grep`, `sed`, `cut`, `wc`, `tac`, `nl`, `paste`, `rev`, `base64`,
   `md5sum`, `cp`, `source` and awk's file operand report that it cannot be opened (use `-` or a pipe).
-  `$(< /dev/stdin)`, unquoted, is empty: the parser drops the redirect and no command is left to read.
 - `cp`, `touch`, `stat` and `source` do not accept a device operand (`cp f /dev/null`, `source /dev/null`);
   they stat the name as a path and report "No such file or directory". `dd` is not a ps-bash command.
 - A file test whose operand is not a literal (`d=/dev/null; [ -e "$d" ]`) is lowered to `Test-Path` and is
