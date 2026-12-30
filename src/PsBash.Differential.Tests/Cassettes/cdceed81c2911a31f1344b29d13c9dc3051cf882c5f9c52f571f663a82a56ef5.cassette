@@ -1,0 +1,15 @@
+PSBASH-ORACLE-CASSETTE v1
+bash-version: 5.2.21(1)-release
+exit-code: 0
+script-length: 190
+stdout-length: 24
+stderr-length: 0
+==== SCRIPT ====
+cd "$(mktemp -d)"; f=p; printf 'x\n a  b c ' > p; for g in p; do while read -r a b; do echo "[$a][$b]"; done < "$g"; echo "[$a][$b]"; done; while read -r a b; do :; done < p; echo "[$a][$b]"
+==== STDOUT ====
+[x][]
+[a][b c]
+[a][b c]
+
+==== STDERR ====
+

@@ -1,0 +1,16 @@
+PSBASH-ORACLE-CASSETTE v1
+bash-version: 5.2.21(1)-release
+exit-code: 0
+script-length: 154
+stdout-length: 16
+stderr-length: 0
+==== SCRIPT ====
+cd "$(mktemp -d)"; f=p; printf 'x\na\\\n' > p; while read l; do echo "<$l>"; done < p; echo "[$l]"; while read l; do echo "<$l>"; done < "$f"; echo "[$l]"
+==== STDOUT ====
+<x>
+[a]
+<x>
+[a]
+
+==== STDERR ====
+
