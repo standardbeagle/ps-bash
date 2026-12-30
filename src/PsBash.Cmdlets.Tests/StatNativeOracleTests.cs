@@ -67,7 +67,7 @@ public class StatNativeOracleTests : IDisposable, IClassFixture<SharedPwshFixtur
         catch { return false; }
     });
 
-    private const string NoGnuStat = "the oracle needs GNU coreutils stat; this system's stat is missing or another one";
+    private const string NoGnuStat = "the oracle, GNU coreutils stat, is not installed as this system's stat";
     private const string NoPosixStat = "stat's in-process lstat path is not used on Windows";
 
     private (List<string> Texts, int Exit) Stat(params string[] args)
