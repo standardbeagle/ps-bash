@@ -4806,6 +4806,17 @@ public static partial class PsEmitter
         // handled is not its failure), unless an output file of its own reports on it after the command (Invoke-BashRedirect).
         bool clearsNested = !HasOpenableRedirect(remaining);
         bool noCommand = innerCmd.Words.IsDefaultOrEmpty && innerCmd.EnvPairs.IsDefaultOrEmpty;
+        if (noCommand && !guarded && DevicePath.IsStdin(literalTarget))
+        {
+            // A bare `< /dev/stdin` reopens the stdin the shell has and reads none of it: it is `:`, and the next command
+            // gets the input. REGRESSION: `< "/dev/stdin"` read it all away. As `$(< /dev/stdin)` it reads that stdin.
+            if (!ReferenceEquals(cmd, _captureBody))
+            {
+                result = EmitSimple(innerCmd with { Words = [NoAliasWord(":")] });
+                return true;
+            }
+            _stdinOpaque = true;
+        }
         // It reads that pipe, never a stdin scope around it (`builtin eval cat < f` in a script that reads stdin fed its
         // cat from the scope: the file was lost).
         var inner = noCommand ? "" : WithStdinScope(false, () => WithPipeStageFeed(true, () => EmitSimple(innerCmd)));
