@@ -21,10 +21,10 @@ namespace PsBash.Cmdlets;
 /// halves itself (<c>docs/specs/emitter-strategy.md</c> §4 <c>EmitCd</c>). This is the module-mode
 /// path only.</para>
 /// <para><b>Semantics are Set-Location's, unchanged.</b> Arguments are splatted through verbatim,
-/// so <c>cd</c> (home), <c>cd -</c> / <c>cd +</c>, <c>cd ~</c>, and named forms like
-/// <c>cd -LiteralPath 'weird[1]'</c> all behave exactly as they did when <c>cd</c> was the bare
-/// alias. A failed move (missing directory) propagates PowerShell's own error and, having not
-/// moved, syncs nothing.</para>
+/// so <c>cd</c> (home), <c>cd -</c> / <c>cd +</c> and <c>cd ~</c> behave exactly as they did when <c>cd</c> was the
+/// bare alias. A parameter name does not: it arrives as text, so <c>cd -LiteralPath x</c> is two operands and fails.</para>
+/// <para><b>A failed move is bash's.</b> One diagnostic (<c>cd: nope: No such file or directory</c>), status 1, <c>$?</c>
+/// false, and neither half moved. REGRESSION (issue #30): it printed PowerShell's error and left the status at 0.</para>
 /// </remarks>
 [Cmdlet(VerbsLifecycle.Invoke, "BashCd")]
 public sealed class InvokeBashCdCommand : BashCmdlet
@@ -52,10 +52,19 @@ public sealed class InvokeBashCdCommand : BashCmdlet
             return;
         }
         var here = SessionDirectory.Here(SessionState);
-        InvokeCommand.InvokeScript("param($a) Set-Location @a", new object[] { args });
+        try
+        {
+            // Stop: a missing folder is a non-terminating error, which the caller's $ErrorActionPreference could even hide.
+            InvokeCommand.InvokeScript("param($a) Set-Location @a -ErrorAction Stop", new object[] { args });
+        }
+        catch (RuntimeException ex) when (!FileSystemHelpers.IsPipelineStop(ex))
+        {
+            FileSystemHelpers.WriteBashError(this, "cd: " + WhyNotMoved(args, operand, ex));
+            return;
+        }
 
-        // Only reached when the move succeeded — a throwing Set-Location propagates above. Set-Location also enters a
-        // directory the OS refuses as a working directory: go back, or relative names would mean two places.
+        // Set-Location also enters a directory the OS refuses as a working directory: go back, or relative names would
+        // mean two places.
         if (before is not null && InvokeBashPushdCommand.LogicalLocation(this) is { } now && WorkingDirectory.TryEnter(now) is { } refused)
         {
             SessionDirectory.GoBack(SessionState, here);
@@ -75,6 +84,25 @@ public sealed class InvokeBashCdCommand : BashCmdlet
         if (operand != "-") return ProviderPaths.Misreads(SessionState, operand) ? ProviderPaths.Unresolved(SessionState, operand) : null;
         var old = BashVariableStore.Get("OLDPWD");
         return !string.IsNullOrEmpty(old) && (SessionDirectory.NeedsStand(old) || SessionDirectory.Ahead(SessionState) is not null) ? old : null;
+    }
+
+    /// <summary>bash's words for the <paramref name="failure"/> of <c>Set-Location</c>; its own where bash has none.</summary>
+    private string WhyNotMoved(string[] args, string? operand, RuntimeException failure)
+    {
+        switch (failure.ErrorRecord.Exception)
+        {
+            // `cd -` names the folder it could not go back to.
+            case ItemNotFoundException gone when operand is null or "-":
+                return $"{PsBash.Core.BashPath.ToShell(gone.ItemName)}: No such file or directory";
+            case ItemNotFoundException:
+                return $"{operand}: {(File.Exists(ProviderPaths.Unresolved(SessionState, operand!)) ? "Not a directory" : "No such file or directory")}";
+            case System.Management.Automation.DriveNotFoundException when operand is not null:
+                return $"{operand}: No such file or directory";
+            case var _ when failure is ParameterBindingException && args.Length > 1 && !args[0].StartsWith('-'):
+                return "too many arguments";
+            case var other:
+                return operand is null ? other.Message : $"{operand}: {other.Message}";
+        }
     }
 
     private void Move(string operand, string full, string? before)
