@@ -90,6 +90,22 @@ public class DeviceNameDifferentialTests
     [InlineData("cd \"$(mktemp -d)\"; printf 'x\\ny\\n' > p; f=p; { read a; env cat; } < \"$f\"; ( env cat ) < \"$f\"")]
     public Task RunTimeStdinName_MatchesBash(string script) => AssertOracle.EqualAsync(script);
 
+    // `< /dev/stdin` with no command: `$(< /dev/stdin)` reads the stdin out; a bare one reads nothing, and the input is
+    // there for the next command. REGRESSION: the parser dropped the redirect, so the substitution was empty.
+    [SkippableTheory]
+    [InlineData("printf '1\\n2\\n3\\n' | { x=$(< /dev/stdin); echo \"x=$x\"; }")]
+    [InlineData("printf '1\\n2\\n3\\n' | { x=$(< /dev/fd/0); echo \"x=$x\"; }")]
+    [InlineData("printf '1\\n2\\n3\\n' | { read a; echo \"a=$a [$(</dev/stdin)]\"; }")]
+    [InlineData("printf '1\\n2\\n3\\n' | while read l; do x=$(< /dev/stdin); echo \"$l:$x\"; done")]
+    [InlineData("g() { x=$(< /dev/stdin); echo \"x=$x\"; }; printf '1\\n2\\n' | g")]
+    [InlineData("printf '1\\n2\\n' | { false; < /dev/stdin; echo \"s=$?\"; cat; }")]
+    [InlineData("printf '1\\n2\\n' | { < /dev/fd/0; cat; }")]
+    [InlineData("printf '1\\n2\\n' | { < \"/dev/stdin\"; cat; }")]
+    [InlineData("cd \"$(mktemp -d)\"; printf '1\\n2\\n' | { < /dev/stdin > f; ls; cat; }")]
+    [InlineData("printf '1\\n2\\n' | { < /dev/stdin cat; }")]
+    [InlineData("printf '1\\n2\\n' | { x=1 < /dev/stdin; echo \"x=$x\"; cat; }")]
+    public Task CommandlessStdinRedirect_MatchesBash(string script) => AssertOracle.EqualAsync(script);
+
     // File tests answer from the device, not from a filesystem lookup. (-w /dev/stdout is run into a pipe: bash
     // answers for whatever its stdout is.)
     [SkippableTheory]

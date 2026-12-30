@@ -267,7 +267,7 @@ public sealed partial class BashParser
                 if (IsNamedFdRedirect())
                 {
                     var fdVar = Advance().Value[1..^1];
-                    AddRedirect(redirects, ParseRedirect(fdVar));
+                    redirects.Add(ParseRedirect(fdVar));
                     continue;
                 }
 
@@ -353,7 +353,7 @@ public sealed partial class BashParser
                     stdinHereText = redirect;
                 }
                 else
-                    AddRedirect(redirects, redirect);
+                    redirects.Add(redirect);
             }
             else
             {
@@ -369,8 +369,14 @@ public sealed partial class BashParser
             && words.Take(words.Count - 1).All(w => w.Parts is [WordPart.Literal { Value: "builtin" or "command" }]))
         {
             hereDocs.Clear();
-            AddRedirect(redirects, stdinHereText);
+            redirects.Add(stdinHereText);
         }
+
+        // Decided once every word is read: a redirect may come before the command name (`< /dev/stdin cat`). With no
+        // command and no assignment the redirect IS the command, and `$(< /dev/stdin)` reads it. REGRESSION: it was
+        // dropped there too, and the substitution was empty.
+        if (words.Count > 0 || assignmentPairs.Count > 0)
+            redirects.RemoveAll(ReopensOwnStdin);
 
         // If only assignments and no command words, it's a bare assignment, WHATEVER its redirects.
         // `x=$(cmd) 2>/dev/null` / `y=1 >f` too: with no command word the assignments are the shell's own, and the
@@ -1077,15 +1083,17 @@ public sealed partial class BashParser
     }
 
     /// <summary>
-    /// Add a parsed redirect, except <c>&lt; /dev/stdin</c> (or <c>&lt; /dev/fd/0</c>) on fd 0: it reopens the stdin the
-    /// command already has (<see cref="DevicePath"/>), so there is nothing to open and the command keeps its pipe.
+    /// True for <c>&lt; /dev/stdin</c> (or <c>&lt; /dev/fd/0</c>) on fd 0: it reopens the stdin the command already has
+    /// (<see cref="DevicePath"/>), so there is nothing to open and the command keeps its pipe.
     /// </summary>
+    private static bool ReopensOwnStdin(Redirect redirect) =>
+        redirect is { Op: "<", Fd: 0, FdVar: null, Target.Parts: [WordPart.Literal { Value: var target }] }
+        && DevicePath.Classify(target, windows: false, out _) == DeviceKind.Stdin;
+
+    /// <summary>Add a parsed redirect of a declaration or a compound command, except one that <see cref="ReopensOwnStdin"/>.</summary>
     private static void AddRedirect(ICollection<Redirect> redirects, Redirect redirect)
     {
-        if (redirect is { Op: "<", Fd: 0, FdVar: null, Target.Parts: [WordPart.Literal { Value: var target }] }
-            && DevicePath.Classify(target, windows: false, out _) == DeviceKind.Stdin)
-            return;
-        redirects.Add(redirect);
+        if (!ReopensOwnStdin(redirect)) redirects.Add(redirect);
     }
 
     /// <summary>
