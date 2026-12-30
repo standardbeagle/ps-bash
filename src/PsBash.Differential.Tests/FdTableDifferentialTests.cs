@@ -72,7 +72,14 @@ public class FdTableDifferentialTests
     [InlineData("bash -c 'exec 3>&1; x=$(echo t >&3; echo c); echo \"x=$x\"' | sed 's/^/P:/'\necho after")]
     [InlineData("echo x | bash -c 'y=$(cat); { echo \"$y\" >&3; } 3>&1' > f\necho after\ncat f")]
     [InlineData("{ bash -c 'echo h >&4'; } 4> f\necho after\ncat f")]
-    // The exec is in a sourced file: with the word in its own text the nested shell runs in a launcher process, which has no fd 3.
+    // An exec that only redirects, in the nested shell's own text: it ran in a launcher process, which has no fd 3.
+    [InlineData("exec 3>f\nbash -c 'echo n >&3; exec 3>g; echo m >&3'\necho p >&3\nexec 3>&-\ncat f\necho --\ncat g")]
+    [InlineData("bash -c 'exec >log 2>&1; echo o; echo e >&2; ls nosuch; (echo s); echo j & wait' > f\necho \"after f=[$(cat f)]\"\nerr log | sed 's/^ls: .*/ls/'")]
+    [InlineData("bash -c 'exec 2>&1; echo o; echo e >&2; echo o2' 2>/dev/null | sed 's/^/P:/'\necho after")]
+    [InlineData("printf 'a\\nb\\n' > in\nbash -c 'exec < in; read x; echo \"x=$x\"; cat'\necho after")]
+    [InlineData("echo 'exec 5>&1 >log; echo l; exec >&5 5>&-; echo o; exec 3</nosuch/f; echo \"s=$?\"' > s.sh\nbash s.sh > f 2>/dev/null\necho \"rc=$?\"\ncat f log")]
+    [InlineData("bash -c 'exec >&-; echo x' 2>/dev/null\necho \"rc=$?\"")]
+    // The exec is in a sourced file.
     [InlineData("echo 'exec 3>g' > lib.sh\nexec 3>f\nbash -c 'echo n >&3; . ./lib.sh; echo m >&3'\necho p >&3\nexec 3>&-\ncat f\necho --\ncat g")]
     [InlineData("bash -c '{ echo j >&3; } 3>&1 & wait' > f\necho after\ncat f")]
     [InlineData("v=$(bash -c '( exec >g; echo s ); echo o; exec >h; echo q')\necho \"v=$v\"\ncat g h")]

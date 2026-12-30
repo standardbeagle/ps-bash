@@ -1,0 +1,22 @@
+PSBASH-ORACLE-CASSETTE v1
+bash-version: 5.2.21(1)-release
+exit-code: 0
+script-length: 223
+stdout-length: 69
+stderr-length: 0
+==== SCRIPT ====
+cd "$(mktemp -d)" || exit
+err() { sed -E 's/^([^:]*: )?(line [0-9]+: )?//' "$1"; }
+bash -c 'exec >log 2>&1; echo o; echo e >&2; ls nosuch; (echo s); echo j & wait' > f
+echo "after f=[$(cat f)]"
+err log | sed 's/^ls: .*/ls/'
+==== STDOUT ====
+after f=[]
+o
+e
+cannot access 'nosuch': No such file or directory
+s
+j
+
+==== STDERR ====
+

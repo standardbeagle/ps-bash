@@ -116,8 +116,8 @@ ONE table per shell, fds 0..N, as bash has one per process (`Cmdlets/BashFdTable
 - A nested shell (`bash -c`, `bash FILE` in the host) has a table of its own, as a child process does
   (`BashFdTable.AttachNested`): the caller's descriptors from 3 up as they are when it starts, and an fd 1 / 2 that are its
   command's output (`Table.Own`), wherever the caller's pipeline takes that. It runs beside the stages of that pipeline, so
-  one table for both let a `$( )` in it put an older fd 1 back over the caller's `> f`. An `exec >f` it reaches through `.`
-  or `eval` moves its later output (`BashFdTable.TryDivertNested`). A job's or nested shell's table closes when that shell
+  one table for both let a `$( )` in it put an older fd 1 back over the caller's `> f`. An `exec >f` in it
+  moves its later output (`BashFdTable.TryDivertNested`). A job's or nested shell's table closes when that shell
   ends (`Table.Owner`), not when a lazy producer that shares it does. Model:
   `models/races/nested-descriptors.kdl`. Guards: `BashFdTableTests.AttachNested_*`, `FdTableDifferentialTests.NestedShell_*`.
 - Keyed by runspace (the running shell): a job and the shell, or two runspaces, never see each other's entries or
@@ -183,4 +183,5 @@ Gaps (each a known difference, not a model):
 - `exec {var}>file` (any op) takes the lowest free descriptor from 10 up and stores its number in `var`
   (`Invoke-BashExecFd -Variable`); `exec {var}>&-` closes the descriptor `var` holds. On a command other than `exec`
   the `{var}` form is not provided (the redirect applies to the command's stdout).
-- Not provided: `flock N`, `/dev/fd/N` paths, descriptors inherited by native children.
+- Not provided: `flock N`, `/dev/fd/N` paths, descriptors inherited by native children, nor by a nested shell that runs in a
+  launcher process (`executor-slots.md` §5 says which: `trap`, `kill`, `exec cmd`, ... in its text).

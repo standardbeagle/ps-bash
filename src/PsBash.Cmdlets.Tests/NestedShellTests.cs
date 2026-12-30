@@ -282,6 +282,10 @@ public class NestedShellTests : IClassFixture<SharedPwshFixture>
     [InlineData("-c", "trap 'echo t' EXIT")]          // traps are per process
     [InlineData("-c", "kill -USR1 $$")]               // signals
     [InlineData("-c", "exec ls")]                     // replaces the process
+    [InlineData("-c", "exec 3>g; exec ls")]           // one of two replaces it
+    [InlineData("-c", "eval 'exec ls'")]              // not seen as a command: assumed to replace it
+    [InlineData("-c", "exec 3>g; x=$(exec ls)")]
+    [InlineData("-c", "find . -exec ls {} +")]
     [InlineData("-c", "umask 077")]                   // process-wide mask
     [InlineData("-c", "if then")]                     // a parse error: the launcher's message and recovery
     [InlineData("-O", "extglob", "-c", "echo x")]     // an option not modelled here
@@ -294,6 +298,9 @@ public class NestedShellTests : IClassFixture<SharedPwshFixture>
     [InlineData("-e", "-u", "-c", "echo x")]
     [InlineData("-o", "pipefail", "-c", "echo x")]
     [InlineData("--norc", "-c", "echo x", "name", "arg")]
+    [InlineData("-c", "exec 3>g")]                    // only redirects: the shell goes on
+    [InlineData("-c", "exec 3>g 4<&0; f() { exec >&3; }; f; exec 3>&-")]
+    [InlineData("-c", "exec {fd}>g; if true; then exec 2>&1; fi")]
     public void TryPlan_TakesWhatItModels(params string[] argv)
         => Assert.NotNull(NestedShell.TryPlan(argv, Path.GetTempPath(), expectingInput: false));
 

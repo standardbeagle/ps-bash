@@ -33,7 +33,8 @@ namespace PsBash.Cmdlets;
 /// The launcher still runs what this does not model (<see cref="TryPlan"/> returns null): an interactive or login shell,
 /// the program on stdin, an option other than <c>-e -u -x -v -f</c> / <c>-o NAME</c>, an exported <c>SHELLOPTS</c> with any other option, a
 /// script that does not parse, a <c>.ps1</c>, and a script that uses what is still process-wide here
-/// (<see cref="ProcessWideWords"/>: traps and signals, <c>exec</c>, the file-creation mask, resource limits).
+/// (<see cref="ProcessWideWords"/>: traps and signals, the file-creation mask, resource limits) or an <c>exec</c> that
+/// may run a command (<see cref="PsEmitter.ExecOnlyRedirects"/>). A launcher process does not get the caller's descriptors from 3 up.
 /// <c>PSBASH_NESTED=process</c> sends every nested shell to the launcher.
 /// </para>
 /// </summary>
@@ -55,11 +56,11 @@ public sealed class NestedShell : IDisposable
 
     /// <summary>
     /// Words in the script text that send it to the launcher: what a nested shell would share with its parent if it ran
-    /// here (signal delivery and traps are per process, <c>exec</c> replaces the process, <c>umask</c>/<c>ulimit</c> are
+    /// here (signal delivery and traps are per process, <c>umask</c>/<c>ulimit</c> are
     /// process state). A word match is deliberately coarse: a false hit only costs the launcher, as before.
     /// </summary>
     private static readonly System.Text.RegularExpressions.Regex ProcessWideWords = new(
-        @"\b(?:trap|kill|exec|umask|ulimit|suspend|disown|logout)\b",
+        @"\b(?:trap|kill|umask|ulimit|suspend|disown|logout)\b",
         System.Text.RegularExpressions.RegexOptions.CultureInvariant);
 
     /// <summary>What to run: the transpiled script and how the shell starts.</summary>
@@ -167,6 +168,8 @@ public sealed class NestedShell : IDisposable
             args = argv.Skip(k + 1).ToList();
         }
         if (ProcessWideWords.IsMatch(text)) return null;
+        try { if (!PsEmitter.ExecOnlyRedirects(text)) return null; }   // `exec cmd` replaces the process
+        catch (Exception) { return null; }   // it does not parse: the launcher reports it
         if (sets.Count > 0) text = string.Join("; ", sets) + "; " + text;
 
         string? script;

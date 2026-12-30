@@ -8,6 +8,10 @@ https://github.com/standardbeagle/ps-bash/releases
 
 ## Unreleased
 
+**A nested shell that uses `exec` for a redirection keeps its caller's descriptors.** `exec 3>f; bash -c 'echo n >&3; exec 3>g'` said
+`3: Bad file descriptor` and left `f` empty. A nested shell with `trap`, `kill`, `umask` or `exec cmd` in its text still does not get
+descriptors 3 and up.
+
 **A failed `cd` in module mode is a failure.** After `Import-Module PsBash`, `cd nope && rm x` went on and removed `x` from the folder it was
 still in. It now prints `cd: nope: No such file or directory` and sets the status to 1 and `$?` to false, as `cd` in ps-bash does.
 

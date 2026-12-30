@@ -102,8 +102,10 @@ of its own (`ScalarOverlay.ForShell`: the caller's exported variables plus what 
 readonly/declare/nameref tables (`BashShellState.ShellNameTables`) and its own `$$` (`BashRuntime.ShellPid`). Its output,
 stderr and status are the `Invoke-BashBash` cmdlet's; its stdin is the cmdlet's pipeline input. The launcher still runs
 what it does not model: `-i`, `-l`, `-s`, the program on stdin, options other than `-e -u -x -v -f`/`-o NAME`, an exported
-`SHELLOPTS`, a parse error, a `.ps1`, and a script whose text uses `trap`, `kill`, `exec`, `umask`, `ulimit`, `suspend`,
-`disown` or `logout` (still process state here). `PSBASH_NESTED=process` sends every nested shell to the launcher.
+`SHELLOPTS`, a parse error, a `.ps1`, and a script whose text uses `trap`, `kill`, `umask`, `ulimit`, `suspend`,
+`disown` or `logout` (still process state here), or an `exec` that may run a command. A script whose every `exec` is a command
+of its own that only redirects (`exec 3>g`) stays in the host (`PsEmitter.ExecOnlyRedirects`). The launcher process does not get the
+caller's descriptors from 3 up (`intentional-differences.md`). `PSBASH_NESTED=process` sends every nested shell to the launcher.
 The script runs as one invocation with no `try` around it (inside one, PowerShell makes a statement-terminating error
 such as failglob's end the whole block, where bash ends only the line); `NestedShell.End` (status, then cleanup) runs
 as a second invocation once it is over, from a pool thread: a multi-statement batch on a ReuseThread runspace never
