@@ -152,6 +152,25 @@ public sealed class HostSessionVariablesTests : IClassFixture<HostedSessionsFixt
         Assert.DoesNotContain("/zz-one", ExecutableLookup.PathDirectories());
     }
 
+    /// <summary>
+    /// <c>which</c> searches the session's PATH, not the process's. REGRESSION: it took the session's PATH for the
+    /// process's, left the search to Get-Command, and that searched the process PATH.
+    /// </summary>
+    [Theory]
+    [InlineData("env PATH='{0}' which zwhichprobe")]
+    [InlineData("PATH='{0}'; which zwhichprobe")]
+    public void Which_SearchesTheSessionsPath(string bash)
+    {
+        var dir = Path.Combine(_root, "bin");
+        Directory.CreateDirectory(dir);
+        var file = Path.Combine(dir, "zwhichprobe");
+        File.WriteAllText(file, "#!/bin/sh\n");
+        if (!OperatingSystem.IsWindows())
+            File.SetUnixFileMode(file, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        using var opened = new Closing(HostedSessionsFixture.Open());
+        Assert.Equal(BashPath.ToShell(file) + "\n", Bash(opened.Session, string.Format(bash, BashPath.ToShell(dir))));
+    }
+
     /// <summary>The host's side of the contract: empty is a value, null unsets, and it reads what the session wrote.</summary>
     [Fact]
     public void TheHostSeesWhatTheSessionWrote_EmptyIncluded()
