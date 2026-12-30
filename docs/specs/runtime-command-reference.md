@@ -132,7 +132,9 @@ emitter handles `cd` itself via `EmitCd`). `Invoke-BashCd` forwards to `Set-Loca
 then syncs `Environment.CurrentDirectory` via
 `InvokeBashPushdCommand.SyncProcessWorkingDirectory`: the bare `Set-Location` alias it
 replaced moved only the PowerShell half of the working directory, so a relative read
-through any .NET path API resolved against the pre-`cd` directory.
+through any .NET path API resolved against the pre-`cd` directory. A move that fails writes one
+bash-style error (`cd: nope: No such file or directory`), sets the status to 1 and `$?` to false,
+and moves neither half.
 
 **Not bash commands** (ps-bash extensions, aliased but deliberately absent from the
 table above): `psgit` -> `Invoke-BashGit` and `gtui` -> `Invoke-BashGitTui`, the git

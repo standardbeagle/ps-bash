@@ -6,6 +6,11 @@ the most recent releases to stay under the PSGallery ReleaseNotes size cap; this
 file is the complete history. See also the GitHub releases:
 https://github.com/standardbeagle/ps-bash/releases
 
+## Unreleased
+
+**A failed `cd` in module mode is a failure.** After `Import-Module PsBash`, `cd nope && rm x` went on and removed `x` from the folder it was
+still in. It now prints `cd: nope: No such file or directory` and sets the status to 1 and `$?` to false, as `cd` in ps-bash does.
+
 ## v0.15.19
 
 **An install for all users on Windows.** `install.ps1 -AllUsers`, run as administrator, installs ps-bash under Program Files and adds it to
