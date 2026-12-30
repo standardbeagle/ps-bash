@@ -67,6 +67,9 @@ public class StatNativeOracleTests : IDisposable, IClassFixture<SharedPwshFixtur
         catch { return false; }
     });
 
+    private const string NoGnuStat = "the oracle, GNU coreutils stat, is not installed as this system's stat";
+    private const string NoPosixStat = "stat's in-process lstat path is not used on Windows";
+
     private (List<string> Texts, int Exit) Stat(params string[] args)
     {
         var pwsh = _fixture.AcquireFresh();
@@ -100,30 +103,41 @@ public class StatNativeOracleTests : IDisposable, IClassFixture<SharedPwshFixtur
     /// <c>/tmp</c>): their times are compared masked, everything else byte for byte.</summary>
     private static readonly HashSet<string> Volatile = new(StringComparer.Ordinal) { "/dev/null", "/tmp" };
 
+    private static readonly HashSet<string> Links = new(StringComparer.Ordinal) { "link", "dangling" };
+
     private static readonly System.Text.RegularExpressions.Regex Times = new(
         @"\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d+ [-+]\d{4}|\b1\d{9}(\.\d+)?\b");
+
+    /// <summary>The timestamp of the default block's <c>Access: &lt;date&gt;</c> line, not its <c>Access: (mode/...)</c>
+    /// line.</summary>
+    private static readonly System.Text.RegularExpressions.Regex AccessTime = new(
+        @"(?<=^Access: )\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d+ [-+]\d{4}$",
+        System.Text.RegularExpressions.RegexOptions.Multiline);
+
+    /// <summary>What to mask in the output for <paramref name="entry"/>; null compares it byte for byte. The default
+    /// block prints a link's target, so every stat of a link reads it and may move its access time (each time on a
+    /// tmpfs mounted without relatime): ps-bash's run and the oracle's then rightly print different ones.</summary>
+    private static System.Text.RegularExpressions.Regex? MaskFor(string entry, bool times, bool defaultBlock) =>
+        !times ? null
+        : Volatile.Contains(entry) ? Times
+        : defaultBlock && Links.Contains(entry) ? AccessTime
+        : null;
 
     private static bool HasTimes(string format) =>
         System.Text.RegularExpressions.Regex.IsMatch(format, @"%[-0#+ ']*\d*(\.\d+)?[xXyYzZwW]");
 
-    /// <summary>ps-bash vs GNU over <paramref name="entries"/>: exact, except a volatile entry's times when the
-    /// output prints times.</summary>
+    /// <summary>ps-bash vs GNU over <paramref name="entries"/>: exact, except what <see cref="MaskFor"/> masks when
+    /// the output prints times. Entries with the same mask share a run, so no mask reaches another entry.</summary>
     private void AssertMatchesGnu(string[] lead, string[] entries, bool times)
     {
-        foreach (var group in new[] { entries.Where(e => !times || !Volatile.Contains(e)), entries.Where(e => times && Volatile.Contains(e)) })
+        foreach (var batch in entries.GroupBy(e => MaskFor(e, times, defaultBlock: lead.Length == 0)))
         {
-            var batch = group.ToArray();
-            if (batch.Length == 0) continue;
             var argv = lead.Concat(batch).ToArray();
-            // Settle access times first: whichever run reads a link's target first (%N, the default block) moves
-            // that link's atime under relatime, and the second run would print the moved one.
-            ToolIn(_dir, "stat", argv);
             var (texts, exit) = Stat(argv);
             var oracle = ToolIn(_dir, "stat", argv);
             Assert.Equal(oracle.Exit, exit);
             var ours = string.Concat(texts.Select(t => t + "\n"));
-            bool mask = times && Volatile.Contains(batch[0]);
-            Assert.Equal(mask ? Times.Replace(oracle.Stdout, "T") : oracle.Stdout, mask ? Times.Replace(ours, "T") : ours);
+            Assert.Equal(batch.Key?.Replace(oracle.Stdout, "T") ?? oracle.Stdout, batch.Key?.Replace(ours, "T") ?? ours);
         }
     }
 
@@ -135,32 +149,32 @@ public class StatNativeOracleTests : IDisposable, IClassFixture<SharedPwshFixtur
         "%-12n|%08s|%#o|%#a|%04a|%10.4A|%.3Y|%.12Z|%10s|%-5h|%Q|%%|a%",
     };
 
-    [Theory]
+    [SkippableTheory]
     [MemberData(nameof(Formats))]
     public void FormatC_MatchesGnuStat(string format)
     {
-        if (!GnuStat.Value) return;
+        Skip.IfNot(GnuStat.Value, NoGnuStat);
         AssertMatchesGnu(new[] { "-c", format }, MakeEntries(), HasTimes(format));
     }
 
-    [Fact]
+    [SkippableFact]
     public void Terse_MatchesGnuStat()
     {
-        if (!GnuStat.Value) return;
+        Skip.IfNot(GnuStat.Value, NoGnuStat);
         AssertMatchesGnu(new[] { "-t" }, MakeEntries(), times: true);
     }
 
-    [Fact]
+    [SkippableFact]
     public void DefaultBlock_MatchesGnuStat()
     {
-        if (!GnuStat.Value) return;
+        Skip.IfNot(GnuStat.Value, NoGnuStat);
         AssertMatchesGnu(Array.Empty<string>(), MakeEntries(), times: true);
     }
 
-    [Fact]
+    [SkippableFact]
     public void Printf_ExpandsTheFormatsEscapes_AndNeverRereadsTheFileName()
     {
-        if (!GnuStat.Value) return;
+        Skip.IfNot(GnuStat.Value, NoGnuStat);
         // The name holds a directive, not a backslash: off Windows a backslash names a file literally, but the shared
         // operand resolver (PowerShell's provider path) turns it into a separator, for every cmdlet (not stat's).
         File.WriteAllText(Path.Combine(_dir, "p%s%%q"), "abc");
@@ -169,22 +183,22 @@ public class StatNativeOracleTests : IDisposable, IClassFixture<SharedPwshFixtur
         Assert.Equal(oracle.Stdout, string.Concat(texts) + "\n");
     }
 
-    [Theory]
+    [SkippableTheory]
     [InlineData("%5")]
     [InlineData("%n % %")]
     public void InvalidDirective_IsStatusOne(string format)
     {
-        if (OperatingSystem.IsWindows()) return;
+        Skip.If(OperatingSystem.IsWindows(), NoPosixStat);
         File.WriteAllText(Path.Combine(_dir, "f"), "");
         var (_, exit) = Stat("-c", format, "f");
         Assert.Equal(1, exit);
         if (GnuStat.Value) Assert.Equal(1, ToolIn(_dir, "stat", "-c", format, "f").Exit);
     }
 
-    [Fact]
+    [SkippableFact]
     public void MissingOperand_AmongOthers_IsStatusOne_AndTheRestPrint()
     {
-        if (OperatingSystem.IsWindows()) return;
+        Skip.If(OperatingSystem.IsWindows(), NoPosixStat);
         File.WriteAllText(Path.Combine(_dir, "f"), "");
         var (texts, exit) = Stat("-c", "%n", "f", "nosuch", "f");
         Assert.Equal(1, exit);
@@ -193,12 +207,14 @@ public class StatNativeOracleTests : IDisposable, IClassFixture<SharedPwshFixtur
 
     /// <summary>The per-operand children (two <c>stat</c> runs each) are gone: <c>stat</c> over N operands starts no
     /// child, whatever N and whichever output (a format, <c>-t</c>, the default block with its birth time).</summary>
-    [Theory]
+    [SkippableTheory]
     [InlineData(10)]
     [InlineData(200)]
     public void Operands_StartNoChild(int n)
     {
-        if (OperatingSystem.IsWindows() || PsBash.Core.Platform.PosixStat.Current == PsBash.Core.Platform.StatLayout.Unsupported) return;
+        Skip.If(OperatingSystem.IsWindows(), NoPosixStat);
+        Skip.If(PsBash.Core.Platform.PosixStat.Current == PsBash.Core.Platform.StatLayout.Unsupported,
+            "ps-bash does not know this system's struct stat layout");
         var names = new string[n];
         for (int i = 0; i < n; i++)
         {
