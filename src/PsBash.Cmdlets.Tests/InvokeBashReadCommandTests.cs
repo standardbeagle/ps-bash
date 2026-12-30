@@ -96,25 +96,25 @@ public class InvokeBashReadCommandTests : IClassFixture<SharedPwshFixture>, IDis
         var lines = RunLines(
             "$global:__BashStdIn = [System.Collections.Generic.Queue[object]]::new(); " +
             "$global:__BashStdIn.Enqueue(\"1`n2`n3`n4`n\"); " +
-            "while ($null -ne ($a = [PsBash.Cmdlets.SharedStdinLine]::Next($global:__BashStdIn))) { Invoke-BashRead b; \"$a-$env:b\" }; $env:b = $null");
+            "$r = ''; while ($null -ne ($a = [PsBash.Cmdlets.SharedStdinLine]::Next($global:__BashStdIn, [ref]$r))) { Invoke-BashRead b; \"$a-$env:b\" }; $env:b = $null");
 
         Assert.Equal(new[] { "1-2", "3-4" }, lines);
     }
 
     [Fact]
-    public void SharedStdinLine_JoinsAnUnterminatedRecordWithTheNext_AndSkipsAnUnterminatedEnd()
+    public void SharedStdinLine_JoinsAnUnterminatedRecordWithTheNext_AndHandsBackAnUnterminatedEnd()
     {
         // `{ printf a; echo b; printf c; } | while read l; …`: bash reads the byte stream, so the first line is `ab`, and
-        // the unterminated `c` at the end fails `read` (the body never sees it).
+        // the unterminated `c` at the end fails `read`: the body never sees it, but the variable holds it.
         var lines = RunLines(
             "$global:__BashStdIn = [System.Collections.Generic.Queue[object]]::new(); " +
             "$global:__BashStdIn.Enqueue([PsBash.Cmdlets.BashRuntime]::TextRecord('a', $true)); " +
             "$global:__BashStdIn.Enqueue(\"b`n\"); " +
             "$global:__BashStdIn.Enqueue([PsBash.Cmdlets.BashRuntime]::TextRecord('c', $true)); " +
-            "while ($null -ne ($l = [PsBash.Cmdlets.SharedStdinLine]::Next($global:__BashStdIn))) { \"[$l]\" }; " +
-            "[PsBash.Cmdlets.SharedStdinLine]::Next($null) -eq $null");
+            "$r = ''; while ($null -ne ($l = [PsBash.Cmdlets.SharedStdinLine]::Next($global:__BashStdIn, [ref]$r))) { \"[$l]\" }; $r; " +
+            "[PsBash.Cmdlets.SharedStdinLine]::Next($null, [ref]$r) -eq $null; \"[$r]\"");
 
-        Assert.Equal(new[] { "[ab]", "True" }, lines);
+        Assert.Equal(new[] { "[ab]", "c", "True", "[]" }, lines);
     }
 
     [Fact]

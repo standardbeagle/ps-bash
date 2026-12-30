@@ -154,25 +154,32 @@ public static class ReadFields
 }
 
 /// <summary>
-/// The lines of a <c>while read</c> loop without <c>-r</c> that iterates its input's records
-/// (<see cref="BashRuntime.ReadLoopLines"/>): a line that ends in a backslash is joined with the next one, which may be in
-/// the next record, and each line is <see cref="ReadFields.Escape"/>d. A continued last line is dropped: <c>read</c> fails
-/// at the end of the input, so the loop body never sees it.
+/// The lines of a <c>while read</c> loop that iterates its input's records (<see cref="BashRuntime.ReadLoopLines"/>). An
+/// unterminated record is joined with the next one, and without <c>-r</c> so is a line that ends in a backslash (each line
+/// is then <see cref="ReadFields.Escape"/>d). What no newline ends stays in <see cref="Rest"/>: <c>read</c> fails on it,
+/// so the loop body never sees it, but the variables hold it after the loop.
 /// </summary>
-public sealed class ReadLoopJoiner
+/// <param name="raw"><c>read -r</c>: a backslash is an ordinary character.</param>
+public sealed class ReadLoopJoiner(bool raw)
 {
     private string _held = "";
+
+    /// <summary>What the <c>read</c> that ends the loop assigns once the input is used up: the unterminated last line, or "".</summary>
+    public string Rest => raw ? _held : ReadFields.Escape(_held);
 
     /// <summary>The whole lines <paramref name="record"/> completes.</summary>
     public IReadOnlyList<string> Lines(System.Management.Automation.PSObject? record)
     {
-        var whole = new List<string>();
-        foreach (var part in BashRuntime.ReadLoopLines(record))
+        var parts = BashRuntime.ReadLoopLines(record, out bool unterminated);
+        if (raw && !unterminated && _held.Length == 0) return parts;
+        var whole = new List<string>(parts.Length);
+        for (int i = 0; i < parts.Length; i++)
         {
-            string line = _held + part;
-            if (ReadFields.Continues(line)) { _held = line[..^1]; continue; }
+            string line = _held + parts[i];
+            if (unterminated && i == parts.Length - 1) { _held = line; break; }
+            if (!raw && ReadFields.Continues(line)) { _held = line[..^1]; continue; }
             _held = "";
-            whole.Add(ReadFields.Escape(line));
+            whole.Add(raw ? line : ReadFields.Escape(line));
         }
         return whole;
     }
