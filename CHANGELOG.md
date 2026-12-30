@@ -6,6 +6,12 @@ the most recent releases to stay under the PSGallery ReleaseNotes size cap; this
 file is the complete history. See also the GitHub releases:
 https://github.com/standardbeagle/ps-bash/releases
 
+## Unreleased
+
+**A nested shell that uses `exec` for a redirection keeps its caller's descriptors.** `exec 3>f; bash -c 'echo n >&3; exec 3>g'` said
+`3: Bad file descriptor` and left `f` empty. A nested shell with `trap`, `kill`, `umask` or `exec cmd` in its text still does not get
+descriptors 3 and up.
+
 ## v0.15.19
 
 **An install for all users on Windows.** `install.ps1 -AllUsers`, run as administrator, installs ps-bash under Program Files and adds it to
