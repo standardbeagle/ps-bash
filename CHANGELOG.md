@@ -8,6 +8,10 @@ https://github.com/standardbeagle/ps-bash/releases
 
 ## Unreleased
 
+**`while read` treats a last line without a newline as bash does.** `while read l; do ...; done < f` ran its body for such a line, and the
+variable was empty after the loop. The body no longer runs for it, and the variable holds it. A script that needs the body to run for
+that line uses `while read l || [ -n "$l" ]`, as in bash.
+
 **A nested shell that uses `exec` for a redirection keeps its caller's descriptors.** `exec 3>f; bash -c 'echo n >&3; exec 3>g'` said
 `3: Bad file descriptor` and left `f` empty. A nested shell with `trap`, `kill`, `umask` or `exec cmd` in its text still does not get
 descriptors 3 and up.

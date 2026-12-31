@@ -3824,7 +3824,7 @@ public class PsEmitterTests
         // literals); at end of input it is set to "" as bash's failing `read` does, which a `break` (to the outer
         // label) skips.
         Assert.Equal(
-            ":__psbash_l0 do { :__psbash_l0r while ($null -ne ($__psbash_rec0 = [PsBash.Cmdlets.SharedStdinLine]::NextEscaped($global:__BashStdIn))) { :__psbash_lc0 foreach ($_ in @($__psbash_rec0)) { $global:LASTEXITCODE = 0; [PsBash.Cmdlets.BashVariableStore]::Set('line', [string]([PsBash.Cmdlets.ReadFields]::One($_, $true))); Invoke-BashEcho $env:line } }; [PsBash.Cmdlets.BashVariableStore]::Set('line', [string]('')); } while ($false)",
+            ":__psbash_l0 do { $__psbash_rest = ''; :__psbash_l0r while ($null -ne ($__psbash_rec0 = [PsBash.Cmdlets.SharedStdinLine]::NextEscaped($global:__BashStdIn, [ref]$__psbash_rest))) { :__psbash_lc0 foreach ($_ in @($__psbash_rec0)) { $global:LASTEXITCODE = 0; [PsBash.Cmdlets.BashVariableStore]::Set('line', [string]([PsBash.Cmdlets.ReadFields]::One($_, $true))); Invoke-BashEcho $env:line } }; [PsBash.Cmdlets.BashVariableStore]::Set('line', [string]([PsBash.Cmdlets.ReadFields]::One($__psbash_rest, $true))); } while ($false)",
             result);
     }
 
@@ -6982,15 +6982,18 @@ public class PsEmitterTests
     }
 
     [Fact]
-    public void Transpile_WhileRead_SplitsEachRecordThroughReadLoopLines()
+    public void Transpile_WhileRead_SplitsEachRecordThroughTheJoiner()
     {
         // A loop over its own input's records (a body that reads nothing) splits each record into lines in the runtime
-        // (BashRuntime.ReadLoopLines: one final newline dropped, a CRLF's CR dropped), never in emitted text: the
+        // (ReadLoopJoiner, BashRuntime.ReadLoopLines: one final newline dropped, a CRLF's CR dropped), never in emitted text: the
         // emitted `-split "`n"` kept a CR at the end of every line of a Windows file.
         var result = PsEmitter.Transpile("while read -r x; do echo $x; done < f");
-        Assert.Contains("foreach ($_ in [PsBash.Cmdlets.BashRuntime]::ReadLoopLines($__psbash_rec", result);
-        // Without -r a backslash may join a line to the next one, so the lines come from the joiner.
-        Assert.Contains(".Lines($__psbash_rec", PsEmitter.Transpile("while read x; do echo $x; done < f"));
+        Assert.Contains("$__psbash_rj0 = [PsBash.Cmdlets.ReadLoopJoiner]::new($true); ", result);
+        Assert.Contains("foreach ($_ in $__psbash_rj0.Lines($__psbash_rec0))", result);
+        // The `read` that ends the loop assigns the file's unterminated last line.
+        Assert.Contains("::Set('x', [string]([PsBash.Cmdlets.ReadFields]::One($__psbash_rj0.Rest, $false))); } while ($false)", result);
+        // Without -r a backslash may join a line to the next one.
+        Assert.Contains("[PsBash.Cmdlets.ReadLoopJoiner]::new($false); ", PsEmitter.Transpile("while read x; do echo $x; done < f"));
         Assert.DoesNotContain(@"-split ""`n""", result);
     }
 

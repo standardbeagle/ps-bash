@@ -2237,28 +2237,33 @@ public static partial class PsBuild
 
     /// <summary>
     /// A <c>while read</c> loop's condition over the shared stdin: the next LINE (null at end of input), taken through the
-    /// same cursor every other reader in the loop advances (<c>SharedStdinLine.Next</c>).
+    /// same cursor every other reader in the loop advances (<c>SharedStdinLine.Next</c>). At the end of input it leaves the
+    /// unterminated last line in <see cref="ReadLoopRest"/>, which must exist (<c>[ref]</c>).
     /// </summary>
-    public const string SharedStdinNextLine = "[PsBash.Cmdlets.SharedStdinLine]::Next($global:__BashStdIn)";
+    public const string SharedStdinNextLine = "[PsBash.Cmdlets.SharedStdinLine]::Next($global:__BashStdIn, [ref]" + ReadLoopRest + ")";
+
+    /// <summary>What the <c>read</c> that ends a loop over the shared stdin assigns. One name for every loop: it is read
+    /// right after the call that set it, so a loop nested in the body cannot come between.</summary>
+    public const string ReadLoopRest = "$__psbash_rest";
 
     /// <summary><see cref="SharedStdinNextLine"/> for a <c>read</c> without <c>-r</c>: continued lines joined, quoted characters protected (<c>ReadFields.Escape</c>).</summary>
-    public const string SharedStdinNextEscapedLine = "[PsBash.Cmdlets.SharedStdinLine]::NextEscaped($global:__BashStdIn)";
+    public const string SharedStdinNextEscapedLine = "[PsBash.Cmdlets.SharedStdinLine]::NextEscaped($global:__BashStdIn, [ref]" + ReadLoopRest + ")";
 
-    /// <summary>The object that joins the continued lines of a read loop over records (<c>ReadLoopJoiner</c>).</summary>
-    public const string NewReadLoopJoiner = "[PsBash.Cmdlets.ReadLoopJoiner]::new()";
+    /// <summary>The object that makes the lines of a read loop over records (<c>ReadLoopJoiner</c>); <paramref name="raw"/>: <c>read -r</c>.</summary>
+    public static string NewReadLoopJoiner(bool raw) => "[PsBash.Cmdlets.ReadLoopJoiner]::new(" + (raw ? "$true" : "$false") + ")";
 
     /// <summary>
-    /// The value(s) a <c>read</c> takes from the line <c>$_</c> (<c>ReadFields</c>): one string, or with
+    /// The value(s) a <c>read</c> takes from <paramref name="line"/> (<c>ReadFields</c>): one string, or with
     /// <paramref name="count"/> above 1 an array. <paramref name="ifs"/> is the expression of an <c>IFS=</c> prefix, null
     /// for the shell's own <c>$IFS</c>.
     /// </summary>
-    public static string ReadFields(int count, bool escaped, string? ifs)
+    public static string ReadFields(string line, int count, bool escaped, string? ifs)
     {
         string flag = escaped ? "$true" : "$false";
         string tail = ifs is null ? ")" : ", " + ifs + ")";
         return count == 1
-            ? "[PsBash.Cmdlets.ReadFields]::One($_, " + flag + tail
-            : "[PsBash.Cmdlets.ReadFields]::Split($_, " + count + ", " + flag + tail;
+            ? "[PsBash.Cmdlets.ReadFields]::One(" + line + ", " + flag + tail
+            : "[PsBash.Cmdlets.ReadFields]::Split(" + line + ", " + count + ", " + flag + tail;
     }
 
     /// <summary>

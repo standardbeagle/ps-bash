@@ -3377,10 +3377,11 @@ public static partial class PsEmitter
     /// Stage that turns each input record into its plain text BEFORE the loop collects them with <c>@(.)</c>. A record is
     /// a PSObject carrying BashText/NoTrailingNewline note properties (several KB each on a PowerShell object); holding
     /// 100k of them for a <c>while read</c> over a file cost ~520 MB for 5 MB of text. The loop reads each record as
-    /// <c>BashText</c> else its string, so a plain string is the same input at ~100 bytes per line.
+    /// <c>BashText</c> else its string, so a plain string is the same input at ~100 bytes per line. An unterminated record
+    /// (a file's last line without a newline) stays an object: as a string it would be a whole line.
     /// </summary>
     private const string RecordText =
-        "ForEach-Object { if ($null -ne $_ -and $_.PSObject.Properties['BashText']) { \"$($_.BashText)\" } else { \"$_\" } }";
+        "ForEach-Object { if ($null -ne $_ -and $_.PSObject.Properties['BashText']) { if ([PsBash.Cmdlets.BashRuntime]::IsUnterminated($_)) { $_ } else { \"$($_.BashText)\" } } else { \"$_\" } }";
     private static string ReadLoopSource(Redirect input)
     {
         if (input.Here is { } here)
@@ -3470,40 +3471,52 @@ public static partial class PsEmitter
         // clobbered occurrences of the name inside single-quoted PS literals (e.g. a
         // bash `'has $line literal'` that must stay literal), corrupting output.
         // The fields are cut at run time by the splitter the `read` builtin uses (ReadFields): the shell's $IFS is known only then.
-        string bind = options.KeepsWholeLine && varNames.Count == 1
-            ? BindLoopVariable(varNames[0], "$_")
+        string Bind(string line) => options.KeepsWholeLine && varNames.Count == 1
+            ? BindLoopVariable(varNames[0], line)
             : varNames.Count == 1
-                ? BindLoopVariable(varNames[0], PsBuild.ReadFields(1, escaped: !options.Raw, options.Ifs))
-                : "$__psbash_readf = " + PsBuild.ReadFields(varNames.Count, escaped: !options.Raw, options.Ifs) + "; "
+                ? BindLoopVariable(varNames[0], PsBuild.ReadFields(line, 1, escaped: !options.Raw, options.Ifs))
+                : "$__psbash_readf = " + PsBuild.ReadFields(line, varNames.Count, escaped: !options.Raw, options.Ifs) + "; "
                     + string.Concat(varNames.Select((v, i) => BindLoopVariable(v, $"$__psbash_readf[{i}]")));
+        string bind = Bind("$_");
 
-        // The lines of one record (BashRuntime.ReadLoopLines): its text, the trailing newline dropped, split, and the CR of
-        // a CRLF ending dropped (PsBash.Core.CrLf: `while read -r l; do …; done < f` of a Windows file kept a CR per line).
+        // The lines of one record (ReadLoopJoiner, BashRuntime.ReadLoopLines): its text, the trailing newline dropped, split,
+        // and the CR of a CRLF ending dropped (PsBash.Core.CrLf: `while read -r l; do …; done < f` of a Windows file kept a
+        // CR per line). A line no newline ends waits in the joiner for the next record.
         string rec = "$__psbash_rec" + depth;
         string joiner = ReadLoopJoinerVar(depth);
-        string lines = options.Raw ? $"[PsBash.Cmdlets.BashRuntime]::ReadLoopLines({rec})" : $"{joiner}.Lines({rec})";
         // Each pass starts after `read` succeeded: the body's `$?` is 0 (not the previous pass's last status).
-        string inner = $":{lineLabel} foreach ($_ in {lines}) {{ {PsBuild.SetStatus(0)}; {bind}{bodyText} }}";
+        string inner = $":{lineLabel} foreach ($_ in {joiner}.Lines({rec})) {{ {PsBuild.SetStatus(0)}; {bind}{bodyText} }}";
 
         var feed = feedFor();
         // Reading a shared stdin (a `read` or `cat` before the loop may already have advanced it), each pass takes ONE
         // line through the cursor every reader in the body advances too, so `read a` in the condition and `read b` in the
         // body pair the lines as in bash. A pass that took a whole record (one can carry several lines) left a body
         // reader only the records after it. The cursor is pulled per line: nothing is drained up front.
-        // The `read` that finds no more input assigns "" to its variables (`while read q; do :; done <<< x; echo "[$q]"`
-        // prints []), and a `break` leaves them as they were: the clearing ends a one-pass block that `break` leaves.
-        string atEof = string.Concat(varNames.Select(v => BindLoopVariable(v, "''")));
+        // The `read` that finds no more input assigns the unterminated last line, cut as any line, or "" to its variables
+        // (`while read q; do :; done <<< x; echo "[$q]"` prints []), and a `break` leaves them as they were: the assignment
+        // ends a one-pass block that `break` leaves. A streamed stage gets here after every record, not at the end of its
+        // input, and is a subshell whose variables nothing reads afterwards: it only clears them.
+        string atEof;
         string loop;
         if (feed.Kind == ReadLoopFeedKind.Shared)
-            loop = $":{recLabel}r while ($null -ne ({rec} = {(options.Raw ? PsBuild.SharedStdinNextLine : PsBuild.SharedStdinNextEscapedLine)})) {{ :{lineLabel} foreach ($_ in @({rec})) {{ {PsBuild.SetStatus(0)}; {bind}{bodyText} }} }}";
+        {
+            atEof = Bind(PsBuild.ReadLoopRest);
+            loop = $"{PsBuild.ReadLoopRest} = ''; :{recLabel}r while ($null -ne ({rec} = {(options.Raw ? PsBuild.SharedStdinNextLine : PsBuild.SharedStdinNextEscapedLine)})) {{ :{lineLabel} foreach ($_ in @({rec})) {{ {PsBuild.SetStatus(0)}; {bind}{bodyText} }} }}";
+        }
+        else if (feed.RecordTail is null)
+        {
+            atEof = Bind(joiner + ".Rest");
+            loop = $"{joiner} = {PsBuild.NewReadLoopJoiner(options.Raw)}; :{recLabel}r foreach ({rec} in {feed.Records}) {{ {inner} }}";
+        }
         else
-            loop = feed.RecordTail is null
-                ? $"{(options.Raw ? "" : $"{joiner} = {PsBuild.NewReadLoopJoiner}; ")}:{recLabel}r foreach ({rec} in {feed.Records}) {{ {inner} }}"
-                : $":{recLabel}r foreach ({rec} in {feed.Records}) {{ {inner}; {feed.RecordTail} }}";
+        {
+            atEof = string.Concat(varNames.Select(v => BindLoopVariable(v, "''")));
+            loop = $":{recLabel}r foreach ({rec} in {feed.Records}) {{ {inner}; {feed.RecordTail} }}";
+        }
         return $":{recLabel} do {{ {loop}; {atEof}}} while ($false)";
     }
 
-    /// <summary>The variable that holds a read loop's line joiner (no <c>-r</c>); a streamed stage makes it before the first record.</summary>
+    /// <summary>The variable that holds a read loop's line joiner; a streamed stage makes it before the first record.</summary>
     private static string ReadLoopJoinerVar(int depth) => "$__psbash_rj" + depth;
 
     private static string? ExtractArithVar(ArithmeticSyntax? init) =>
@@ -10163,7 +10176,7 @@ public static partial class PsEmitter
             {
                 gated = true;
                 var streamed = new StringBuilder(PsBuild.StreamingReadLoopStage(gate, "$__psbash_ws" + depth, loop,
-                    begin: readOptions.Raw ? "" : ReadLoopJoinerVar(depth) + " = " + PsBuild.NewReadLoopJoiner + "; "));
+                    begin: ReadLoopJoinerVar(depth) + " = " + PsBuild.NewReadLoopJoiner(readOptions.Raw) + "; "));
                 AppendRedirectTail(streamed, readStage.Redirects);
                 return streamed.ToString();
             }

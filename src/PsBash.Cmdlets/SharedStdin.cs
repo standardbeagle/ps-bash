@@ -255,20 +255,34 @@ public static class SharedStdinLine
 {
     /// <summary>
     /// The next line of <paramref name="stdin"/> without its newline, or null at end of input. An unterminated last line
-    /// is null too: bash's <c>read</c> fails on it, so the loop body never sees it.
+    /// is null too: bash's <c>read</c> fails on it, so the loop body never sees it, but it still assigns it.
     /// </summary>
-    public static string? Next(object? stdin) =>
-        SharedStdin.TryDequeueLine(stdin, out var line, out bool terminated) && terminated && line is not null ? ReadFields.WithoutNul(line) : null;
+    /// <param name="stdin">The shared stdin.</param>
+    /// <param name="rest">With null: what the failing <c>read</c> assigns, the unterminated last line or "".</param>
+    public static string? Next(object? stdin, out string rest)
+    {
+        rest = "";
+        if (!SharedStdin.TryDequeueLine(stdin, out var line, out bool terminated) || line is null) return null;
+        line = ReadFields.WithoutNul(line);
+        if (terminated) return line;
+        rest = line;
+        return null;
+    }
 
     /// <summary>
     /// <see cref="Next"/> for a <c>read</c> without <c>-r</c>: a line that ends in a backslash is joined with the one after
-    /// it, and the result is <see cref="ReadFields.Escape"/>d.
+    /// it, and the result (like <paramref name="rest"/>) is <see cref="ReadFields.Escape"/>d.
     /// </summary>
-    public static string? NextEscaped(object? stdin)
+    public static string? NextEscaped(object? stdin, out string rest)
     {
-        string? line = Next(stdin);
-        while (line is not null && ReadFields.Continues(line))
-            line = Next(stdin) is { } more ? line[..^1] + more : null;
-        return line is null ? null : ReadFields.Escape(line);
+        string held = "";
+        while (Next(stdin, out rest) is { } part)
+        {
+            string line = held + part;
+            if (!ReadFields.Continues(line)) return ReadFields.Escape(line);
+            held = line[..^1];
+        }
+        rest = ReadFields.Escape(held + rest);
+        return null;
     }
 }

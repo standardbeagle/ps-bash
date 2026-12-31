@@ -590,6 +590,10 @@ targets, here-strings. An unquoted `$x` / `$(cmd)` result is split and expanded 
   `while IFS= read -r l` needs no cutting and binds `$_` as it is.
 - **Without `-r`** a backslash quotes the next character (it is no separator and is not trimmed) and joins a line with
   the next one: `ReadFields.Escape`, `SharedStdinLine.NextEscaped`, and `ReadLoopJoiner` for a loop over records.
+- **A last line without a newline** fails `read`, which still assigns it: a `while read` body does not run for it, and
+  the variables hold its fields after the loop (empty when the input ends in a newline). The assignment after the loop
+  cuts `SharedStdinLine.Next`'s `rest` or `ReadLoopJoiner.Rest` like any line; a `break` skips it. The records of a
+  literal `< f` keep their unterminated flag for this (`PsEmitter.RecordText`).
 - A **compound used as a pipe target** (`echo hi | { read y; …; }`) opens a *stdin scope*
   — see "Compound-command stdin" below — so the body runs ONCE with the piped records
   available to `read` AND to every other stdin-reading command (bash's fd-0 semantics).
@@ -668,7 +672,7 @@ passes its pipeline to `$input` only, so the emitter builds the sharing itself
   (`PsBuild.SharedStdinNextLine` = `SharedStdinLine.Next`, the cursor `read` advances too), so
   `while read a; do read b; …; done`, a `cat` / `head -1` / nested read loop in the body take the
   lines after the loop's, as in bash. An unterminated record is joined with the next one
-  (`{ printf a; echo b; }` reads `ab`). Two forms keep iterating records instead, because nothing
+  (`{ printf a; echo b; }` reads `ab`), in a loop over records too (`ReadLoopJoiner`). Two forms keep iterating records instead, because nothing
   else reads them: a pipe stage whose body is PROVEN to read nothing streams per record (next
   section), and a loop whose only redirect is its own `< f` / `<<<` / heredoc with such a body
   iterates that source inline. The proof is the stdin probe (next section, rule 4). Only the plain
