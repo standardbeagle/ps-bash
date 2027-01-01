@@ -38,6 +38,8 @@
     <InternalsVisibleTo Include="PsBash.Host.Tests" />
     <!-- The launcher's terminal broker sizes its socket path against the same budget the host uses. -->
     <InternalsVisibleTo Include="ps-bash" />
+    <!-- The host reads its settings and history files with BoundedTextFile. -->
+    <InternalsVisibleTo Include="ps-bash-host" />
   </ItemGroup>
 
   <ItemGroup>

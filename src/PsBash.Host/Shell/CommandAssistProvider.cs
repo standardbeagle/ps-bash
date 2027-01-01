@@ -27,7 +27,7 @@ internal sealed record CommandAssistConfig
 
         try
         {
-            var json = PsBash.Host.Runtime.BoundedTextFile.Read(
+            var json = PsBash.Core.Runtime.BoundedTextFile.Read(
                 path,
                 MaxConfigBytes,
                 "config file exceeds the maximum supported size.");
