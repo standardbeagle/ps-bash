@@ -15,7 +15,6 @@
 // The variants each lack one of these and must break.
 //
 // Where the code falls short of these rules today:
-//   - a host seen starting is used once it is healthy without a look at its build (variant `a-starting-host-is-not-checked`);
 //   - a host that hangs, or is too slow to answer two looks, is ended even if it runs a command: it cannot be asked for its
 //     lease (variant `wedged-under-a-command`);
 //   - the record of a pending spawn outlives a launcher that was killed. Long after, a host that misses one look is taken for
@@ -303,7 +302,7 @@ variant "retired-on-the-first-look" expect="nobodys-command-is-interrupted" desc
     }
 }
 
-variant "a-starting-host-is-not-checked" expect="a-command-goes-to-its-own-build" description="what the code does today: healthy after starting is enough" {
+variant "a-starting-host-is-not-checked" expect="a-command-goes-to-its-own-build" description="a host seen starting is used once it is healthy, without a look at its build" {
     add "Launcher" {
         action "takeWhatCameUp" environment=#true {
             move from="Looking" to="Misled"

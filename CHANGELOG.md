@@ -8,6 +8,9 @@ https://github.com/standardbeagle/ps-bash/releases
 
 ## Unreleased
 
+**A command no longer goes to another build's host that was just starting.** ps-bash waited for such a host and then used it without checking
+its build. This could happen right after a rebuild of the same version. The host is now replaced if it is idle, and left alone if it is busy.
+
 **`while read` treats a last line without a newline as bash does.** `while read l; do ...; done < f` ran its body for such a line, and the
 variable was empty after the loop. The body no longer runs for it, and the variable holds it. A script that needs the body to run for
 that line uses `while read l || [ -n "$l" ]`, as in bash.
