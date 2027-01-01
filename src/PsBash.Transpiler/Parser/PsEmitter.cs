@@ -4995,11 +4995,6 @@ public static partial class PsEmitter
         return sb.ToString();
     }
 
-    // Dispatch ladder for the bash-keyword / builtin branches that used to live
-    // in one ~200-line else-if chain inside EmitSimple. Order is preserved
-    // exactly (it is behavior): `unset`/`trap DEBUG` return immediately (outside
-    // the else-if chain, same as before) so other `unset`/`trap` forms still fall
-    // through to TryEmitMappedCommand; everything else sets specialResult.
     /// <summary>
     /// <c>cmd &gt;&amp;N</c> / <c>cmd &lt;&amp;N</c> with N &gt;= 3: a descriptor opened by <c>exec</c>. The command's output
     /// is piped to <c>Write-BashFd N</c>, or its stdin is the rest of <c>Read-BashFd N</c>. N of 0-2 keeps the
@@ -5135,11 +5130,6 @@ public static partial class PsEmitter
     }
 
     /// <summary>
-    /// <c>exec</c>. With only redirections (<c>exec 7&lt;f</c>, <c>exec 8&gt;&amp;-</c>) each one opens, duplicates or
-    /// closes a numbered descriptor (<c>Invoke-BashExecFd</c>); with a command (<c>exec cmd args</c>) the command
-    /// runs and the shell then leaves with its status (a subshell, only itself) — there is no process image to replace.
-    /// </summary>
-    /// <summary>
     /// The redirects of a builtin the emitter writes out as statements (<see cref="BashBuiltins.RunAsSource"/>,
     /// <see cref="BashBuiltins.CallStackBuiltins"/>, also through <c>builtin</c> / <c>command</c>) when one feeds its stdin
     /// (<c>&lt;</c>, <c>&lt;&gt;</c>, a here-document or here-string) or duplicates its stdout (<c>1&gt;&amp;2</c>), here-documents as
@@ -5173,6 +5163,11 @@ public static partial class PsEmitter
         return all;
     }
 
+    /// <summary>
+    /// <c>exec</c>. With only redirections (<c>exec 7&lt;f</c>, <c>exec 8&gt;&amp;-</c>) each one opens, duplicates or
+    /// closes a numbered descriptor (<c>Invoke-BashExecFd</c>); with a command (<c>exec cmd args</c>) the command
+    /// runs and the shell then leaves with its status (a subshell, only itself) — there is no process image to replace.
+    /// </summary>
     private static bool TryEmitExec(Command.Simple cmd, out string result)
     {
         if (ExecCommandOf(cmd) is { } inner)
@@ -5292,6 +5287,11 @@ public static partial class PsEmitter
         return true;
     }
 
+    // Dispatch ladder for the bash-keyword / builtin branches that used to live
+    // in one ~200-line else-if chain inside EmitSimple. Order is preserved
+    // exactly (it is behavior): `unset`/`trap DEBUG` return immediately (outside
+    // the else-if chain, same as before) so other `unset`/`trap` forms still fall
+    // through to TryEmitMappedCommand; everything else sets specialResult.
     private static bool TryEmitSpecialBuiltins(Command.Simple cmd, out string result)
     {
         result = "";
@@ -6553,10 +6553,6 @@ public static partial class PsEmitter
     }
 
     /// <summary>
-    /// Translate bash variable references ($VAR, ${VAR}) in heredoc body text
-    /// to PowerShell equivalents ($env:VAR).
-    /// </summary>
-    /// <summary>
     /// True when <paramref name="body"/> contains a line that begins with the
     /// PowerShell here-string terminator (<c>"@</c> for an expanding heredoc,
     /// <c>'@</c> for a literal one). Such a line closes the here-string early, so
@@ -6591,6 +6587,10 @@ public static partial class PsEmitter
     private static string EscapeForDoubleQuotedHereDocBody(string body) =>
         PsBuild.EscapeDoubleQuoteMarks(body);
 
+    /// <summary>
+    /// Translate bash variable references ($VAR, ${VAR}) in heredoc body text
+    /// to PowerShell equivalents ($env:VAR).
+    /// </summary>
     private static string TranslateHereDocVars(string body)
     {
         var sb = new StringBuilder();
