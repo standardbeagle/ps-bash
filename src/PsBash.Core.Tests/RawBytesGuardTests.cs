@@ -153,7 +153,7 @@ public class RawBytesGuardTests
             + "stateful switch): ASCII values outside any command, never one with an invalid byte",
         ["PsBash.Host/Runtime/HostFolders.cs"] = "between commands under the execution lease: restores the host's own home and temporary folders",
         ["PsBash.Host/Runtime/SdkRunspace.cs"] = "host startup: the execution policy, before any shell variable is set",
-        ["PsBash.Host/Runtime/SdkWorker.cs"] = "the reset's sweep: unsets only (an unset variable has no kept value to read)",
+        ["PsBash.Host/Runtime/SdkWorker.Environment.cs"] = "the reset's sweep: unsets only (an unset variable has no kept value to read)",
         ["PsBash.Host/Runtime/UsableHome.cs"] = "host startup before the first runspace opens: sets a usable HOME",
         ["PsBash.Host/TerminalCommand.cs"] = "terminal-command host startup: unsets the command variable before anything runs",
     };
@@ -186,7 +186,7 @@ public class RawBytesGuardTests
                         || t.StartsWith("*", StringComparison.Ordinal)) continue;
                     if (!write.IsMatch(lines[i])) continue;
                     if (DirectEnvironmentWrites.ContainsKey(rel)
-                        && (rel != "PsBash.Host/Runtime/SdkWorker.cs" || t.Contains(", null)", StringComparison.Ordinal))) continue;
+                        && (rel != "PsBash.Host/Runtime/SdkWorker.Environment.cs" || t.Contains(", null)", StringComparison.Ordinal))) continue;
                     offenders.Add($"{rel}:{i + 1}: {t}");
                 }
             }

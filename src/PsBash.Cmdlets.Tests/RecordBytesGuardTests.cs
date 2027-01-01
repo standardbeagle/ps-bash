@@ -46,7 +46,7 @@ public class RecordBytesGuardTests
             = "THE primitive",
         ["BashRuntime.cs: public static bool IsUnterminated(object? item)"]
             = "the primitive's own definition (exact bytes not ending in a newline); the scan spans into its body",
-        ["SdkWorker.cs: bool exact = item.Properties[PsBash.Core.StdoutRecord.ExactBytesProperty]?.Value is true;"]
+        ["SdkWorker.Output.cs: bool exact = item.Properties[PsBash.Core.StdoutRecord.ExactBytesProperty]?.Value is true;"]
             = "the host has no cmdlets reference; it routes through StdoutRecord.Bytes on the next line",
         ["InvokeBashWcCommand.cs: if (!text.EndsWith('\\n') && !BashRuntime.IsUnterminated(InputObject)) text += \"\\n\";"]
             = "PENDING: wc is being edited concurrently by another owner; route through BashRuntime.RecordBytes",
