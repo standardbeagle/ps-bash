@@ -698,7 +698,7 @@ QA audit sections per qa-rubric Directive 10 template.
 - DIFFERENTIAL TESTS PRESENT? YES
 - 9 live-diff (EqualAsync) + 2 golden (GoldenAsync) = 11 differential cases in `CommandSubstitutionDifferentialTests.cs`
 - Plus 1 golden in `SeedDifferentialTests.cs` = 12 differential cases total for this feature
-- GoldenAsync used for: `ProcessSub_DiffTwoSources` (temp-file paths vary per run) and `CommandSubstitution_NestedQuoting` (date output changes yearly)
+- GoldenAsync used for: `ProcessSub_DiffTwoSources` (temp-file paths vary per run) and `CommandSubstitution_NestedQuoting` (a fixed date)
 
 **KNOWN BUGS / RISKS**:
 - Subshell at end of a pipeline (`cmd | (...)`) emits `try { Push-Location ... } finally { Pop-Location }` as a pipeline stage, which PowerShell rejects because `try` is not a pipeline-compatible expression — `EmitSubshell` in `PsEmitter.cs`; the subshell must be wrapped in `& { ... }` to be a valid pipeline stage

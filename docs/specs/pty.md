@@ -678,7 +678,7 @@ exit path is the §9 contract (PTY-7).
 ### 10.4 IPC event protocol
 
 The launcher↔host wire protocol is defined in
-`src/PsBash.Core/Runtime/Ipc/HostProtocol.cs`. It is line-oriented UTF-8 (no
+`src/PsBash.Core/Runtime/Ipc/HostProtocol*.cs`. It is line-oriented UTF-8 (no
 BOM). A request frame carries headers then a body then `<<<END>>>`:
 
 | Wire token | Direction | Meaning |
@@ -711,7 +711,7 @@ line as bash text, and a version-4 host decodes a version-3 launcher's raw body 
 `BODY:`. The build identity cannot catch it (the health payload carries only the version string; the file stamp is
 in the sidecar, and a host with no sidecar matches on the payload alone), so the number is what does: the health
 payload and the sidecar both carry it. Every connect path checks it before a command is sent: the optimistic
-fast path (`IpcWorker.ShouldReuseLocally` → `HostOwnership.MetadataMatchesLauncher`, sidecar protocol),
+fast path (`HostConnector.ShouldReuseLocally` → `HostOwnership.MetadataMatchesLauncher`, sidecar protocol),
 the health probe (`CheckHealthAsync`, exact `HealthPayload`; any other `ps-bash-host …` answer is Obsolete), which
 the daemon, executor-slot and nested-launcher paths all go through (`EnsureHostReachableAsync`); an Obsolete daemon
 is shut down and replaced under the spawn lock. A per-invocation host (`PSBASH_PER_INVOCATION`, overflow,

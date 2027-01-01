@@ -128,7 +128,7 @@ projection; `:focused` and `command:` are inert there (no input loop) but harmle
 
 ## Opt-in default (P3)
 
-`SdkWorker.FlushFormatBufferCore` (the point where buffered native PSObjects would be handed to
+`FlushFormatBuffer` in `SdkWorker.Output.cs` (the point where buffered native PSObjects would be handed to
 `Out-String`) reads `$env:PSBASH_DEFAULT_FORMAT` at each flush:
 
 | Value | Object output rendered by | Notes |

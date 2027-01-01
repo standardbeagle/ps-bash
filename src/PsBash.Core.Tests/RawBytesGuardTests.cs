@@ -76,12 +76,13 @@ public class RawBytesGuardTests
     [Fact]
     public void HostProtocol_UsesTheRawCodecForEveryPayload()
     {
-        var file = Path.Combine(RepoRoot(), "src", "PsBash.Core", "Runtime", "Ipc", "HostProtocol.cs");
-        var offenders = File.ReadAllLines(file)
-            .Select((l, i) => (l, i))
+        var parts = Directory.GetFiles(Path.Combine(RepoRoot(), "src", "PsBash.Core", "Runtime", "Ipc"), "HostProtocol*.cs");
+        Assert.Equal(5, parts.Length);
+        var offenders = parts
+            .SelectMany(file => File.ReadAllLines(file).Select((l, i) => (l, i, file: Path.GetFileName(file))))
             .Where(x => !x.l.TrimStart().StartsWith("//", StringComparison.Ordinal) && !x.l.TrimStart().StartsWith("///", StringComparison.Ordinal))
             .Where(x => Regex.IsMatch(x.l, @"UTF8Encoding|Encoding\.UTF8\."))
-            .Select(x => $"{x.i + 1}: {x.l.Trim()}")
+            .Select(x => $"{x.file}:{x.i + 1}: {x.l.Trim()}")
             .ToList();
         Assert.True(offenders.Count == 0, "HostProtocol payloads must use RawBytes. Offenders:\n  " + string.Join("\n  ", offenders));
     }
@@ -152,7 +153,7 @@ public class RawBytesGuardTests
             + "stateful switch): ASCII values outside any command, never one with an invalid byte",
         ["PsBash.Host/Runtime/HostFolders.cs"] = "between commands under the execution lease: restores the host's own home and temporary folders",
         ["PsBash.Host/Runtime/SdkRunspace.cs"] = "host startup: the execution policy, before any shell variable is set",
-        ["PsBash.Host/Runtime/SdkWorker.cs"] = "the reset's sweep: unsets only (an unset variable has no kept value to read)",
+        ["PsBash.Host/Runtime/SdkWorker.Environment.cs"] = "the reset's sweep: unsets only (an unset variable has no kept value to read)",
         ["PsBash.Host/Runtime/UsableHome.cs"] = "host startup before the first runspace opens: sets a usable HOME",
         ["PsBash.Host/TerminalCommand.cs"] = "terminal-command host startup: unsets the command variable before anything runs",
     };
@@ -185,7 +186,7 @@ public class RawBytesGuardTests
                         || t.StartsWith("*", StringComparison.Ordinal)) continue;
                     if (!write.IsMatch(lines[i])) continue;
                     if (DirectEnvironmentWrites.ContainsKey(rel)
-                        && (rel != "PsBash.Host/Runtime/SdkWorker.cs" || t.Contains(", null)", StringComparison.Ordinal))) continue;
+                        && (rel != "PsBash.Host/Runtime/SdkWorker.Environment.cs" || t.Contains(", null)", StringComparison.Ordinal))) continue;
                     offenders.Add($"{rel}:{i + 1}: {t}");
                 }
             }

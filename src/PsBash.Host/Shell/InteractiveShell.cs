@@ -1226,7 +1226,7 @@ public static class InteractiveShell
     {
         try
         {
-            return PsBash.Host.Runtime.BoundedTextFile.Read(
+            return PsBash.Core.Runtime.BoundedTextFile.Read(
                 path,
                 GitHeadMaxBytes,
                 "Git HEAD exceeds the maximum supported size.").Trim();
@@ -1453,7 +1453,7 @@ public static class InteractiveShell
         string content;
         try
         {
-            content = await PsBash.Host.Runtime.BoundedTextFile.ReadAsync(
+            content = await PsBash.Core.Runtime.BoundedTextFile.ReadAsync(
                 path,
                 MaxSourceFileChars,
                 $"{label} exceeds the maximum supported source size.",

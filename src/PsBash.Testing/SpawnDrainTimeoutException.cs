@@ -8,7 +8,7 @@ namespace PsBash.Testing;
 /// It means some OTHER process inherited the write end of the pipe and outlived it.
 /// In ps-bash the near-certain culprit is a persisted <c>ps-bash-host</c> daemon that
 /// inherited the launcher's stdout: the launcher exits, but the parent never sees EOF.
-/// (See <c>IpcWorker.SpawnAndWaitAsync</c>, which severs stdio inheritance precisely to
+/// (See <c>HostConnector.SpawnAndWaitAsync</c>, which severs stdio inheritance precisely to
 /// prevent this; a fresh occurrence means a spawn path is bypassing that.)
 ///
 /// Before this existed the drain simply blocked forever, hanging the whole test run
@@ -48,7 +48,7 @@ public class SpawnDrainTimeoutException : TimeoutException
 
         A surviving grandchild is holding the write end of the pipe — most likely a
         persisted ps-bash-host that inherited the launcher's stdio. Kill stray hosts and
-        check the spawn path severs inheritance (IpcWorker.SpawnAndWaitAsync).
+        check the spawn path severs inheritance (HostConnector.SpawnAndWaitAsync).
         Raise the grace with PSBASH_TEST_DRAIN_GRACE_SEC if the machine is merely slow.
         """;
 }

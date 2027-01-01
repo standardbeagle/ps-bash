@@ -109,7 +109,7 @@ session reuses it warm), but it must not outlive the **session**. When the endpo
 the automatic session anchor (no `PSBASH_IPC_ENDPOINT`, no `PSBASH_SESSION`, top level — not
 nested), the spawning launcher passes that anchor to the host as
 `--session-anchor=<pid>:<startTicks>` (`ProcessIdentity.SessionAnchorArg`,
-`IpcWorker.SpawnAndWaitAsync`). The host's `SessionAnchorWatcher` polls it every second; once the
+`HostConnector.SpawnAndWaitAsync`). The host's `SessionAnchorWatcher` polls it every second; once the
 pid is gone **or now belongs to a different process** (start time differs: PID reuse; start times come from
 `ProcessIdentity.StartTicksOf`, equal in every process, see `platform-dependencies.md` §Process information), it calls
 `IdleShutdown.ShortenTimeout(5 s)`: the host exits 5 s after the last command ends. The host log
@@ -553,7 +553,7 @@ name arrives as a parameter.
 
 ### Implementation (single-flight spawn)
 
-Steps 1-6 are implemented by `IpcWorker.EnsureHostReachableAsync` (the
+Steps 1-6 are implemented by `ExecutorSlots.EnsureHostReachableAsync` and `HostConnector.TryReachHostAsync` (the
 `Lifetime.Daemon` path) plus `HostSpawnLock`
 (`src/PsBash.Core/Runtime/Ipc/HostSpawnLock.cs`):
 

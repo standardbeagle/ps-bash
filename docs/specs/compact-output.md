@@ -8,7 +8,7 @@ Source files:
 - `src/PsBash.Core/Runtime/Compaction/FilterEngine.cs` — the rules and the choice of a filter (pure, no I/O).
 - `Compaction/OutputCompactor.cs` (cutting a failure, what counts as error text), `CompactionText.cs` (lines, runs),
   `FilterStage.cs`, `FilterLibrary.cs`, `Filters/*.json` (built-in filters).
-- `src/PsBash.Core/Runtime/IpcWorker.cs` — buffers the frames and prints the result.
+- `Compaction/CompactedOutputWriter.cs` — buffers the frames and prints the result; `IpcWorker.cs` makes one per command.
 - `src/PsBash.Transpiler/Parser/CompactCommandChain.cs` — recognizes `git add … && git commit … && git push …`.
 - `src/PsBash.Shell/Args.cs`, `Program.cs`, `CompactOverridePolicy.cs` — flag → env, launch-time override.
 
@@ -75,7 +75,7 @@ prefixes, other operators or more commands do not match.
 
 ## 4. How it runs
 
-When `PSBASH_COMPACT_OUTPUT` is truthy, `IpcWorker.QueryAsync` buffers every response frame and `EmitCompactedOutput`
+When `PSBASH_COMPACT_OUTPUT` is truthy, `IpcWorker.QueryAsync` buffers every response frame and `CompactedOutputWriter.Finish`
 prints the result when the command ends (or on the idle timeout, status 124). So there is no streaming, and the two
 streams keep their text but not the moment it appears. A command that prints more than 32 MB or 200,000 frames is
 streamed unchanged from there on.

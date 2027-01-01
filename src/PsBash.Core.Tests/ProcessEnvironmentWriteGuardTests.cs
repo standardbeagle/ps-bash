@@ -42,7 +42,7 @@ public class ProcessEnvironmentWriteGuardTests
         ("PsBash.Host/TerminalCommand.cs", 1,
             "startup of a one-command terminal host, before anything runs: consuming the command variable so nothing "
             + "the command starts inherits it (TerminalCommandProtocol)"),
-        ("PsBash.Host/Runtime/SdkWorker.cs", 1,
+        ("PsBash.Host/Runtime/SdkWorker.Environment.cs", 1,
             "the sweep that unsets what the launcher's block does not have, while the command holds the host's execution "
             + "lease (docs/specs/environment-model.md); the block's own values go in through ProcessScalars"),
         ("PsBash.Transpiler/ProcessScalars.cs", 3,
@@ -99,7 +99,7 @@ public class ProcessEnvironmentWriteGuardTests
     [Fact]
     public void IpcWorker_HandsANestedDaemonItsIdleWindowAsAnArgument()
     {
-        var text = File.ReadAllText(Path.Combine(RepoRoot(), "src", "PsBash.Core", "Runtime", "IpcWorker.cs"));
+        var text = File.ReadAllText(Path.Combine(RepoRoot(), "src", "PsBash.Core", "Runtime", "Ipc", "HostConnector.cs"));
         Assert.Contains("HostIdleWindow.NestedHostArgument(", text);
         Assert.DoesNotContain("SetEnvironmentVariable", text);
     }

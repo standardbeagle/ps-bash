@@ -51,7 +51,7 @@ public class ProcessTreeKillGuardTests
         ["PsBash.Cmdlets/WindowsFileLockers.cs"] = (1, "ends this host's own idle WinPS compat session that pins a directory; it has no children"),
 
         // ---- ps-bash-host processes (host lifecycle; Windows private hosts are held in a WindowsProcessTree job) ----
-        ["PsBash.Core/Runtime/IpcWorker.cs"] = (6, "host lifecycle: a private/failed ps-bash-host; 2 of the 6 are WindowsProcessTree.Kill (the job)"),
+        ["PsBash.Core/Runtime/Ipc/HostConnector.cs"] = (4, "host lifecycle: a private/failed ps-bash-host; 1 of the 4 is WindowsProcessTree.Kill (the job)"),
         ["PsBash.Core/Runtime/Ipc/PendingHostSpawn.cs"] = (1, "host lifecycle: a host that never came up, identity-checked"),
         ["PsBash.Core/Runtime/Ipc/WindowsHostSpawn.cs"] = (1, "host lifecycle: a host whose spawn failed half-way"),
         ["PsBash.Shell/HostCommands.cs"] = (1, "`ps-bash host kill`: the user asks for the hosts to die"),

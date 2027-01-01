@@ -19,7 +19,7 @@ block, `Connection` tries the lease without waiting. If it is taken the host ans
 consumed. Nothing ran. Requests that cannot move to another host (queries and completion with no environment block,
 interactive sessions) wait for the lease instead.
 
-**Launcher spill.** `IpcWorker` treats exit 76 with no Started and no stdin frames delivered as "try another slot".
+**Launcher spill.** `IpcWorker` (the slots: `ExecutorSlots`) treats exit 76 with no Started and no stdin frames delivered as "try another slot".
 Slot 0 is the normal endpoint; slot k is `ResolveSlotEndpoint(base, k)` (suffix `-x<k>`, hashed to a short name if the unix
 path would overflow: only under an explicit endpoint or a chosen session name, since an automatic session's name leaves room). Slots are separate daemons started on demand and kept warm. Policy:
 
@@ -51,7 +51,7 @@ path would overflow: only under an explicit endpoint or a chosen session name, s
   (node, claude, python) are not climbed; an explicit `PSBASH_IPC_ENDPOINT`/`PSBASH_SESSION` wins; an unregistered host
   (an interactive terminal's) keeps the anchored session.
 - **Inside the enclosing session.** Such a launcher starts at the slot AFTER the enclosing host's own slot
-  (`IpcWorker.FirstSlotPastEnclosingHost`; past `MaxExecSlots` = an overflow slot, see below): the enclosing host is running the
+  (`ExecutorSlots.FirstSlotPastEnclosingHost`; past `MaxExecSlots` = an overflow slot, see below): the enclosing host is running the
   command that started it, and the slots below were busy when that host's own launcher spilled past them. Every BUSY it
   still meets counts as nested (spill at once, never the contended back-off). The ancestry walk alone cannot see this:
   slot hosts are spawned detached (Windows trampoline), so a launcher started by slot k's command never descends from

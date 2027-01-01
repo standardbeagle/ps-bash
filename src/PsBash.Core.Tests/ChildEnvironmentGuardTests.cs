@@ -66,7 +66,7 @@ public class ChildEnvironmentGuardTests
     /// <summary>Files that start a process which is NOT a child of a running shell script, each with its reason.</summary>
     private static readonly Dictionary<string, string> SpawnWithoutShellEnvironment = new(StringComparer.Ordinal)
     {
-        ["IpcWorker.cs"] = "the launcher starts the host: the shell itself, which inherits everything",
+        ["HostConnector.cs"] = "the launcher starts the host: the shell itself, which inherits everything",
         ["WindowsHostSpawn.cs"] = "the launcher starts the host: the shell itself, which inherits everything",
         ["Program.cs"] = "the AOT launcher, before any shell exists",
         ["WindowsPtySpawner.cs"] = "the AOT launcher's pty host, before any shell exists",

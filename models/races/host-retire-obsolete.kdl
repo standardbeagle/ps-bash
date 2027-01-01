@@ -3,7 +3,7 @@
 // The host answers `ps-bash-host ...` with another build or protocol, so our command may not run on it. A look at it says
 // nothing that lasts: a command can start or end between the look and the next step.
 //
-// The rules (src/PsBash.Core/Runtime/IpcWorker.cs, SpawnOrReplaceHostAsync and EnsureHostReachableAsync), one atomic step per action:
+// The rules (src/PsBash.Core/Runtime/Ipc: HostConnector.SpawnOrReplaceHostAsync and ExecutorSlots.EnsureHostReachableAsync), one atomic step per action:
 //   - the launcher first asks for the host's execution lease (HostRetire): only an idle host gives it (`claim`), and only a
 //     host whose lease we hold is told to shut down (`shutDown`);
 //   - a busy host refuses, and the launcher goes to the next slot (`spill`). It never sends its own command to the old host,

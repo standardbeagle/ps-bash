@@ -4,7 +4,7 @@
 // command does cannot be told beforehand: `read x <<< q` reads its own input, `read x < "$f"` the shell's when f is /dev/stdin.
 //
 // The protection: the host asks at the command's first read (LauncherStdinFeed.AskLauncher, `<<<STDIN-WANTED>>>`), and the
-// launcher forwards only then (IpcWorker, StartStdinPump). The variant forwards when the command starts, as 0.15.18 did.
+// launcher forwards only then (LauncherStdinPump.Start). The variant forwards when the command starts, as 0.15.18 did.
 //
 // Not in the model: how much is taken. Once asked, the launcher forwards all there is, also for a single `read`.
 // The same with a real launcher: Shell.Tests/LauncherStdinEndToEndTests.

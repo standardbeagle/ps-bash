@@ -290,7 +290,7 @@ in place.
 | Plan emission (build the literal, decide decline) | `PsBash.Transpiler/Parser/FusedLane.cs` (extracted from `PsEmitter.cs` by S5) |
 | Plan execution | `PsBash.Cmdlets/InvokeBashPlanCommand.cs` (S8) |
 | Per-command streaming cores | `PsBash.Cmdlets/LineStream/` (split out of `LineStreamStages.cs` by S6) |
-| Delivery batching | `PsBash.Host/Runtime/SdkWorker.cs` (S1) — independent of this lane, helps every shape |
+| Delivery batching | `PsBash.Host/Runtime/SdkWorker.Output.cs` (S1) — independent of this lane, helps every shape |
 
 **Renderer duplication warning.** `InvokeBashFusedPipelineCommand.RenderItem` reproduces
 `SdkWorker.GetOutputText` by hand and the two **cannot** be merged: the reference graph is

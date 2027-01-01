@@ -346,8 +346,8 @@ src/PsBash.Core/Transpiler/
 └── BashTranspiler.cs        # Public API: Parse/Transpile
 
 src/PsBash.Core/Runtime/
-├── IpcWorker.cs             # Host process client
-├── Ipc/                     # Host protocol types
+├── IpcWorker.cs             # Host process client: send a command, retry, report
+├── Ipc/                     # Finding and starting a host, executor slots, one exchange, HostProtocol*.cs
 └── ModuleExtractor.cs       # Embedded resource extraction
 
 src/PsBash.Module/

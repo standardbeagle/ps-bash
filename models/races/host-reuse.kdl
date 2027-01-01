@@ -1,0 +1,333 @@
+// Launchers at ONE endpoint: is the host there reused, replaced or left alone?
+//
+// A launcher looks at the endpoint (sidecar, health request) and then acts, and nothing it saw has to last: a host comes up,
+// another launcher starts one, a command begins, a launcher is killed half-way. Two hosts at one endpoint split its clients
+// between two environments; a host ended under a command ends that command with exit 125.
+//
+// The rules (src/PsBash.Core/Runtime/Ipc/HostConnector.cs, TryReachHostAsync and SpawnOrReplaceHostAsync; which endpoint comes
+// next is ExecutorSlots.cs), one atomic step per action:
+//   - only the holder of the endpoint's spawn lock replaces or starts a host (`lock`), and it looks again once it has the
+//     lock (`reuseUnderLock`): the launcher before it may have brought one up;
+//   - a host still starting, whose launcher was killed, is waited for; only past its window it is ended (`abandonPending`);
+//   - another build's host is ended only through its own lease (`claimOld`), and left alone while it is busy (`passOver`);
+//   - a launcher whose call got no answer retires the host only under the spawn lock, and after a second look
+//     (`RetireIfUnresponsiveAsync`: `lockToRetire`, `retireWedged`, `recovered`).
+// The variants each lack one of these and must break.
+//
+// Where the code falls short of these rules today:
+//   - a host seen starting is used once it is healthy without a look at its build (variant `a-starting-host-is-not-checked`);
+//   - a host that hangs, or is too slow to answer two looks, is ended even if it runs a command: it cannot be asked for its
+//     lease (variant `wedged-under-a-command`);
+//   - the record of a pending spawn outlives a launcher that was killed. Long after, a host that misses one look is taken for
+//     one that never came up, and ended without its lease;
+//   - a launcher killed between the start of a host and the record of it leaves a host that the next one does not wait for.
+//
+// Not in the model: the steps of the claim (host-retire-obsolete.kdl); a lock file that cannot be made, where a launcher
+// starts a host unguarded and retires none; a host that recovers, or only then begins to listen, between the second look and
+// its end; private hosts, whose endpoint nobody else knows.
+// The same steps on the real launcher: Core.Tests/IpcWorkerReuseTests and IpcWorkerObsoleteRetireTests,
+// Host.Tests/HostStartupStressTests and LifecycleScaleAndFaultTests.
+//
+//   statewalk check models/races/host-reuse.kdl --variants     exit 0: the model holds and each variant breaks
+model "host-reuse"
+fixture "nobody-listens"
+
+actor "launcher" role="launcher"
+actor "other" role="other"
+actor "host" role="host"
+
+machine "Host" {
+    state "Absent" initial=#true terminal=#true observe="nothing listens, no process starts"
+    state "Starting" terminal=#true observe="started, not yet healthy"
+    state "Ours" terminal=#true observe="a healthy host of our build, idle"
+    state "OursBusy" observe="a healthy host of our build runs somebody's command"
+    state "OldStarting" terminal=#true observe="a host of another build, not yet healthy"
+    state "Old" terminal=#true observe="an idle host of another build"
+    state "OldBusy" observe="a host of another build runs somebody's command"
+    state "Wedged" terminal=#true observe="a live host that gives no answer"
+    state "Doubled" observe="two hosts for one endpoint"
+    instance "h"
+
+    action "up" environment=#true description="it answers healthy" {
+        move from="Starting" to="Ours"
+        move from="OldStarting" to="Old"
+        roles "host"
+    }
+    action "wedge" environment=#true {
+        move from="Ours" to="Wedged"
+        roles "host"
+    }
+    action "recover" environment=#true description="it was only slow" {
+        move from="Wedged" to="Ours"
+        roles "host"
+    }
+    action "end" environment=#true description="idle too long, or a crash while starting" {
+        move from="Ours" to="Absent"
+        move from="Starting" to="Absent"
+        move from="OldStarting" to="Absent"
+        roles "host"
+    }
+    action "oldStarts" environment=#true description="a launcher of another build starts its own" {
+        move from="Absent" to="OldStarting"
+        roles "other"
+        requires "k is Free" bound=#true
+    }
+}
+
+machine "SpawnLock" {
+    state "Free" initial=#true terminal=#true
+    state "Held" observe="HostSpawnLock: gone with the process that holds it"
+    instance "k"
+}
+
+machine "OthersCommand" {
+    state "None" initial=#true terminal=#true observe="nobody else has sent a command"
+    state "Running" observe="somebody's command runs on the host"
+    state "Finished" terminal=#true observe="it ended by itself, with its own status"
+    state "Interrupted" observe="the host was ended under it: exit 125"
+    instance "c"
+
+    action "start" environment=#true {
+        move from="None" to="Running"
+        roles "other"
+        requires "h in (Ours, Old)" bound=#true
+        effect instance="h" from="Ours" to="OursBusy"
+        effect instance="h" from="Old" to="OldBusy"
+    }
+    action "finish" environment=#true {
+        move from="Running" to="Finished"
+        roles "other"
+        effect instance="h" from="OursBusy" to="Ours"
+        effect instance="h" from="OldBusy" to="Old"
+    }
+}
+
+machine "Launcher" {
+    state "Looking" initial=#true terminal=#true observe="it asks who is at the endpoint"
+    state "Locked" observe="it holds the spawn lock and has not looked again yet"
+    state "Clear" observe="it holds the lock and found nothing to reuse: it will start a host"
+    state "Spawned" observe="it holds the lock and waits for the host it started"
+    state "Ready" terminal=#true observe="it sends its command to a host of its own build"
+    state "Misled" observe="it sends its command to a host of another build"
+    state "Passed" terminal=#true observe="it went on to the next executor slot"
+    state "Failed" terminal=#true observe="HostUnavailableException; a host there is left alone"
+    state "Killed" terminal=#true observe="the launcher was killed; a host it started lives on"
+    instance "a"
+    instance "b"
+
+    action "reuse" environment=#true description="ShouldReuseLocally: our build, and its process lives. Whether it answers shows when the command is sent" {
+        move from="Looking" to="Ready"
+        roles "launcher"
+        requires "h in (Starting, Ours, OursBusy, Wedged)" bound=#true
+    }
+    action "waitInVain" environment=#true description="another launcher holds the lock, and no healthy host comes up in time" {
+        move from="Looking" to="Failed"
+        roles "launcher"
+        requires "k is Held" bound=#true
+    }
+    action "lock" environment=#true description="HostSpawnLock.TryAcquire" {
+        move from="Looking" to="Locked"
+        roles "launcher"
+        requires "k is Free" bound=#true
+        effect instance="k" from="Free" to="Held"
+    }
+    action "reuseUnderLock" environment=#true description="the second look finds a host of our build" {
+        move from="Locked" to="Ready"
+        roles "launcher"
+        requires "h in (Ours, OursBusy)" bound=#true
+        effect instance="k" from="Held" to="Free"
+    }
+    action "nothingThere" environment=#true {
+        move from="Locked" to="Clear"
+        roles "launcher"
+        requires "h is Absent" bound=#true
+    }
+    action "abandonPending" environment=#true description="WaitForPendingSpawnAsync: past the startup window it is killed" {
+        move from="Locked" to="Clear"
+        roles "launcher"
+        requires "h is Starting" bound=#true
+        effect instance="h" from="Starting" to="Absent"
+    }
+    action "claimOld" environment=#true description="HostRetire: Retired; one of our build when it was too slow for the second look" {
+        move from="Locked" to="Clear"
+        roles "launcher"
+        requires "h in (Ours, Old)" bound=#true
+        effect instance="h" from="Ours" to="Absent"
+        effect instance="h" from="Old" to="Absent"
+    }
+    action "passOver" environment=#true description="HostRetire: Busy" {
+        move from="Locked" to="Passed"
+        roles "launcher"
+        requires "h in (OursBusy, OldBusy)" bound=#true
+        effect instance="k" from="Held" to="Free"
+    }
+    action "refuse" environment=#true description="no proof that the host is ours to end, or no host program to start" {
+        move from="Locked" to="Failed"
+        roles "launcher"
+        effect instance="k" from="Held" to="Free"
+    }
+    action "replaceWedged" environment=#true description="HostRetire: Unreachable, then TryKillRecordedHost" {
+        move from="Locked" to="Clear"
+        roles "launcher"
+        requires "h is Wedged" bound=#true
+        effect instance="h" from="Wedged" to="Absent"
+    }
+    action "spawn" environment=#true description="SpawnAndWaitAsync" {
+        move from="Clear" to="Spawned"
+        roles "launcher"
+        effect instance="h" from="Absent" to="Starting"
+        effect instance="h" from="Starting" to="Doubled"
+        effect instance="h" from="Ours" to="Doubled"
+        effect instance="h" from="OursBusy" to="Doubled"
+        effect instance="h" from="OldStarting" to="Doubled"
+        effect instance="h" from="Old" to="Doubled"
+        effect instance="h" from="OldBusy" to="Doubled"
+        effect instance="h" from="Wedged" to="Doubled"
+    }
+    action "spawnedIsUp" environment=#true {
+        move from="Spawned" to="Ready"
+        roles "launcher"
+        requires "h in (Ours, OursBusy)" bound=#true
+        effect instance="k" from="Held" to="Free"
+    }
+    action "giveUp" environment=#true description="it exited, or is not up within the startup window: killed" {
+        move from="Spawned" to="Failed"
+        roles "launcher"
+        requires "h in (Absent, Starting, Wedged)" bound=#true
+        effect instance="h" from="Starting" to="Absent"
+        effect instance="h" from="Wedged" to="Absent"
+        effect instance="k" from="Held" to="Free"
+    }
+    action "kill" environment=#true description="the launcher is killed" {
+        move from="Locked" to="Killed"
+        move from="Clear" to="Killed"
+        move from="Spawned" to="Killed"
+        roles "other"
+        effect instance="k" from="Held" to="Free"
+    }
+}
+
+machine "TimedOutCall" {
+    state "Waiting" initial=#true terminal=#true observe="a launcher's command has no answer yet"
+    state "Suspecting" observe="its time ran out, and a first look got no answer either"
+    state "Confirming" observe="it holds the spawn lock and looks a second time"
+    state "Over" terminal=#true observe="exit 124"
+    instance "t"
+
+    action "suspect" environment=#true {
+        move from="Waiting" to="Suspecting"
+        roles "launcher"
+        requires "h is Wedged" bound=#true
+    }
+    action "leaveIt" environment=#true description="another launcher holds the lock: the host is its business" {
+        move from="Suspecting" to="Over"
+        roles "launcher"
+        requires "k is Held" bound=#true
+    }
+    action "lockToRetire" environment=#true {
+        move from="Suspecting" to="Confirming"
+        roles "launcher"
+        requires "k is Free" bound=#true
+        effect instance="k" from="Free" to="Held"
+    }
+    action "retireWedged" environment=#true {
+        move from="Confirming" to="Over"
+        roles "launcher"
+        requires "h is Wedged" bound=#true
+        effect instance="h" from="Wedged" to="Absent"
+        effect instance="k" from="Held" to="Free"
+    }
+    action "recovered" environment=#true description="it answers, or is gone: nothing to end" {
+        move from="Confirming" to="Over"
+        roles "launcher"
+        requires "h in (Absent, Starting, Ours, OursBusy, OldStarting, Old, OldBusy)" bound=#true
+        effect instance="k" from="Held" to="Free"
+    }
+}
+
+invariant "one-host-per-endpoint" "count(Host, Doubled) == 0"
+invariant "a-command-goes-to-its-own-build" "count(Launcher, Misled) == 0"
+invariant "nobodys-command-is-interrupted" "count(OthersCommand, Interrupted) == 0"
+
+variant "no-spawn-lock" expect="one-host-per-endpoint" description="a launcher that finds nothing starts a host at once" {
+    add "Launcher" {
+        action "goOnWithoutTheLock" environment=#true {
+            move from="Looking" to="Clear"
+            roles "launcher"
+            requires "h is Absent" bound=#true
+        }
+    }
+}
+
+variant "no-second-look" expect="one-host-per-endpoint" description="the lock holder trusts what it saw before it had the lock" {
+    add "Launcher" {
+        action "trustTheFirstLook" environment=#true {
+            move from="Locked" to="Clear"
+            roles "launcher"
+            requires "h is Ours" bound=#true
+        }
+    }
+}
+
+variant "pending-host-ignored" expect="one-host-per-endpoint" description="a host whose launcher was killed is not waited for" {
+    add "Launcher" {
+        action "overlookPending" environment=#true {
+            move from="Locked" to="Clear"
+            roles "launcher"
+            requires "h is Starting" bound=#true
+        }
+    }
+}
+
+variant "no-claim" expect="nobodys-command-is-interrupted" description="another build's host is ended, busy or not" {
+    add "Launcher" {
+        action "endOld" environment=#true {
+            move from="Locked" to="Clear"
+            roles "launcher"
+            requires "h is OldBusy" bound=#true
+            effect instance="h" from="OldBusy" to="Absent"
+            effect instance="c" from="Running" to="Interrupted"
+        }
+    }
+}
+
+variant "retired-on-the-first-look" expect="nobodys-command-is-interrupted" description="one call without an answer ends the host, whoever it serves by then" {
+    add "TimedOutCall" {
+        action "retireAtOnce" environment=#true {
+            move from="Suspecting" to="Over"
+            roles "launcher"
+            requires "h is OursBusy" bound=#true
+            effect instance="h" from="OursBusy" to="Absent"
+            effect instance="c" from="Running" to="Interrupted"
+        }
+    }
+}
+
+variant "a-starting-host-is-not-checked" expect="a-command-goes-to-its-own-build" description="what the code does today: healthy after starting is enough" {
+    add "Launcher" {
+        action "takeWhatCameUp" environment=#true {
+            move from="Looking" to="Misled"
+            roles "launcher"
+            requires "h is Old" bound=#true
+        }
+    }
+}
+
+variant "wedged-under-a-command" expect="nobodys-command-is-interrupted" description="what the code does today: a host that misses both looks is ended, busy or not" {
+    add "Host" {
+        action "wedgeBusy" environment=#true {
+            move from="OursBusy" to="Wedged"
+            roles "host"
+        }
+    }
+    add "TimedOutCall" {
+        action "retireBusy" environment=#true {
+            move from="Confirming" to="Over"
+            roles "launcher"
+            requires "h is Wedged and c is Running" bound=#true
+            effect instance="h" from="Wedged" to="Absent"
+            effect instance="c" from="Running" to="Interrupted"
+            effect instance="k" from="Held" to="Free"
+        }
+    }
+}
