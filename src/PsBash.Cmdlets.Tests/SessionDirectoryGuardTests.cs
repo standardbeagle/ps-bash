@@ -68,7 +68,7 @@ public class SessionDirectoryGuardTests
         var starters = Directory.EnumerateFiles(Path.Combine(dir!.FullName, "src", "PsBash.Cmdlets"), "*.cs")
             .Select(f => (Name: Path.GetFileName(f), Text: File.ReadAllText(f)))
             .Where(f => f.Text.Contains("ResolvePsBashExecutable(")).ToList();
-        Assert.Equal(["AwkInput.cs", "InvokeBashBashCommand.cs", "InvokeBashNohupCommand.cs", "InvokeBashSedCommand.cs"],
+        Assert.Equal(["AwkInput.cs", "InvokeBashBashCommand.cs", "InvokeBashNohupCommand.cs", "SedFiles.cs"],
             starters.Select(f => f.Name).Order(StringComparer.Ordinal));
         Assert.All(starters, f => Assert.True(f.Text.Contains("psBash: ") || f.Text.Contains("SessionDirectory.ForPsBash("), f.Name));
     }

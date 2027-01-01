@@ -36,6 +36,8 @@ public class SedDelimitedGuardTests
 
     [Theory]
     [InlineData("InvokeBashSedCommand.cs")]
+    [InlineData("InvokeBashSedCommand.Script.cs")]
+    [InlineData("SedFiles.cs")]
     [InlineData("SedEngine.cs")]
     [InlineData("SedRuntime.cs")]
     [InlineData("LineStreamStages.cs")]
@@ -65,14 +67,14 @@ public class SedDelimitedGuardTests
     [InlineData("private static SedCommand? ParseExpressionCore(", "SedDelimited.ScanCommandFields")]
     public void SplitterAndParser_ReadFieldsWithTheSharedScanner(string signature, string call)
     {
-        Assert.Contains(call, Body(Source("InvokeBashSedCommand.cs"), signature));
+        Assert.Contains(call, Body(Source("InvokeBashSedCommand.Script.cs"), signature));
     }
 
     [Fact]
     public void AddressAndSubstRegexes_CompileThroughOneHelper()
     {
         // Both kinds compile at parse time (a bad one is a script error, not a run-time "can't read FILE").
-        string parse = Body(Source("InvokeBashSedCommand.cs"), "private static SedCommand? ParseExpressionCore(");
+        string parse = Body(Source("InvokeBashSedCommand.Script.cs"), "private static SedCommand? ParseExpressionCore(");
         Assert.Equal(2, Regex.Matches(parse, @"SedRegex\.TryCompile\(").Count);
         Assert.DoesNotContain("new Regex(", parse);
         Assert.DoesNotContain("Regex.IsMatch(", Source("SedEngine.cs"));

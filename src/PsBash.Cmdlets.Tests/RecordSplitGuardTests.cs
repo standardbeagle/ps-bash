@@ -45,7 +45,7 @@ public class RecordSplitGuardTests
             = "a child process's one-line answer, not pipeline input",
         ["InvokeBashJqCommand.cs: if (halt.Text != null) FileSystemHelpers.WriteStderr(this, halt.Text.TrimEnd('\\n'));"]
             = "jq halt_error text written to stderr (the writer adds the newline)",
-        ["InvokeBashSedCommand.cs: if (!string.IsNullOrEmpty(res.Stderr)) FileSystemHelpers.WriteStderr(this, res.Stderr.TrimEnd('\\n', '\\r'));"]
+        ["SedFiles.cs: if (!string.IsNullOrEmpty(res.Stderr)) FileSystemHelpers.WriteStderr(_cmdlet, res.Stderr.TrimEnd('\\n', '\\r'));"]
             = "a child's stderr text forwarded to stderr",
         ["InvokeBashTputCommand.cs: if (spawn.Stderr.Length > 0) FileSystemHelpers.WriteStderr(this, spawn.Stderr.TrimEnd('\\n', '\\r'));"]
             = "the system tput's diagnostic forwarded to stderr (the writer adds the newline)",
