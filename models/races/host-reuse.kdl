@@ -1,4 +1,5 @@
-// Launchers at ONE endpoint: is the host there reused, replaced or left alone?
+// Launchers at ONE endpoint: is the host there reused, replaced or left alone? And a launcher whose command that host
+// refused, which moves to the next executor slot: whose end does its watchdog report?
 //
 // A launcher looks at the endpoint (sidecar, health request) and then acts, and nothing it saw has to last: a host comes up,
 // another launcher starts one, a command begins, a launcher is killed half-way. Two hosts at one endpoint split its clients
@@ -11,7 +12,9 @@
 //   - a host still starting, whose launcher was killed, is waited for; only past its window it is ended (`abandonPending`);
 //   - another build's host is ended only through its own lease (`claimOld`), and left alone while it is busy (`passOver`);
 //   - a launcher whose call got no answer retires the host only under the spawn lock, and after a second look
-//     (`RetireIfUnresponsiveAsync`: `lockToRetire`, `retireWedged`, `recovered`).
+//     (`RetireIfUnresponsiveAsync`: `lockToRetire`, `retireWedged`, `recovered`);
+//   - a launcher that moves to another slot forgets the pid it had (`refused`, HostConnector.MoveToSlot). Once connected it
+//     takes the pid of the host there (`connectNext`, HostLivenessWatchdog.ResolveWatchdogPid).
 // The variants each lack one of these and must break.
 //
 // Where the code falls short of these rules today:
@@ -24,9 +27,10 @@
 //
 // Not in the model: the steps of the claim (host-retire-obsolete.kdl); a lock file that cannot be made, where a launcher
 // starts a host unguarded and retires none; a host that recovers, or only then begins to listen, between the second look and
-// its end; private hosts, whose endpoint nobody else knows.
+// its end; private hosts, whose endpoint nobody else knows; other launchers at the next slot; a host there without a sidecar,
+// which no watchdog watches.
 // The same steps on the real launcher: Core.Tests/IpcWorkerReuseTests and IpcWorkerObsoleteRetireTests,
-// Host.Tests/HostStartupStressTests and LifecycleScaleAndFaultTests.
+// Host.Tests/HostStartupStressTests and LifecycleScaleAndFaultTests; the move to the next slot: Core.Tests/IpcWorkerExecutorSlotTests.
 //
 //   statewalk check models/races/host-reuse.kdl --variants     exit 0: the model holds and each variant breaks
 model "host-reuse"
@@ -245,9 +249,76 @@ machine "TimedOutCall" {
     }
 }
 
+machine "NextHost" {
+    state "Free" initial=#true terminal=#true observe="a healthy host of our build at the next executor slot, idle"
+    state "RunsOurs" observe="it runs the command of the launcher that moved"
+    state "Ended" terminal=#true observe="it ended under that command"
+    instance "n"
+
+    action "crash" environment=#true {
+        move from="RunsOurs" to="Ended"
+        roles "host"
+    }
+}
+
+machine "WatchedPid" {
+    state "Unknown" initial=#true terminal=#true observe="HostConnector.CachedHostPid is 0"
+    state "First" terminal=#true observe="the pid of the host at this endpoint"
+    state "Next" terminal=#true observe="the pid of the host at the next slot"
+    instance "w"
+}
+
+machine "MovingLauncher" {
+    state "Choosing" initial=#true terminal=#true observe="it has sent nothing yet"
+    state "Sent" observe="its command is on its way to the host here"
+    state "Moved" observe="it goes to the next executor slot"
+    state "Running" observe="its command runs there, and its watchdog watches a pid"
+    state "Done" terminal=#true observe="its command ended with its own status"
+    state "Reported" terminal=#true observe="host process exited, and it was the host of its command: exit 125"
+    state "FalselyReported" observe="host process exited, but its command was running: exit 125"
+    state "Unseen" observe="the host of its command ended, and the launcher waits on"
+    instance "m"
+
+    action "send" environment=#true description="ShouldReuseLocally: the pid comes from the sidecar" {
+        move from="Choosing" to="Sent"
+        roles "launcher"
+        requires "h in (Ours, OursBusy)" bound=#true
+        effect instance="w" from="Unknown" to="First"
+    }
+    action "servedHere" environment=#true description="it was not refused: what follows is not the matter here" {
+        move from="Sent" to="Done"
+        roles "launcher"
+    }
+    action "refused" environment=#true description="BUSY: MoveToSlot, which forgets the pid" {
+        move from="Sent" to="Moved"
+        roles "launcher"
+        requires "h is OursBusy" bound=#true
+        effect instance="w" from="First" to="Unknown"
+    }
+    action "connectNext" environment=#true description="the health request found the host; a pid is read only when none is known" {
+        move from="Moved" to="Running"
+        roles "launcher"
+        effect instance="n" from="Free" to="RunsOurs"
+        effect instance="w" from="Unknown" to="Next"
+    }
+    action "finishNext" environment=#true {
+        move from="Running" to="Done"
+        roles "launcher"
+        requires "n is RunsOurs" bound=#true
+        effect instance="n" from="RunsOurs" to="Free"
+    }
+    action "reportEnd" environment=#true description="HostProcessExitedException" {
+        move from="Running" to="Reported"
+        roles "launcher"
+        requires "n is Ended and w is Next" bound=#true
+    }
+}
+
 invariant "one-host-per-endpoint" "count(Host, Doubled) == 0"
 invariant "a-command-goes-to-its-own-build" "count(Launcher, Misled) == 0"
 invariant "nobodys-command-is-interrupted" "count(OthersCommand, Interrupted) == 0"
+invariant "a-running-command-is-not-reported-ended" "count(MovingLauncher, FalselyReported) == 0"
+invariant "the-end-of-a-commands-host-is-seen" "count(MovingLauncher, Unseen) == 0"
 
 variant "no-spawn-lock" expect="one-host-per-endpoint" description="a launcher that finds nothing starts a host at once" {
     add "Launcher" {
@@ -328,6 +399,36 @@ variant "wedged-under-a-command" expect="nobodys-command-is-interrupted" descrip
             effect instance="h" from="Wedged" to="Absent"
             effect instance="c" from="Running" to="Interrupted"
             effect instance="k" from="Held" to="Free"
+        }
+    }
+}
+
+variant "pid-kept-across-the-move" expect="a-running-command-is-not-reported-ended" description="the watchdog still watches the first slot's host, which ends" {
+    add "MovingLauncher" {
+        action "moveWithThePid" environment=#true {
+            move from="Sent" to="Moved"
+            roles "launcher"
+            requires "h is OursBusy" bound=#true
+        }
+        action "reportTheWrongEnd" environment=#true {
+            move from="Running" to="FalselyReported"
+            roles "launcher"
+            requires "n is RunsOurs and w is First and h is Absent" bound=#true
+        }
+    }
+}
+
+variant "pid-kept-and-the-real-host-ends" expect="the-end-of-a-commands-host-is-seen" description="the same fault: nobody watches the host of the command" {
+    add "MovingLauncher" {
+        action "moveWithThePid" environment=#true {
+            move from="Sent" to="Moved"
+            roles "launcher"
+            requires "h is OursBusy" bound=#true
+        }
+        action "missTheEnd" environment=#true {
+            move from="Running" to="Unseen"
+            roles "launcher"
+            requires "n is Ended and w is First" bound=#true
         }
     }
 }
