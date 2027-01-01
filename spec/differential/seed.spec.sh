@@ -24,6 +24,6 @@ false | true; echo $?
 ## status: 0
 
 #### Differential_CommandSubstitution_NestedQuoting
-echo "today is $(date +%Y)"
+echo "today is $(date -d '2026-06-15' +%Y)"
 ## stdout: today is 2026
 ## status: 0

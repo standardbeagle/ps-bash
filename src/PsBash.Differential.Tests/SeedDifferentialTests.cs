@@ -83,13 +83,12 @@ public class SeedDifferentialTests
     // Test 4: command substitution inside double quotes — Golden mode
     //
     // Failure surface: Axis 12 (nested quoting inside double-quoted context).
-    // Uses Golden mode because $(date +%Y) is non-deterministic.
+    // The date is fixed: the golden file held the year it was recorded in, and failed from the next 1 January.
     // Record golden: UPDATE_GOLDENS=1 ./scripts/test.sh --filter Differential_CommandSubstitution
     // -----------------------------------------------------------------------
 
     /// <summary>
-    /// Verifies that $(date +%Y) inside a double-quoted echo emits the correct year.
-    /// Uses golden mode because the output changes each year.  Record with:
+    /// Verifies that a command substitution with quotes of its own works inside a double-quoted echo. Record with:
     ///   UPDATE_GOLDENS=1 ./scripts/test.sh src/PsBash.Differential.Tests --filter Differential_CommandSubstitution
     /// </summary>
     [SkippableFact]
@@ -97,7 +96,7 @@ public class SeedDifferentialTests
     {
         // Allow 15 s: WSL process startup can be slow when running concurrently.
         await AssertOracle.GoldenAsync(
-            "echo \"today is $(date +%Y)\"",
+            "echo \"today is $(date -d '2026-06-15' +%Y)\"",
             "CommandSubstitution_NestedQuoting",
             timeout: TimeSpan.FromSeconds(15));
     }
