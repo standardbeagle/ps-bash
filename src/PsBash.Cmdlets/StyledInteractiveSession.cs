@@ -485,20 +485,6 @@ public static class StyledInteractiveSession
         }
     }
 
-    /// <summary>Build the collapsed <c>Surface → Row*</c> tree (no Detail) — used by the cmdlet's headless summary.</summary>
-    internal static StyledNode BuildSurface(IReadOnlyList<PSObject> rows, string classProperty, string[]? property)
-    {
-        var surface = new StyledNode("Surface");
-        foreach (var row in rows)
-        {
-            var node = new StyledNode(KindOf(row), id: null, classes: ClassesOf(row, classProperty)) { Source = row };
-            node.SetAttribute("Name", Summary(row, property));
-            surface.Add(node);
-        }
-
-        return surface;
-    }
-
     /// <summary>The <c>Detail</c> container for a row: one <c>DetailLine</c> leaf per shown property.</summary>
     private static StyledNode BuildDetail(PSObject? source, string[]? property, string classProperty, int width)
     {

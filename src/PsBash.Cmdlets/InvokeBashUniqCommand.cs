@@ -322,20 +322,17 @@ public sealed class InvokeBashUniqCommand : BashCmdlet
     // Parsed-once state.
     private bool _parsed;
     private UniqArgs? _plan;
-    private bool _countMode, _duplicatesOnly, _ignoreCase, _uniqueOnly, _allRepeated;
+    private bool _countMode, _allRepeated;
     private string _allRepeatedMethod = "none";
     private int _groupsEmitted;
-    private int _skipFields, _skipChars, _checkChars = -1;
     private List<string> _operands = new();
     // True when stdin must NOT be streamed: file operands present (file mode
     // ignores stdin), a scan/value error, or a --help / --version request.
     private bool _suppressStdin;
     // Adjacent-dedup state — uniq only needs the current run, never the whole
     // pipe. Instance state so a streamed stdin run carries across records.
-    private string? _prevLine;
-    private object? _prevObject;   // the upstream record of _prevLine (single-line pipeline items only)
-    private string? _prevKey;
-    private int _runCount;
+    private UniqRuns _runs = null!;   // set by ParseOnce, before any line
+    private object? _runObject;       // the upstream record of the run's first line (single-line pipeline items only)
     // -D only: every line of the current run with its upstream record (null for a split
     // multi-line record or a file line), so the run is emitted as the input lines themselves.
     private readonly List<(string Line, object? Obj)> _runMembers = new();
@@ -409,17 +406,12 @@ public sealed class InvokeBashUniqCommand : BashCmdlet
         var plan = Plan(args);
         _plan = plan;
         _countMode = plan.Count;
-        _duplicatesOnly = plan.Repeated;
-        _ignoreCase = plan.IgnoreCase;
-        _uniqueOnly = plan.Unique;
         _allRepeated = plan.AllRepeated;
         _allRepeatedMethod = plan.AllRepeatedMethod;
         _zero = plan.Zero;
         _lines.Terminator = _zero ? '\0' : '\n';
         _groupMethod = plan.GroupMethod;
-        _skipFields = plan.SkipFields;
-        _skipChars = plan.SkipChars;
-        _checkChars = plan.CheckChars;
+        _runs = new UniqRuns(plan);
         // uniq [INPUT [OUTPUT]]: the FIRST operand is the input (`-` = stdin), the SECOND the file the
         // result is written to (`-` = stdout) — it is never a second input.
         _operands = plan.Operands.Count > 0 && plan.Operands[0] != "-"
@@ -428,9 +420,10 @@ public sealed class InvokeBashUniqCommand : BashCmdlet
         _outputFile = plan.Operands.Count > 1 && plan.Operands[1] != "-" ? plan.Operands[1] : null;
         _suppressStdin = plan.Declined || _operands.Count > 0;
     }
-    private void FlushRun()
+
+    private void FlushRun(UniqRun? ended)
     {
-        if (_prevLine == null) return;
+        if (ended is not { } run) return;
 
         // --group: EVERY line of EVERY run (unique lines included), groups divided by an empty
         // line per METHOD: separate = between, prepend = before each, append = after each, both.
@@ -450,7 +443,7 @@ public sealed class InvokeBashUniqCommand : BashCmdlet
         // not a single representative. No count prefix (GNU rejects -cD).
         if (_allRepeated)
         {
-            if (_runCount < 2) return;
+            if (run.Count < 2) return;
             // --all-repeated=prepend: a blank line before EVERY group; =separate: between groups.
             if (_allRepeatedMethod == "prepend" || (_allRepeatedMethod == "separate" && _groupsEmitted > 0))
                 Emit(Line(string.Empty));
@@ -466,54 +459,33 @@ public sealed class InvokeBashUniqCommand : BashCmdlet
             return;
         }
 
-        if (_duplicatesOnly && _runCount < 2) return;
-        if (_uniqueOnly && _runCount > 1) return;
+        if (!_runs.IsPrinted(run)) return;
 
         if (_countMode)
         {
-            string text = string.Format("{0,7} {1}", _runCount, _prevLine);
-            Emit(Line(text));
+            Emit(Line(_runs.Text(run)));
         }
         else
         {
             // Plain uniq / -d / -u is a FILTER: the output line IS the first line of its run,
             // so the ORIGINAL upstream object passes through (uniq always terminates the line,
             // hence PassTerminated strips a stale missing-newline flag).
-            Emit(_prevObject != null
-                ? BashRuntime.PassTerminated(_prevObject)
-                : Line(_prevLine));
+            Emit(_runObject != null
+                ? BashRuntime.PassTerminated(_runObject)
+                : Line(run.FirstLine));
         }
     }
 
     private void ProcessLine(string line, object? original = null)
     {
-        string key = GetUniqKey(line, _skipFields, _skipChars, _checkChars);
-        bool same;
-        if (_prevKey == null)
+        if (!_runs.StartsRun(line, out var ended))
         {
-            same = false;
-        }
-        else if (_ignoreCase)
-        {
-            same = string.Equals(key, _prevKey, StringComparison.OrdinalIgnoreCase);
-        }
-        else
-        {
-            same = string.Equals(key, _prevKey, StringComparison.Ordinal);
-        }
-
-        if (same)
-        {
-            _runCount++;
             if (KeepMembers) _runMembers.Add((line, original));
             return;
         }
 
-        FlushRun();
-        _prevLine = line;
-        _prevObject = original;
-        _prevKey = key;
-        _runCount = 1;
+        FlushRun(ended);
+        _runObject = original;
         if (KeepMembers)
         {
             _runMembers.Clear();
@@ -609,7 +581,7 @@ public sealed class InvokeBashUniqCommand : BashCmdlet
         }
 
         // Flush the final run (the buffered oracle's single trailing FlushRun).
-        FlushRun();
+        FlushRun(_runs.Current);
         if (_groupMethod == "both" && _groupsEmitted > 0) Emit(Line(string.Empty));
         if (_outputFile is not null && !_hadError) EnsureOutput();
         try { _outWriter?.Dispose(); }
@@ -624,70 +596,6 @@ public sealed class InvokeBashUniqCommand : BashCmdlet
         {
             FileSystemHelpers.SetLastExitCode(this, 1);
         }
-    }
-
-    private static string GetUniqKey(string line, int skipFields, int skipChars, int checkChars)
-    {
-        string key = line;
-
-        if (skipFields > 0)
-        {
-            int unboundedFieldCount = CountWhitespaceFields(key);
-            if (unboundedFieldCount > skipFields)
-            {
-                key = ConsumeSkipFields(line, skipFields);
-            }
-            else
-            {
-                key = "";
-            }
-        }
-
-        if (skipChars > 0 && key.Length > skipChars)
-        {
-            key = key.Substring(skipChars);
-        }
-        else if (skipChars > 0)
-        {
-            key = "";
-        }
-
-        // -w N compares at most N chars; N = 0 compares NOTHING (GNU), -1 = unlimited.
-        if (checkChars >= 0 && key.Length > checkChars)
-        {
-            key = key.Substring(0, checkChars);
-        }
-
-        return key;
-    }
-
-    private static readonly Regex s_wsRun = new(@"\s+", RegexOptions.Compiled);
-
-    private static int CountWhitespaceFields(string s)
-    {
-        // Same shape as PowerShell's `$s -split '\s+'` (unbounded). `Regex.Split`
-        // yields (whitespace-run count + 1) pieces because `\s+` never matches
-        // empty; count the runs allocation-free with the same `\s+` semantics
-        // instead of materializing — and discarding — the split array per line.
-        int runs = 0;
-        foreach (var _ in s_wsRun.EnumerateMatches(s)) runs++;
-        return runs + 1;
-    }
-
-    private static string ConsumeSkipFields(string line, int skipFields)
-    {
-        // Reproduce `$line -split '\s+', (N+1)` then `parts[N]` selection
-        // by walking N fields. A leading whitespace run counts as an empty
-        // first field.
-        int idx = 0;
-        int len = line.Length;
-        for (int n = 0; n < skipFields; n++)
-        {
-            while (idx < len && !char.IsWhiteSpace(line[idx])) idx++;
-            while (idx < len && char.IsWhiteSpace(line[idx])) idx++;
-        }
-        if (idx >= len) return "";
-        return line.Substring(idx);
     }
 
     private void WriteReadError(string path, Exception ex)

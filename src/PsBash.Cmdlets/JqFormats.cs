@@ -10,9 +10,6 @@ internal static class JqFormats
 {
     private static JqError Err(string m) => new(m);
 
-    public static bool IsKnown(string name) => name is "@text" or "@json" or "@csv" or "@tsv" or "@html" or "@uri" or "@sh"
-        or "@base64" or "@base64d";
-
     public static string Apply(string name, object? v)
     {
         switch (name)
