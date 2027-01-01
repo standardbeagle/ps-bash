@@ -76,12 +76,13 @@ public class RawBytesGuardTests
     [Fact]
     public void HostProtocol_UsesTheRawCodecForEveryPayload()
     {
-        var file = Path.Combine(RepoRoot(), "src", "PsBash.Core", "Runtime", "Ipc", "HostProtocol.cs");
-        var offenders = File.ReadAllLines(file)
-            .Select((l, i) => (l, i))
+        var parts = Directory.GetFiles(Path.Combine(RepoRoot(), "src", "PsBash.Core", "Runtime", "Ipc"), "HostProtocol*.cs");
+        Assert.Equal(5, parts.Length);
+        var offenders = parts
+            .SelectMany(file => File.ReadAllLines(file).Select((l, i) => (l, i, file: Path.GetFileName(file))))
             .Where(x => !x.l.TrimStart().StartsWith("//", StringComparison.Ordinal) && !x.l.TrimStart().StartsWith("///", StringComparison.Ordinal))
             .Where(x => Regex.IsMatch(x.l, @"UTF8Encoding|Encoding\.UTF8\."))
-            .Select(x => $"{x.i + 1}: {x.l.Trim()}")
+            .Select(x => $"{x.file}:{x.i + 1}: {x.l.Trim()}")
             .ToList();
         Assert.True(offenders.Count == 0, "HostProtocol payloads must use RawBytes. Offenders:\n  " + string.Join("\n  ", offenders));
     }
