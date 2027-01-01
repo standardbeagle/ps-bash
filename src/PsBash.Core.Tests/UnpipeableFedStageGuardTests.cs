@@ -38,7 +38,7 @@ public class UnpipeableFedStageGuardTests
     /// <summary>Members that may call the wrap, each with why the stage it wraps is not fed through it.</summary>
     private static readonly Dictionary<string, string> WrapCallers = new(StringComparer.Ordinal)
     {
-        ["PsEmitter.cs:EmitPipelineStages"] = "the first stage, which no pipe feeds; a later stage that is neither simple nor compound "
+        ["PsEmitter.Pipelines.cs:EmitPipelineStages"] = "the first stage, which no pipe feeds; a later stage that is neither simple nor compound "
             + "(nothing in it reads the pipe); and a later pipefail stage only when its text is a depth-0 statement list or an "
             + "expression, which a fed simple stage never is (EmitSimplePipeStage re-emits an unpipeable one in a stdin scope, "
             + "the drain / env / subshell wrappers are one `& { }` element): what is left is the constant-status no-op "

@@ -31,12 +31,16 @@ Tests: `*.Tests`, `Differential.Tests` (bash oracle), `Canary.Tests`, `Escalatio
 - **Command flags**: `Cmdlets/*Command.cs`; shared argv parser `Cmdlets/Args/{ArgParser,OptSpec,ParsedArgs}.cs` + emitter opt-in `PsEmitter.OrderedArgCommands`.
 - **Destructive FS / spawn**: `FileSystemHelpers.Delete*Force`/`ClearReadOnly`; `BashRuntime.RunChildProcess`.
 - **`=~` (POSIX ERE, never .NET regex)**: `PsEmitter.BuildEreWord` → `PsBuild.EreTest` → `BashPatternMatch.EreTest` → `Parser/BashEre*.cs` (guard `EreNoDotNetRegexGuardTests`). Spec `regex-ere.md`.
-- **Glob**: `PsEmitter.IsGlobWord` → `ConvertToBashGlobCommand.cs` → `BashGlob.cs`; shopt in `InvokeBashShoptCommand`.
+- **Words (emission)**: several parts as one string `Parser/PsEmitter.WordJoin.cs`, braces `PsEmitter.BraceExpansion.cs`, word splitting `PsEmitter.Fields.cs`.
+- **Glob**: `PsEmitter.IsGlobWord` (`PsEmitter.Globs.cs`) → `ConvertToBashGlobCommand.cs` → `BashGlob.cs`; shopt in `InvokeBashShoptCommand`.
 - **Any bash pattern** (glob, case, `[[ == ]]`, `# % / ^ ,`, GLOBIGNORE, compgen -X): ONE compiler `Parser/BashPattern.cs`, runtime facade `Cmdlets/BashPatternMatch.cs`, emitted via `PsBuild.Pattern*` (`PsEmitter.Patterns.cs`); guard `PatternCompilerGuardTests`. Spec `emitter-strategy.md` §Bash patterns.
 - **Pipeline records → lines** (`printf a` is a piece, not a line): `Cmdlets/LineAssembler.cs` in every line consumer; a record's lines only via `BashRuntime.SplitRecord`, its bytes only via `BashRuntime.RecordBytes` (`Transpiler/StdoutRecord.cs`; guards `RecordSplitGuardTests`, `RecordBytesGuardTests`). Spec `runtime-functions.md` §Partial lines.
+- **Redirects, stdin (emission)**: output redirects, descriptor table `Parser/PsEmitter.Redirects.cs` + `PsBuild.Redirects.cs`; what a command reads (`<`, here-documents, stdin scope) `PsEmitter.Stdin.cs` + `PsBuild.Stdin.cs`; a command-less `exec` `PsEmitter.ExecRedirect.cs`.
+- **Loops, trap DEBUG (emission)**: `for`, `while`/`until`, `select`, `while read`, `break N` labels `Parser/PsEmitter.Loops.cs`; the action before each command `PsEmitter.DebugTrap.cs`, whether a unit sets one `PsEmitter.DebugTrapMode.cs`.
 - **Redirect's script block** (`{ ...; } 2>x`, `while ... done <f`): `PsEmitter.RedirectGroup` only (passes a `return` on; guard `RedirectGroupGuardTests`).
 - **Compound-command stdin**: `PsEmitter._inStdinScope`, `PsBuild.StdinScope`, `Parser/StdinReaders.cs` (words via `PsEmitter.StdinOperands`, quote-removed), "does it read stdin?" probe `Parser/PsEmitter.StdinProbe.cs`, `Cmdlets/SharedStdin.cs`; natives get it as process stdin via `Cmdlets/NativeStdinBridge.cs`; a job host / `nohup` child via a held lease (`HoldFor`) and `Transpiler/Platform/PipeHandoff.cs`.
 - **Launcher stdin into `-c`**: `Shell/Program.cs`, `HostProtocol` STDIN frames, `Server/LauncherStdinFeed.cs`, `Transpiler/StdinCursor.cs`.
+- **Pipelines (emission)**: stages and their status `Parser/PsEmitter.Pipelines.cs`; the fused call `PsEmitter.FusedPipeline.cs`.
 - **Fused pipeline**: `FusedLane.cs` → `InvokeBashFusedPipelineCommand.cs` → `LineStreamStages.cs` + `LineStream/*`.
 - **External-tool wrapper** (psav/ffmpeg ref): `InvokeBash{Tool}Command.cs` + `Media/*` (plan first, run second).
 - **Size arguments** (`du -B 1M`, gnulib `xstrtol` / `human.c`): `GnuSizeNumber.cs`, `GnuBlockSize.cs`.
