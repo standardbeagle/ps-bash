@@ -41,7 +41,7 @@ public class RecordSplitGuardTests
             = "a child process's one-line answer (id lookup), not pipeline input",
         ["InvokeBashIdCommand.cs: if (run.Stderr.Length > 0) FileSystemHelpers.WriteStderr(this, run.Stderr.TrimEnd('\\r', '\\n'));"]
             = "the system id's diagnostic forwarded to stderr (the writer adds the newline)",
-        ["InvokeBashPsCommand.cs: return result.TimedOut ? null : result.Stdout.TrimEnd('\\r', '\\n');"]
+        ["PsProcessSource.cs: return result.TimedOut ? null : result.Stdout.TrimEnd('\\r', '\\n');"]
             = "a child process's one-line answer, not pipeline input",
         ["InvokeBashJqCommand.cs: if (halt.Text != null) FileSystemHelpers.WriteStderr(this, halt.Text.TrimEnd('\\n'));"]
             = "jq halt_error text written to stderr (the writer adds the newline)",
