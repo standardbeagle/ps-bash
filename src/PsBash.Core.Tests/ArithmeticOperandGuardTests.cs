@@ -61,7 +61,7 @@ public class ArithmeticOperandGuardTests
         new("PsEmitter.ExecRedirect.cs", "return int.TryParse(text, System.Globalization.NumberStyles.None", "TryParseDescriptor: a redirection's fd number (>&N, <&N, >&M-), digits only, decimal"),
         new("PsEmitter.Redirects.cs", "if (word is not null && IsAllDigits(word) && int.TryParse(word, out int n))", "a redirection's fd number"),
         new("PsEmitter.Redirects.cs", "&& int.TryParse(t, out int n) && n == r.Fd;", "a self-dup redirection check (N>&N)"),
-        new("PsEmitter.cs", "int.TryParse(countText,","break / continue N (a loop count, not arithmetic in bash)"),
+        new("PsEmitter.Loops.cs", "int.TryParse(countText,","break / continue N (a loop count, not arithmetic in bash)"),
         new("PsEmitter.cs", "long.TryParse(retLiteral,", "return N (a status)"),
         new("PsEmitter.cs", "long.TryParse(exitLiteral,", "exit N (a status)"),
         new("PsEmitter.cs", "long.TryParse(items[0]", "a brace range {1..5}: decimal by bash's rules"),

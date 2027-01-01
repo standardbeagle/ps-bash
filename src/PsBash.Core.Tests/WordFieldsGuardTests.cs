@@ -148,7 +148,7 @@ public class WordFieldsGuardTests
         // shopt/set scans of a static word.
         "PsEmitter.ShellOptions.cs:IsQuotedWholeWord", "PsEmitter.ShellOptions.cs:IsLoopWord",
         // Command words and binding forms (how a word is passed, never how many fields it has).
-        "PsEmitter.cs:IsPositionalAllWord", "PsEmitter.Arrays.cs:IsArrayAllWord", "PsEmitter.Redirects.cs:IsPlainVarRefWord", "PsEmitter.cs:IsEmptyQuotedWord",
+        "PsEmitter.Loops.cs:IsPositionalAllWord", "PsEmitter.Arrays.cs:IsArrayAllWord", "PsEmitter.Redirects.cs:IsPlainVarRefWord", "PsEmitter.cs:IsEmptyQuotedWord",
         "PsEmitter.cs:IsPureUnquotedVarWord", "PsEmitter.cs:IsUnquotedPositionalListWord", "PsEmitter.Arrays.cs:IsArrayValuedWord",
         "PsEmitter.Arrays.cs:IsQuotedArrayAllWord", "PsEmitter.Declare.cs:IsPlainBraceWord", "PsEmitter.Arrays.cs:IsUnquotedArrayAllWord",
         "PsEmitter.cs:IsGlobWord", "PsEmitter.cs:IsBraceGlobWord", "PsEmitter.cs:IsQuotedCommandWord", "PsEmitter.cs:IsVariableCommandWord",
