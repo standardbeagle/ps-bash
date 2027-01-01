@@ -67,8 +67,8 @@ public class PatternCompilerGuardTests
         ["ProviderPaths.cs:Resolved"] = "PowerShell provider path expansion (Get-Item / Get-ChildItem): PowerShell wildcard dialect, not a bash pattern context",
         ["FindExpression.cs:GlobMatch"] = "find -name: the tool's own option; not a shell pattern context (follow-up)",
         ["FindExpression.cs:PathGlobMatch"] = "find -path: the tool's own option; not a shell pattern context (follow-up)",
-        ["InvokeBashGrepCommand.cs:BuildRecursiveFileFilter"] = "grep --include / --exclude: the tool's own option; not a shell pattern context (follow-up)",
-        ["InvokeBashRgCommand.cs:BuildAccept"] = "rg -g: ripgrep's gitignore-style globs, not a shell pattern",
+        ["GrepFileSearch.cs:BuildRecursiveFileFilter"] = "grep --include / --exclude: the tool's own option; not a shell pattern context (follow-up)",
+        ["RgRun.cs:BuildAccept"] = "rg -g: ripgrep's gitignore-style globs, not a shell pattern",
         ["InvokeBashTreeCommand.cs:WildcardMatch"] = "tree -P / -I: the tool's own option; not a shell pattern context (follow-up)",
     };
 
