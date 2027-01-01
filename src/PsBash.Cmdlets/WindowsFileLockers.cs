@@ -205,8 +205,6 @@ internal static class WindowsFileLockers
         catch (UnauthorizedAccessException) { return false; }
     }
 
-    private const int ErrorMoreData = 234;
-
     private const string FileLocked = "file is open elsewhere", LockedFilesPrefix = "locked files: ";
 
     /// <summary>
@@ -233,69 +231,8 @@ internal static class WindowsFileLockers
         else if (File.Exists(path)) files.Add(path);
         if (files.Count == 0) return "";
 
-        var named = RestartManagerHolders(files);
-        if (named is null)
-        {
-            var scanned = WindowsHandleScan.Find(files);
-            if (scanned is null) return "";
-            named = scanned.Select(h => $"{h.Name} (pid {h.Pid})").ToList();
-        }
-        return string.Join(", ", named);
+        var named = RestartManager.Holders(files.ToArray())?.Select(h => $"{h.AppName} (pid {h.Pid})")
+                    ?? WindowsHandleScan.Find(files)?.Select(h => $"{h.Name} (pid {h.Pid})");
+        return named is null ? "" : string.Join(", ", named);
     }
-
-    /// <summary>"name (pid N)" per holder; null when the Restart Manager could not answer.</summary>
-    private static List<string>? RestartManagerHolders(List<string> files)
-    {
-        var key = new StringBuilder(33);
-        if (RmStartSession(out var session, 0, key) != 0) return null;
-        try
-        {
-            if (RmRegisterResources(session, (uint)files.Count, files.ToArray(), 0, null, 0, null) != 0) return null;
-            uint needed = 0, count = 0, reasons;
-            int rc = RmGetList(session, out needed, ref count, null, out reasons);
-            if (rc == 0) return new List<string>();
-            if (rc != ErrorMoreData) return null;
-            var info = new RM_PROCESS_INFO[needed];
-            count = needed;
-            if (RmGetList(session, out needed, ref count, info, out reasons) != 0) return null;
-            var names = new List<string>();
-            for (int i = 0; i < count; i++)
-                names.Add($"{info[i].strAppName} (pid {info[i].Process.dwProcessId})");
-            return names;
-        }
-        finally { RmEndSession(session); }
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct RM_UNIQUE_PROCESS
-    {
-        public uint dwProcessId;
-        public System.Runtime.InteropServices.ComTypes.FILETIME ProcessStartTime;
-    }
-
-    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
-    private struct RM_PROCESS_INFO
-    {
-        public RM_UNIQUE_PROCESS Process;
-        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 256)] public string strAppName;
-        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 64)] public string strServiceShortName;
-        public int ApplicationType;
-        public uint AppStatus;
-        public uint TSSessionId;
-        [MarshalAs(UnmanagedType.Bool)] public bool bRestartable;
-    }
-
-    [DllImport("rstrtmgr.dll", CharSet = CharSet.Unicode)]
-    private static extern int RmStartSession(out uint pSessionHandle, int dwSessionFlags, StringBuilder strSessionKey);
-
-    [DllImport("rstrtmgr.dll")]
-    private static extern int RmEndSession(uint pSessionHandle);
-
-    [DllImport("rstrtmgr.dll", CharSet = CharSet.Unicode)]
-    private static extern int RmRegisterResources(uint dwSessionHandle, uint nFiles, string[]? rgsFileNames,
-        uint nApplications, RM_UNIQUE_PROCESS[]? rgApplications, uint nServices, string[]? rgsServiceNames);
-
-    [DllImport("rstrtmgr.dll")]
-    private static extern int RmGetList(uint dwSessionHandle, out uint pnProcInfoNeeded, ref uint pnProcInfo,
-        [In, Out] RM_PROCESS_INFO[]? rgAffectedApps, out uint lpdwRebootReasons);
 }
