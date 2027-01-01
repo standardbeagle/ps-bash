@@ -1152,17 +1152,6 @@ internal static class FileSystemHelpers
         && cmdlet.MyInvocation.PipelinePosition >= cmdlet.MyInvocation.PipelineLength;
 
     /// <summary>
-    /// True when <paramref name="path"/> is a device a command can read from or stat without a file behind it
-    /// (<see cref="DevicePath"/>; everything but an unopened <c>/dev/fd/N</c>): the existence pre-checks treat it as
-    /// present instead of reporting "No such file or directory" for <c>C:\dev\zero</c>.
-    /// </summary>
-    public static bool IsDevicePresent(string? path)
-    {
-        var kind = DevicePath.Classify(path, out int fd);
-        return kind == DeviceKind.Fd ? BashFdTable.Current.IsOpen(fd) : kind != DeviceKind.None;
-    }
-
-    /// <summary>
     /// Applies a compiled chmod mode (<see cref="FileModeSpec"/>) to a directory. Unix sets the exact
     /// permission bits (<see cref="File.SetUnixFileMode(string, UnixFileMode)"/>, which also carries
     /// setuid/setgid/sticky). Windows has no mode bits and no faithful ACL mapping, so only the

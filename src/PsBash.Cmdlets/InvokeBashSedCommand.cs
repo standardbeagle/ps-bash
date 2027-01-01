@@ -1309,21 +1309,6 @@ public sealed class InvokeBashSedCommand : BashCmdlet
     }
 
     /// <summary>
-    /// Returns the index of the next top-level <c>;</c> or newline at or after
-    /// <paramref name="pos"/>, or the length of <paramref name="s"/> when none.
-    /// Used once a command's own delimited / text body has been consumed, so the
-    /// scan is a plain separator search.
-    /// </summary>
-    private static int FindSeparator(string s, int pos)
-    {
-        for (int i = pos; i < s.Length; i++)
-        {
-            if (s[i] == ';' || s[i] == '\n') return i;
-        }
-        return s.Length;
-    }
-
-    /// <summary>
     /// From a command position, returns the index just past an address prefix, <paramref name="pos"/> when there is
     /// none, or -1 when an address regex is unterminated. Recognizes the same grammar as
     /// <see cref="ParseExpressionCore"/>, through the same reader (<see cref="SedScannedAddress.TryRead"/>). A <c>;</c> or newline inside a regex is consumed here,
@@ -1346,19 +1331,6 @@ public sealed class InvokeBashSedCommand : BashCmdlet
     {
         while (pos < s.Length && s[pos] is ' ' or '\t') pos++;
         return pos;
-    }
-
-    private static List<string> TrimParts(List<string> parts)
-    {
-        var result = new List<string>(parts.Count);
-        foreach (var p in parts)
-        {
-            var t = p;
-            // A leading newline is a command separator artifact, not part of any
-            // command; trailing whitespace around the separator is likewise noise.
-            if (t.Length > 0) result.Add(t);
-        }
-        return result;
     }
 
     /// <summary>
