@@ -680,38 +680,4 @@ public sealed class InvokeBashHeadCommand : BashCmdlet
         }
         return true;
     }
-
-    /// <summary>
-    /// psm1 oracle: <c>Open-BashFileReader</c> — opens a sequential-scan
-    /// <see cref="FileStream"/>, skips a UTF-8 BOM if present, and wraps it in a
-    /// BOM-less UTF-8 <see cref="StreamReader"/>. On failure emits a bash-style
-    /// error via <see cref="FileSystemHelpers.WriteBashError"/> and returns <c>null</c>.
-    /// </summary>
-    private StreamReader? OpenReader(string path, string command)
-    {
-        Stream fs;
-        try
-        {
-            fs = BashFileSystem.OpenRead(path);
-        }
-        catch (Exception ex)
-        {
-            if (FileSystemHelpers.IsPipelineStop(ex)) throw;
-            // GNU: head: cannot open 'x' for reading: No such file or directory (path shown as typed
-            // by OperandDisplay at the stderr sink).
-            FileSystemHelpers.WriteBashError(this,
-                FileHeaders.ReadError(command, path, ex));
-            return null;
-        }
-
-        var bom = new byte[3];
-        int read = fs.Read(bom, 0, 3);
-        bool hasBom = read >= 3 && bom[0] == 0xEF && bom[1] == 0xBB && bom[2] == 0xBF;
-        if (!hasBom && read > 0)
-        {
-            fs.Seek(0, SeekOrigin.Begin);
-        }
-
-        return new StreamReader(fs, RawBytes.Encoding, detectEncodingFromByteOrderMarks: false);
-    }
 }

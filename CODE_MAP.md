@@ -44,7 +44,7 @@ Tests: `*.Tests`, `Differential.Tests` (bash oracle), `Canary.Tests`, `Escalatio
 - **Fused pipeline**: `FusedLane.cs` → `InvokeBashFusedPipelineCommand.cs` → `LineStreamStages.cs` + `LineStream/*`.
 - **External-tool wrapper** (psav/ffmpeg ref): `InvokeBash{Tool}Command.cs` + `Media/*` (plan first, run second).
 - **Size arguments** (`du -B 1M`, gnulib `xstrtol` / `human.c`): `GnuSizeNumber.cs`, `GnuBlockSize.cs`.
-- **diff**: `DiffEngine.cs`, `DiffFormat.cs`, `DiffPlan.cs`. **jq**: `Jq*.cs`. **sort**: `SortEngine.cs`. **cut**: `CutPlan.cs`. **sed** delimited text (address/`s`/`y`): `SedDelimited.cs` only, regex compile `SedRegex.cs`, escapes `SedEscape.cs`. **GNU regex → .NET** (sed/grep/expr/find): `GnuRegex.cs` only.
+- **diff**: `DiffEngine.cs`, `DiffFormat.cs`, `DiffPlan.cs`. **jq**: `Jq*.cs`. **sort**: `SortEngine.cs`. **cut**: `CutPlan.cs`. **uniq** (which lines are equal, which runs print): `UniqRuns.cs`, for the cmdlet and the fused lane. **sed** delimited text (address/`s`/`y`): `SedDelimited.cs` only, regex compile `SedRegex.cs`, escapes `SedEscape.cs`. **GNU regex → .NET** (sed/grep/expr/find): `GnuRegex.cs` only.
 - **Completion**: `Shell/CompletionEngine.cs` → `TabCompleter`. **Aliases**: `Shell/AliasExpander.cs`. **History `!!`** (REPL + `history -p`): `Transpiler/HistoryExpander.cs`.
 - **AI assist**: `Shell/CommandAssist*.cs`. **z/zi**: `Shell/SqliteFrecencyStore.cs`.
 - **Compact output**: `Runtime/Compaction/OutputCompactor.cs`, one command's frames `CompactedOutputWriter.cs`.
@@ -52,6 +52,7 @@ Tests: `*.Tests`, `Differential.Tests` (bash oracle), `Canary.Tests`, `Escalatio
 - **Host startup / autoload**: `SdkRunspace.cs` + `SdkRunspaceSetup.ps1`; cold start `RunspaceTemplate.cs`, `EnginePrimer.cs`, trace `Server/StartupTrace.cs` (spec `host-lifecycle-contract.md` §Cold start).
 - **Script policy (AppLocker, App Control), creating a runspace**: `Cmdlets/ScriptPolicy.cs` only (guard `ScriptPolicyGuardTests`). Spec `host-lifecycle-contract.md` §Script policy.
 - **Host must survive input** (recursion bound, host log, stuck-command poison): `Parser/NestingGuard.cs` (every recursive descent enters it), `Host/Server/HostLog.cs`, `Host/Runtime/StuckCommandWatchdog.cs`. Spec: `host-lifecycle-contract.md` §No input may take the host down.
+- **Who holds a file open** (Windows, for an error message): `Cmdlets/RestartManager.cs`, then `WindowsHandleScan.cs`; asked by `FileTransfer.cs` (`LockHolders`) and `WindowsFileLockers.cs`.
 - **Child process + tree (spawn/kill/suspend/identity, Job Object / pgroup)**: `Transpiler/Processes/JobProcess*.cs`; cmdlet children reach it via `Cmdlets/ChildStdio.cs` (`SpawnedChild.KillTree`). Spec: `background-jobs.md` §6, `stdio-messaging.md` §4.6.
 - **Embedding lends its terminal to programs** (vim/htop in an in-process session): `Transpiler/HostTerminal.cs` + `Cmdlets/HostTerminalLookup.cs` (lookup hook, `WritesToHost`). Spec `host-terminal.md`.
 - **Nested shell (`bash -c`, `#!` script) in the host**: `Cmdlets/NestedShell.cs` (from `InvokeBashBashCommand`), store `ScalarOverlay.ForShell`, per-shell tables `BashShellState.ShellNameTables`, `$$` `BashRuntime.ShellPid`. Spec `executor-slots.md` §5.

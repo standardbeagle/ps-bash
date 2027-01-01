@@ -71,8 +71,6 @@ internal static class JqValue
         _ => throw new InvalidCastException(),
     };
 
-    public static OrderedDictionary NewObject() => new();
-
     public static OrderedDictionary CopyObject(IDictionary d)
     {
         var copy = new OrderedDictionary();

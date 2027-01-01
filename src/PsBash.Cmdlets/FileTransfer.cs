@@ -527,8 +527,7 @@ public static class FileTransfer
 }
 
 /// <summary>
-/// Which processes hold a file open — Windows Restart Manager, the API behind "this file is in use by …"
-/// dialogs. Used only on a failure path, so the per-call session cost does not matter.
+/// Which processes hold a file open, under the names a message shows. Used only on a failure path.
 /// </summary>
 internal static class LockHolders
 {
@@ -536,94 +535,28 @@ internal static class LockHolders
 
     /// <summary>
     /// The processes with <paramref name="path"/> open; empty off Windows or when none can be named. The
-    /// Restart Manager first; when it cannot answer (it refuses every query in a non-interactive logon, and
+    /// <see cref="RestartManager"/> first; when it cannot answer (it refuses every query in a non-interactive logon, and
     /// any query a protected process is party to) the handle table (<see cref="WindowsHandleScan"/>).
     /// </summary>
     public static IReadOnlyList<Holder> Find(string path)
     {
         if (!OperatingSystem.IsWindows()) return new List<Holder>();
-        var rm = FindWithRestartManager(path);
-        if (rm is not null) return rm;
+        if (RestartManager.Holders(new[] { path }) is { } named)
+            return named.Select(h => new Holder(h.Pid, NameOf(h))).ToList();
         var scanned = WindowsHandleScan.Find(new[] { path });
         return scanned is null ? new List<Holder>() : scanned.Select(h => new Holder(h.Pid, h.Name)).ToList();
     }
 
-    /// <summary>Null when the Restart Manager could not answer.</summary>
-    private static List<Holder>? FindWithRestartManager(string path)
-    {
-        var found = new List<Holder>();
-        var key = new StringBuilder(CCH_RM_SESSION_KEY + 1);
-        try
-        {
-            if (RmStartSession(out uint session, 0, key) != 0) return null;
-            try
-            {
-                if (RmRegisterResources(session, 1, new[] { path }, 0, IntPtr.Zero, 0, IntPtr.Zero) != 0) return null;
-                uint needed = 0, count = 0, reasons = 0;
-                int rc = RmGetList(session, out needed, ref count, null, ref reasons);
-                if (rc == 0) return found;
-                if (rc != ERROR_MORE_DATA) return null;
-                var info = new RM_PROCESS_INFO[needed];
-                count = needed;
-                rc = RmGetList(session, out needed, ref count, info, ref reasons);
-                if (rc != 0) return null;
-                for (int i = 0; i < count; i++)
-                    found.Add(new Holder(info[i].Process.dwProcessId, NameOf(info[i])));
-                return found;
-            }
-            finally
-            {
-                RmEndSession(session);
-            }
-        }
-        catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException) { return null; }
-    }
-
-    private static string NameOf(RM_PROCESS_INFO info)
+    private static string NameOf(RestartManager.Holder holder)
     {
         try
         {
-            using var p = Process.GetProcessById(info.Process.dwProcessId);
+            using var p = Process.GetProcessById(holder.Pid);
             return p.ProcessName + ".exe";
         }
         catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
         {
-            return info.strAppName;
+            return holder.AppName;
         }
     }
-
-    private const int CCH_RM_SESSION_KEY = 32, ERROR_MORE_DATA = 234;
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct RM_UNIQUE_PROCESS
-    {
-        public int dwProcessId;
-        public System.Runtime.InteropServices.ComTypes.FILETIME ProcessStartTime;
-    }
-
-    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
-    private struct RM_PROCESS_INFO
-    {
-        public RM_UNIQUE_PROCESS Process;
-        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 256)] public string strAppName;
-        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 64)] public string strServiceShortName;
-        public int ApplicationType;
-        public uint AppStatus;
-        public uint TSSessionId;
-        [MarshalAs(UnmanagedType.Bool)] public bool bRestartable;
-    }
-
-    [DllImport("rstrtmgr.dll", CharSet = CharSet.Unicode)]
-    private static extern int RmStartSession(out uint pSessionHandle, int dwSessionFlags, StringBuilder strSessionKey);
-
-    [DllImport("rstrtmgr.dll")]
-    private static extern int RmEndSession(uint pSessionHandle);
-
-    [DllImport("rstrtmgr.dll", CharSet = CharSet.Unicode)]
-    private static extern int RmRegisterResources(uint pSessionHandle, uint nFiles, string[] rgsFilenames,
-        uint nApplications, IntPtr rgApplications, uint nServices, IntPtr rgsServiceNames);
-
-    [DllImport("rstrtmgr.dll")]
-    private static extern int RmGetList(uint dwSessionHandle, out uint pnProcInfoNeeded, ref uint pnProcInfo,
-        [In, Out] RM_PROCESS_INFO[]? rgAffectedApps, ref uint lpdwRebootReasons);
 }
