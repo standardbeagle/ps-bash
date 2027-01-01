@@ -31,7 +31,8 @@ Tests: `*.Tests`, `Differential.Tests` (bash oracle), `Canary.Tests`, `Escalatio
 - **Command flags**: `Cmdlets/*Command.cs`; shared argv parser `Cmdlets/Args/{ArgParser,OptSpec,ParsedArgs}.cs` + emitter opt-in `PsEmitter.OrderedArgCommands`.
 - **Destructive FS / spawn**: `FileSystemHelpers.Delete*Force`/`ClearReadOnly`; `BashRuntime.RunChildProcess`.
 - **`=~` (POSIX ERE, never .NET regex)**: `PsEmitter.BuildEreWord` → `PsBuild.EreTest` → `BashPatternMatch.EreTest` → `Parser/BashEre*.cs` (guard `EreNoDotNetRegexGuardTests`). Spec `regex-ere.md`.
-- **Glob**: `PsEmitter.IsGlobWord` → `ConvertToBashGlobCommand.cs` → `BashGlob.cs`; shopt in `InvokeBashShoptCommand`.
+- **Words (emission)**: several parts as one string `Parser/PsEmitter.WordJoin.cs`, braces `PsEmitter.BraceExpansion.cs`, word splitting `PsEmitter.Fields.cs`.
+- **Glob**: `PsEmitter.IsGlobWord` (`PsEmitter.Globs.cs`) → `ConvertToBashGlobCommand.cs` → `BashGlob.cs`; shopt in `InvokeBashShoptCommand`.
 - **Any bash pattern** (glob, case, `[[ == ]]`, `# % / ^ ,`, GLOBIGNORE, compgen -X): ONE compiler `Parser/BashPattern.cs`, runtime facade `Cmdlets/BashPatternMatch.cs`, emitted via `PsBuild.Pattern*` (`PsEmitter.Patterns.cs`); guard `PatternCompilerGuardTests`. Spec `emitter-strategy.md` §Bash patterns.
 - **Pipeline records → lines** (`printf a` is a piece, not a line): `Cmdlets/LineAssembler.cs` in every line consumer; a record's lines only via `BashRuntime.SplitRecord`, its bytes only via `BashRuntime.RecordBytes` (`Transpiler/StdoutRecord.cs`; guards `RecordSplitGuardTests`, `RecordBytesGuardTests`). Spec `runtime-functions.md` §Partial lines.
 - **Redirects, stdin (emission)**: output redirects, descriptor table `Parser/PsEmitter.Redirects.cs` + `PsBuild.Redirects.cs`; what a command reads (`<`, here-documents, stdin scope) `PsEmitter.Stdin.cs` + `PsBuild.Stdin.cs`; a command-less `exec` `PsEmitter.ExecRedirect.cs`.
