@@ -572,4 +572,75 @@ public static partial class PsEmitter
         if (leadingTilde) combos = combos.ConvertAll(RetildeBraceWord);
         return combos;
     }
+
+    // -- RC-7: unquoted variable word-splitting -------------------------------
+    //
+    // bash: an unquoted parameter expansion ($x, not "$x") is subject to word
+    // splitting on IFS, and an empty result contributes NO word at all. ps-bash
+    // previously emitted the bare variable reference as a single argument, so
+    // `x=; echo start $x end` produced `start  end` (two spaces — a spurious
+    // empty argument) instead of bash's `start end`.
+    //
+    // Fix: when a command-argument word is a pure unquoted ordinary variable,
+    // emit a splitting expression instead of the bare reference:
+    //   (if ([string]::IsNullOrEmpty($env:x)) { @() } else { @($env:x -split '\s+') })
+    // PowerShell splats an array argument's elements as separate arguments and
+    // drops an empty array entirely, reproducing bash word-splitting + elision.
+    // This is intentionally scoped to ordinary variables ($env:NAME and loop
+    // vars). Special parameters ($@, $*, $#, $1..$9, $?) keep their existing
+    // dedicated expansions, and quoted "$x" is unaffected (it is a DoubleQuoted
+    // part, not a bare SimpleVarSub).
+
+    /// <summary>
+    /// True when <paramref name="word"/> is a single bare (unquoted) ordinary
+    /// variable reference eligible for RC-7 word-splitting: a lone
+    /// <see cref="WordPart.SimpleVarSub"/>, or a suffix-less
+    /// <see cref="WordPart.BracedVarSub"/>, whose name is an ordinary variable
+    /// (not a bash special parameter), or a positional parameter: <c>$1</c> / <c>${10}</c> holding <c>a b</c> is two
+    /// words to bash (as an argument, a for-list item, an array element); it reached commands as one.
+    /// </summary>
+    private static bool IsPureUnquotedVarWord(CompoundWord word)
+    {
+        if (word.Parts.Length != 1)
+            return false;
+
+        string name = word.Parts[0] switch
+        {
+            WordPart.SimpleVarSub vs => vs.Name,
+            WordPart.BracedVarSub bvs when bvs.Suffix is null => bvs.Name,
+            _ => null!,
+        };
+
+        return name is not null && (IsOrdinaryVarName(name) || name.Length > 0 && name.All(char.IsAsciiDigit));
+    }
+
+    /// <summary>
+    /// Emits the RC-7 word-splitting array expression for a pure unquoted
+    /// ordinary variable word: an empty array when the variable is null/empty
+    /// (so the word is elided), the IFS-whitespace-split element array
+    /// otherwise. This value is assigned to a temp variable and then PowerShell-
+    /// splatted (<c>@var</c>) into the command — see
+    /// <see cref="EmitCommandWithSplatArgs"/>. True <c>@</c> splatting is
+    /// required: a bare <c>$(...)</c> subexpression that yields nothing still
+    /// contributes a <c>$null</c> argument, which the command would see as a
+    /// spurious empty operand.
+    /// </summary>
+    private static string EmitUnquotedVarSplitArray(CompoundWord word)
+    {
+        string varRef = word.Parts[0] switch
+        {
+            WordPart.SimpleVarSub vs => EmitSimpleVar(vs.Name, strict: true),
+            WordPart.BracedVarSub bvs => EmitSimpleVar(bvs.Name, strict: true),
+            _ => throw new InvalidOperationException(
+                "EmitUnquotedVarSplitArray requires a pure unquoted variable " +
+                "word; guard with IsPureUnquotedVarWord."),
+        };
+
+        return PsBuild.WordSplitArray(varRef, WordIfs);
+    }
+
+    /// <summary>Bare <c>$@</c> / <c>$*</c> (also <c>${@}</c>): every parameter (<c>set $@ x</c> starts the parameters).</summary>
+    private static bool IsUnquotedPositionalListWord(CompoundWord word)
+        => word.Parts is [WordPart.SimpleVarSub { Name: "@" or "*" }]
+           or [WordPart.BracedVarSub { Name: "@" or "*", Suffix: null }];
 }
