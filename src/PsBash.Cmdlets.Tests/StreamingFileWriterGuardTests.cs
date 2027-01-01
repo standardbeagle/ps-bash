@@ -43,7 +43,7 @@ public class StreamingFileWriterGuardTests
         ["AwkOutput.cs"] = "`print | \"cmd\"`: a text writer over a child process's stdin pipe, not a file",
         ["ChildStdio.cs"] = "a merged child's stdin: a text writer over the pipe to the child process, not a file",
         ["ProcessSubFileWriter.cs"] = "the `>( )`/`<( )` backing file: its own spill writer, read back by the consumer",
-        ["BashRuntime.cs"] = "WriteRawText: a whole-content append in one call, closed at once",
+        ["BashRuntime.Records.cs"] = "WriteRawText: a whole-content append in one call, closed at once",
         ["InvokeBashHistoryCommand.cs"] = "history -w/-a: the whole list written in one call, closed at once",
         ["InvokeBashFlockCommand.cs"] = "the lock file: opened to hold a lock, never written",
         ["InvokeBashTouchCommand.cs"] = "creates an empty file",
