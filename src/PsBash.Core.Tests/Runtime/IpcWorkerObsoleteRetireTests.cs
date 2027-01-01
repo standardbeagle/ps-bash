@@ -260,7 +260,7 @@ public sealed class IpcWorkerObsoleteRetireTests
         await old.StartAsync();
         await next.StartAsync();
         using var hostProcess = Process.Start(OperatingSystem.IsWindows()
-            ? new ProcessStartInfo("ping", "-n 3600 127.0.0.1") { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true }
+            ? new ProcessStartInfo("ping", "-n 3600 127.0.0.1") { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, StandardOutputEncoding = Encoding.UTF8 }
             : new ProcessStartInfo("sleep", "3600") { UseShellExecute = false })!;   // what the launcher would kill
         try
         {
@@ -269,6 +269,7 @@ public sealed class IpcWorkerObsoleteRetireTests
             using var cts = new CancellationTokenSource(HangGuard.Limit);
 
             var starting = IpcWorker.StartAsync(MissingBinary, lifetime: Lifetime.Daemon, ct: cts.Token);
+            if (await Task.WhenAny(starting, old.ClaimEnded.Task).WaitAsync(HangGuard.Limit) == starting) await starting;   // its error
             await old.ClaimEnded.Task.WaitAsync(HangGuard.Limit);
             var longCommand = await old.StartLongCommandAsync();
             await using var launcher = await starting;
