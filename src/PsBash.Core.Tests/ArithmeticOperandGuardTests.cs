@@ -59,8 +59,8 @@ public class ArithmeticOperandGuardTests
     private static readonly Site[] s_csInventory =
     [
         new("PsEmitter.ExecRedirect.cs", "return int.TryParse(text, System.Globalization.NumberStyles.None", "TryParseDescriptor: a redirection's fd number (>&N, <&N, >&M-), digits only, decimal"),
-        new("PsEmitter.cs", "if (word is not null && IsAllDigits(word) && int.TryParse(word, out int n))", "a redirection's fd number"),
-        new("PsEmitter.cs", "&& int.TryParse(t, out int n) && n == r.Fd;", "a self-dup redirection check (N>&N)"),
+        new("PsEmitter.Redirects.cs", "if (word is not null && IsAllDigits(word) && int.TryParse(word, out int n))", "a redirection's fd number"),
+        new("PsEmitter.Redirects.cs", "&& int.TryParse(t, out int n) && n == r.Fd;", "a self-dup redirection check (N>&N)"),
         new("PsEmitter.cs", "int.TryParse(countText,","break / continue N (a loop count, not arithmetic in bash)"),
         new("PsEmitter.cs", "long.TryParse(retLiteral,", "return N (a status)"),
         new("PsEmitter.cs", "long.TryParse(exitLiteral,", "exit N (a status)"),
@@ -85,8 +85,8 @@ public class ArithmeticOperandGuardTests
 
     private static readonly Site[] s_emittedCastInventory =
     [
-        new("PsEmitter.cs", "Write-BashFd ([int]$__psbFd)", "a redirection's fd number"),
-        new("PsEmitter.cs", "Read-BashFd ([int]$__psbFd)", "a redirection's fd number"),
+        new("PsEmitter.Redirects.cs", "Write-BashFd ([int]$__psbFd)", "a redirection's fd number"),
+        new("PsEmitter.Redirects.cs", "Read-BashFd ([int]$__psbFd)", "a redirection's fd number"),
         new("PsEmitter.cs", "([long]$__psb_r % 256)", "return's status, after its decimal test"),
         new("PsEmitter.Variables.cs", "[int]$__ind", "${!n} with n a positional number (decimal, not arithmetic)"),
         new("PsBuild.cs", "BashSubshellExitException]::new([int]$__psbash_xc)", "a subshell's exit status"),
@@ -137,7 +137,7 @@ public class ArithmeticOperandGuardTests
 
     private static readonly Site[] s_psIntTestInventory =
     [
-        new("PsEmitter.cs", "$__psbFd -match '^[0-9]+$'", "a redirection's fd number"),
+        new("PsEmitter.Redirects.cs", "$__psbFd -match '^[0-9]+$'", "a redirection's fd number"),
         new("PsEmitter.cs", "$__psb_r -match '^-?[0-9]+$'", "return's status"),
         new("PsEmitter.Variables.cs", "$__ind -match '^[0-9]+$'", "${!n} with n a positional number (decimal, not arithmetic)"),
         new("PsBash.psm1", "$n -match '^[0-9]+$'", "${!n} with n a positional number (decimal, not arithmetic)"),

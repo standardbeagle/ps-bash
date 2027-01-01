@@ -82,11 +82,11 @@ public class RedirectGroupGuardTests
     /// </summary>
     private static readonly Dictionary<string, string> Exempt = new(StringComparer.Ordinal)
     {
-        ["PsEmitter.cs:RedirectGroup"] = "the primitive",
-        ["PsEmitter.cs:DotStdinBlock"] = "the eval/source here-document block: built inside RedirectGroup (eval); source's own return ends only the file",
-        ["PsEmitter.cs:WithScopedHighFds"] = "the scoped-fd block itself; its callers pass it to RedirectGroup",
+        ["PsEmitter.Redirects.cs:RedirectGroup"] = "the primitive",
+        ["PsEmitter.Stdin.cs:DotStdinBlock"] = "the eval/source here-document block: built inside RedirectGroup (eval); source's own return ends only the file",
+        ["PsEmitter.Redirects.cs:WithScopedHighFds"] = "the scoped-fd block itself; its callers pass it to RedirectGroup",
         ["PsEmitter.cs:EmitSubshell"] = "a subshell's body returns from its own block (its exits are the subshell's, counted apart)",
-        ["PsEmitter.cs:ApplyCompoundRedirectsCore"] = "the construct ApplyCompoundRedirects hands to RedirectGroup",
+        ["PsEmitter.Redirects.cs:ApplyCompoundRedirectsCore"] = "the construct ApplyCompoundRedirects hands to RedirectGroup",
         ["PsEmitter.Declare.cs:TryEmitInvalidIdentifiers"] = "diagnostics only (`declare 1a=3 2>/dev/null`): no return in the body",
         ["PsEmitter.cs:TryEmitInvalidBuiltinOption"] = "diagnostics only (`read -Z 2>/dev/null`): no return in the body",
         ["PsEmitter.cs:TryEmitMappedCommand"] = "`builtin NAME 2>x` when NAME is not a builtin: a diagnostic only",
@@ -123,7 +123,7 @@ public class RedirectGroupGuardTests
             "A redirect's script block built outside PsEmitter.RedirectGroup (a return in its body would stop at the block). "
             + "Build it through RedirectGroup, or add the member to Exempt with the reason no return can be in it:\n  "
             + string.Join("\n  ", unknown));
-        var stale = Exempt.Keys.Where(k => !found.Contains(k) && k != "PsEmitter.cs:RedirectGroup").ToList();
+        var stale = Exempt.Keys.Where(k => !found.Contains(k) && k != "PsEmitter.Redirects.cs:RedirectGroup").ToList();
         Assert.True(stale.Count == 0, "Exempt members that build no block any more: " + string.Join(", ", stale));
     }
 
