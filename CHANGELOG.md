@@ -19,6 +19,10 @@ descriptors 3 and up.
 **A failed `cd` in module mode is a failure.** After `Import-Module PsBash`, `cd nope && rm x` went on and removed `x` from the folder it was
 still in. It now prints `cd: nope: No such file or directory` and sets the status to 1 and `$?` to false, as `cd` in ps-bash does.
 
+**A command that moved to another host is no longer ended by the first one.** When the session's host was busy and the command ran on
+another host, the end of the first host could end the command with `host process exited` and status 125. If the host that ran the command
+ended, ps-bash could miss it and wait on.
+
 ## v0.15.19
 
 **An install for all users on Windows.** `install.ps1 -AllUsers`, run as administrator, installs ps-bash under Program Files and adds it to

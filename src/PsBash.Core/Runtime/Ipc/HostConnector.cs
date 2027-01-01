@@ -27,7 +27,8 @@ internal sealed class HostConnector
     // Daemon only: the host PID resolved when the daemon was confirmed reachable
     // (optimistic local reuse, or a fresh spawn). Lets HostExchange arm its
     // liveness watchdog WITHOUT re-reading + re-parsing the sidecar per command
-    // (B). 0 = not yet resolved; reset to 0 on retire/respawn so it re-resolves.
+    // (B). 0 = not yet resolved; reset to 0 on retire/respawn and on a move to another
+    // slot, so it re-resolves.
     private int _cachedHostPid;
 
     /// <summary>
@@ -84,6 +85,8 @@ internal sealed class HostConnector
     {
         Slot = slot;
         (Scheme, Endpoint) = at;
+        // REGRESSION: the pid of the slot we leave stayed, and the watchdog watched that host while another ran our command.
+        ForgetHostPid();
     }
 
     /// <summary>Every slot is busy (or held by our own ancestor chain): run on a private per-invocation host instead.</summary>
@@ -721,7 +724,7 @@ internal sealed class HostConnector
         }
     }
 
-    /// <summary>The current shared host is being retired: resolve its pid anew on the next connection.</summary>
+    /// <summary>The shared host is being retired, or we go to another one: resolve the pid anew on the next connection.</summary>
     public void ForgetHostPid() => _cachedHostPid = 0;
 
     /// <summary>
