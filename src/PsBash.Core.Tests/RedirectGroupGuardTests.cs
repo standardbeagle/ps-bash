@@ -90,7 +90,7 @@ public class RedirectGroupGuardTests
         ["PsEmitter.Declare.cs:TryEmitInvalidIdentifiers"] = "diagnostics only (`declare 1a=3 2>/dev/null`): no return in the body",
         ["PsEmitter.cs:TryEmitInvalidBuiltinOption"] = "diagnostics only (`read -Z 2>/dev/null`): no return in the body",
         ["PsEmitter.cs:TryEmitMappedCommand"] = "`builtin NAME 2>x` when NAME is not a builtin: a diagnostic only",
-        ["PsEmitter.cs:EmitPipeline"] = "a pipeline: each stage is a subshell, whose return ends only the stage",
+        ["PsEmitter.Pipelines.cs:EmitPipeline"] = "a pipeline: each stage is a subshell, whose return ends only the stage",
         ["PsEmitter.ShellOptions.cs:TryEmitRunTimeExecRedirect"] = "`$c >x`: a run-time `return` raises the eval-return flag, checked after the statement (EmitStatement)",
         ["PsEmitter.cs:EmitCondition"] = "an expression-position condition runs no command: EmitExpressionCondition refuses one that does (it is hoisted)",
         ["PsEmitter.cs:EmitConditionAsExpr"] = "an operand of such a condition: a test, no command (EmitExpressionCondition)",

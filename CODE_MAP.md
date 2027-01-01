@@ -40,6 +40,7 @@ Tests: `*.Tests`, `Differential.Tests` (bash oracle), `Canary.Tests`, `Escalatio
 - **Redirect's script block** (`{ ...; } 2>x`, `while ... done <f`): `PsEmitter.RedirectGroup` only (passes a `return` on; guard `RedirectGroupGuardTests`).
 - **Compound-command stdin**: `PsEmitter._inStdinScope`, `PsBuild.StdinScope`, `Parser/StdinReaders.cs` (words via `PsEmitter.StdinOperands`, quote-removed), "does it read stdin?" probe `Parser/PsEmitter.StdinProbe.cs`, `Cmdlets/SharedStdin.cs`; natives get it as process stdin via `Cmdlets/NativeStdinBridge.cs`; a job host / `nohup` child via a held lease (`HoldFor`) and `Transpiler/Platform/PipeHandoff.cs`.
 - **Launcher stdin into `-c`**: `Shell/Program.cs`, `HostProtocol` STDIN frames, `Server/LauncherStdinFeed.cs`, `Transpiler/StdinCursor.cs`.
+- **Pipelines (emission)**: stages and their status `Parser/PsEmitter.Pipelines.cs`; the fused call `PsEmitter.FusedPipeline.cs`.
 - **Fused pipeline**: `FusedLane.cs` → `InvokeBashFusedPipelineCommand.cs` → `LineStreamStages.cs` + `LineStream/*`.
 - **External-tool wrapper** (psav/ffmpeg ref): `InvokeBash{Tool}Command.cs` + `Media/*` (plan first, run second).
 - **Size arguments** (`du -B 1M`, gnulib `xstrtol` / `human.c`): `GnuSizeNumber.cs`, `GnuBlockSize.cs`.
