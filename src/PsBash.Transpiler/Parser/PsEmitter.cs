@@ -6590,6 +6590,24 @@ public static partial class PsEmitter
             // The pipeline's status under pipefail: the last stage that failed (0 when none did).
             body = PsBuild.PipefailPipeline(pipeline.Commands.Length, body);
 
+        if (TryEmitFusedPipeline(pipeline, body, perStage, entryScope) is { } fused) return fused;
+
+        if (pipeline.Negated)
+            // Negate the bash exit code stored in $global:LASTEXITCODE.
+            // Using $global:LASTEXITCODE (not PowerShell's $?) ensures we check the bash
+            // exit code set by the runtime (e.g. Invoke-BashGrep sets it to 1 on no-match)
+            // rather than PowerShell's own cmdlet-success flag.
+            body += "; " + PsBuild.NegateLastStatus;
+
+        return body;
+    }
+
+    /// <summary>
+    /// The pipeline whose emitted text is <paramref name="body"/> as one <c>Invoke-BashFusedPipeline</c> call, or null when it
+    /// stays a PowerShell pipeline.
+    /// </summary>
+    private static string? TryEmitFusedPipeline(Command.Pipeline pipeline, string body, bool perStage, bool entryScope)
+    {
         // Fused lane: an all-mapped, terminal-bound, plain-`|` pipeline runs inside
         // Invoke-BashFusedPipeline so its output returns to the launcher in a few
         // large batched frames instead of one IPC frame per line. IsFusablePipeline
@@ -6600,32 +6618,23 @@ public static partial class PsEmitter
         // Eval/source'd code is not terminal-bound: its output feeds the caller's pipes, redirects and
         // substitutions, and a fused batch renders its record boundary as the platform newline (CRLF on
         // Windows) — . f | wc -c counted the extra CR.
-        if (_captureDepth == 0
-            && !perStage
-            && !entryScope
-            && _context != TranspileContext.Eval
-            && FusedLane.IsFusionEnabled(FusionEnabledOverride)
-            && FusedLane.IsFusablePipeline(pipeline))
-        {
-            // Phase-2b: also emit a structured stage list when every stage's args are
-            // plain compile-time literals, so the runtime can run a true streaming
-            // line→line chain (no per-line PSObject). Any non-literal arg (variable,
-            // command-sub, glob, brace expansion) leaves the stage list off and the
-            // cmdlet uses the phase-2a scriptblock (still batched, still correct).
-            var stages = FusedLane.TryBuildFusedStages(pipeline);
-            return stages is null
-                ? $"Invoke-BashFusedPipeline {{ {body} }}"
-                : $"Invoke-BashFusedPipeline -Stages {stages} -Fallback {{ {body} }}";
-        }
+        if (_captureDepth != 0
+            || perStage
+            || entryScope
+            || _context == TranspileContext.Eval
+            || !FusedLane.IsFusionEnabled(FusionEnabledOverride)
+            || !FusedLane.IsFusablePipeline(pipeline))
+            return null;
 
-        if (pipeline.Negated)
-            // Negate the bash exit code stored in $global:LASTEXITCODE.
-            // Using $global:LASTEXITCODE (not PowerShell's $?) ensures we check the bash
-            // exit code set by the runtime (e.g. Invoke-BashGrep sets it to 1 on no-match)
-            // rather than PowerShell's own cmdlet-success flag.
-            body += "; " + PsBuild.NegateLastStatus;
-
-        return body;
+        // Phase-2b: also emit a structured stage list when every stage's args are
+        // plain compile-time literals, so the runtime can run a true streaming
+        // line→line chain (no per-line PSObject). Any non-literal arg (variable,
+        // command-sub, glob, brace expansion) leaves the stage list off and the
+        // cmdlet uses the phase-2a scriptblock (still batched, still correct).
+        var stages = FusedLane.TryBuildFusedStages(pipeline);
+        return stages is null
+            ? $"Invoke-BashFusedPipeline {{ {body} }}"
+            : $"Invoke-BashFusedPipeline -Stages {stages} -Fallback {{ {body} }}";
     }
 
     /// <summary>
