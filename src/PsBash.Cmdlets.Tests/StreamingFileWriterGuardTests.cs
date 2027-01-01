@@ -50,7 +50,8 @@ public class StreamingFileWriterGuardTests
         ["InvokeBashSplitCommand.cs"] = "each piece written whole in one call; the last piece reopened only to truncate",
         ["InvokeBashSedCommand.cs"] = "sed -i: a temp file renamed over the input once complete (`w` files use OpenText)",
         ["InvokeBashGzipCommand.cs"] = "a staging file renamed into place once complete",
-        ["InvokeBashTarCommand.cs"] = "the archive and extracted members: final products, each written in one pass",
+        ["TarCreate.cs"] = "the archive: a final product, written in one pass",
+        ["TarExtract.cs"] = "the extracted members: final products, each written in one pass",
         ["BashFdTable.cs"] = "`exec N<>file`: reader and writer share ONE FileStream position, as one descriptor does, flushed per write; `>`/`>>` descriptors use OpenText",
     };
 
