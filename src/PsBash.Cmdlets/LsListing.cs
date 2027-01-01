@@ -384,6 +384,7 @@ internal sealed class LsListing
         {
             if (FileSystemHelpers.IsPipelineStop(ex)) throw;
             FileSystemHelpers.WriteBashError(_cmdlet, $"ls: cannot open directory '{display}': {ex.Message}");
+            FileSystemHelpers.SetLastExitCode(_cmdlet, 2);   // now, not at the end: a reader that stops ls skips the end
             HadError = true;
             return;
         }
