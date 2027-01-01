@@ -62,7 +62,7 @@ public class ShellSignalRoutingGuardTests
         ["InvokeBashBashCommand.cs"] = "kills only its own nested-shell child on Stop; the pid lookup reads a parent",
         ["WindowsFileLockers.cs"] = "ends only powershell.exe 5.1 compat sessions this process spawned",
         ["JobProcess.Posix.cs"] = "a background job's own process group (the job table's child)",
-        ["IpcWorker.cs"] = "retires a wedged/obsolete host after ownership checks (host-lifecycle-contract.md)",
+        ["HostConnector.cs"] = "retires a wedged/obsolete host after ownership checks (host-lifecycle-contract.md)",
         ["PendingHostSpawn.cs"] = "kills a host spawn that never came up (host-lifecycle-contract.md)",
         ["WindowsHostSpawn.cs"] = "its own spawn's thread/handles during host start",
         ["HostCommands.cs"] = "the launcher's explicit `ps-bash host kill` admin command",

@@ -99,7 +99,7 @@ public class ProcessEnvironmentWriteGuardTests
     [Fact]
     public void IpcWorker_HandsANestedDaemonItsIdleWindowAsAnArgument()
     {
-        var text = File.ReadAllText(Path.Combine(RepoRoot(), "src", "PsBash.Core", "Runtime", "IpcWorker.cs"));
+        var text = File.ReadAllText(Path.Combine(RepoRoot(), "src", "PsBash.Core", "Runtime", "Ipc", "HostConnector.cs"));
         Assert.Contains("HostIdleWindow.NestedHostArgument(", text);
         Assert.DoesNotContain("SetEnvironmentVariable", text);
     }

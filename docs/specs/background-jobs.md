@@ -326,7 +326,7 @@ a check is left alone ("Unsafe to touch"). `ps-bash host reap` runs it on demand
 - Job hosts are spawned through `WindowsHostSpawn` on Windows (explicit handle list). Never
   `Process.Start` for a long-lived child (documented leak: pipe-inheritance hang).
 - Host stdio of a job host is redirected to pipes owned by the daemon and drained to null, exactly as
-  `IpcWorker.SpawnAndWaitAsync` does for daemons; job I/O travels on the framed IPC connection, not on
+  `HostConnector.SpawnAndWaitAsync` does for daemons; job I/O travels on the framed IPC connection, not on
   the process's stdio.
 - The daemon's listening sockets and the launcher's std handles must be CLOEXEC / non-inheritable at
   spawn time; a test spawns a job and asserts the job host holds none of them.
@@ -514,7 +514,7 @@ Known gaps / not done:
   (Windows; `BackgroundJobProcessTests`), 10 short jobs are all reaped, and a recorded identity does not match a
   different process on the same pid (`JobProcessTests`). Not written: a 100-job soak and the POSIX hard kill.
 - Phase 6 is IMPLEMENTED in a simpler shape than §4.2: `HostServer` execution lease, `ExecBusyExitCode` (76)
-  before STARTED, launcher spill to `-x<k>` slot endpoints (`IpcWorker.YieldToAnotherSlotAsync`), nested
+  before STARTED, launcher spill to `-x<k>` slot endpoints (`ExecutorSlots.YieldToAnotherSlotAsync`), nested
   launchers detected by `ProcessAncestry.IsDescendantOf`. `_globalExecGate` and the nested-host machinery
   are removed. NOT done: the hub/ACQUIRE broker, executor scrubbing/leasing, and the POSIX hard-kill test.
 
