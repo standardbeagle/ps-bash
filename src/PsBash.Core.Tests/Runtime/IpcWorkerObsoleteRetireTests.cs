@@ -149,7 +149,7 @@ public sealed class IpcWorkerObsoleteRetireTests
         /// <summary>A sidecar that names <paramref name="process"/>, or this one, which the kill step leaves alone.</summary>
         public void WriteSidecar(Process? process = null) => new HostMetadata(
             Pid: process?.Id ?? Environment.ProcessId,
-            ExecutablePath: process?.MainModule?.FileName ?? Environment.ProcessPath ?? "<unknown>",
+            ExecutablePath: (process is null ? Environment.ProcessPath : process.MainModule?.FileName) ?? "<unknown>",
             ProtocolVersion: HostProtocol.ProtocolVersion - 1,
             BuildIdentity: "0.0.1+another",
             TransportScheme: "unix",
@@ -264,6 +264,8 @@ public sealed class IpcWorkerObsoleteRetireTests
             : new ProcessStartInfo("sleep", "3600") { UseShellExecute = false })!;   // what the launcher would kill
         try
         {
+            // Windows names no main module for a process that has only just started; the sidecar would name another program.
+            Assert.True(SpinWait.SpinUntil(() => { hostProcess.Refresh(); return hostProcess.MainModule is not null; }, HangGuard.Limit));
             old.WriteSidecar(hostProcess);
             using var env = ProcessEnv.Set(IpcTransportFactory.EndpointEnvVar, "unix:" + baseEndpoint);
             using var cts = new CancellationTokenSource(HangGuard.Limit);
