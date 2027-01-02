@@ -7,7 +7,9 @@
 //   - the launcher first asks for the host's execution lease (HostRetire): only an idle host gives it (`claim`), and only a
 //     host whose lease we hold is told to shut down (`shutDown`);
 //   - a busy host refuses, and the launcher goes to the next slot (`spill`). It never sends its own command to the old host,
-//     not even to be refused: the host could be idle by then, and an older protocol reads the command as other text.
+//     not even to be refused: the host could be idle by then, and an older protocol reads the command as other text;
+//   - a host that does not confirm the shutdown is not taken for a retired one. Its lease goes back (`letGo`), somebody's command
+//     may start there at once, and the launcher goes to the next slot without another shutdown or a kill.
 // The variants each lack one of these and must break.
 //
 // Not in the model: a host that does not answer the claim within 10 s (it is asked to shut down and then killed, as a stuck one);
@@ -35,8 +37,13 @@ machine "OldHost" {
         requires "l is Looking" bound=#true
         effect instance="l" from="Looking" to="Holding"
     }
-    action "shutDown" environment=#true description="Claim.RetireAsync, then a new host in its place" {
+    action "shutDown" environment=#true description="Claim.RetireAsync: Retired, then a new host in its place" {
         move from="Claimed" to="Gone"
+        roles "launcher"
+        effect instance="l" from="Holding" to="Ready"
+    }
+    action "letGo" environment=#true description="Claim.RetireAsync: ShutdownUnconfirmed, the next slot" {
+        move from="Claimed" to="Idle"
         roles "launcher"
         effect instance="l" from="Holding" to="Ready"
     }
@@ -67,6 +74,7 @@ machine "Launcher" {
     state "Holding" observe="it holds the old host's lease"
     state "Ready" observe="a host of its own release serves the slot it settled on"
     state "Done" terminal=#true observe="its command ran on a host of its own release"
+    state "Replacing" observe="it takes the old host for retired: it waits for the listener to go, then kills the process"
     state "SentToOldHost" observe="its command is on the way to the old host"
     state "RanOnOldHost" observe="its command ran on the old host"
     instance "l"
@@ -89,6 +97,24 @@ variant "shut-down-without-a-claim" expect="nobodys-command-is-interrupted" desc
     add "Launcher" {
         action "replace" environment=#true {
             move from="Looking" to="Ready"
+            roles "launcher"
+            requires "h in (Idle, Busy)" bound=#true
+            effect instance="h" from="Idle" to="Gone"
+            effect instance="h" from="Busy" to="Gone"
+            effect instance="c" from="Running" to="Interrupted"
+        }
+    }
+}
+
+variant "unconfirmed-counts-as-retired" expect="nobodys-command-is-interrupted" description="a shutdown that got no answer is taken for a retired host" {
+    add "Launcher" {
+        action "loseTheClaim" environment=#true {
+            move from="Holding" to="Replacing"
+            roles "launcher"
+            effect instance="h" from="Claimed" to="Idle"
+        }
+        action "kill" environment=#true {
+            move from="Replacing" to="Ready"
             roles "launcher"
             requires "h in (Idle, Busy)" bound=#true
             effect instance="h" from="Idle" to="Gone"

@@ -23,6 +23,11 @@ still in. It now prints `cd: nope: No such file or directory` and sets the statu
 another host, the end of the first host could end the command with `host process exited` and status 125. If the host that ran the command
 ended, ps-bash could miss it and wait on.
 
+**An old host that does not answer a shutdown is left alone.** After an update, ps-bash asks an idle host of the old version to shut down.
+If that host did not answer, ps-bash killed it a few seconds later, along with any command that had started on it in the meantime (exit
+125). It now uses another host and leaves the old one running. `ps-bash host drain` tries such a host again until its deadline, then
+reports it as `unresponsive` and no longer as `retired`.
+
 ## v0.15.19
 
 **An install for all users on Windows.** `install.ps1 -AllUsers`, run as administrator, installs ps-bash under Program Files and adds it to
