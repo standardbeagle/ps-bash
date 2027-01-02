@@ -8,6 +8,9 @@ https://github.com/standardbeagle/ps-bash/releases
 
 ## Unreleased
 
+**A command no longer goes to another build's host that was just starting.** ps-bash waited for such a host and then used it without checking
+its build. This could happen right after a rebuild of the same version. The host is now replaced if it is idle, and left alone if it is busy.
+
 **A command that times out no longer ends the host under another command.** With `PSBASH_TIMEOUT` set, a command that timed out on an
 overloaded machine could end the shared host, and a command that somebody else ran on it stopped with exit 125. ps-bash now ends a host
 only when it gives no answer for 10 seconds and does no work in that time. With a host that really hangs, the exit 124 comes 10 to 40
