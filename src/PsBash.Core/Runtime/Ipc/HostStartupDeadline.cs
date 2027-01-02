@@ -10,6 +10,8 @@ namespace PsBash.Core.Runtime.Ipc;
 /// first). Without this a correct-but-slow cold start on a loaded machine (runspace init + module import compete
 /// for every core) failed at the fixed deadline: "ps-bash-host did not accept connections within 15s", exit 125,
 /// in a differential run whose oracle sets <c>PSBASH_TIMEOUT=15</c>, which the startup timeout inherits.
+/// <para>A launcher that asks a silent host for its lease keeps the same clock (HostConnector.TryClaimUnlessStuckAsync).
+/// That host may have run for hours, so the clock starts at the CPU time it has by then and asks for a minimum advance.</para>
 /// </summary>
 internal sealed class HostStartupDeadline
 {
@@ -18,11 +20,19 @@ internal sealed class HostStartupDeadline
 
     private readonly TimeSpan _window;
     private readonly Func<DateTime> _now;
+    private readonly TimeSpan _minCpuAdvance;
     private DateTime _deadline;
     private TimeSpan _cpuAtLastCheckpoint;
 
-    public HostStartupDeadline(TimeSpan window, Func<DateTime>? utcNow = null)
+    /// <param name="window">How long one window is.</param>
+    /// <param name="utcNow">The clock; null is the system's.</param>
+    /// <param name="cpuAtStart">CPU time the host had used when the wait began: zero for one that is starting.</param>
+    /// <param name="minCpuAdvance">The least CPU time in one window that counts as work: by default any.</param>
+    public HostStartupDeadline(
+        TimeSpan window, Func<DateTime>? utcNow = null, TimeSpan cpuAtStart = default, TimeSpan minCpuAdvance = default)
     {
+        _cpuAtLastCheckpoint = cpuAtStart;
+        _minCpuAdvance = minCpuAdvance > TimeSpan.Zero ? minCpuAdvance : TimeSpan.FromTicks(1);
         _window = window;
         _now = utcNow ?? (static () => DateTime.UtcNow);
         _deadline = _now() + window;
@@ -39,7 +49,7 @@ internal sealed class HostStartupDeadline
     public bool Continue(Func<TimeSpan?> hostCpu)
     {
         if (_now() < _deadline) return true;
-        if (Extensions >= MaxExtensions || hostCpu() is not { } cpu || cpu <= _cpuAtLastCheckpoint) return false;
+        if (Extensions >= MaxExtensions || hostCpu() is not { } cpu || cpu - _cpuAtLastCheckpoint < _minCpuAdvance) return false;
         _cpuAtLastCheckpoint = cpu;
         Extensions++;
         _deadline = _now() + _window;
