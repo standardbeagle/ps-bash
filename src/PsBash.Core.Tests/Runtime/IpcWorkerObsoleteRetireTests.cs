@@ -147,9 +147,9 @@ public sealed class IpcWorkerObsoleteRetireTests
         }
 
         /// <summary>A sidecar that names <paramref name="process"/>, or this one, which the kill step leaves alone.</summary>
-        public void WriteSidecar(Process? process = null) => new HostMetadata(
-            Pid: process?.Id ?? Environment.ProcessId,
-            ExecutablePath: (process is null ? Environment.ProcessPath : process.MainModule?.FileName) ?? "<unknown>",
+        public void WriteSidecar(HostProcess? process = null) => new HostMetadata(
+            Pid: process?.Pid ?? Environment.ProcessId,
+            ExecutablePath: process?.Program ?? Environment.ProcessPath ?? "<unknown>",
             ProtocolVersion: HostProtocol.ProtocolVersion - 1,
             BuildIdentity: "0.0.1+another",
             TransportScheme: "unix",
@@ -173,18 +173,6 @@ public sealed class IpcWorkerObsoleteRetireTests
     private static string Slot(string baseEndpoint, int slot) => IpcTransportFactory.ResolveSlotEndpoint("unix", baseEndpoint, slot).Endpoint;
 
     private static string MissingBinary => Path.Combine(Path.GetTempPath(), "ps-bash", "no-such-ps-bash-host");
-
-    /// <summary>A process for a sidecar or a spawn record to name: what the launcher would kill. Kill it in the end.</summary>
-    private static Process StartHostProcess() => Process.Start(OperatingSystem.IsWindows()
-        ? new ProcessStartInfo("ping", "-n 3600 127.0.0.1") { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, StandardOutputEncoding = Encoding.UTF8 }
-        : new ProcessStartInfo("sleep", "3600") { UseShellExecute = false })!;
-
-    private static void WriteSidecarNaming(Process hostProcess, ScriptedHost host)
-    {
-        // Windows names no main module for a process that has only just started; the sidecar would name another program.
-        Assert.True(SpinWait.SpinUntil(() => { hostProcess.Refresh(); return hostProcess.MainModule is not null; }, HangGuard.Limit));
-        host.WriteSidecar(hostProcess);
-    }
 
     private static async Task AssertFinishesUndisturbed(ScriptedHost host, Task<(int Exit, string Output)> longCommand)
     {
@@ -271,31 +259,24 @@ public sealed class IpcWorkerObsoleteRetireTests
         await using var next = new ScriptedHost(Slot(baseEndpoint, 1), HostProtocol.HealthPayload);
         await old.StartAsync();
         await next.StartAsync();
-        using var hostProcess = StartHostProcess();
-        try
-        {
-            WriteSidecarNaming(hostProcess, old);
-            using var env = ProcessEnv.Set(IpcTransportFactory.EndpointEnvVar, "unix:" + baseEndpoint);
-            using var cts = new CancellationTokenSource(HangGuard.Limit);
+        using var hostProcess = new HostProcess();   // what the launcher would kill
+        old.WriteSidecar(hostProcess);
+        using var env = ProcessEnv.Set(IpcTransportFactory.EndpointEnvVar, "unix:" + baseEndpoint);
+        using var cts = new CancellationTokenSource(HangGuard.Limit);
 
-            var starting = IpcWorker.StartAsync(MissingBinary, lifetime: Lifetime.Daemon, ct: cts.Token);
-            if (await Task.WhenAny(starting, old.ClaimEnded.Task).WaitAsync(HangGuard.Limit) == starting) await starting;   // its error
-            await old.ClaimEnded.Task.WaitAsync(HangGuard.Limit);
-            var longCommand = await old.StartLongCommandAsync();
-            await using var launcher = await starting;
+        var starting = IpcWorker.StartAsync(MissingBinary, lifetime: Lifetime.Daemon, ct: cts.Token);
+        if (await Task.WhenAny(starting, old.ClaimEnded.Task).WaitAsync(HangGuard.Limit) == starting) await starting;   // its error
+        await old.ClaimEnded.Task.WaitAsync(HangGuard.Limit);
+        var longCommand = await old.StartLongCommandAsync();
+        await using var launcher = await starting;
 
-            Assert.Equal(next.Endpoint, launcher.Endpoint);
-            Assert.Equal(1, old.UnansweredShutdowns);
-            Assert.False(hostProcess.HasExited, "the host was killed under somebody's command");
-            Assert.NotNull(HostMetadata.TryRead("unix", baseEndpoint));
-            await using (await new UnixSocketTransport(baseEndpoint).ConnectAsync(cts.Token)) { }   // still at its endpoint
-            old.FinishLongCommand();
-            Assert.Equal(0, (await longCommand.WaitAsync(HangGuard.Limit)).Exit);
-        }
-        finally
-        {
-            try { hostProcess.Kill(); } catch (InvalidOperationException) { }
-        }
+        Assert.Equal(next.Endpoint, launcher.Endpoint);
+        Assert.Equal(1, old.UnansweredShutdowns);
+        Assert.False(hostProcess.HasExited, "the host was killed under somebody's command");
+        Assert.NotNull(HostMetadata.TryRead("unix", baseEndpoint));
+        await using (await new UnixSocketTransport(baseEndpoint).ConnectAsync(cts.Token)) { }   // still at its endpoint
+        old.FinishLongCommand();
+        Assert.Equal(0, (await longCommand.WaitAsync(HangGuard.Limit)).Exit);
     }
 
     // Slot 0 runs our build; every other slot, and the overflow slot of our ticket, a busy host of another release.
@@ -366,14 +347,14 @@ public sealed class IpcWorkerObsoleteRetireTests
         await using var next = new ScriptedHost(Slot(baseEndpoint, 1), HostProtocol.HealthPayload);
         await old.StartAsync();
         await next.StartAsync();
-        using var hostProcess = StartHostProcess();
+        using var hostProcess = new HostProcess();   // what the launcher would kill
         try
         {
-            WriteSidecarNaming(hostProcess, old);
-            PendingHostSpawn.Record(baseEndpoint, hostProcess);
+            old.WriteSidecar(hostProcess);
+            using (var process = Process.GetProcessById(hostProcess.Pid)) PendingHostSpawn.Record(baseEndpoint, process);
             var startupWindow = TimeSpan.FromMilliseconds(100);
             var windowEnd = new DateTime(PendingHostSpawn.TryRead(baseEndpoint)!.Value.StartTimeUtcTicks, DateTimeKind.Utc) + startupWindow;
-            Assert.True(SpinWait.SpinUntil(() => DateTime.UtcNow > windowEnd, HangGuard.Limit));
+            Assert.True(HangGuard.SpinUntil(() => DateTime.UtcNow > windowEnd));
             var longCommand = await old.StartLongCommandAsync();
             old.Unanswered = 3;   // the first look, and the two under the spawn lock
             using var env = ProcessEnv.Set(IpcTransportFactory.EndpointEnvVar, "unix:" + baseEndpoint);
@@ -387,11 +368,7 @@ public sealed class IpcWorkerObsoleteRetireTests
             Assert.Null(PendingHostSpawn.TryRead(baseEndpoint));
             await AssertFinishesUndisturbed(old, longCommand);
         }
-        finally
-        {
-            PendingHostSpawn.Clear(baseEndpoint);
-            try { hostProcess.Kill(); } catch (InvalidOperationException) { }
-        }
+        finally { PendingHostSpawn.Clear(baseEndpoint); }
     }
 
     // A host removes its spawn record once it listens, and may still be warming up for long after that.

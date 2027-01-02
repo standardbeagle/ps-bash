@@ -28,6 +28,10 @@ descriptors 3 and up.
 **A failed `cd` in module mode is a failure.** After `Import-Module PsBash`, `cd nope && rm x` went on and removed `x` from the folder it was
 still in. It now prints `cd: nope: No such file or directory` and sets the status to 1 and `$?` to false, as `cd` in ps-bash does.
 
+**A command that moved to another host is no longer ended by the first one.** When the session's host was busy and the command ran on
+another host, the end of the first host could end the command with `host process exited` and status 125. If the host that ran the command
+ended, ps-bash could miss it and wait on.
+
 **An old host that does not answer a shutdown is left alone.** After an update, ps-bash asks an idle host of the old version to shut down.
 If that host did not answer, ps-bash killed it a few seconds later, along with any command that had started on it in the meantime (exit
 125). It now uses another host and leaves the old one running. `ps-bash host drain` tries such a host again until its deadline, then

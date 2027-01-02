@@ -28,6 +28,12 @@ public sealed class IpcWorkerExecutorSlotTests
         public int Commands;
         /// <summary>Completes when this host has received its second command (a retry), so tests wait on the event, not the clock.</summary>
         public readonly TaskCompletionSource SecondCommand = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        /// <summary>Completes when this host has acknowledged the start of a command.</summary>
+        public readonly TaskCompletionSource Started = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        /// <summary>A started command ends once this completes; at once by default.</summary>
+        public Task MayFinish = Task.CompletedTask;
+        /// <summary>Runs before a health request is answered.</summary>
+        public Action? OnHealthRequest;
         public string Endpoint { get; }
 
         public SlotHost(string endpoint, bool busy)
@@ -66,11 +72,14 @@ public sealed class IpcWorkerExecutorSlotTests
                         return;
                     }
                     await HostProtocol.WriteStartedAsync(stream, _cts.Token);
+                    Started.TrySetResult();
+                    await MayFinish.WaitAsync(_cts.Token);
                     await HostProtocol.WriteResponseLineAsync(stream, "ran-on-" + Path.GetFileName(Endpoint), _cts.Token);
                     await HostProtocol.WriteExitAsync(stream, 0, _cts.Token);
                 }
                 else
                 {
+                    OnHealthRequest?.Invoke();
                     await HostProtocol.WriteResponseLineAsync(stream, HostProtocol.HealthPayload, _cts.Token);
                     await HostProtocol.WriteExitAsync(stream, 0, _cts.Token);
                 }
@@ -163,6 +172,93 @@ public sealed class IpcWorkerExecutorSlotTests
         Assert.Equal(1, busy.Commands);  // one refusal, no back-off retries on the slot that waits on us
         Assert.Equal(1, free.Commands);
         Assert.Equal(1, worker.SlotForTest);
+    }
+
+    private static void WriteSidecar(HostProcess process, string endpoint) => Assert.True(new HostMetadata(
+        Pid: process.Pid,
+        ExecutablePath: process.Program,
+        ProtocolVersion: HostProtocol.ProtocolVersion,
+        BuildIdentity: HostProtocol.BuildIdentityFor(process.Program),
+        TransportScheme: "unix",
+        Endpoint: endpoint,
+        StartedAt: DateTimeOffset.UtcNow,
+        Owner: Environment.UserName).Write("unix", endpoint));
+
+    // REGRESSION: the launcher kept the pid of the slot it left, when it found the host at the next slot by a health
+    // request. Its watchdog then watched the first slot's host, and that host's end was reported as the end of ours
+    // (exit 125) while our command was running.
+    [Fact]
+    public async Task MovedToASlotFoundByTheHealthRequest_TheFirstSlotsHostEnds_OurCommandFinishes()
+    {
+        var baseEndpoint = NewBase();
+        using var firstProcess = new HostProcess();
+        await using var busy = new SlotHost(baseEndpoint, busy: true);
+        var mayFinish = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var free = new SlotHost(IpcTransportFactory.ResolveSlotEndpoint("unix", baseEndpoint, 1).Endpoint, busy: false)
+            { MayFinish = mayFinish.Task };
+        await busy.StartAsync();
+        await free.StartAsync();
+        WriteSidecar(firstProcess, baseEndpoint);
+        try
+        {
+            using var cts = new CancellationTokenSource(HangGuard.Limit);
+            var output = await WithEnv([("PSBASH_EXEC_SPILL_MS", "0"), (IpcTransportFactory.EndpointEnvVar, "unix:" + baseEndpoint)], async () =>
+            {
+                await using var worker = await IpcWorker.StartAsync(firstProcess.Program, lifetime: Lifetime.Daemon, ct: cts.Token);
+                var query = worker.QueryAsync("echo x", cts.Token);
+                await Task.WhenAny(free.Started.Task, query).WaitAsync(HangGuard.Limit);
+                firstProcess.End();
+                // A watchdog on the wrong process ends the query here. One on the right process gives nothing to wait for.
+                await Task.WhenAny(query, Task.Delay(500));
+                mayFinish.SetResult();
+                return await query;
+            });
+
+            Assert.Contains("ran-on-" + Path.GetFileName(free.Endpoint), output);
+            Assert.Equal(1, busy.Commands);
+            Assert.Equal(1, free.Commands);
+        }
+        finally { HostMetadata.Remove("unix", baseEndpoint); }
+    }
+
+    // The other half: the end of the host that does run our command is seen. Its sidecar appears only after the launcher
+    // looked for one, as when another launcher has just started it, so the health request finds it and not the sidecar.
+    [Fact]
+    public async Task MovedToASlotFoundByTheHealthRequest_ItsHostEnds_TheLauncherReportsThatHost()
+    {
+        var baseEndpoint = NewBase();
+        using var firstProcess = new HostProcess();
+        using var secondProcess = new HostProcess();
+        await using var busy = new SlotHost(baseEndpoint, busy: true);
+        var never = new TaskCompletionSource();
+        await using var free = new SlotHost(IpcTransportFactory.ResolveSlotEndpoint("unix", baseEndpoint, 1).Endpoint, busy: false)
+            { MayFinish = never.Task };
+        free.OnHealthRequest = () => WriteSidecar(secondProcess, free.Endpoint);
+        await busy.StartAsync();
+        await free.StartAsync();
+        WriteSidecar(firstProcess, baseEndpoint);
+        try
+        {
+            using var cts = new CancellationTokenSource(HangGuard.Limit);
+            var error = await WithEnv([("PSBASH_EXEC_SPILL_MS", "0"), (IpcTransportFactory.EndpointEnvVar, "unix:" + baseEndpoint)], async () =>
+            {
+                await using var worker = await IpcWorker.StartAsync(firstProcess.Program, lifetime: Lifetime.Daemon, ct: cts.Token);
+                var query = worker.QueryAsync("echo x", cts.Token);
+                await Task.WhenAny(free.Started.Task, query).WaitAsync(HangGuard.Limit);
+                secondProcess.End();
+                // With the fault nothing ends the query. The first process's end then does, and the message names it.
+                await Task.WhenAny(query, Task.Delay(TimeSpan.FromSeconds(10)));
+                firstProcess.End();
+                return await Assert.ThrowsAsync<IOException>(() => query);
+            });
+
+            Assert.Contains($"host process (pid {secondProcess.Pid}) exited", error.Message);
+        }
+        finally
+        {
+            HostMetadata.Remove("unix", baseEndpoint);
+            HostMetadata.Remove("unix", free.Endpoint);
+        }
     }
 
     private static async Task<T> WithEnv<T>((string Name, string Value)[] vars, Func<Task<T>> body)
