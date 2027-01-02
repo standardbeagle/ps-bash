@@ -49,6 +49,8 @@ public sealed class IpcWorkerObsoleteRetireTests
         public readonly ConcurrentQueue<string> Commands = new();
         /// <summary>Connections closed without an answer before the host speaks, as while it is not up yet.</summary>
         public int Unanswered;
+        /// <summary>Health requests answered with "starting" before the host is healthy.</summary>
+        public int StartingAnswers;
         public volatile bool ShutdownRequested;
         /// <summary>It reads a shutdown request and neither answers it nor shuts down.</summary>
         public bool NeverAnswersShutdown;
@@ -124,6 +126,10 @@ public sealed class IpcWorkerObsoleteRetireTests
                         _finish.TrySetException(new IOException("the host was shut down"));
                         await HostProtocol.WriteResponseLineAsync(stream, HostProtocol.ShutdownAcceptedPayload, _cts.Token);
                         break;
+                    case Mode.Health when Interlocked.Decrement(ref StartingAnswers) >= 0:
+                        await HostProtocol.WriteResponseLineAsync(stream, HostProtocol.HealthStartingPayload, _cts.Token);
+                        await HostProtocol.WriteExitAsync(stream, HostProtocol.HealthStartingExitCode, _cts.Token);
+                        return;
                     default:
                         await HostProtocol.WriteResponseLineAsync(stream, payload, _cts.Token);
                         break;
@@ -149,10 +155,10 @@ public sealed class IpcWorkerObsoleteRetireTests
         }
 
         /// <summary>A sidecar that names <paramref name="process"/>, or this one, which the kill step leaves alone.</summary>
-        public void WriteSidecar(Process? process = null) => new HostMetadata(
-            Pid: process?.Id ?? Environment.ProcessId,
-            ExecutablePath: (process is null ? Environment.ProcessPath : process.MainModule?.FileName) ?? "<unknown>",
-            ProtocolVersion: HostProtocol.ProtocolVersion - 1,
+        public void WriteSidecar(HostProcess? process = null, int protocol = HostProtocol.ProtocolVersion - 1) => new HostMetadata(
+            Pid: process?.Pid ?? Environment.ProcessId,
+            ExecutablePath: process?.Program ?? Environment.ProcessPath ?? "<unknown>",
+            ProtocolVersion: protocol,
             BuildIdentity: "0.0.1+another",
             TransportScheme: "unix",
             Endpoint: endpoint,
@@ -254,6 +260,30 @@ public sealed class IpcWorkerObsoleteRetireTests
         Assert.Equal([HostRetire.HoldBody], old.Commands);
     }
 
+    // A rebuild of the same version answers our payload; only its sidecar tells it from our build.
+    // REGRESSION: a host first seen starting was used as soon as it was healthy, without a look at its sidecar.
+    [Fact]
+    public async Task HostOfAnotherBuild_SeenStarting_IsRetired_NeverGetsOurCommand()
+    {
+        await using var old = new ScriptedHost(NewBase(), HostProtocol.HealthPayload) { StartingAnswers = 2 };   // the first probe, and one while we wait
+        await old.StartAsync();
+        old.WriteSidecar(protocol: HostProtocol.ProtocolVersion);
+        using var env = ProcessEnv.Set(IpcTransportFactory.EndpointEnvVar, "unix:" + old.Endpoint);
+        using var cts = new CancellationTokenSource(HangGuard.Limit);
+
+        var ex = await Record.ExceptionAsync(async () =>
+        {
+            await using var launcher = await IpcWorker.StartAsync(MissingBinary, lifetime: Lifetime.Daemon, ct: cts.Token);
+            await launcher.QueryAsync("our command", cts.Token);
+        });
+
+        Assert.Equal([HostRetire.HoldBody], old.Commands);   // the claim, and never our command
+        Assert.True(old.StartingAnswers < 0, "the host was never seen healthy after starting");
+        Assert.True(old.ShutdownRequested);
+        // The replacement binary does not exist, so the start fails after the old host was retired.
+        Assert.Contains("binary not found", Assert.IsType<HostUnavailableException>(ex).Message);
+    }
+
     // REGRESSION: the launcher took a shutdown that got no answer for a retired host. It waited 5 s for the listener to go,
     // then killed the process, with the command somebody had started on it meanwhile.
     [Fact]
@@ -264,35 +294,24 @@ public sealed class IpcWorkerObsoleteRetireTests
         await using var next = new ScriptedHost(Slot(baseEndpoint, 1), HostProtocol.HealthPayload);
         await old.StartAsync();
         await next.StartAsync();
-        using var hostProcess = Process.Start(OperatingSystem.IsWindows()
-            ? new ProcessStartInfo("ping", "-n 3600 127.0.0.1") { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, StandardOutputEncoding = Encoding.UTF8 }
-            : new ProcessStartInfo("sleep", "3600") { UseShellExecute = false })!;   // what the launcher would kill
-        try
-        {
-            // Windows names no main module for a process that has only just started; the sidecar would name another program.
-            Assert.True(SpinWait.SpinUntil(() => { hostProcess.Refresh(); return hostProcess.MainModule is not null; }, HangGuard.Limit));
-            old.WriteSidecar(hostProcess);
-            using var env = ProcessEnv.Set(IpcTransportFactory.EndpointEnvVar, "unix:" + baseEndpoint);
-            using var cts = new CancellationTokenSource(HangGuard.Limit);
+        using var hostProcess = new HostProcess();   // what the launcher would kill
+        old.WriteSidecar(hostProcess);
+        using var env = ProcessEnv.Set(IpcTransportFactory.EndpointEnvVar, "unix:" + baseEndpoint);
+        using var cts = new CancellationTokenSource(HangGuard.Limit);
 
-            var starting = IpcWorker.StartAsync(MissingBinary, lifetime: Lifetime.Daemon, ct: cts.Token);
-            if (await Task.WhenAny(starting, old.ClaimEnded.Task).WaitAsync(HangGuard.Limit) == starting) await starting;   // its error
-            await old.ClaimEnded.Task.WaitAsync(HangGuard.Limit);
-            var longCommand = await old.StartLongCommandAsync();
-            await using var launcher = await starting;
+        var starting = IpcWorker.StartAsync(MissingBinary, lifetime: Lifetime.Daemon, ct: cts.Token);
+        if (await Task.WhenAny(starting, old.ClaimEnded.Task).WaitAsync(HangGuard.Limit) == starting) await starting;   // its error
+        await old.ClaimEnded.Task.WaitAsync(HangGuard.Limit);
+        var longCommand = await old.StartLongCommandAsync();
+        await using var launcher = await starting;
 
-            Assert.Equal(next.Endpoint, launcher.Endpoint);
-            Assert.Equal(1, old.UnansweredShutdowns);
-            Assert.False(hostProcess.HasExited, "the host was killed under somebody's command");
-            Assert.NotNull(HostMetadata.TryRead("unix", baseEndpoint));
-            await using (await new UnixSocketTransport(baseEndpoint).ConnectAsync(cts.Token)) { }   // still at its endpoint
-            old.FinishLongCommand();
-            Assert.Equal(0, (await longCommand.WaitAsync(HangGuard.Limit)).Exit);
-        }
-        finally
-        {
-            try { hostProcess.Kill(); } catch (InvalidOperationException) { }
-        }
+        Assert.Equal(next.Endpoint, launcher.Endpoint);
+        Assert.Equal(1, old.UnansweredShutdowns);
+        Assert.False(hostProcess.HasExited, "the host was killed under somebody's command");
+        Assert.NotNull(HostMetadata.TryRead("unix", baseEndpoint));
+        await using (await new UnixSocketTransport(baseEndpoint).ConnectAsync(cts.Token)) { }   // still at its endpoint
+        old.FinishLongCommand();
+        Assert.Equal(0, (await longCommand.WaitAsync(HangGuard.Limit)).Exit);
     }
 
     // Slot 0 runs our build; every other slot, and the overflow slot of our ticket, a busy host of another release.

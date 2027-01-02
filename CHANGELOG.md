@@ -8,6 +8,9 @@ https://github.com/standardbeagle/ps-bash/releases
 
 ## Unreleased
 
+**A command no longer goes to another build's host that was just starting.** ps-bash waited for such a host and then used it without checking
+its build. This could happen right after a rebuild of the same version. The host is now replaced if it is idle, and left alone if it is busy.
+
 **A command that times out no longer ends the host under another command.** With `PSBASH_TIMEOUT` set, a command that timed out on an
 overloaded machine could end the shared host, and a command that somebody else ran on it stopped with exit 125. ps-bash now ends a host
 only when it gives no answer for 10 seconds and does no work in that time. With a host that really hangs, the exit 124 comes 10 to 40
@@ -28,6 +31,10 @@ still in. It now prints `cd: nope: No such file or directory` and sets the statu
 when that host had no metadata file. After this update each host of an earlier build is replaced once it is idle; one that runs a command
 finishes it first. `ps-bash` and the `ps-bash-host` beside it must be of one build: a mixed pair no longer runs commands. With
 `PSBASH_PER_INVOCATION=1` the message says so at once; otherwise the start fails after the startup timeout.
+
+**A command that moved to another host is no longer ended by the first one.** When the session's host was busy and the command ran on
+another host, the end of the first host could end the command with `host process exited` and status 125. If the host that ran the command
+ended, ps-bash could miss it and wait on.
 
 **An old host that does not answer a shutdown is left alone.** After an update, ps-bash asks an idle host of the old version to shut down.
 If that host did not answer, ps-bash killed it a few seconds later, along with any command that had started on it in the meantime (exit
