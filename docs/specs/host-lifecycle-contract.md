@@ -332,7 +332,7 @@ higher-risk action and is allowed only when all of these are true:
 
 - The metadata owner matches the current user.
 - The pid is alive and still resolves to the recorded executable path.
-- The host is obsolete or wedged and cannot complete a graceful shutdown request.
+- The host is obsolete and cannot complete a graceful shutdown request, or it is stuck (below).
 - The cleanup code owns the replacement attempt under the lifecycle lock.
 
 If any identity or executable check is inconclusive, the process is unsafe to
@@ -400,6 +400,30 @@ with exit 125. After that was fixed, the launcher still did so to every host of
 another release, because only a rebuild of the same version answers our payload.
 Later still, a shutdown request that failed or timed out counted as a retired
 host: the launcher waited 5 s and killed it with the command started since.
+
+## When a host counts as stuck
+
+A missed health look only raises suspicion: an overloaded machine, or the command the host runs, can keep it from answering
+within 750 ms. Whether a recorded host is stuck is decided in one place, `HostConnector.TryClaimUnlessStuckAsync`, under
+the spawn lock and before anything of the host is ended or unlinked. It claims the host's lease as above:
+
+- The host answers BUSY, or STARTED: it is alive. After a timed-out call the claim is released, and the host, its socket and
+  its sidecar stay. A launcher that came to replace the host goes to the next slot past a busy one and retires an
+  idle one through the claim.
+- It says neither for a whole window (`HostRetire.AnswerTimeout`, 10 s), and its process used less than 100 ms of CPU time
+  in it: it is stuck. The process is ended, if the sidecar proves that it is ours, and the socket and the sidecar are removed.
+- It says neither but did use CPU time: it is asked for another window, at most `HostStartupDeadline.MaxExtensions` (3)
+  times. A host that gives no answer in all four (about 40 s) spins, and counts as stuck.
+- No live process of ours is recorded: there is nothing to watch, and one claim without an answer is enough.
+
+This is asked by a launcher whose call timed out or lost its connection (`RetireIfUnresponsiveAsync`), after two missed
+looks, and by one about to replace a recorded host that answers no health request (`SpawnOrReplaceHostAsync`). The latter
+looks once more at a host it found stuck, and goes to the next slot if it answers by then. The price: with a host that
+really hangs, the exit 124 comes 10 to 40 s later, and the spawn lock is held for that time.
+
+REGRESSION: two missed looks were enough. On an overloaded machine, a launcher whose own call timed out ended the host with
+somebody else's command on it (exit 125). Model: `models/races/host-reuse.kdl`, variant `wedged-under-a-command`. Tests:
+`IpcWorkerTimeoutTests`.
 
 ## Concurrency
 

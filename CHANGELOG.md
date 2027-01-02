@@ -8,6 +8,11 @@ https://github.com/standardbeagle/ps-bash/releases
 
 ## Unreleased
 
+**A command that times out no longer ends the host under another command.** With `PSBASH_TIMEOUT` set, a command that timed out on an
+overloaded machine could end the shared host, and a command that somebody else ran on it stopped with exit 125. ps-bash now ends a host
+only when it gives no answer for 10 seconds and does no work in that time. With a host that really hangs, the exit 124 comes 10 to 40
+seconds later than before.
+
 **`while read` treats a last line without a newline as bash does.** `while read l; do ...; done < f` ran its body for such a line, and the
 variable was empty after the loop. The body no longer runs for it, and the variable holds it. A script that needs the body to run for
 that line uses `while read l || [ -n "$l" ]`, as in bash.
