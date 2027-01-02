@@ -155,7 +155,9 @@ internal sealed class HostConnector
         var initial = await CheckHealthAsync(TimeSpan.FromMilliseconds(750), ct).ConfigureAwait(false);
         if (initial == HostHealthState.Healthy && CurrentHostMatchesLauncher())
             return true;
-        if (initial == HostHealthState.Starting && await WaitForHealthyAsync(ct).ConfigureAwait(false))
+        // "Starting" names no build, and a rebuild of our version answers our payload: its sidecar tells them apart.
+        if (initial == HostHealthState.Starting && await WaitForHealthyAsync(ct).ConfigureAwait(false)
+            && CurrentHostMatchesLauncher())
             return true;
 
         // 2) No reusable host answered. Single-flight the spawn: when N launchers
