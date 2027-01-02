@@ -56,6 +56,9 @@ internal sealed class HostConnector
 
     public string Endpoint { get; private set; }
 
+    /// <summary>How long a live host may give a claim no answer before its CPU time decides (TryClaimUnlessStuckAsync); tests shorten it.</summary>
+    internal TimeSpan SilenceWindow { get; init; } = HostRetire.AnswerTimeout;
+
     /// <summary>The executor slot <see cref="Endpoint"/> belongs to; 0 is the endpoint the launcher resolved.</summary>
     public int Slot { get; private set; }
 
@@ -298,7 +301,9 @@ internal sealed class HostConnector
         }
 
         // Also a live host of ours by its sidecar that gave no health answer in time: a long command can keep the machine
-        // too busy for that. (Such a host of our own build is not looked at here: ShouldReuseLocally.)
+        // too busy for that, so it is asked until it answers or counts as stuck. (Such a host of our own build is not
+        // looked at here: ShouldReuseLocally.)
+        bool silent = state == HostHealthState.Unhealthy;
         if (state == HostHealthState.Obsolete || decision == HostOwnership.CleanupDecision.SafeProcessShutdown)
         {
             // Retire it only while it runs no one's command (HostRetire). The claim is one plain line, which hosts of
@@ -306,7 +311,13 @@ internal sealed class HostConnector
             // REGRESSION: after every install, the first launcher to reach each older-build slot host shut it down and
             // killed it mid-command, ending another agent's long command with exit 125.
             // REGRESSION: a host of another RELEASE (its payload names another build or protocol) was still ended so.
-            switch (await HostRetire.TryRetireIdleAsync(NewTransport, HostProtocol.DefaultShutdownDeadlineMs, ct).ConfigureAwait(false))
+            var (claim, refused) = silent
+                ? await TryClaimUnlessStuckAsync(metadata!.Pid, ct).ConfigureAwait(false)
+                : await HostRetire.TryClaimIdleAsync(NewTransport, ct).ConfigureAwait(false);
+            var outcome = claim is null
+                ? refused
+                : await claim.RetireAsync(HostProtocol.DefaultShutdownDeadlineMs, ct).ConfigureAwait(false);
+            switch (outcome)
             {
                 case HostRetire.Outcome.Busy:
                 case HostRetire.Outcome.ShutdownUnconfirmed:   // alive, and free for anyone's command again
@@ -319,6 +330,10 @@ internal sealed class HostConnector
                     // we touch the endpoint. The wait is bounded, so an unresponsive host cannot block startup forever.
                     await TryRequestGracefulShutdownAsync(GetShutdownDeadline(), ct).ConfigureAwait(false);
                     break;
+                // It was only slow after all, and may run someone's command.
+                case HostRetire.Outcome.Unreachable when silent
+                    && await CheckHealthAsync(TimeSpan.FromMilliseconds(250), ct).ConfigureAwait(false) != HostHealthState.Unhealthy:
+                    return false;
             }
         }
 
@@ -361,6 +376,42 @@ internal sealed class HostConnector
 
         await SpawnAndWaitAsync(ct).ConfigureAwait(false);
         return true;
+    }
+
+    /// <summary>CPU time in one window below which a silent host does nothing: the timers of a hung .NET process use less.</summary>
+    private static readonly TimeSpan WorkingHostCpu = TimeSpan.FromMilliseconds(100);
+
+    /// <summary>
+    /// When a host counts as stuck (docs/specs/host-lifecycle-contract.md). Asks a host that answered no health look for
+    /// its execution lease, under the spawn lock and before anything of it is ended or unlinked. A claim, or
+    /// <see cref="HostRetire.Outcome.Busy"/>: it lives. <see cref="HostRetire.Outcome.Unreachable"/>: it is stuck, as it
+    /// said neither for a whole <see cref="SilenceWindow"/> and its process <paramref name="hostPid"/> used no CPU time
+    /// worth the name meanwhile; one that does is asked again, for at most <see cref="HostStartupDeadline.MaxExtensions"/>
+    /// more windows. With no live process (pid 0: none is known) there is nothing to wait for, and one claim settles it.
+    /// REGRESSION: two missed health looks of 750 ms were enough, and on an overloaded machine a launcher ended the host
+    /// with somebody else's command on it (exit 125).
+    /// </summary>
+    private async Task<(HostRetire.Claim? Claim, HostRetire.Outcome Refused)> TryClaimUnlessStuckAsync(int hostPid, CancellationToken ct)
+    {
+        TimeSpan? Cpu() => HostStartupDeadline.CpuOfPid(hostPid);
+        var deadline = new HostStartupDeadline(SilenceWindow, cpuAtStart: Cpu() ?? TimeSpan.Zero, minCpuAdvance: WorkingHostCpu);
+        while (true)
+        {
+            using (var window = CancellationTokenSource.CreateLinkedTokenSource(ct))
+            {
+                // Also bounds the sending of the claim, which a host that reads nothing can block.
+                window.CancelAfter(SilenceWindow);
+                try
+                {
+                    var answer = await HostRetire.TryClaimIdleAsync(NewTransport, window.Token).ConfigureAwait(false);
+                    if (answer.Claim is not null || answer.Refused == HostRetire.Outcome.Busy) return answer;
+                }
+                catch (OperationCanceledException) when (!ct.IsCancellationRequested) { /* silent for the whole window */ }
+            }
+            if (!HostLivenessWatchdog.IsProcessAlive(hostPid)) return (null, HostRetire.Outcome.Unreachable);
+            await Task.Delay(_startupPollInterval, ct).ConfigureAwait(false);
+            if (!deadline.Continue(Cpu)) return (null, HostRetire.Outcome.Unreachable);
+        }
     }
 
     /// <summary>
@@ -660,10 +711,11 @@ internal sealed class HostConnector
     }
 
     /// <summary>
-    /// Recovery for a per-call timeout. A short health re-probe distinguishes a
-    /// genuinely wedged host (retire it so the next invocation self-heals) from
-    /// one that is merely slow or busy serving another connection (leave it
-    /// untouched). PerInvocation hosts are private and torn down by
+    /// Recovery for a per-call timeout. A short health re-probe only raises the
+    /// suspicion that the host is stuck; <see cref="TryClaimUnlessStuckAsync"/>
+    /// decides. A stuck host is ended so the next invocation self-heals; one that is
+    /// merely slow, or busy with someone's command, is left
+    /// untouched. PerInvocation hosts are private and torn down by
     /// <see cref="EndPrivateHost"/>, so only the shared Daemon host needs endpoint
     /// retirement here. Best-effort throughout: any failure is swallowed so it
     /// never masks the <see cref="TimeoutException"/> the caller is about to throw.
@@ -674,7 +726,7 @@ internal sealed class HostConnector
         {
             // A fresh, short probe on a NEW connection. A host that is single-
             // flighted and wedged on our timed-out call cannot answer this either
-            // (→ Unhealthy → retire); a concurrent host that is merely busy still
+            // (→ Unhealthy → look closer); a concurrent host that is merely busy still
             // answers (→ Healthy/Starting → leave alone), and so does a host of another
             // build that has taken the endpoint since (→ Obsolete → leave alone).
             var state = await CheckHealthAsync(TimeSpan.FromMilliseconds(750), CancellationToken.None)
@@ -705,17 +757,27 @@ internal sealed class HostConnector
             if (confirm != HostHealthState.Unhealthy)
                 return;
 
-            // Still wedged. Kill the recorded owner if (and only if) we can prove
+            // Still no answer. Ask for its lease before anything is ended or unlinked: a claim or a refusal proves
+            // that it lives, and then the host, its socket and its sidecar stay.
+            var metadata = HostMetadata.TryRead(Scheme, Endpoint);
+            bool weOwnIt = metadata is not null && HostOwnership.Classify(metadata, Environment.UserName, out _)
+                == HostOwnership.CleanupDecision.SafeProcessShutdown;
+            var (claim, refused) = await TryClaimUnlessStuckAsync(weOwnIt ? metadata!.Pid : 0, CancellationToken.None)
+                .ConfigureAwait(false);
+            if (claim is not null)
+            {
+                await claim.DisposeAsync().ConfigureAwait(false);
+                return;
+            }
+            if (refused == HostRetire.Outcome.Busy)
+                return;
+
+            // Stuck. Kill the recorded owner if (and only if) we can prove
             // ownership, then unlink the endpoint + sidecar so the next launcher
             // spawns a fresh host. Reuses the same ownership-gated cleanup
             // primitives SpawnOrReplaceHostAsync relies on.
-            var metadata = HostMetadata.TryRead(Scheme, Endpoint);
-            if (metadata is not null)
-            {
-                var decision = HostOwnership.Classify(metadata, Environment.UserName, out _);
-                if (decision == HostOwnership.CleanupDecision.SafeProcessShutdown)
-                    TryKillRecordedHost(metadata);
-            }
+            if (weOwnIt)
+                TryKillRecordedHost(metadata!);
             IpcTransportFactory.RetireEndpoint(Scheme, Endpoint);
             HostMetadata.Remove(Scheme, Endpoint);
         }

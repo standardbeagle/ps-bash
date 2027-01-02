@@ -61,6 +61,25 @@ public class InvokeBashLsCommandTests : IDisposable, IClassFixture<SharedPwshFix
         return path;
     }
 
+    /// <summary>A folder that cannot be read is status 2 from then on, also when the reader of the next folder's lines stops ls.</summary>
+    [SkippableFact]
+    public void UnreadableDirectory_IsStatus2_WhenAReaderStopsTheNextListing()
+    {
+        Skip.If(OperatingSystem.IsWindows(), "a folder without permissions is a POSIX mode");
+        Skip.If(Environment.UserName == "root", "root reads every folder");
+        var shut = MakeDir("a-shut");
+        var open = MakeDir("b-open");
+        File.WriteAllText(Path.Combine(open, "x"), "");
+        File.SetUnixFileMode(shut, UnixFileMode.None);
+        try
+        {
+            var pwsh = _fixture.AcquireFresh();
+            var r = CmdResult.Run(pwsh, $"Invoke-BashLs '{shut}' '{open}' | Select-Object -First 1");
+            r.AssertFailed(2, "cannot open directory");
+        }
+        finally { File.SetUnixFileMode(shut, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute); }
+    }
+
     /// <summary>Quotes a path for safe embedding in a single-quoted PS string.</summary>
     private static string Q(string path) => path.Replace("'", "''");
 

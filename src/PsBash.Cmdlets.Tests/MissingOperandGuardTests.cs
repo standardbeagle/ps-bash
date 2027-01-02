@@ -32,7 +32,7 @@ public class MissingOperandGuardTests
 
     // diff is GNU diffutils: its hint is `diff: Try ...` and it names the program, not an operand, after `after`.
     // gzip: its "missing file operand" is not a GNU message at all (GNU gzip reads stdin); a known leftover.
-    private static readonly HashSet<string> Allowed = new(StringComparer.Ordinal) { "FileSystemHelpers.cs", "DiffPlan.cs", "InvokeBashGzipCommand.cs" };
+    private static readonly HashSet<string> Allowed = new(StringComparer.Ordinal) { "FileSystemHelpers.Diagnostics.cs", "DiffPlan.cs", "InvokeBashGzipCommand.cs" };
 
     [Fact]
     public void Cmdlets_WriteMissingOperandOnlyThroughThePrimitive()
