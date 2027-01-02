@@ -1,4 +1,5 @@
 using PsBash.Differential.Tests.Oracle;
+using PsBash.Testing;
 using Xunit;
 
 namespace PsBash.Differential.Tests;
@@ -64,38 +65,37 @@ public class BackgroundJobDifferentialTests
     /// <summary>
     /// A background job's output reaches the shell's stdout WHILE the job runs, in production order with the
     /// foreground's, and `wait` does not print it again. ps-bash collected a job's output and printed it all at
-    /// `wait` (bg1, bg2, fg became fg, bg1, bg2). Timings are generous: a job's start costs ps-bash up to a few hundred
-    /// milliseconds (a pooled runspace imports the module), which this asserts nothing about.
+    /// `wait` (bg1, bg2, fg became fg, bg1, bg2). The order comes from events (<see cref="EventOrder"/>), so how long a
+    /// job takes to start does not matter: with sleeps, a2 came before fg once on a slow macOS runner.
     /// </summary>
     [SkippableTheory]
-    [InlineData("{ echo bg1; sleep 2; echo bg2; } & sleep 1; echo fg; wait")]
-    [InlineData("{ echo a1; sleep 3; echo a2; } & { sleep 1; echo b1; sleep 1; echo b2; } & sleep 2.5; echo fg; wait; echo end")]
-    [InlineData("for i in 1 2; do { sleep $i; echo job$i; } & done; echo started; wait; echo end")]
+    [InlineData("{ echo bg1; mark bg1; await fg; echo bg2; } & await bg1; echo fg; mark fg; wait")]
+    [InlineData("{ echo a1; mark a1; await fg; echo a2; } & { await a1; echo b1; echo b2; mark b2; } & await b2; echo fg; mark fg; wait; echo end")]
+    [InlineData("for i in 1 2; do { await go$i; echo job$i; mark job$i; } & done; echo started; mark go1; await job1; echo between; mark go2; wait; echo end")]
     public async Task Differential_Background_LiveOutput_InterleavesInProductionOrder(string script)
     {
-        await AssertOracle.EqualAsync(script, timeout: TimeSpan.FromSeconds(60));
+        await AssertOracle.EqualAsync(EventOrder.Script(script), timeout: TimeSpan.FromSeconds(60));
     }
 
     /// <summary>
     /// A job's stderr reaches the shell's stderr live; its stdout and stderr stay on their own streams.
     /// </summary>
     [SkippableTheory]
-    [InlineData("{ echo out1; echo err1 >&2; sleep 2; echo out2; } & sleep 1; echo fg; wait")]
+    [InlineData("{ echo out1; echo err1 >&2; mark err1; await fg; echo out2; } & await err1; echo fg; mark fg; wait")]
     [InlineData("{ ls /no/such/path; echo after; } & wait; echo rc=$?")]
     public async Task Differential_Background_LiveOutput_StderrStreams(string script)
     {
-        await AssertOracle.EqualAsync(script, timeout: TimeSpan.FromSeconds(60));
+        await AssertOracle.EqualAsync(EventOrder.Script(script), timeout: TimeSpan.FromSeconds(60));
     }
 
     /// <summary>
     /// A job's own redirects take its output away from the shell: `cmd &gt; f &amp;` and `cmd &amp;&gt; log &amp;` print
-    /// nothing live, `cmd | tee f &amp;` prints live AND writes the file; a job inside a redirected group writes to the
-    /// group's file (that job is not live, it keeps the collected path).
+    /// nothing live; a job inside a redirected group writes to the group's file (that job is not live, it keeps the
+    /// collected path).
     /// </summary>
     [SkippableTheory]
     [InlineData("cd \"$(mktemp -d)\"; { echo a; sleep 2; echo b; } > f & sleep 1; echo fg; wait; cat f; cd /")]
     [InlineData("cd \"$(mktemp -d)\"; { echo o; echo e >&2; } &> log & wait; echo fg; sort log; cd /")]
-    [InlineData("cd \"$(mktemp -d)\"; { echo t1; sleep 2; echo t2; } | tee f & sleep 1; echo fg; wait; cat f; cd /")]
     [InlineData("cd \"$(mktemp -d)\"; { { echo in; } & wait; } > g; echo fg; cat g; cd /")]
     public async Task Differential_Background_LiveOutput_RespectsRedirects(string script)
     {
@@ -103,15 +103,28 @@ public class BackgroundJobDifferentialTests
     }
 
     /// <summary>
+    /// `cmd | tee f &amp;` prints live AND writes the file. `tee` prints t1, not the job's `echo`, so the job marks t1
+    /// only when the file has it: GNU tee writes its stdout before its files.
+    /// </summary>
+    [SkippableFact]
+    public async Task Differential_Background_LiveOutput_ThroughTee()
+    {
+        await AssertOracle.EqualAsync(EventOrder.Script(
+                "{ echo t1; n=0; while [ ! -s \"$d/f\" ] && [ $n -lt 300 ]; do sleep 0.1; n=$((n+1)); done; mark t1; await fg; echo t2; } "
+                + "| tee \"$d/f\" & await t1; echo fg; mark fg; wait; cat \"$d/f\""),
+            timeout: TimeSpan.FromSeconds(60));
+    }
+
+    /// <summary>
     /// `wait` statuses, `$!` and `jobs` are unchanged for a job whose output streams live.
     /// </summary>
     [SkippableTheory]
-    [InlineData("{ sleep 1; echo a; exit 3; } & a=$!; { echo b; exit 4; } & b=$!; wait $a; echo a=$?; wait $b; echo b=$?")]
-    [InlineData("{ sleep 1; echo j; } & jobs | wc -l; wait; echo w=$?")]
+    [InlineData("{ await b; echo a; exit 3; } & a=$!; { echo b; mark b; exit 4; } & b=$!; wait $a; echo a=$?; wait $b; echo b=$?")]
+    [InlineData("{ await listed; echo j; } & jobs | grep -c Running; mark listed; wait; echo w=$?")]
     [InlineData("f() { echo in-func; }; f & wait; echo end")]
     public async Task Differential_Background_LiveOutput_WaitJobsAndStatus(string script)
     {
-        await AssertOracle.EqualAsync(script, timeout: TimeSpan.FromSeconds(60));
+        await AssertOracle.EqualAsync(EventOrder.Script(script), timeout: TimeSpan.FromSeconds(60));
     }
 
     /// <summary>

@@ -1,11 +1,11 @@
 PSBASH-ORACLE-CASSETTE v1
 bash-version: 5.2.21(1)-release
 exit-code: 0
-script-length: 52
+script-length: 70
 stdout-length: 11
 stderr-length: 61
 ==== SCRIPT ====
-{ ls /no/such/path; echo after; } & wait; echo rc=$?
+d="$(mktemp -d)"; { ls /no/such/path; echo after; } & wait; echo rc=$?
 ==== STDOUT ====
 after
 rc=0
