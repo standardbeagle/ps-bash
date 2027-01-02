@@ -185,10 +185,12 @@ public sealed class IpcWorkerExecutorSlotTests
         public HostProcess()
         {
             var psi = OperatingSystem.IsWindows()
-                ? new ProcessStartInfo("ping", "-n 3600 127.0.0.1") { CreateNoWindow = true, RedirectStandardOutput = true }
+                ? new ProcessStartInfo("ping", "-n 3600 127.0.0.1") { CreateNoWindow = true, RedirectStandardOutput = true, StandardOutputEncoding = System.Text.Encoding.UTF8 }
                 : new ProcessStartInfo("sleep", "3600");
             psi.UseShellExecute = false;
             _process = Process.Start(psi)!;
+            // Windows names no main module for a process that has only just started.
+            Assert.True(HangGuard.SpinUntil(() => { _process.Refresh(); return _process.MainModule is not null; }));
             Program = _process.MainModule!.FileName;
         }
 
