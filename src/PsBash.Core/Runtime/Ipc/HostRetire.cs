@@ -22,12 +22,17 @@ public static class HostRetire
 {
     public enum Outcome
     {
-        /// <summary>The host was idle; it was claimed and told to shut down.</summary>
+        /// <summary>The host was idle; it was claimed and accepted the shutdown, or was gone by then.</summary>
         Retired,
         /// <summary>The host is running a command; nothing was sent to it but the refused claim.</summary>
         Busy,
         /// <summary>Nothing answered at the endpoint (gone already, or not a host that speaks the protocol).</summary>
         Unreachable,
+        /// <summary>
+        /// The host was idle and claimed, but did not confirm the shutdown. It lives on and its lease is free again, so
+        /// someone's command may run on it by now: nobody may end it as if it were retired.
+        /// </summary>
+        ShutdownUnconfirmed,
     }
 
     /// <summary>The claim: PowerShell the host runs until the claim's connection closes.</summary>
@@ -40,8 +45,7 @@ public static class HostRetire
     {
         var (claim, refused) = await TryClaimIdleAsync(newTransport, ct).ConfigureAwait(false);
         if (claim is null) return refused;
-        await using (claim) await claim.RetireAsync(shutdownDeadlineMs, ct).ConfigureAwait(false);
-        return Outcome.Retired;
+        await using (claim) return await claim.RetireAsync(shutdownDeadlineMs, ct).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -116,20 +120,32 @@ public static class HostRetire
 
         /// <summary>
         /// Shuts the host down while the lease is ours, so the only command it can interrupt is the claim, then ends
-        /// the claim. A host that went away meanwhile is retired all the same.
+        /// the claim. <see cref="Outcome.Retired"/> when the host accepted the shutdown or nothing listens there any
+        /// more, else <see cref="Outcome.ShutdownUnconfirmed"/>. A host starts to shut down only after it has written
+        /// its whole answer, so only the whole answer confirms it.
+        /// REGRESSION: a shutdown that failed or timed out counted as retired, and the launcher then killed the host
+        /// with the command that had started on it since.
         /// </summary>
-        public async Task RetireAsync(int shutdownDeadlineMs, CancellationToken ct)
+        public async Task<Outcome> RetireAsync(int shutdownDeadlineMs, CancellationToken ct)
         {
             try
             {
                 using var sdCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
                 sdCts.CancelAfter(AnswerTimeout);
                 await using var control = _newTransport();
-                using var stream = await control.ConnectAsync(sdCts.Token).ConfigureAwait(false);
-                await HostProtocol.WriteRequestAsync(stream, new Mode.Shutdown(shutdownDeadlineMs), sdCts.Token).ConfigureAwait(false);
-                await HostProtocol.ReadResponseAsync(stream, _ => { }, sdCts.Token).ConfigureAwait(false);
+                Stream stream;
+                try { stream = await control.ConnectAsync(sdCts.Token).ConfigureAwait(false); }
+                catch (SocketException ex) when (NothingListens(ex.SocketErrorCode)) { return Outcome.Retired; }
+                await using (stream)
+                {
+                    await HostProtocol.WriteRequestAsync(stream, new Mode.Shutdown(shutdownDeadlineMs), sdCts.Token).ConfigureAwait(false);
+                    bool accepted = false;
+                    int exit = await HostProtocol.ReadResponseAsync(
+                        stream, line => accepted |= line == HostProtocol.ShutdownAcceptedPayload, sdCts.Token).ConfigureAwait(false);
+                    return accepted && exit == 0 ? Outcome.Retired : Outcome.ShutdownUnconfirmed;
+                }
             }
-            catch (Exception ex) when (IsUnreachable(ex, ct)) { /* it went away on its own */ }
+            catch (Exception ex) when (IsUnreachable(ex, ct)) { return Outcome.ShutdownUnconfirmed; }
             finally { await DisposeAsync().ConfigureAwait(false); }
         }
 
@@ -144,6 +160,10 @@ public static class HostRetire
             await _transport.DisposeAsync().ConfigureAwait(false);
         }
     }
+
+    /// <summary>A connect that proves the host is gone: refused, or its socket file is no longer there (ENOENT).</summary>
+    private static bool NothingListens(SocketError error)
+        => UnixSocketProbe.IsRefused(error) || error == SocketError.AddressNotAvailable;
 
     private static bool IsUnreachable(Exception ex, CancellationToken ct)
         => ex is SocketException or IOException or TimeoutException or UnauthorizedAccessException
