@@ -50,6 +50,7 @@ public class TrailingSlashOperandGuardTests : IDisposable
         ["InvokeBashSourceCommand.cs"] = "the placeholder for a missing Claude shell snapshot (a generated name)",
         ["FileLinks.cs"] = "the link primitives: ln and cp consult SlashedNameErrno on the name first",
         ["FileTransfer.cs"] = "the copy/move primitives under cp, mv and install, which consult SlashedNameErrno on the destination first",
+        ["TarExtract.cs"] = "member names come from the archive, not from an operand; the archive's own name is consulted in TarCreate.cs",
         ["BackupControl.cs"] = "renames an existing destination to its backup name (NAME~, NAME.~N~): never ends in '/'",
     };
 

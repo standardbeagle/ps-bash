@@ -29,7 +29,7 @@ public class InvocationIdentityGuardTests
 
     private static readonly HashSet<string> Allowed = new(StringComparer.Ordinal)
     {
-        "InvokeBashTestCommand.cs", "BashRuntime.cs",
+        "InvokeBashTestCommand.cs", "BashRuntime.Invocation.cs",
     };
 
     [Fact]

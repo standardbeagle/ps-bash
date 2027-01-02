@@ -89,7 +89,7 @@ that downstream commands consume. Objects have `PSTypeName = 'PsBash.TextOutput'
 
 The arg-parsing and BashObject helpers every leaf `Invoke-Bash*` function
 depends on are implemented as AOT-safe static methods on
-`PsBash.Cmdlets.BashRuntime` (`src/PsBash.Cmdlets/BashRuntime.cs`). A migrated
+`PsBash.Cmdlets.BashRuntime` (`src/PsBash.Cmdlets/BashRuntime.cs` and its parts `BashRuntime.*.cs`). A migrated
 binary cmdlet calls them directly with no C#→PowerShell callback. The psm1
 functions `New-BashObject`, `Emit-BashLine`, `Set-BashDisplayProperty`,
 `Get-BashText`, `ConvertFrom-BashArgs`, `New-FlagDefs`, and

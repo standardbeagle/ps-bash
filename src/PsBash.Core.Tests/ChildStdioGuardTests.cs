@@ -106,7 +106,7 @@ public class ChildStdioGuardTests
         var offenders = new List<string>();
         foreach (var (name, lines) in CmdletSources())
         {
-            if (name == "BashRuntime.cs") continue; // the definition
+            if (name == "BashRuntime.ChildProcess.cs") continue; // the definition
             for (int i = 0; i < lines.Length; i++)
             {
                 if (IsComment(lines[i]) || lines[i].Contains("///", StringComparison.Ordinal)) continue;

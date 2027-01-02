@@ -16,7 +16,7 @@ public class SessionDirectoryGuardTests
     private static readonly Dictionary<string, (int Count, string Why)> Readers = new(StringComparer.Ordinal)
     {
         ["SessionDirectory.cs"] = (3, "the owner: code with no session, a session with no file system location, or whether the folder the process stands in was removed"),
-        ["FileSystemHelpers.cs"] = (1, "Windows: the process must leave a folder that is being removed"),
+        ["FileSystemHelpers.Destructive.cs"] = (1, "Windows: the process must leave a folder that is being removed"),
         ["ChildDirectory.cs"] = (1, "puts the process's folder back after one child"),
         ["NestedShell.cs"] = (1, "puts the process's folder back after a nested shell"),
     };
@@ -28,7 +28,7 @@ public class SessionDirectoryGuardTests
         ["BashJobRunspaces.cs"] = (1, "where a pooled runspace stands, to move it only when it must"),
         ["InvokeBashPushdCommand.cs"] = (2, "where Push-Location/Pop-Location went; LogicalLocation asks Ahead first"),
         ["InvokeBashPwdCommand.cs"] = (1, "`pwd -P`, on any provider; asks Ahead first"),
-        ["FileSystemHelpers.cs"] = (1, "which provider the location is on; asks Ahead for the folder"),
+        ["FileSystemHelpers.Operands.cs"] = (1, "which provider the location is on; asks Ahead for the folder"),
         ["ProviderPaths.cs"] = (1, "picks a character the path does not hold; the folder is not used"),
         ["PsBash.psm1"] = (1, "the prompt hook's first value, set while the module loads"),
     };
@@ -68,7 +68,7 @@ public class SessionDirectoryGuardTests
         var starters = Directory.EnumerateFiles(Path.Combine(dir!.FullName, "src", "PsBash.Cmdlets"), "*.cs")
             .Select(f => (Name: Path.GetFileName(f), Text: File.ReadAllText(f)))
             .Where(f => f.Text.Contains("ResolvePsBashExecutable(")).ToList();
-        Assert.Equal(["AwkInput.cs", "InvokeBashBashCommand.cs", "InvokeBashNohupCommand.cs", "InvokeBashSedCommand.cs"],
+        Assert.Equal(["AwkInput.cs", "InvokeBashBashCommand.cs", "InvokeBashNohupCommand.cs", "SedFiles.cs"],
             starters.Select(f => f.Name).Order(StringComparer.Ordinal));
         Assert.All(starters, f => Assert.True(f.Text.Contains("psBash: ") || f.Text.Contains("SessionDirectory.ForPsBash("), f.Name));
     }

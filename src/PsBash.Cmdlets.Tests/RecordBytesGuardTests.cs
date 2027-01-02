@@ -42,9 +42,9 @@ public class RecordBytesGuardTests
     /// <summary>"file: text on the line" -> why it may read the flag / is not yet routed.</summary>
     private static readonly Dictionary<string, string> Allowed = new(StringComparer.Ordinal)
     {
-        ["BashRuntime.cs: => item is PSObject pso && pso.Properties[PsBash.Core.StdoutRecord.ExactBytesProperty]?.Value is true;"]
+        ["BashRuntime.Records.cs: => item is PSObject pso && pso.Properties[PsBash.Core.StdoutRecord.ExactBytesProperty]?.Value is true;"]
             = "THE primitive",
-        ["BashRuntime.cs: public static bool IsUnterminated(object? item)"]
+        ["BashRuntime.Records.cs: public static bool IsUnterminated(object? item)"]
             = "the primitive's own definition (exact bytes not ending in a newline); the scan spans into its body",
         ["SdkWorker.Output.cs: bool exact = item.Properties[PsBash.Core.StdoutRecord.ExactBytesProperty]?.Value is true;"]
             = "the host has no cmdlets reference; it routes through StdoutRecord.Bytes on the next line",

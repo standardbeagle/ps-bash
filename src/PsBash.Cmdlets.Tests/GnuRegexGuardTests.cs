@@ -54,6 +54,8 @@ public class GnuRegexGuardTests
     [InlineData("SedRegex.cs")]
     [InlineData("SedEngine.cs")]
     [InlineData("InvokeBashSedCommand.cs")]
+    [InlineData("InvokeBashSedCommand.Script.cs")]
+    [InlineData("SedFiles.cs")]
     [InlineData("ExprEvaluator.cs")]
     [InlineData("FindRegexDialect.cs")]
     public void GnuRegexTools_DoNotPreRewriteClasses(string file)
