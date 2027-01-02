@@ -15,7 +15,7 @@ Launcher `ps-bash.exe` (**Shell**) talks IPC to `ps-bash-host.exe` (**Host**).
 | **Transpiler** | bash → PS | `Parser/BashLexer.cs`, `Parser/BashParser{,.Simple,.Words}.cs`, `Parser/Ast/*`, `Parser/PsEmitter{,.*}.cs`, `Parser/FusedLane.cs`, `Parser/PsBuild{,.*}.cs`, `Transpiler/BashTranspiler.cs` |
 | **Core** | IPC + module plumbing | `Runtime/IpcWorker.cs`, `Runtime/ModuleExtractor.cs`, `Runtime/Compaction/*`, `Runtime/Ipc/*` |
 | **Host** | SDK runspace + interactive shell | `Runtime/{SdkRunspace,SdkWorker,WorkerPool}.cs`, `Resources/SdkRunspaceSetup.ps1`, `Shell/*` (LineEditor, CompletionEngine, …) |
-| **Cmdlets** | ~100 binary `Invoke-Bash*` (**commands live here**) | `*Command.cs`, `Args/*`, `LineStream/*`, `BashRuntime.cs`, `FileSystemHelpers.cs`, `Media/*` |
+| **Cmdlets** | ~100 binary `Invoke-Bash*` (**commands live here**) | `*Command.cs`, `Args/*`, `LineStream/*`, `BashRuntime{,.*}.cs`, `FileSystemHelpers{,.*}.cs`, `Media/*` |
 | **Module** | psm1: aliases, BashObject, job control | `PsBash.psm1`, `BashFlagSpecs.json` (single flag-spec source) |
 | **Shell** | AOT launcher | `Program.cs`, `Args.cs` |
 | **Testing** | harness | `CanonicalEnv`, `PsBashRunner`, `ProcessSpawn` |
@@ -29,7 +29,8 @@ Tests: `*.Tests`, `Differential.Tests` (bash oracle), `Canary.Tests`, `Escalatio
 - **Variables, arrays, assignment (emission)**: `Parser/PsEmitter.*.cs`: `Variables` (`$x`, `${x...}`), `Arrays` (literals, elements, slices), `Assignments` (`x=v`, `x=v cmd`), `Declare` (`local`/`declare`/`readonly`/`export`), `Namerefs`, `VariableTables` (what the emitter knows of each name; subshell/function scope); their PS text `PsBuild.Variables.cs`, `PsBuild.Arrays.cs`. A guard that reads these sources: `PsBash.Testing/EmitterSources.cs`.
 - **Bash data never becomes PS code** (psm1 builds no code from values; unparseable text runs as PS only via `Transpiler/PowerShellFallback.cs`): guard `BashDataNeverCodeGuardTests`. Spec `emitter-strategy.md` §Bash data never becomes PowerShell code.
 - **Command flags**: `Cmdlets/*Command.cs`; shared argv parser `Cmdlets/Args/{ArgParser,OptSpec,ParsedArgs}.cs` + emitter opt-in `PsEmitter.OrderedArgCommands`.
-- **Destructive FS / spawn**: `FileSystemHelpers.Delete*Force`/`ClearReadOnly`; `BashRuntime.RunChildProcess`.
+- **Destructive FS / spawn**: `FileSystemHelpers.Destructive.cs` (`Delete*Force`, `ClearReadOnly`); `BashRuntime.ChildProcess.cs` (`RunChildProcess`).
+- **Operand names; what a failing command says**: `FileSystemHelpers.Operands.cs`; `FileSystemHelpers.Diagnostics.cs` (errno texts, usage and option errors).
 - **`=~` (POSIX ERE, never .NET regex)**: `PsEmitter.BuildEreWord` → `PsBuild.EreTest` → `BashPatternMatch.EreTest` → `Parser/BashEre*.cs` (guard `EreNoDotNetRegexGuardTests`). Spec `regex-ere.md`.
 - **Words (emission)**: several parts as one string `Parser/PsEmitter.WordJoin.cs`, braces `PsEmitter.BraceExpansion.cs`, word splitting `PsEmitter.Fields.cs`.
 - **Glob**: `PsEmitter.IsGlobWord` (`PsEmitter.Globs.cs`) → `ConvertToBashGlobCommand.cs` → `BashGlob.cs`; shopt in `InvokeBashShoptCommand`.
@@ -44,7 +45,8 @@ Tests: `*.Tests`, `Differential.Tests` (bash oracle), `Canary.Tests`, `Escalatio
 - **Fused pipeline**: `FusedLane.cs` → `InvokeBashFusedPipelineCommand.cs` → `LineStreamStages.cs` + `LineStream/*`.
 - **External-tool wrapper** (psav/ffmpeg ref): `InvokeBash{Tool}Command.cs` + `Media/*` (plan first, run second).
 - **Size arguments** (`du -B 1M`, gnulib `xstrtol` / `human.c`): `GnuSizeNumber.cs`, `GnuBlockSize.cs`.
-- **diff**: `DiffEngine.cs`, `DiffFormat.cs`, `DiffPlan.cs`. **jq**: `Jq*.cs`. **sort**: `SortEngine.cs`. **cut**: `CutPlan.cs`. **uniq** (which lines are equal, which runs print): `UniqRuns.cs`, for the cmdlet and the fused lane. **sed** delimited text (address/`s`/`y`): `SedDelimited.cs` only, regex compile `SedRegex.cs`, escapes `SedEscape.cs`. **GNU regex → .NET** (sed/grep/expr/find): `GnuRegex.cs` only.
+- **A large command** (`InvokeBash*Command.cs` keeps arguments and flow): **ls** `LsListing.cs` (layout), `LsEntry.cs`; **find** `FindExpression.cs`, `FindWalker.cs`, `FindSink.cs`; **tar** `TarArchive.cs` (read), `TarExtract.cs`, `TarCreate.cs`; **ps** `PsProcessSource.cs`, `PsFormat.cs`; **grep** `GrepSearch.cs` (match, print), `GrepFileSearch.cs` (operands, walk); **rg** `RgRun.cs`, `RgSearch*.cs`; **awk** `AwkMachine{,.Builtins}.cs`.
+- **diff**: `DiffEngine.cs`, `DiffFormat.cs`, `DiffPlan.cs`. **jq**: `Jq*.cs`. **sort**: `SortEngine.cs`. **cut**: `CutPlan.cs`. **uniq** (which lines are equal, which runs print): `UniqRuns.cs`, for the cmdlet and the fused lane. **sed** script parser `InvokeBashSedCommand.Script.cs`, engine `SedEngine.cs`, files `SedFiles.cs`, delimited text (address/`s`/`y`): `SedDelimited.cs` only, regex compile `SedRegex.cs`, escapes `SedEscape.cs`. **GNU regex → .NET** (sed/grep/expr/find): `GnuRegex.cs` only.
 - **Completion**: `Shell/CompletionEngine.cs` → `TabCompleter`. **Aliases**: `Shell/AliasExpander.cs`. **History `!!`** (REPL + `history -p`): `Transpiler/HistoryExpander.cs`.
 - **AI assist**: `Shell/CommandAssist*.cs`. **z/zi**: `Shell/SqliteFrecencyStore.cs`.
 - **Compact output**: `Runtime/Compaction/OutputCompactor.cs`, one command's frames `CompactedOutputWriter.cs`.

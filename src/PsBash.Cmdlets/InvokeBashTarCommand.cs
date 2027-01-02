@@ -336,18 +336,10 @@ public sealed class InvokeBashTarCommand : BashCmdlet
     public PSObject? InputObject { get; set; }
 
     private readonly List<PSObject> _stdin = new();
-    private bool _warnedSymlinkPrivilege;
-
     protected override void ProcessRecord()
     {
         if (InputObject != null) _stdin.Add(InputObject);
     }
-
-    /// <summary>GNU's closing line when errors were reported but the run went on (a missing member, an unreadable source).</summary>
-    private const string FailureStatusLine = "tar: Exiting with failure status due to previous errors";
-
-    /// <summary>GNU's closing line when it cannot go on at all (archive or list file cannot be opened, bad compression).</summary>
-    private const string NotRecoverableLine = "tar: Error is not recoverable: exiting now";
 
     protected override void EndProcessing()
     {
@@ -378,7 +370,7 @@ public sealed class InvokeBashTarCommand : BashCmdlet
             changeDir = FileSystemHelpers.ProviderPath(this, changeDir);
             // GNU chdirs to -C DIR and never creates it: `tar -xf a.tar -C out` with no `out` is
             // `tar: out: Cannot open: No such file or directory` + the not-recoverable line, exit 2.
-            if (plan.Mode != OptCreate && ChangeDirFails(typedDir, changeDir)) return;
+            if (plan.Mode != OptCreate && TarArchive.ChangeDirFails(this, typedDir, changeDir)) return;
         }
 
         // -a/--auto-compress: pick the filter from the archive extension. Only
@@ -445,19 +437,42 @@ public sealed class InvokeBashTarCommand : BashCmdlet
         }
 
         var filter = new TarMemberFilter(names, excludePatterns);
-        switch (plan.Mode)
+        if (plan.Mode == OptCreate)
         {
-            case OptCreate:
-                DoCreate(stdio ? null : archiveFile, sources, gzipFilter, plan.Verbose, filter);
-                break;
-            case OptExtract:
-                DoExtract(archiveFile, stdio, gzipFilter, plan.Verbose, changeDir, plan.StripComponents, plan.ToStdout, plan.Keep, filter,
-                    plan.Parsed.Has(OptNoOp + ":touch"), plan.Parsed.Has(OptNoOp + ":preserve-permissions"));
-                break;
-            default:
-                DoList(archiveFile, stdio, gzipFilter, filter);
-                break;
+            new TarCreate(this).Write(stdio ? null : archiveFile, sources, gzipFilter, plan.Verbose, filter);
+            return;
         }
+        var archive = new TarArchive(this, archiveFile, stdio, gzipFilter, _stdin);
+        if (plan.Mode != OptExtract)
+        {
+            archive.ReadMembers(filter, copyData: false, ListMember);
+            return;
+        }
+        var extract = new TarExtract(this, !string.IsNullOrEmpty(changeDir) ? changeDir : SessionDirectory.StartOf(SessionState))
+        {
+            Verbose = plan.Verbose,
+            StripComponents = plan.StripComponents,
+            ToStdout = plan.ToStdout,
+            KeepOldFiles = plan.Keep,
+            Touch = plan.Parsed.Has(OptNoOp + ":touch"),
+            SamePermissions = plan.Parsed.Has(OptNoOp + ":preserve-permissions"),
+        };
+        archive.ReadMembers(filter, copyData: true, extract.Member);
+    }
+
+    private void ListMember(TarEntry entry)
+    {
+        string name = entry.Name;
+        if (entry.EntryType == TarEntryType.Directory)
+        {
+            name = name.TrimEnd('/') + "/";
+        }
+        string leaf = Path.GetFileName(name.TrimEnd('/'));
+        var obj = new PSObject();
+        obj.TypeNames.Insert(0, "PsBash.TarListOutput");
+        obj.Properties.Add(new PSNoteProperty("BashText", name));
+        obj.Properties.Add(new PSNoteProperty("Name", leaf));
+        WriteObject(obj);
     }
 
     /// <summary>
@@ -481,7 +496,7 @@ public sealed class InvokeBashTarCommand : BashCmdlet
                 FileSystemHelpers.WriteBashError(this, forExclude
                     ? $"tar: {file}: No such file or directory"
                     : $"tar: {file}: Cannot stat: No such file or directory");
-                FileSystemHelpers.WriteStderr(this, NotRecoverableLine);
+                FileSystemHelpers.WriteStderr(this, TarArchive.NotRecoverableLine);
                 FileSystemHelpers.SetLastExitCode(this, 2);
                 return false;
             }
@@ -489,639 +504,5 @@ public sealed class InvokeBashTarCommand : BashCmdlet
         }
         lines = TarMemberFilter.ReadListLines(text);
         return true;
-    }
-
-    /// <summary>
-    /// Opens the archive for reading: a file, or the pipeline's bytes for <c>-f -</c>. A gzip stream is recognised by
-    /// its magic bytes — silently for a file (GNU decompresses without <c>-z</c>), an error for stdin without <c>-z</c>
-    /// (<c>Archive is compressed. Use -z option</c>); <c>-z</c> on data that is not gzip is GNU's gzip error. An empty
-    /// archive is <c>This does not look like a tar archive</c>. Returns null after reporting (exit 2).
-    /// </summary>
-    private Stream? OpenArchive(string? archiveFile, bool stdio, bool gzipFlag, List<IDisposable> owned)
-    {
-        Stream raw;
-        if (stdio)
-        {
-            var ms = new MemoryStream();
-            var encoder = new RecordByteEncoder();
-            foreach (var item in _stdin) encoder.Encode(item, bytes => ms.Write(bytes));
-            encoder.Finish(bytes => ms.Write(bytes));
-            ms.Position = 0;
-            raw = ms;
-        }
-        else
-        {
-            if (!File.Exists(archiveFile))
-            {
-                FileSystemHelpers.WriteBashError(this, $"tar: {archiveFile}: Cannot open: No such file or directory");
-                FileSystemHelpers.WriteStderr(this, NotRecoverableLine);
-                FileSystemHelpers.SetLastExitCode(this, 2);
-                return null;
-            }
-            raw = BashFileSystem.OpenRead(archiveFile!);
-        }
-        owned.Add(raw);
-
-        Span<byte> magic = stackalloc byte[2];
-        int got = raw.Read(magic);
-        raw.Position = 0;
-        bool isGzip = got == 2 && magic[0] == 0x1f && magic[1] == 0x8b;
-
-        if (gzipFlag && !isGzip)
-        {
-            FileSystemHelpers.WriteBashError(this, "gzip: stdin: not in gzip format");
-            FileSystemHelpers.WriteStderr(this, "tar: Child returned status 1");
-            FileSystemHelpers.WriteStderr(this, NotRecoverableLine);
-            FileSystemHelpers.SetLastExitCode(this, 2);
-            return null;
-        }
-        if (isGzip && !gzipFlag && stdio)
-        {
-            FileSystemHelpers.WriteBashError(this, "tar: Archive is compressed. Use -z option");
-            FileSystemHelpers.WriteStderr(this, NotRecoverableLine);
-            FileSystemHelpers.SetLastExitCode(this, 2);
-            return null;
-        }
-        if (!isGzip && raw.Length == 0)
-        {
-            NotATarArchive();
-            return null;
-        }
-        if (!isGzip) return raw;
-        var gz = GzipIntegrity.OpenDecoder(raw);
-        owned.Add(gz);
-        return gz;
-    }
-
-    private void NotATarArchive()
-    {
-        FileSystemHelpers.WriteBashError(this, "tar: This does not look like a tar archive");
-        FileSystemHelpers.WriteStderr(this, FailureStatusLine);
-        FileSystemHelpers.SetLastExitCode(this, 2);
-    }
-
-    /// <summary>After list/extract: every member name that selected nothing is <c>tar: X: Not found in archive</c>, and the run fails (exit 2).</summary>
-    private void ReportUnmatched(TarMemberFilter filter)
-    {
-        bool any = false;
-        foreach (var name in filter.Unmatched())
-        {
-            FileSystemHelpers.WriteStderr(this, $"tar: {name}: Not found in archive");
-            any = true;
-        }
-        if (!any) return;
-        FileSystemHelpers.WriteStderr(this, FailureStatusLine);
-        FileSystemHelpers.SetLastExitCode(this, 2);
-    }
-
-    private static void DisposeAll(List<IDisposable> owned)
-    {
-        for (int i = owned.Count - 1; i >= 0; i--) owned[i].Dispose();
-    }
-
-    private void DoCreate(string? archiveFile, List<(string? Dir, string Path)> sources, bool gzipFilter, bool verbose, TarMemberFilter excludes)
-    {
-        if (sources.Count == 0)
-        {
-            FileSystemHelpers.WriteBashError(this, "tar: Cowardly refusing to create an empty archive");
-            FileSystemHelpers.SetLastExitCode(this, 2);
-            return;
-        }
-
-        // With the archive on stdout the verbose names ride stderr (the bytes own stdout), as in GNU.
-        bool toStdout = archiveFile is null;
-        void Say(string name)
-        {
-            if (!verbose) return;
-            if (toStdout) FileSystemHelpers.WriteStderr(this, name);
-            else WriteObject(BashRuntime.NewBashObject(name));
-        }
-
-        Stream? outStream = null;
-        Stream? tarStream = null;
-        TarWriter? writer = null;
-        ByteRecordEmitter? emitter = null;
-        bool hadError = false, fatal = false;
-        string? archiveFull = null;
-        try
-        {
-            if (toStdout)
-            {
-                emitter = new ByteRecordEmitter(o => WriteObject(o));
-                outStream = new ByteRecordStream(emitter);
-            }
-            else
-            {
-                archiveFull = Path.GetFullPath(archiveFile!);
-                try
-                {
-                    FileSystemHelpers.ThrowIfNotWritableName(archiveFull);   // `tar cf out/ d`: "Is a directory"
-                    outStream = File.Open(archiveFile!, FileMode.Create, FileAccess.Write, FileShare.None);
-                    WorkspaceCache.NotifyWrite(archiveFull, createdOrDeleted: true);
-                }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-                {
-                    // GNU: the archive that cannot be opened is fatal, status 2.
-                    FileSystemHelpers.WriteBashError(this, $"tar: {archiveFile}: Cannot open: {FileSystemHelpers.ReadErrorMessage(ex)}");
-                    FileSystemHelpers.WriteStderr(this, NotRecoverableLine);
-                    FileSystemHelpers.SetLastExitCode(this, 2);
-                    return;
-                }
-            }
-            tarStream = gzipFilter
-                ? (Stream)new GZipStream(outStream, CompressionMode.Compress)
-                : outStream;
-            writer = new TarWriter(tarStream);
-
-            foreach (var (srcDir, src) in sources)
-            {
-                string resolved = FileSystemHelpers.ProviderPath(this, src);
-                if (!string.IsNullOrEmpty(srcDir) && !Path.IsPathRooted(src))
-                {
-                    // -C DIR before this operand: members are taken relative to DIR (GNU tar).
-                    string dirResolved = FileSystemHelpers.ProviderPath(this, srcDir);
-                    // A missing -C DIR ends the run (GNU: Cannot open + not recoverable, exit 2; the archive so far stays).
-                    if (ChangeDirFails(srcDir, dirResolved)) { fatal = true; break; }
-                    resolved = Path.GetFullPath(Path.Combine(dirResolved, src));
-                }
-                if (!File.Exists(resolved) && !Directory.Exists(resolved))
-                {
-                    FileSystemHelpers.WriteBashError(this, $"tar: {src}: Cannot stat: No such file or directory");
-                    hadError = true;
-                    continue;
-                }
-
-                // GNU stores a RELATIVE operand under the name as typed (`d/a.txt` stays `d/a.txt`, a trailing slash is dropped).
-                // An absolute operand keeps ps-bash's historical basename (GNU would store the whole path minus the leading
-                // slash; on Windows that is a drive-letter path nobody wants in an archive).
-                string typed = Path.IsPathRooted(src) ? "" : BashPath.ToShell(src).TrimEnd('/');
-                string leaf = typed.Length > 0 ? typed : Path.GetFileName(resolved);
-
-                if (Directory.Exists(resolved))
-                {
-                    string root = leaf;
-                    if (excludes.IsExcluded(root)) { continue; }
-                    // Reparse-point-safe walk: a directory junction / symlink is archived as its
-                    // own entry but never descended into, so tar -c can't pack the link TARGET's
-                    // contents (an escape out of the source tree) or loop on a cyclic link.
-                    writer.WriteEntry(resolved, root);
-                    Say(root + "/");
-                    foreach (var childInfo in FileSystemHelpers.EnumerateNoFollow(new DirectoryInfo(resolved)))
-                    {
-                        string child = childInfo.FullName;
-                        if (IsArchiveItself(child, archiveFull)) { SkipArchive(child); continue; }
-                        string relPath = root + "/" + BashPath.ToShell(child.Substring(resolved.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar).Length + 1));
-                        if (excludes.IsExcluded(relPath)) { continue; }
-                        Say(childInfo is DirectoryInfo ? relPath + "/" : relPath);
-                        writer.WriteEntry(child, relPath);
-                    }
-                }
-                else
-                {
-                    string relPath = leaf;
-                    if (excludes.IsExcluded(relPath)) { continue; }
-                    if (IsArchiveItself(resolved, archiveFull)) { SkipArchive(src); continue; }
-                    Say(relPath);
-                    writer.WriteEntry(resolved, relPath);
-                }
-            }
-        }
-        catch (Exception ex)
-        {
-            if (FileSystemHelpers.IsPipelineStop(ex)) throw;
-            FileSystemHelpers.WriteBashError(this, $"tar: {ex.Message}");
-            FileSystemHelpers.SetLastExitCode(this, 1);
-        }
-        finally
-        {
-            writer?.Dispose();
-            if (gzipFilter) { tarStream?.Dispose(); }
-            outStream?.Dispose();
-            emitter?.Finish();
-        }
-
-        if (hadError && !fatal)
-        {
-            FileSystemHelpers.WriteStderr(this, FailureStatusLine);
-            FileSystemHelpers.SetLastExitCode(this, 2);
-        }
-    }
-
-    /// <summary>
-    /// GNU's fatal <c>-C DIR</c> check: DIR must be an existing directory (tar chdirs, it never creates it).
-    /// Reports <c>tar: DIR: Cannot open: No such file or directory</c> (or <c>Not a directory</c>) and the
-    /// not-recoverable line, exit 2, and returns true.
-    /// </summary>
-    private bool ChangeDirFails(string typed, string resolved)
-    {
-        if (Directory.Exists(resolved)) return false;
-        string why = File.Exists(resolved) ? "Not a directory" : "No such file or directory";
-        FileSystemHelpers.WriteBashError(this, $"tar: {typed}: Cannot open: {why}");
-        FileSystemHelpers.WriteStderr(this, NotRecoverableLine);
-        FileSystemHelpers.SetLastExitCode(this, 2);
-        return true;
-    }
-
-    private static bool IsArchiveItself(string path, string? archiveFull)
-        => archiveFull is not null && FileIdentity.SameFileNotFollowing(path, archiveFull);
-
-    /// <summary>GNU tar notes that the output archive is not dumped into itself and carries on (exit 0).</summary>
-    private void SkipArchive(string name)
-        => FileSystemHelpers.WriteStderr(this, $"tar: {name}: file is the archive; not dumped");
-
-    /// <summary>
-    /// After the last member, read the rest of a compressed archive so the decoder validates its trailer
-    /// (CRC32/ISIZE). The tar reader stops at the end marker, so a truncated or corrupt gzip would otherwise
-    /// be accepted. Returns false (exit 2 reported) when the stream is bad.
-    /// </summary>
-    private bool DrainCompressed(Stream tarStream)
-    {
-        if (tarStream.CanSeek) { return true; }
-        try
-        {
-            tarStream.CopyTo(Stream.Null);
-            return true;
-        }
-        catch (Exception ex) when (ex is InvalidDataException or EndOfStreamException)
-        {
-            bool truncated = ex is EndOfStreamException || ex.Message.Contains("end of file", StringComparison.OrdinalIgnoreCase);
-            FileSystemHelpers.WriteBashError(this, truncated
-                ? "gzip: stdin: unexpected end of file"
-                : "gzip: stdin: invalid compressed data--crc error");
-            FileSystemHelpers.WriteStderr(this, "tar: Child returned status 1");
-            FileSystemHelpers.WriteStderr(this, NotRecoverableLine);
-            FileSystemHelpers.SetLastExitCode(this, 2);
-            return false;
-        }
-    }
-
-    /// <summary>True when something (file, directory, or even a dangling link) already stands at <paramref name="path"/>.</summary>
-    private static bool PathEntryExists(string path)
-    {
-        try { File.GetAttributes(path); return true; }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException) { return false; }
-    }
-
-    private void DoExtract(string? archiveFile, bool stdio, bool gzipFilter, bool verbose, string? changeDir,
-        int stripComponents, bool toStdout, bool keepOldFiles, TarMemberFilter filter, bool touch = false, bool samePerms = false)
-    {
-        string destDir = !string.IsNullOrEmpty(changeDir)
-            ? changeDir!
-            : SessionDirectory.StartOf(SessionState);
-
-        var owned = new List<IDisposable>();
-        TarReader? reader = null;
-        try
-        {
-            var tarStream = OpenArchive(archiveFile, stdio, gzipFilter, owned);
-            if (tarStream is null) return;
-            reader = new TarReader(tarStream);
-
-            TarEntry? entry;
-            while ((entry = reader.GetNextEntry(copyData: true)) != null)
-            {
-                if (!filter.Selects(entry.Name)) { continue; }
-
-                // -O / --to-stdout: emit a regular file's content instead of writing.
-                if (toStdout)
-                {
-                    if (entry.DataStream == null) { continue; }
-                    using var sr = BashFileSystem.OpenRawReader(entry.DataStream, leaveOpen: true);
-                    foreach (var o in BashRuntime.EmitBashLines(sr.ReadToEnd())) WriteObject(o);
-                    continue;
-                }
-
-                // --strip-components=N: drop the first N path segments of the name.
-                string name = entry.Name;
-                if (stripComponents > 0)
-                {
-                    var parts = name.Replace('\\', '/').Split('/');
-                    if (parts.Length <= stripComponents) continue; // nothing left after strip
-                    name = string.Join("/", parts.Skip(stripComponents));
-                    if (name.Length == 0) continue;
-                }
-
-                // Guard against tar-slip / Zip-Slip: a malicious entry named
-                // `../../x`, an absolute path, or a Windows drive/UNC path would
-                // otherwise let Path.Join + File.Create write OUTSIDE destDir.
-                // GNU tar strips a leading `/` and refuses to extract members that
-                // resolve above the destination; mirror that — skip and warn.
-                if (!TryResolveWithinDest(destDir, name, out string targetPath))
-                {
-                    FileSystemHelpers.WriteBashError(this,
-                        $"tar: Skipping to next header: {name}: path escapes archive destination");
-                    FileSystemHelpers.SetLastExitCode(this, 1);
-                    continue;
-                }
-                if (verbose)
-                    WriteObject(BashRuntime.NewBashObject(entry.EntryType == TarEntryType.Directory ? name.TrimEnd('/') + "/" : name));
-
-                // Existing links on disk (pre-planted junction/symlink ancestors, or a
-                // link standing where the file goes) redirect writes outside destDir
-                // even though the path text is contained. Links being created replace
-                // their own final component, so only their ancestors are checked.
-                bool isLinkEntry = entry.EntryType is TarEntryType.SymbolicLink or TarEntryType.HardLink;
-                if (RefuseLinkTraversal(destDir, targetPath, name, includeSelf: !isLinkEntry))
-                {
-                    continue;
-                }
-
-                // -k/--keep-old-files: no member type may replace what is already there (a link member
-                // used to delete the destination first). Directories merge, as in GNU tar.
-                if (keepOldFiles && entry.EntryType != TarEntryType.Directory && PathEntryExists(targetPath))
-                {
-                    FileSystemHelpers.WriteBashError(this, $"tar: {name}: Cannot open: File exists");
-                    FileSystemHelpers.SetLastExitCode(this, 2);
-                    continue;
-                }
-
-                // Windows: the member `a.txt:b` would be a hidden stream of `a.txt`.
-                if (ProviderPaths.NamesStream(targetPath, OperatingSystem.IsWindows()))
-                {
-                    FileSystemHelpers.WriteBashError(this, $"tar: {name}: Cannot open: {FileSystemHelpers.ColonInName}");
-                    FileSystemHelpers.SetLastExitCode(this, 2);
-                    continue;
-                }
-
-                switch (entry.EntryType)
-                {
-                    case TarEntryType.Directory:
-                        Directory.CreateDirectory(targetPath);
-                        WorkspaceCache.NotifyEntryChange(targetPath);
-                        continue;
-                    case TarEntryType.SymbolicLink:
-                        ExtractLink(destDir, targetPath, name, entry.LinkName, symbolic: true);
-                        continue;
-                    case TarEntryType.HardLink:
-                        ExtractLink(destDir, targetPath, name, entry.LinkName, symbolic: false);
-                        continue;
-                }
-
-                // Regular file.
-                if (entry.DataStream == null) { continue; }
-                string? dir = Path.GetDirectoryName(targetPath);
-                if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir))
-                {
-                    Directory.CreateDirectory(dir);
-                    WorkspaceCache.NotifyEntryChange(dir);
-                    // Re-check after creating: narrows the swap-in window for a racing link.
-                    if (RefuseLinkTraversal(destDir, targetPath, name, includeSelf: true)) { continue; }
-                }
-                // Replace the directory entry, never the bytes behind it: File.Create would truncate the
-                // shared file of an existing hard link whose other name lies outside the destination.
-                if (File.Exists(targetPath)) { FileSystemHelpers.DeleteFileForce(targetPath); }
-                using (var fs = File.Create(targetPath))
-                {
-                    entry.DataStream.CopyTo(fs);
-                }
-                WorkspaceCache.NotifyWrite(targetPath);
-                RestoreMetadata(targetPath, entry, touch, samePerms);
-            }
-            if (!DrainCompressed(tarStream)) { return; }
-            ReportUnmatched(filter);
-        }
-        catch (Exception ex) when (ex is InvalidDataException or EndOfStreamException)
-        {
-            NotATarArchive();
-        }
-        catch (Exception ex)
-        {
-            if (FileSystemHelpers.IsPipelineStop(ex)) throw;
-            FileSystemHelpers.WriteBashError(this, $"tar: {ex.Message}");
-            FileSystemHelpers.SetLastExitCode(this, 1);
-        }
-        finally
-        {
-            reader?.Dispose();
-            DisposeAll(owned);
-        }
-    }
-
-    /// <summary>
-    /// Resolve a tar entry name against the extraction destination and confirm
-    /// it stays inside it. Returns false for absolute paths, drive/UNC roots, or
-    /// names that climb out via <c>..</c>. On success <paramref name="targetPath"/>
-    /// is the fully-resolved, contained path to write.
-    /// </summary>
-    private static bool TryResolveWithinDest(string destDir, string name, out string targetPath)
-    {
-        targetPath = string.Empty;
-        string rel = name.Replace('/', Path.DirectorySeparatorChar);
-
-        // A rooted entry (leading separator, C:\..., \\server\...) must never
-        // escape the destination — reject rather than letting Path.Join discard
-        // destDir and honor the absolute path.
-        if (Path.IsPathRooted(rel)) { return false; }
-
-        string destFull = Path.GetFullPath(destDir);
-        string candidate = Path.GetFullPath(Path.Combine(destFull, rel));
-        if (!PathIsWithin(destFull, candidate)) { return false; }
-        targetPath = candidate;
-        return true;
-    }
-
-    /// <summary>
-    /// True if any existing component of <paramref name="targetFull"/> below
-    /// <paramref name="destDir"/> is a symlink/junction (reparse point). The lexical
-    /// containment check cannot see these: <c>dest/pivot</c> is "inside" dest yet
-    /// writes through to wherever the link points. <paramref name="includeSelf"/>
-    /// also tests the final component (needed before opening it for write; links
-    /// being replaced pass false). <paramref name="linkPath"/> is the offender.
-    /// </summary>
-    private static bool TryFindLinkBelowDest(string destDir, string targetFull, bool includeSelf, out string linkPath)
-    {
-        linkPath = string.Empty;
-        string destFull = Path.GetFullPath(destDir).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-        if (targetFull.Length <= destFull.Length) { return false; }
-        string rel = targetFull.Substring(destFull.Length).Trim(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-        if (rel.Length == 0) { return false; }
-
-        string[] parts = rel.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-        string current = destFull;
-        int last = includeSelf ? parts.Length : parts.Length - 1;
-        for (int i = 0; i < last; i++)
-        {
-            current = Path.Combine(current, parts[i]);
-            FileAttributes attrs;
-            try { attrs = File.GetAttributes(current); }
-            catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
-            {
-                return false; // nothing deeper exists yet; created components are real directories
-            }
-            if ((attrs & FileAttributes.ReparsePoint) != 0)
-            {
-                linkPath = current;
-                return true;
-            }
-        }
-        return false;
-    }
-
-    private bool RefuseLinkTraversal(string destDir, string targetFull, string name, bool includeSelf)
-    {
-        if (!TryFindLinkBelowDest(destDir, targetFull, includeSelf, out string via)) { return false; }
-        FileSystemHelpers.WriteBashError(this,
-            $"tar: {name}: Cannot open: path traverses a symbolic link or junction ({via})");
-        FileSystemHelpers.SetLastExitCode(this, 2);
-        return true;
-    }
-
-    /// <summary>True if <paramref name="candidateFull"/> equals or sits beneath
-    /// <paramref name="destFull"/> (both already fully-resolved).</summary>
-    private static bool PathIsWithin(string destFull, string candidateFull)
-    {
-        string prefix = destFull.EndsWith(Path.DirectorySeparatorChar)
-            ? destFull
-            : destFull + Path.DirectorySeparatorChar;
-        var cmp = OperatingSystem.IsWindows()
-            ? StringComparison.OrdinalIgnoreCase
-            : StringComparison.Ordinal;
-        return candidateFull.StartsWith(prefix, cmp)
-            || string.Equals(candidateFull, destFull, cmp);
-    }
-
-    /// <summary>
-    /// Extract a symbolic or hard link entry. The link is created only if its
-    /// target stays within the destination — an escaping link (absolute, or
-    /// climbing out via <c>..</c>) is the classic tar-slip pivot (extract a
-    /// <c>link → /etc</c> then a regular file <c>link/passwd</c>), so it is
-    /// refused. Symlinks that can't be created (e.g. Windows without the
-    /// privilege) warn and continue rather than aborting the whole archive.
-    /// </summary>
-    /// <summary>
-    /// Restores the archived mtime (unless <c>-m</c>) and, off Windows, the archived permission bits:
-    /// masked by the umask unless <c>-p</c>, as GNU tar does for a non-root user.
-    /// </summary>
-    private static void RestoreMetadata(string path, TarEntry entry, bool touch, bool samePerms)
-    {
-        try
-        {
-            if (!OperatingSystem.IsWindows())
-            {
-                int mode = (int)entry.Mode & 0xFFF;
-                if (!samePerms) mode &= ~FileModeSpec.CurrentUmask() & 0x1FF;
-                File.SetUnixFileMode(path, (UnixFileMode)mode);
-            }
-            if (!touch) File.SetLastWriteTimeUtc(path, entry.ModificationTime.UtcDateTime);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or PlatformNotSupportedException)
-        {
-            // Metadata is best-effort; the content is already written.
-        }
-    }
-
-    private void ExtractLink(string destDir, string linkPath, string name, string? linkName, bool symbolic)
-    {
-        if (string.IsNullOrEmpty(linkName))
-        {
-            return;
-        }
-
-        string destFull = Path.GetFullPath(destDir);
-        string linkDir = Path.GetDirectoryName(linkPath) ?? destFull;
-        string relTarget = linkName.Replace('/', Path.DirectorySeparatorChar);
-
-        // Resolve the target relative to the link's own directory (symlink) or
-        // the destination root (hardlink names are archive-root-relative).
-        string resolvedTarget = Path.IsPathRooted(relTarget)
-            ? Path.GetFullPath(relTarget)
-            : Path.GetFullPath(Path.Combine(symbolic ? linkDir : destFull, relTarget));
-
-        if (Path.IsPathRooted(relTarget) || !PathIsWithin(destFull, resolvedTarget))
-        {
-            FileSystemHelpers.WriteBashError(this,
-                $"tar: Skipping to next header: {name}: link target escapes archive destination");
-            FileSystemHelpers.SetLastExitCode(this, 1);
-            return;
-        }
-
-        // A hard link copies bytes from its target; that source must not be reached
-        // through a link either (it would read/clone content from outside destDir).
-        if (!symbolic && RefuseLinkTraversal(destDir, resolvedTarget, name, includeSelf: true))
-        {
-            return;
-        }
-
-        if (!string.IsNullOrEmpty(linkDir) && !Directory.Exists(linkDir))
-        {
-            Directory.CreateDirectory(linkDir);
-            WorkspaceCache.NotifyEntryChange(linkDir);
-            if (RefuseLinkTraversal(destDir, linkPath, name, includeSelf: false)) { return; }
-        }
-        if (File.Exists(linkPath) || Directory.Exists(linkPath))
-        {
-            FileSystemHelpers.DeleteFileForce(linkPath);
-        }
-
-        try
-        {
-            if (symbolic)
-            {
-                // Preserve the original (relative) link text, like GNU tar.
-                File.CreateSymbolicLink(linkPath, linkName);
-            }
-            else
-            {
-                // Share the inode like GNU tar; fall back to a byte copy where hard links are unavailable.
-                if (FileLinks.TryCreateHardLink(linkPath, resolvedTarget) is not null)
-                {
-                    File.Copy(resolvedTarget, linkPath, overwrite: true);
-                }
-            }
-            WorkspaceCache.NotifyEntryChange(linkPath);
-        }
-        catch (Exception ex)
-        {
-            if (FileSystemHelpers.IsPipelineStop(ex)) throw;
-            FileSystemHelpers.WriteBashError(this, $"tar: {name}: cannot create link: {ex.Message}");
-            FileSystemHelpers.WarnSymlinkPrivilege(this, ex, ref _warnedSymlinkPrivilege);
-            FileSystemHelpers.SetLastExitCode(this, 1);
-        }
-    }
-
-    private void DoList(string? archiveFile, bool stdio, bool gzipFilter, TarMemberFilter filter)
-    {
-        var owned = new List<IDisposable>();
-        TarReader? reader = null;
-        try
-        {
-            var tarStream = OpenArchive(archiveFile, stdio, gzipFilter, owned);
-            if (tarStream is null) return;
-            reader = new TarReader(tarStream);
-
-            TarEntry? entry;
-            while ((entry = reader.GetNextEntry(copyData: false)) != null)
-            {
-                if (!filter.Selects(entry.Name)) { continue; }
-                string name = entry.Name;
-                if (entry.EntryType == TarEntryType.Directory)
-                {
-                    name = name.TrimEnd('/') + "/";
-                }
-                string leaf = Path.GetFileName(name.TrimEnd('/'));
-                var obj = new PSObject();
-                obj.TypeNames.Insert(0, "PsBash.TarListOutput");
-                obj.Properties.Add(new PSNoteProperty("BashText", name));
-                obj.Properties.Add(new PSNoteProperty("Name", leaf));
-                WriteObject(obj);
-            }
-            if (!DrainCompressed(tarStream)) { return; }
-            ReportUnmatched(filter);
-        }
-        catch (Exception ex) when (ex is InvalidDataException or EndOfStreamException)
-        {
-            NotATarArchive();
-        }
-        catch (Exception ex)
-        {
-            if (FileSystemHelpers.IsPipelineStop(ex)) throw;
-            FileSystemHelpers.WriteBashError(this, $"tar: {ex.Message}");
-            FileSystemHelpers.SetLastExitCode(this, 1);
-        }
-        finally
-        {
-            reader?.Dispose();
-            DisposeAll(owned);
-        }
     }
 }

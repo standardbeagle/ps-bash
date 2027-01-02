@@ -43,14 +43,15 @@ public class StreamingFileWriterGuardTests
         ["AwkOutput.cs"] = "`print | \"cmd\"`: a text writer over a child process's stdin pipe, not a file",
         ["ChildStdio.cs"] = "a merged child's stdin: a text writer over the pipe to the child process, not a file",
         ["ProcessSubFileWriter.cs"] = "the `>( )`/`<( )` backing file: its own spill writer, read back by the consumer",
-        ["BashRuntime.cs"] = "WriteRawText: a whole-content append in one call, closed at once",
+        ["BashRuntime.Records.cs"] = "WriteRawText: a whole-content append in one call, closed at once",
         ["InvokeBashHistoryCommand.cs"] = "history -w/-a: the whole list written in one call, closed at once",
         ["InvokeBashFlockCommand.cs"] = "the lock file: opened to hold a lock, never written",
         ["InvokeBashTouchCommand.cs"] = "creates an empty file",
         ["InvokeBashSplitCommand.cs"] = "each piece written whole in one call; the last piece reopened only to truncate",
         ["InvokeBashSedCommand.cs"] = "sed -i: a temp file renamed over the input once complete (`w` files use OpenText)",
         ["InvokeBashGzipCommand.cs"] = "a staging file renamed into place once complete",
-        ["InvokeBashTarCommand.cs"] = "the archive and extracted members: final products, each written in one pass",
+        ["TarCreate.cs"] = "the archive: a final product, written in one pass",
+        ["TarExtract.cs"] = "the extracted members: final products, each written in one pass",
         ["BashFdTable.cs"] = "`exec N<>file`: reader and writer share ONE FileStream position, as one descriptor does, flushed per write; `>`/`>>` descriptors use OpenText",
     };
 

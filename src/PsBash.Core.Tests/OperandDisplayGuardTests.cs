@@ -56,7 +56,7 @@ public class OperandDisplayGuardTests
     // Allowed: a resolver that already pairs each path with its typed name.
     private static readonly Dictionary<string, string> OwnResolverAllowed = new(StringComparer.OrdinalIgnoreCase)
     {
-        ["FileSystemHelpers.cs"] = "the shared resolver",
+        ["FileSystemHelpers.Operands.cs"] = "the shared resolver",
         ["InvokeBashLsCommand.cs"] = "returns (Target, Display): each literal keeps its typed name; ls names glob matches itself",
         ["ProviderPaths.cs"] = "the one call into the provider-path API (ProviderPathChokePointGuardTests); its callers are the two above",
     };
