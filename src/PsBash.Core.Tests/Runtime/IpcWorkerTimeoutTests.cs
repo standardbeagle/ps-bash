@@ -121,7 +121,8 @@ public class IpcWorkerTimeoutTests
             {
                 (true, true) => new ProcessStartInfo("cmd.exe", "/d /c for /L %i in (0,0,1) do @rem"),
                 (true, false) => new ProcessStartInfo("ping", "-n 3600 127.0.0.1"),
-                (false, true) => new ProcessStartInfo("sh") { ArgumentList = { "-c", "while :; do :; done" } },
+                // Not sh: on macOS that is a program which becomes /bin/bash, and the sidecar would name another one.
+                (false, true) => new ProcessStartInfo("bash") { ArgumentList = { "-c", "while :; do :; done" } },
                 (false, false) => new ProcessStartInfo("sleep", "3600"),
             };
             start.UseShellExecute = false;
