@@ -181,7 +181,7 @@ public class ProcessTreeKillGuardTests
     [Fact]
     public void BufferedWait_KillsThroughThePrimitive_AndNeverJoinsADrainUnbounded()
     {
-        var text = File.ReadAllText(Path.Combine(RepoRoot(), "src", "PsBash.Cmdlets", "BashRuntime.cs"));
+        var text = File.ReadAllText(Path.Combine(RepoRoot(), "src", "PsBash.Cmdlets", "BashRuntime.ChildProcess.cs"));
         int start = text.IndexOf("private static ChildProcessResult WaitBuffered(", StringComparison.Ordinal);
         Assert.True(start >= 0, "BashRuntime.WaitBuffered not found");
         int end = text.IndexOf("private static System.TimeSpan GetChildProcessTimeout()", start, StringComparison.Ordinal);

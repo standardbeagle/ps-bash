@@ -22,7 +22,7 @@ namespace PsBash.Cmdlets;
 /// starting point's filesystem (<see cref="CrossesDevice"/>).</para>
 ///
 /// <para><b>Walk.</b> Lazy depth-first: a directory is listed when the walk reaches it and every action runs as it is found,
-/// so <c>find / -name x | head -1</c> stops at the first hit (<see cref="WalkItem"/>). <c>-P</c> (default) never follows a
+/// so <c>find / -name x | head -1</c> stops at the first hit (<see cref="FindWalker"/>). <c>-P</c> (default) never follows a
 /// link, <c>-H</c> follows command-line links only, <c>-L</c>/<c>-follow</c> follows all (with GNU's file-system-loop
 /// detection). Unix stat facts and the Windows mapping are documented on <see cref="FindStat"/>.</para>
 ///
@@ -54,15 +54,7 @@ public sealed class InvokeBashFindCommand : BashCmdlet
     // ───────────── per-run state ─────────────
 
     private int _exit;
-    private int _followMode;                 // 0 = -P, 1 = -H, 2 = -L
-    private int _maxDepth = int.MaxValue, _minDepth;
-    private bool _depthFirst, _quit;
-    private bool _noIndex;                   // --no-index: ask each file, not its directory's listing
-    private bool _listAhead = true;          // off when the walk itself may change the tree or skip parts of it
-    private readonly DirLookahead<List<FileSystemInfo>> _listings =
-        new(dir => FileSystemHelpers.ListChildrenNoFollow(new DirectoryInfo(dir)));
-    private bool _xdev;                      // -xdev / -mount: stay on the starting point's filesystem
-    private string? _rootDevice;             // the current starting point's device (FileIdentity.TryGetDeviceId)
+    private readonly FindWalker _walker;
     private DateTime _now, _origin;
 
     /// <summary>
@@ -79,13 +71,11 @@ public sealed class InvokeBashFindCommand : BashCmdlet
         string here = Path.TrimEndingDirectorySeparator(SessionDirectory.StartOf(SessionState));
         return NowInDirectory.TryGetValue(here, out var fixedNow) ? fixedNow : DateTime.Now;
     }
-    private Func<FindCtx, bool> _expr = static _ => true;
     private readonly List<Action> _finalizers = new();
     private readonly Dictionary<string, FindSink> _sinks = new(StringComparer.Ordinal);
-    private readonly List<(string Real, string Display)> _ancestors = new();
-    /// <summary>Windows: each directory's inode and ctime facts in one listing (<see cref="WindowsDirCache"/>).</summary>
-    private readonly WindowsDirCache _dirListings = new();
     private StdinLineSource? _answers;
+
+    public InvokeBashFindCommand() => _walker = new FindWalker(this);
 
     protected override void EndProcessing()
     {
@@ -99,35 +89,8 @@ public sealed class InvokeBashFindCommand : BashCmdlet
         finally
         {
             foreach (var sink in _sinks.Values) { try { sink.Dispose(); } catch { /* best-effort */ } }
-            try { FileSystemHelpers.SetLastExitCode(this, _exit); } catch (Exception ex) when (FileSystemHelpers.IsPipelineStop(ex)) { /* stopping */ }
+            try { FileSystemHelpers.SetLastExitCode(this, _walker.HadError ? 1 : _exit); } catch (Exception ex) when (FileSystemHelpers.IsPipelineStop(ex)) { /* stopping */ }
         }
-    }
-
-    /// <summary>The per-entry evaluation context shared by every predicate leaf and action.</summary>
-    private sealed class FindCtx
-    {
-        public FileSystemInfo Item = null!;     // the entry itself (lstat view)
-        public FileSystemInfo Eff = null!;      // the entry find sees: the link target under -L/-H, else Item
-        public bool Resolved;                   // Eff is a followed link target
-        public bool IsDir;                      // a directory as find sees it
-        public bool LinkLeaf;                   // a link that is not followed (-type l)
-        public string Display = "";
-        public string Start = "";
-        public int Depth;
-        public bool Prune;
-        public Func<FindStat> StatFn = null!;
-        private FindStat? _stat;
-        public FindStat Stat => _stat ??= StatFn();
-    }
-
-    private enum FTk { Leaf, And, Or, Not, LParen, RParen, Comma }
-
-    /// <summary>A parsed expression token. <see cref="Text"/> is the word as typed (for GNU's "expected an expression after" errors).</summary>
-    private readonly record struct FindTok(FTk Kind, Func<FindCtx, bool>? Pred, string Text = "");
-
-    private sealed class FindSyntaxException : Exception
-    {
-        public FindSyntaxException(string message) : base(message) { }
     }
 
     private static readonly HashSet<string> UnsupportedValuePredicates = new(StringComparer.Ordinal)
@@ -166,9 +129,9 @@ public sealed class InvokeBashFindCommand : BashCmdlet
         while (i < args.Length)
         {
             string o = args[i];
-            if (o == "-P") { _followMode = 0; i++; continue; }
-            if (o == "-H") { _followMode = 1; i++; continue; }
-            if (o == "-L") { _followMode = 2; i++; continue; }
+            if (o == "-P") { _walker.FollowMode = 0; i++; continue; }
+            if (o == "-H") { _walker.FollowMode = 1; i++; continue; }
+            if (o == "-L") { _walker.FollowMode = 2; i++; continue; }
             if (o == "-D") { i += 2; continue; }                      // debug options: accepted, ignored
             if (o.Length >= 2 && o[0] == '-' && o[1] == 'O' && o.Skip(2).All(char.IsDigit)) { i++; continue; }
             break;
@@ -205,14 +168,14 @@ public sealed class InvokeBashFindCommand : BashCmdlet
             if (_sinks.TryGetValue(path, out var existing)) return existing;
             FindSink? sink = null;
             var device = DevicePath.Classify(path);
-            if (device == DeviceKind.Stdout) sink = new StdoutSink(this);
-            else if (device == DeviceKind.Stderr) sink = new StderrSink(this);
+            if (device == DeviceKind.Stdout) sink = new FindStdoutSink(this);
+            else if (device == DeviceKind.Stderr) sink = new FindStderrSink(this);
             else
             {
                 try
                 {
                     var full = FileSystemHelpers.ProviderPath(this, path);
-                    sink = new FileSink(RedirectFileWriter.OpenText(full, append: false, this));
+                    sink = new FindFileSink(RedirectFileWriter.OpenText(full, append: false, this));
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
                 {
@@ -240,18 +203,18 @@ public sealed class InvokeBashFindCommand : BashCmdlet
                         EmitError($"find: Expected a positive decimal integer argument to {arg}, but got ‘{depthText}’");
                         return;
                     }
-                    if (arg == "-maxdepth") _maxDepth = depthValue; else _minDepth = depthValue;
+                    if (arg == "-maxdepth") _walker.MaxDepth = depthValue; else _walker.MinDepth = depthValue;
                     i++;
                     continue;
                 }
                 case "-depth":
                 case "-d":
-                    _depthFirst = true; sawExplicitDepth = true;
+                    _walker.DepthFirst = true; sawExplicitDepth = true;
                     Add(static _ => true);
                     i++;
                     continue;
                 case "--no-index":   // ps-bash: sizes and times from each file, not the directory listing
-                    _noIndex = true;
+                    _walker.NoIndex = true;
                     Add(static _ => true);
                     i++;
                     continue;
@@ -261,7 +224,7 @@ public sealed class InvokeBashFindCommand : BashCmdlet
                     i++;
                     continue;
                 case "-follow":
-                    _followMode = 2;
+                    _walker.FollowMode = 2;
                     Add(static _ => true);
                     i++;
                     continue;
@@ -340,17 +303,17 @@ public sealed class InvokeBashFindCommand : BashCmdlet
                     continue;
                 }
                 case "-delete":
-                    _depthFirst = true; sawDelete = true; _listAhead = false;
+                    _walker.DepthFirst = true; sawDelete = true; _walker.ListAhead = false;
                     AddAction(DeleteAction);
                     i++;
                     continue;
                 case "-prune":
-                    sawPrune = true; _listAhead = false;
+                    sawPrune = true; _walker.ListAhead = false;
                     Add(c => { c.Prune = true; return true; });
                     i++;
                     continue;
                 case "-quit":
-                    Add(c => { _quit = true; return true; });
+                    Add(c => { _walker.Quit = true; return true; });
                     i++;
                     continue;
                 case "-exec":
@@ -358,7 +321,7 @@ public sealed class InvokeBashFindCommand : BashCmdlet
                 case "-ok":
                 case "-okdir":
                 {
-                    _listAhead = false;
+                    _walker.ListAhead = false;
                     bool plusAllowed = arg is "-exec" or "-execdir";
                     var cmd = new List<string>();
                     string? terminator = null;
@@ -397,7 +360,7 @@ public sealed class InvokeBashFindCommand : BashCmdlet
                 {
                     if (!TryArg(arg, out var p)) return;
                     bool ci = arg == "-iname";
-                    Add(c => GlobMatch(c.Item.Name, p, ci));
+                    Add(c => FindExpression.GlobMatch(c.Item.Name, p, ci));
                     i++;
                     continue;
                 }
@@ -408,7 +371,7 @@ public sealed class InvokeBashFindCommand : BashCmdlet
                 {
                     if (!TryArg(arg, out var p)) return;
                     bool ci = arg is "-ipath" or "-iwholename";
-                    Add(c => PathGlobMatch(c.Display, p, ci));
+                    Add(c => FindExpression.PathGlobMatch(c.Display, p, ci));
                     i++;
                     continue;
                 }
@@ -422,7 +385,7 @@ public sealed class InvokeBashFindCommand : BashCmdlet
                         if (!c.LinkLeaf && !(c.Resolved)) { if (!FindStat.IsLinkEntry(c.Item)) return false; }
                         string? t;
                         try { t = c.Item.LinkTarget; } catch { return false; }
-                        return t is not null && PathGlobMatch(BashPath.ToShell(t), p, ci);
+                        return t is not null && FindExpression.PathGlobMatch(BashPath.ToShell(t), p, ci);
                     });
                     i++;
                     continue;
@@ -495,13 +458,13 @@ public sealed class InvokeBashFindCommand : BashCmdlet
                 case "-size":
                 {
                     if (!TryArg(arg, out var e)) return;
-                    if (!TryParseSize(e, out var op, out var units, out var unitSize, out var serr)) { EmitError("find: " + serr); return; }
-                    Add(c => SizeMatch(c, op, units, unitSize));
+                    if (!FindExpression.TryParseSize(e, out var op, out var units, out var unitSize, out var serr)) { EmitError("find: " + serr); return; }
+                    Add(c => FindExpression.SizeMatch(c, op, units, unitSize));
                     i++;
                     continue;
                 }
                 case "-empty":
-                    Add(EmptyMatch); i++; continue;
+                    Add(FindExpression.EmptyMatch); i++; continue;
                 case "-perm":
                 {
                     if (!TryArg(arg, out var m)) return;
@@ -563,7 +526,7 @@ public sealed class InvokeBashFindCommand : BashCmdlet
                         if (!File.Exists(refPath) && !Directory.Exists(refPath) && !FindStat.IsLinkEntry(new FileInfo(refPath))) throw new FileNotFoundException();
                     }
                     catch { EmitError($"find: ‘{f}’: No such file or directory"); return; }
-                    Add(c => _followMode == 2
+                    Add(c => _walker.FollowMode == 2
                         ? FileIdentity.SameFileFollowingLinks(refPath, c.Eff.FullName)
                         : FileIdentity.SameEntryNotFollowing(refPath, c.Item.FullName));
                     i++;
@@ -581,7 +544,7 @@ public sealed class InvokeBashFindCommand : BashCmdlet
                 case "-fstype":
                 {
                     if (!TryArg(arg, out var ft)) return;
-                    Add(c => string.Equals(FsTypeOf(c.Eff.FullName), ft, StringComparison.OrdinalIgnoreCase));
+                    Add(c => string.Equals(FindExpression.FsTypeOf(c.Eff.FullName), ft, StringComparison.OrdinalIgnoreCase));
                     i++;
                     continue;
                 }
@@ -646,7 +609,7 @@ public sealed class InvokeBashFindCommand : BashCmdlet
                         continue;
                     }
                     if (NoOpOptions.Contains(arg)) { Add(static _ => true); i++; continue; }
-                    if (arg is "-xdev" or "-mount") { _xdev = true; Add(static _ => true); i++; continue; }
+                    if (arg is "-xdev" or "-mount") { _walker.OneFilesystem = true; Add(static _ => true); i++; continue; }
                     if (UnsupportedValuePredicates.Contains(arg))
                     {
                         EmitError($"find: unsupported predicate '{arg}'");
@@ -670,7 +633,7 @@ public sealed class InvokeBashFindCommand : BashCmdlet
             return;
         }
 
-        try { _expr = ParseFindExpr(exprTokens); }
+        try { _walker.Expression = FindExpression.ParseFindExpr(exprTokens); }
         catch (FindSyntaxException ex)
         {
             EmitError($"find: {ex.Message}");
@@ -679,8 +642,8 @@ public sealed class InvokeBashFindCommand : BashCmdlet
         if (!hasAction)
         {
             // GNU: no action other than -prune/-quit => `( expr ) -print`
-            var inner = _expr;
-            _expr = c => inner(c) && !_quit && Emit(c);
+            var inner = _walker.Expression;
+            _walker.Expression = c => inner(c) && !_walker.Quit && Emit(c);
         }
 
         // GNU find walks every listed search-path operand as its own root, in order. A missing root prints the
@@ -688,7 +651,7 @@ public sealed class InvokeBashFindCommand : BashCmdlet
         var searchPaths = operands.Count > 0 ? operands : new List<string> { "." };
         foreach (var rootSearchPath in searchPaths)
         {
-            if (_quit) break;
+            if (_walker.Quit) break;
             string display = BashPath.ToShell(rootSearchPath);
             FileSystemInfo rootItem;
             try
@@ -703,8 +666,7 @@ public sealed class InvokeBashFindCommand : BashCmdlet
                 EmitError($"find: {GnuQuote.Locale(display)}: {FileSystemHelpers.ReadErrorMessage(ex)}");
                 continue;
             }
-            _ancestors.Clear();
-            WalkItem(rootItem, display, display, 0);
+            _walker.Walk(rootItem, display);
         }
 
         foreach (var fin in _finalizers) fin();
@@ -719,98 +681,6 @@ public sealed class InvokeBashFindCommand : BashCmdlet
     /// </summary>
     internal static bool CrossesDevice(string? rootDevice, string? entryDevice) =>
         rootDevice is not null && entryDevice is not null && !string.Equals(rootDevice, entryDevice, StringComparison.Ordinal);
-
-    // ───────────── the walk ─────────────
-
-    /// <summary>
-    /// Visit one entry and (when it is a directory) its children. Returns false once <c>-quit</c> was executed.
-    /// The expression runs once per entry: before the children by default, after them under <c>-depth</c>/<c>-delete</c>;
-    /// a directory whose evaluation set <c>-prune</c> is not entered (ignored under <c>-depth</c>). A link is a leaf
-    /// unless the policy follows it (<c>-L</c> everywhere, <c>-H</c> for the command-line roots).
-    /// </summary>
-    private bool WalkItem(FileSystemInfo item, string display, string start, int depth)
-    {
-        bool follow = _followMode == 2 || (_followMode == 1 && depth == 0);
-        bool linkEntry = FindStat.IsLinkEntry(item);
-        FileSystemInfo eff = item;
-        bool resolved = false;
-        if (follow && linkEntry)
-        {
-            var t = FindStat.TryResolveLink(item);
-            if (t is not null) { eff = t; resolved = true; }
-        }
-        bool linkLeaf = linkEntry && !resolved;
-        bool isDir = eff is DirectoryInfo && !linkLeaf;
-
-        string? real = null;
-        if (isDir && follow)
-        {
-            real = eff.FullName.TrimEnd('\\', '/');
-            var cmp = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
-            foreach (var (anc, ancDisplay) in _ancestors)
-            {
-                if (string.Equals(anc, real, cmp))
-                {
-                    _exit = 1;
-                    FileSystemHelpers.WriteStderr(this, $"find: File system loop detected; ‘{display}’ is part of the same file system loop as ‘{ancDisplay}’.");
-                    return true;
-                }
-            }
-        }
-
-        var ctx = new FindCtx
-        {
-            Item = item, Eff = eff, Resolved = resolved, IsDir = isDir, LinkLeaf = linkLeaf, Display = display, Start = start, Depth = depth,
-        };
-        ctx.StatFn = () => FindStat.Read(item, eff, resolved, _noIndex ? null : _dirListings);
-
-        bool evaluate = depth >= _minDepth;
-        if (evaluate && !_depthFirst)
-        {
-            _expr(ctx);
-            if (_quit) return false;
-        }
-
-        // -xdev / -mount: a directory on another filesystem than the starting point is still evaluated (GNU prints
-        // the mount point) but never entered. The device is that of the entry as walked (the link's target when
-        // it was followed); one in-process lstat per directory, only under -xdev.
-        bool otherDevice = false;
-        if (_xdev && isDir && depth < _maxDepth)
-        {
-            string? dev = FileIdentity.TryGetDeviceId(eff.FullName);
-            if (depth == 0) _rootDevice = dev;
-            else otherDevice = CrossesDevice(_rootDevice, dev);
-        }
-
-        if (isDir && !otherDevice && depth < _maxDepth && !(ctx.Prune && !_depthFirst))
-        {
-            if (follow) _ancestors.Add((real!, display));
-            try
-            {
-                var children = _listings.Take(eff.FullName);
-                for (int c = 0; c < children.Count; c++)
-                {
-                    var child = children[c];
-                    if (_listAhead && !_xdev && child is DirectoryInfo && depth + 1 < _maxDepth)
-                        _listings.Start(FileSystemHelpers.DirectoriesFrom(children, c));
-                    if (_noIndex) FileSystemHelpers.AskFile(child);
-                    string childDisplay = display.EndsWith('/') ? display + child.Name : display + "/" + child.Name;
-                    if (!WalkItem(child, childDisplay, start, depth + 1)) return false;
-                }
-            }
-            finally
-            {
-                if (follow) _ancestors.RemoveAt(_ancestors.Count - 1);
-            }
-        }
-
-        if (evaluate && _depthFirst)
-        {
-            _expr(ctx);
-            if (_quit) return false;
-        }
-        return true;
-    }
 
     // ───────────── actions ─────────────
 
@@ -839,7 +709,7 @@ public sealed class InvokeBashFindCommand : BashCmdlet
     }
 
     /// <summary>Exact bytes (no terminator is added): <c>-print0</c>, <c>-printf</c>.</summary>
-    private void WriteExact(string text)
+    internal void WriteExact(string text)
     {
         if (text.Length == 0) return;
         var rec = new PSObject();
@@ -849,7 +719,7 @@ public sealed class InvokeBashFindCommand : BashCmdlet
         WriteObject(rec);
     }
 
-    private void WriteLine(string line)
+    internal void WriteLine(string line)
     {
         var rec = new PSObject();
         rec.TypeNames.Insert(0, "PsBash.TextOutput");
@@ -1007,243 +877,6 @@ public sealed class InvokeBashFindCommand : BashCmdlet
             childDir?.Dispose();
         }
     }
-
-    // ───────────── output sinks (-fprint family) ─────────────
-
-    private abstract class FindSink : IDisposable
-    {
-        public abstract void Write(string text);
-        public virtual void Dispose() { }
-    }
-
-    private sealed class FileSink : FindSink
-    {
-        private readonly StreamWriter _w;
-        public FileSink(StreamWriter w) { _w = w; }
-        public override void Write(string text) => _w.Write(text);
-        public override void Dispose() => _w.Dispose();
-    }
-
-    /// <summary>/dev/stdout: complete lines are ordinary records, a trailing partial line is an exact-bytes record.</summary>
-    private sealed class StdoutSink : FindSink
-    {
-        private readonly InvokeBashFindCommand _cmd;
-        public StdoutSink(InvokeBashFindCommand cmd) { _cmd = cmd; }
-        public override void Write(string text)
-        {
-            int start = 0;
-            while (true)
-            {
-                int nl = text.IndexOf('\n', start);
-                if (nl < 0) break;
-                _cmd.WriteLine(text.Substring(start, nl - start));
-                start = nl + 1;
-            }
-            if (start < text.Length) _cmd.WriteExact(text.Substring(start));
-        }
-    }
-
-    private sealed class StderrSink : FindSink
-    {
-        private readonly InvokeBashFindCommand _cmd;
-        private readonly StringBuilder _pending = new();
-        public StderrSink(InvokeBashFindCommand cmd) { _cmd = cmd; }
-        public override void Write(string text)
-        {
-            _pending.Append(text);
-            while (true)
-            {
-                var s = _pending.ToString();
-                int nl = s.IndexOf('\n');
-                if (nl < 0) break;
-                FileSystemHelpers.WriteStderr(_cmd, s.Substring(0, nl));
-                _pending.Remove(0, nl + 1);
-            }
-        }
-        public override void Dispose() { if (_pending.Length > 0) FileSystemHelpers.WriteStderr(_cmd, _pending.ToString()); }
-    }
-
-    // ───────────── predicate expression parser ─────────────
-    // GNU precedence: ! > AND (explicit -a or juxtaposition) > OR > , (list: the value of the last member).
-
-    private static Func<FindCtx, bool> ParseFindExpr(IReadOnlyList<FindTok> toks)
-    {
-        if (toks.Count == 0) return static _ => true;
-        int pos = 0;
-        var pred = ParseList(toks, ref pos);
-        if (pos != toks.Count)
-            throw new FindSyntaxException("invalid expression; you have too many ')'");
-        return pred;
-    }
-
-    private static void RequireTerm(IReadOnlyList<FindTok> t, int p, string after)
-    {
-        if (p >= t.Count || !IsTermStart(t[p].Kind))
-            throw new FindSyntaxException($"expected an expression after '{after}'");
-    }
-
-    private static Func<FindCtx, bool> ParseList(IReadOnlyList<FindTok> t, ref int p)
-    {
-        var left = ParseOr(t, ref p);
-        while (p < t.Count && t[p].Kind == FTk.Comma)
-        {
-            string text = t[p].Text;
-            p++;
-            RequireTerm(t, p, text);
-            var right = ParseOr(t, ref p);
-            var l = left;
-            left = c => { l(c); return right(c); };
-        }
-        return left;
-    }
-
-    private static Func<FindCtx, bool> ParseOr(IReadOnlyList<FindTok> t, ref int p)
-    {
-        var left = p < t.Count && t[p].Kind == FTk.Or ? (static _ => true) : ParseAnd(t, ref p);
-        while (p < t.Count && t[p].Kind == FTk.Or)
-        {
-            string text = t[p].Text;
-            p++;
-            RequireTerm(t, p, text);
-            var right = ParseAnd(t, ref p);
-            var l = left;
-            left = c => l(c) || right(c);
-        }
-        return left;
-    }
-
-    private static Func<FindCtx, bool> ParseAnd(IReadOnlyList<FindTok> t, ref int p)
-    {
-        if (p < t.Count && t[p].Kind == FTk.And)
-        {
-            string lead = t[p].Text;
-            p++;
-            RequireTerm(t, p, lead);
-        }
-        var left = ParseNot(t, ref p);
-        while (p < t.Count && (t[p].Kind == FTk.And || IsTermStart(t[p].Kind)))
-        {
-            if (t[p].Kind == FTk.And)
-            {
-                string text = t[p].Text;
-                p++;
-                RequireTerm(t, p, text);
-            }
-            var right = ParseNot(t, ref p);
-            var l = left;
-            left = c => l(c) && right(c);
-        }
-        return left;
-    }
-
-    private static Func<FindCtx, bool> ParseNot(IReadOnlyList<FindTok> t, ref int p)
-    {
-        if (p < t.Count && t[p].Kind == FTk.Not)
-        {
-            string text = t[p].Text;
-            p++;
-            RequireTerm(t, p, text);
-            var inner = ParseNot(t, ref p);
-            return c => !inner(c);
-        }
-        return ParseTerm(t, ref p);
-    }
-
-    private static Func<FindCtx, bool> ParseTerm(IReadOnlyList<FindTok> t, ref int p)
-    {
-        if (p >= t.Count) throw new FindSyntaxException("invalid expression");
-        var tok = t[p];
-        if (tok.Kind == FTk.Comma) throw new FindSyntaxException("expected an expression after ','");
-        if (tok.Kind == FTk.LParen)
-        {
-            p++;
-            if (p < t.Count && t[p].Kind == FTk.RParen)
-                throw new FindSyntaxException("invalid expression; empty parentheses are not allowed.");
-            RequireTerm(t, p, "(");
-            var inner = ParseList(t, ref p);
-            if (p >= t.Count || t[p].Kind != FTk.RParen)
-                throw new FindSyntaxException("invalid expression; I was expecting to find a ')' somewhere but did not see one.");
-            p++;
-            return inner;
-        }
-        if (tok.Kind == FTk.Leaf)
-        {
-            p++;
-            return tok.Pred!;
-        }
-        throw new FindSyntaxException("invalid expression");
-    }
-
-    private static bool IsTermStart(FTk k) => k is FTk.Leaf or FTk.Not or FTk.LParen;
-
-    // ───────────── leaf helpers ─────────────
-
-    /// <summary>
-    /// <c>-size [+-]N[bcwkMG]</c>: no suffix = 512-byte blocks; the size is rounded UP to the unit for every comparison.
-    /// GNU errors: <c>invalid -size type `B'</c> for an unknown/extra suffix character, <c>invalid argument</c> for no digits.
-    /// </summary>
-    internal static bool TryParseSize(string expr, out char op, out long units, out long unitSize, out string? error)
-    {
-        op = '='; units = 0; unitSize = 512; error = null;
-        int i = 0;
-        if (i < expr.Length && (expr[i] == '+' || expr[i] == '-')) { op = expr[i]; i++; }
-        int digitsStart = i;
-        while (i < expr.Length && char.IsAsciiDigit(expr[i])) i++;
-        if (i == digitsStart) { error = $"invalid argument `{expr}' to `-size'"; return false; }
-        // No real file is larger than long.MaxValue, so an overflowing count simply saturates.
-        if (!long.TryParse(expr.AsSpan(digitsStart, i - digitsStart), NumberStyles.None, CultureInfo.InvariantCulture, out units)) units = long.MaxValue;
-        if (i < expr.Length && "bcwkMG".IndexOf(expr[i]) >= 0)
-        {
-            unitSize = expr[i] switch { 'c' => 1L, 'w' => 2L, 'k' => 1024L, 'M' => 1048576L, 'G' => 1073741824L, _ => 512L };
-            i++;
-        }
-        if (i < expr.Length) { error = $"invalid -size type `{expr[i]}'"; return false; }
-        return true;
-    }
-
-    private static bool SizeMatch(FindCtx c, char op, long units, long unitSize)
-    {
-        long fileSize = c.IsDir ? 0L : c.Eff is FileInfo fi ? SafeLength(fi) : 0L;
-        if (c.LinkLeaf) fileSize = c.Stat.Size;
-        long fileUnits = fileSize == 0 ? 0 : 1 + ((fileSize - 1) / unitSize);
-        return op switch
-        {
-            '+' => fileUnits > units,
-            '-' => fileUnits < units,
-            _ => fileUnits == units,
-        };
-    }
-
-    private static long SafeLength(FileInfo fi) { try { return fi.Length; } catch { return 0; } }
-
-    private static bool EmptyMatch(FindCtx c)
-    {
-        if (c.IsDir)
-        {
-            try { return !((DirectoryInfo)c.Eff).EnumerateFileSystemInfos().Any(); }
-            catch { return false; }
-        }
-        return c.Eff is FileInfo fi && SafeLength(fi) == 0;
-    }
-
-    private static string FsTypeOf(string path)
-    {
-        try
-        {
-            var root = Path.GetPathRoot(Path.GetFullPath(path));
-            return string.IsNullOrEmpty(root) ? "" : new DriveInfo(root).DriveFormat;
-        }
-        catch { return ""; }
-    }
-
-    // ── glob match (fnmatch semantics) ──
-
-    private static bool GlobMatch(string name, string pattern, bool ci) =>
-        WildcardPattern.Get(pattern, ci ? WildcardOptions.IgnoreCase : WildcardOptions.None).IsMatch(name);
-
-    // -path / -ipath / -lname: matched against the whole text; unlike -name a '*' may span '/'.
-    private static bool PathGlobMatch(string path, string pattern, bool ci) =>
-        WildcardPattern.Get(pattern, ci ? WildcardOptions.IgnoreCase : WildcardOptions.None).IsMatch(path);
 
     /// <summary>A read-only note property whose value is computed on first read (never, for a plain `find` listing).</summary>
     private sealed class LazyNoteProperty : PSPropertyInfo

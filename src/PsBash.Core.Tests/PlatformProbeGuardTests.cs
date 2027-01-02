@@ -35,7 +35,7 @@ public class PlatformProbeGuardTests
     /// </summary>
     private static readonly Dictionary<string, string> ProcAllowed = new(StringComparer.Ordinal)
     {
-        ["PsBash.Cmdlets/InvokeBashPsCommand.cs"] =
+        ["PsBash.Cmdlets/PsProcessSource.cs"] =
             "`ps` Linux listing (per-pid stat/status/cmdline, /proc/uptime, /proc/meminfo); macOS lists via Process + /bin/ps",
         ["PsBash.Host/InheritedFdDetach.cs"] =
             "/proc/self/fd enumeration + readlink on Linux; macOS walks fds 3..255 with fstat (IsFdPipeViaFstat)",
