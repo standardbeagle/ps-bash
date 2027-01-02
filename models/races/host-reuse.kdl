@@ -10,22 +10,25 @@
 //     lock (`reuseUnderLock`): the launcher before it may have brought one up;
 //   - a host still starting, whose launcher was killed, is waited for; only past its window it is ended (`abandonPending`);
 //   - another build's host is ended only through its own lease (`claimOld`), and left alone while it is busy (`passOver`);
-//   - a launcher whose call got no answer retires the host only under the spawn lock, and after a second look
-//     (`RetireIfUnresponsiveAsync`: `lockToRetire`, `retireWedged`, `recovered`).
+//   - a launcher whose call got no answer retires the host only under the spawn lock, after a second look, and only if the
+//     host is stuck (`RetireIfUnresponsiveAsync`: `lockToRetire`, `retireWedged`, `recovered`);
+//   - a host is stuck when it answers no claim on its lease either and uses no CPU time (`TryClaimUnlessStuckAsync`): one that
+//     is only slow answers the claim, with BUSY while it runs a command, and is left alone.
 // The variants each lack one of these and must break.
 //
 // Where the code falls short of these rules today:
 //   - a host seen starting is used once it is healthy without a look at its build (variant `a-starting-host-is-not-checked`);
-//   - a host that hangs, or is too slow to answer two looks, is ended even if it runs a command: it cannot be asked for its
-//     lease (variant `wedged-under-a-command`);
+//   - a launcher ends the host it started itself when it saw no healthy answer within the startup window, even if somebody
+//     else's command runs on it by then (`giveUp` has no move for a slow one);
+//   - a host that uses CPU time but answers no claim for four windows (40 s) is taken for one that spins, and ended;
 //   - the record of a pending spawn outlives a launcher that was killed. Long after, a host that misses one look is taken for
 //     one that never came up, and ended without its lease;
 //   - a launcher killed between the start of a host and the record of it leaves a host that the next one does not wait for.
 //
 // Not in the model: the steps of the claim (host-retire-obsolete.kdl); a lock file that cannot be made, where a launcher
-// starts a host unguarded and retires none; a host that recovers, or only then begins to listen, between the second look and
+// starts a host unguarded and retires none; a stuck host that recovers, or only then begins to listen, just before
 // its end; private hosts, whose endpoint nobody else knows.
-// The same steps on the real launcher: Core.Tests/IpcWorkerReuseTests and IpcWorkerObsoleteRetireTests,
+// The same steps on the real launcher: Core.Tests/IpcWorkerReuseTests, IpcWorkerObsoleteRetireTests and IpcWorkerTimeoutTests,
 // Host.Tests/HostStartupStressTests and LifecycleScaleAndFaultTests.
 //
 //   statewalk check models/races/host-reuse.kdl --variants     exit 0: the model holds and each variant breaks
@@ -44,7 +47,9 @@ machine "Host" {
     state "OldStarting" terminal=#true observe="a host of another build, not yet healthy"
     state "Old" terminal=#true observe="an idle host of another build"
     state "OldBusy" observe="a host of another build runs somebody's command"
-    state "Wedged" terminal=#true observe="a live host that gives no answer"
+    state "Slow" terminal=#true observe="an idle host of our build, too slow for the health looks; it answers a claim"
+    state "SlowBusy" observe="the same, and it runs somebody's command"
+    state "Wedged" terminal=#true observe="a live host that hangs: no answer to anything, and no CPU time used"
     state "Doubled" observe="two hosts for one endpoint"
     instance "h"
 
@@ -53,13 +58,23 @@ machine "Host" {
         move from="OldStarting" to="Old"
         roles "host"
     }
-    action "wedge" environment=#true {
-        move from="Ours" to="Wedged"
+    action "slowDown" environment=#true description="an overloaded machine" {
+        move from="Ours" to="Slow"
+        move from="OursBusy" to="SlowBusy"
         roles "host"
     }
-    action "recover" environment=#true description="it was only slow" {
-        move from="Wedged" to="Ours"
+    action "recover" environment=#true {
+        move from="Slow" to="Ours"
+        move from="SlowBusy" to="OursBusy"
         roles "host"
+    }
+    action "wedge" environment=#true description="it hangs, and a command on it with it" {
+        move from="Ours" to="Wedged"
+        move from="OursBusy" to="Wedged"
+        move from="Slow" to="Wedged"
+        move from="SlowBusy" to="Wedged"
+        roles "host"
+        effect instance="c" from="Running" to="Lost"
     }
     action "end" environment=#true description="idle too long, or a crash while starting" {
         move from="Ours" to="Absent"
@@ -84,20 +99,23 @@ machine "OthersCommand" {
     state "None" initial=#true terminal=#true observe="nobody else has sent a command"
     state "Running" observe="somebody's command runs on the host"
     state "Finished" terminal=#true observe="it ended by itself, with its own status"
+    state "Lost" terminal=#true observe="its host hangs: it never ends by itself"
     state "Interrupted" observe="the host was ended under it: exit 125"
     instance "c"
 
     action "start" environment=#true {
         move from="None" to="Running"
         roles "other"
-        requires "h in (Ours, Old)" bound=#true
+        requires "h in (Ours, Slow, Old)" bound=#true
         effect instance="h" from="Ours" to="OursBusy"
+        effect instance="h" from="Slow" to="SlowBusy"
         effect instance="h" from="Old" to="OldBusy"
     }
     action "finish" environment=#true {
         move from="Running" to="Finished"
         roles "other"
         effect instance="h" from="OursBusy" to="Ours"
+        effect instance="h" from="SlowBusy" to="Slow"
         effect instance="h" from="OldBusy" to="Old"
     }
 }
@@ -118,7 +136,7 @@ machine "Launcher" {
     action "reuse" environment=#true description="ShouldReuseLocally: our build, and its process lives. Whether it answers shows when the command is sent" {
         move from="Looking" to="Ready"
         roles "launcher"
-        requires "h in (Starting, Ours, OursBusy, Wedged)" bound=#true
+        requires "h in (Starting, Ours, OursBusy, Slow, SlowBusy, Wedged)" bound=#true
     }
     action "waitInVain" environment=#true description="another launcher holds the lock, and no healthy host comes up in time" {
         move from="Looking" to="Failed"
@@ -151,14 +169,15 @@ machine "Launcher" {
     action "claimOld" environment=#true description="HostRetire: Retired; one of our build when it was too slow for the second look" {
         move from="Locked" to="Clear"
         roles "launcher"
-        requires "h in (Ours, Old)" bound=#true
+        requires "h in (Ours, Slow, Old)" bound=#true
         effect instance="h" from="Ours" to="Absent"
+        effect instance="h" from="Slow" to="Absent"
         effect instance="h" from="Old" to="Absent"
     }
     action "passOver" environment=#true description="HostRetire: Busy" {
         move from="Locked" to="Passed"
         roles "launcher"
-        requires "h in (OursBusy, OldBusy)" bound=#true
+        requires "h in (OursBusy, SlowBusy, OldBusy)" bound=#true
         effect instance="k" from="Held" to="Free"
     }
     action "refuse" environment=#true description="no proof that the host is ours to end, or no host program to start" {
@@ -166,7 +185,7 @@ machine "Launcher" {
         roles "launcher"
         effect instance="k" from="Held" to="Free"
     }
-    action "replaceWedged" environment=#true description="HostRetire: Unreachable, then TryKillRecordedHost" {
+    action "replaceWedged" environment=#true description="TryClaimUnlessStuckAsync: Unreachable, then TryKillRecordedHost" {
         move from="Locked" to="Clear"
         roles "launcher"
         requires "h is Wedged" bound=#true
@@ -179,6 +198,8 @@ machine "Launcher" {
         effect instance="h" from="Starting" to="Doubled"
         effect instance="h" from="Ours" to="Doubled"
         effect instance="h" from="OursBusy" to="Doubled"
+        effect instance="h" from="Slow" to="Doubled"
+        effect instance="h" from="SlowBusy" to="Doubled"
         effect instance="h" from="OldStarting" to="Doubled"
         effect instance="h" from="Old" to="Doubled"
         effect instance="h" from="OldBusy" to="Doubled"
@@ -217,7 +238,7 @@ machine "TimedOutCall" {
     action "suspect" environment=#true {
         move from="Waiting" to="Suspecting"
         roles "launcher"
-        requires "h is Wedged" bound=#true
+        requires "h in (Slow, SlowBusy, Wedged)" bound=#true
     }
     action "leaveIt" environment=#true description="another launcher holds the lock: the host is its business" {
         move from="Suspecting" to="Over"
@@ -230,17 +251,17 @@ machine "TimedOutCall" {
         requires "k is Free" bound=#true
         effect instance="k" from="Free" to="Held"
     }
-    action "retireWedged" environment=#true {
+    action "retireWedged" environment=#true description="no answer to the second look nor to a claim, and no CPU time used" {
         move from="Confirming" to="Over"
         roles "launcher"
         requires "h is Wedged" bound=#true
         effect instance="h" from="Wedged" to="Absent"
         effect instance="k" from="Held" to="Free"
     }
-    action "recovered" environment=#true description="it answers, or is gone: nothing to end" {
+    action "recovered" environment=#true description="it answers the look or the claim, or is gone: nothing to end" {
         move from="Confirming" to="Over"
         roles "launcher"
-        requires "h in (Absent, Starting, Ours, OursBusy, OldStarting, Old, OldBusy)" bound=#true
+        requires "h in (Absent, Starting, Ours, OursBusy, Slow, SlowBusy, OldStarting, Old, OldBusy)" bound=#true
         effect instance="k" from="Held" to="Free"
     }
 }
@@ -313,19 +334,13 @@ variant "a-starting-host-is-not-checked" expect="a-command-goes-to-its-own-build
     }
 }
 
-variant "wedged-under-a-command" expect="nobodys-command-is-interrupted" description="what the code does today: a host that misses both looks is ended, busy or not" {
-    add "Host" {
-        action "wedgeBusy" environment=#true {
-            move from="OursBusy" to="Wedged"
-            roles "host"
-        }
-    }
+variant "wedged-under-a-command" expect="nobodys-command-is-interrupted" description="a host that misses both looks is ended without a claim on its lease, slow or hung, busy or not" {
     add "TimedOutCall" {
         action "retireBusy" environment=#true {
             move from="Confirming" to="Over"
             roles "launcher"
-            requires "h is Wedged and c is Running" bound=#true
-            effect instance="h" from="Wedged" to="Absent"
+            requires "h is SlowBusy" bound=#true
+            effect instance="h" from="SlowBusy" to="Absent"
             effect instance="c" from="Running" to="Interrupted"
             effect instance="k" from="Held" to="Free"
         }
