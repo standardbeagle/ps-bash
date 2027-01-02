@@ -328,7 +328,8 @@ public class EreNoDotNetRegexGuardTests
     // The classes whose static helpers an ERE entry point could call: the runtime, the pattern classes, the builder.
     private static Dictionary<string, string> HelperClasses() => new()
     {
-        ["BashRuntime"] = Read("src", "PsBash.Cmdlets", "BashRuntime.cs"),
+        ["BashRuntime"] = string.Concat(Directory.GetFiles(Path.Combine(RepoRoot(), "src", "PsBash.Cmdlets"), "BashRuntime*.cs")
+            .Order(StringComparer.Ordinal).Select(f => Read("src", "PsBash.Cmdlets", Path.GetFileName(f)))),
         ["BashPatternMatch"] = Read("src", "PsBash.Cmdlets", "BashPatternMatch.cs"),
         ["BashPattern"] = Read("src", "PsBash.Transpiler", "Parser", "BashPattern.cs"),
         ["PsBuild"] = Normalize(EmitterSources.ReadAll(EmitterSources.PsBuildFiles(RepoRoot()))),

@@ -38,7 +38,7 @@ public class ParseErrorSinkGuardTests
         {
             if (file.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}")) continue;
             var name = Path.GetFileName(file);
-            if (name == "FileSystemHelpers.cs") continue;   // the sink
+            if (name == "FileSystemHelpers.Diagnostics.cs") continue;   // the sink
             var lines = File.ReadAllLines(file);
             for (int i = 0; i < lines.Length; i++)
                 if (HandFormatted.IsMatch(lines[i])) offenders.Add($"{name}:{i + 1}: {lines[i].Trim()}");
