@@ -155,7 +155,7 @@ internal sealed class HostConnector
         var initial = await CheckHealthAsync(TimeSpan.FromMilliseconds(750), ct).ConfigureAwait(false);
         if (initial == HostHealthState.Healthy && CurrentHostMatchesLauncher())
             return true;
-        // "Starting" names no build, and a rebuild of our version answers our payload: its sidecar tells them apart.
+        // A rebuild of our version gives our answers, starting or healthy: only its sidecar tells them apart.
         if (initial == HostHealthState.Starting && await WaitForHealthyAsync(ct).ConfigureAwait(false)
             && CurrentHostMatchesLauncher())
             return true;

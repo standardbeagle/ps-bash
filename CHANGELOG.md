@@ -31,6 +31,11 @@ descriptors 3 and up.
 **A failed `cd` in module mode is a failure.** After `Import-Module PsBash`, `cd nope && rm x` went on and removed `x` from the folder it was
 still in. It now prints `cd: nope: No such file or directory` and sets the status to 1 and `$?` to false, as `cd` in ps-bash does.
 
+**A host says which build it is.** Its health answer left the build out, so ps-bash could send a command to a running host of another build
+when that host had no metadata file. After this update each host of an earlier build is replaced once it is idle; one that runs a command
+finishes it first. `ps-bash` and the `ps-bash-host` beside it must be of one build: a mixed pair no longer runs commands. With
+`PSBASH_PER_INVOCATION=1` the message says so at once; otherwise the start fails after the startup timeout.
+
 **A command that moved to another host is no longer ended by the first one.** When the session's host was busy and the command ran on
 another host, the end of the first host could end the command with `host process exited` and status 125. If the host that ran the command
 ended, ps-bash could miss it and wait on.

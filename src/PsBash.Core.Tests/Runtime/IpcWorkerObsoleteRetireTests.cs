@@ -24,12 +24,14 @@ namespace PsBash.Core.Tests.Runtime;
 [Collection(ProcessEnvironmentCollection.Name)] // PSBASH_IPC_ENDPOINT
 public sealed class IpcWorkerObsoleteRetireTests
 {
-    private const string OtherBuild = "other-build", OtherProtocol = "other-protocol";
+    /// <summary>UnnamedBuild: the hosts before the payload named its build answer our protocol and an empty <c>build=</c>.</summary>
+    private const string OtherBuild = "other-build", OtherProtocol = "other-protocol", UnnamedBuild = "unnamed-build";
 
     private static string PayloadOf(string release) => release switch
     {
         OtherBuild => $"ps-bash-host protocol={HostProtocol.ProtocolVersion} build=0.0.1+another",
         OtherProtocol => $"ps-bash-host protocol={HostProtocol.ProtocolVersion - 1} build={HostProtocol.BuildIdentity}",
+        UnnamedBuild => $"ps-bash-host protocol={HostProtocol.ProtocolVersion} build=",
         _ => throw new ArgumentException(release),
     };
 
@@ -195,6 +197,8 @@ public sealed class IpcWorkerObsoleteRetireTests
     [InlineData(OtherBuild, true)]
     [InlineData(OtherProtocol, false)]
     [InlineData(OtherProtocol, true)]
+    [InlineData(UnnamedBuild, false)]
+    [InlineData(UnnamedBuild, true)]
     public async Task BusyHostOfAnotherRelease_FinishesItsCommand_OursRunsOnTheNextSlot(string release, bool withSidecar)
     {
         var baseEndpoint = NewBase();
@@ -239,6 +243,7 @@ public sealed class IpcWorkerObsoleteRetireTests
     [Theory]
     [InlineData(OtherBuild)]
     [InlineData(OtherProtocol)]
+    [InlineData(UnnamedBuild)]
     public async Task IdleHostOfAnotherRelease_IsRetired_NeverGetsOurCommand(string release)
     {
         await using var old = new ScriptedHost(NewBase(), PayloadOf(release));

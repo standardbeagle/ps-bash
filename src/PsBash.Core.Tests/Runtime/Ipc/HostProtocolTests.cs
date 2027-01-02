@@ -894,6 +894,18 @@ public class HostProtocolTests
     }
 
     /// <summary>
+    /// A launcher tells a host of another build by this text alone when there is no sidecar.
+    /// REGRESSION: the payloads were initialized before <see cref="HostProtocol.BuildIdentity"/>, so both ended in an empty <c>build=</c>.
+    /// </summary>
+    [Fact]
+    public void HealthPayloads_NameTheBuild()
+    {
+        Assert.NotEmpty(HostProtocol.BuildIdentity);
+        Assert.EndsWith($" build={HostProtocol.BuildIdentity}", HostProtocol.HealthPayload);
+        Assert.EndsWith($" build={HostProtocol.BuildIdentity}", HostProtocol.HealthStartingPayload);
+    }
+
+    /// <summary>
     /// PTY-6 busy sentinel exact wire format: <c>&lt;&lt;&lt;BUSY&gt;&gt;&gt;\n</c>.
     /// Pinned so a future refactor that changes the token breaks loudly.
     /// </summary>
