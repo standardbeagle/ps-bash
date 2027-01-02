@@ -372,6 +372,58 @@ public sealed class IpcWorkerObsoleteRetireTests
         finally { PendingHostSpawn.Clear(baseEndpoint); }
     }
 
+    // REGRESSION: the launcher that started the host was killed, so its record of the pending spawn stayed. Long after, one
+    // missed look was enough to take the host for one that never came up, and it was killed under somebody's command.
+    [Fact]
+    public async Task BusyHost_WithTheSpawnRecordOfAKilledLauncher_MissingTheHealthLooks_KeepsItsCommand()
+    {
+        var baseEndpoint = NewBase();
+        await using var old = new ScriptedHost(baseEndpoint, PayloadOf(OtherBuild));
+        await using var next = new ScriptedHost(Slot(baseEndpoint, 1), HostProtocol.HealthPayload);
+        await old.StartAsync();
+        await next.StartAsync();
+        using var hostProcess = new HostProcess();   // what the launcher would kill
+        try
+        {
+            old.WriteSidecar(hostProcess);
+            using (var process = Process.GetProcessById(hostProcess.Pid)) PendingHostSpawn.Record(baseEndpoint, process);
+            var startupWindow = TimeSpan.FromMilliseconds(100);
+            var windowEnd = new DateTime(PendingHostSpawn.TryRead(baseEndpoint)!.Value.StartTimeUtcTicks, DateTimeKind.Utc) + startupWindow;
+            Assert.True(HangGuard.SpinUntil(() => DateTime.UtcNow > windowEnd));
+            var longCommand = await old.StartLongCommandAsync();
+            old.Unanswered = 3;   // the first look, and the two under the spawn lock
+            using var env = ProcessEnv.Set(IpcTransportFactory.EndpointEnvVar, "unix:" + baseEndpoint);
+            using var cts = new CancellationTokenSource(HangGuard.Limit);
+
+            await using var launcher = await IpcWorker.StartAsync(
+                MissingBinary, startupTimeout: startupWindow, lifetime: Lifetime.Daemon, ct: cts.Token);
+
+            Assert.False(hostProcess.HasExited, "the host was killed under somebody's command");
+            Assert.Equal(next.Endpoint, launcher.Endpoint);
+            Assert.Null(PendingHostSpawn.TryRead(baseEndpoint));
+            await AssertFinishesUndisturbed(old, longCommand);
+        }
+        finally { PendingHostSpawn.Clear(baseEndpoint); }
+    }
+
+    // A host removes its spawn record once it listens, and may still be warming up for long after that.
+    [Fact]
+    public async Task WaitingForTheLockHoldersHost_WithoutASpawnRecord_WatchesTheHostTheSidecarNames()
+    {
+        await using var host = new ScriptedHost(NewBase(), HostProtocol.HealthPayload);   // does not listen
+        Directory.CreateDirectory(Path.GetDirectoryName(host.Endpoint)!);
+        host.WriteSidecar();   // names this process, which uses CPU time
+        using var lockHolder = HostSpawnLock.TryAcquire("unix", host.Endpoint, out _);
+        Assert.NotNull(lockHolder);
+        using var env = ProcessEnv.Set(IpcTransportFactory.EndpointEnvVar, "unix:" + host.Endpoint);
+        using var cts = new CancellationTokenSource(HangGuard.Limit);
+
+        var ex = await Assert.ThrowsAsync<HostUnavailableException>(() => IpcWorker.StartAsync(
+            MissingBinary, startupTimeout: TimeSpan.FromMilliseconds(200), lifetime: Lifetime.Daemon, ct: cts.Token));
+
+        Assert.Contains("while the host was still starting", ex.Message);
+    }
+
     // Our command's connection broke, and by now a host of another release answers at the endpoint: it is not wedged.
     [Fact]
     public async Task HostOfAnotherRelease_AnsweringAfterOurConnectionBroke_KeepsItsEndpoint()

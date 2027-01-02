@@ -8,6 +8,10 @@ https://github.com/standardbeagle/ps-bash/releases
 
 ## Unreleased
 
+**A busy host is not killed because the ps-bash that started it was.** If a `ps-bash` was killed while its host was starting, a later
+`ps-bash` of another version could take that host for one that never came up, when it was only slow to answer, and end it along with the
+command on it. ps-bash now sees that the host did start and uses another one while it is busy.
+
 **A command no longer goes to another build's host that was just starting.** ps-bash waited for such a host and then used it without checking
 its build. This could happen right after a rebuild of the same version. The host is now replaced if it is idle, and left alone if it is busy.
 

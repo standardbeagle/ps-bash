@@ -195,8 +195,10 @@ internal sealed class HostConnector
             if (state == HostHealthState.Healthy && CurrentHostMatchesLauncher())
                 return true;
 
-            // The lock holder's host is the one starting: wait on while it is (PendingHostSpawn names it).
-            if (!deadline.Continue(() => HostStartupDeadline.CpuOf(PendingHostSpawn.TryRead(Endpoint))))
+            // The lock holder's host is the one starting: wait on while it is (PendingHostSpawn names it until it
+            // listens, its sidecar from then on).
+            if (!deadline.Continue(() => HostStartupDeadline.CpuOf(PendingHostSpawn.TryRead(Endpoint))
+                ?? HostStartupDeadline.CpuOfPid(HostMetadata.TryRead(Scheme, Endpoint)?.Pid ?? 0)))
                 throw new HostUnavailableException(
                     $"ps-bash-host did not become reachable within {deadline.Describe()} " +
                     "(a concurrent launcher held the spawn lock but no healthy host appeared).");
@@ -512,7 +514,8 @@ internal sealed class HostConnector
     /// Under the spawn lock, with no host answering: wait for a host an earlier lock holder started
     /// but did not live to see come up (<see cref="PendingHostSpawn"/>). True when it answers healthy
     /// and is our build. A recorded host still not up after the startup window is killed so it cannot
-    /// bind later and orphan the replacement this launcher is about to start.
+    /// bind later and orphan the replacement this launcher is about to start. One that did come up, and is silent
+    /// now, is no pending spawn: false, and the caller asks for its lease before it ends anything.
     /// </summary>
     private async Task<bool> WaitForPendingSpawnAsync(CancellationToken ct)
     {
@@ -521,9 +524,11 @@ internal sealed class HostConnector
         while (true)
         {
             ct.ThrowIfCancellationRequested();
-            switch (PendingHostSpawn.Judge(pending, DateTime.UtcNow, StartupTimeout, static id => id.IsRunning()))
+            switch (PendingHostSpawn.Judge(pending, DateTime.UtcNow, StartupTimeout, static id => id.IsRunning(),
+                id => PendingHostSpawn.HasComeUp(Scheme, Endpoint, id)))
             {
                 case PendingHostSpawn.Verdict.None:
+                    if (pending is { } settled) PendingHostSpawn.Clear(Endpoint, settled);
                     return false;
                 case PendingHostSpawn.Verdict.Abandon:
                     PendingHostSpawn.TryKill(pending!.Value);
