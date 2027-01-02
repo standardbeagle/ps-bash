@@ -521,7 +521,7 @@ public class BashRuntimeTests
     // `psgit clone`, a long `psav` transcode and `sed 'e ...'`). Metadata probes keep the default budget.
     [Theory]
     [InlineData("AwkInput.cs", "BashRuntime.NoTimeLimit, null, _stop.Token", 2)]
-    [InlineData("InvokeBashSedCommand.cs", "BashRuntime.NoTimeLimit, null, _stop.Token", 1)]
+    [InlineData("SedFiles.cs", "BashRuntime.NoTimeLimit, null, _stop.Token", 1)]
     [InlineData("InvokeBashRgCommand.cs", "BashRuntime.NoTimeLimit, null, _stop.Token", 1)]
     [InlineData("InvokeBashGitCommand.cs", "RunGitCapture(cwd, args, _stop.Token)", 1)]
     [InlineData("InvokeBashFfmpegCommand.cs", "AvRunner.RunPlan(plan, SessionDirectory.ForProgram(SessionState), _stop.Token)", 1)]

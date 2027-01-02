@@ -32,7 +32,7 @@ public class StdinOwnershipGuardTests
 {
     private static readonly (Regex Pattern, string[] Owners, string Rule)[] Rules =
     [
-        (new Regex(@"\bInheritStdin\s*[:=]", RegexOptions.Compiled), ["NativeStdinBridge.cs", "ChildStdio.cs", "JobProcess.cs", "BashRuntime.cs"],
+        (new Regex(@"\bInheritStdin\s*[:=]", RegexOptions.Compiled), ["NativeStdinBridge.cs", "ChildStdio.cs", "JobProcess.cs", "BashRuntime.ChildProcess.cs"],
             "a program's stdin comes from NativeStdinBridge.ProgramStdin (ChildStdio/JobProcess declare it, BashRuntime's buffered run sets it false)"),
         (new Regex(@"\.(TryTakeUpstream|PushFrontUpstream)\s*\(", RegexOptions.Compiled), ["CursorPipe.cs", "StdinCursor.cs"],
             "only the cursor's pipe reads a cursor past its tap"),

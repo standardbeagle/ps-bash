@@ -38,7 +38,7 @@ public class ExtraOperandGuardTests
         {
             if (file.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}")) continue;
             var name = Path.GetFileName(file);
-            if (name == "FileSystemHelpers.cs") continue;
+            if (name == "FileSystemHelpers.Diagnostics.cs") continue;
             var lines = File.ReadAllLines(file);
             for (int i = 0; i < lines.Length; i++)
             {
