@@ -89,6 +89,21 @@ public class HostStartupDeadlineTests
         Assert.Equal(HostStartupDeadline.MaxExtensions, deadline.Extensions);
     }
 
+    [Theory]
+    [InlineData(0, false)]      // the CPU time of its earlier hours is no sign of life
+    [InlineData(99, false)]     // nor is a timer that ticks in a host that hangs
+    [InlineData(100, true)]
+    public void HostThatRanBefore_IsJudgedByWhatItUsedSinceTheStartOfTheWait(int usedMs, bool goesOn)
+    {
+        var clock = new Clock();
+        var before = TimeSpan.FromHours(1);
+        var deadline = new HostStartupDeadline(
+            Window, () => clock.Now, cpuAtStart: before, minCpuAdvance: TimeSpan.FromMilliseconds(100));
+        clock.Advance(Window);
+
+        Assert.Equal(goesOn, deadline.Continue(() => before + TimeSpan.FromMilliseconds(usedMs)));
+    }
+
     [Fact]
     public void CpuOf_ReadsThisProcess_AndNullForNoProcess()
     {
