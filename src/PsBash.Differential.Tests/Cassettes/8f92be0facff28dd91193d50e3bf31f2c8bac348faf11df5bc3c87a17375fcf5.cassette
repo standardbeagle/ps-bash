@@ -1,0 +1,18 @@
+PSBASH-ORACLE-CASSETTE v1
+bash-version: 5.2.21(1)-release
+exit-code: 0
+script-length: 419
+stdout-length: 19
+stderr-length: 0
+==== SCRIPT ====
+d="$(mktemp -d)"; { echo a1; touch "$d/a1"; polls=0; while [ ! -e "$d/fg" ] && [ $polls -lt 300 ]; do sleep 0.1; polls=$((polls+1)); done; echo a2; } & { polls=0; while [ ! -e "$d/a1" ] && [ $polls -lt 300 ]; do sleep 0.1; polls=$((polls+1)); done; echo b1; echo b2; touch "$d/b2"; } & polls=0; while [ ! -e "$d/b2" ] && [ $polls -lt 300 ]; do sleep 0.1; polls=$((polls+1)); done; echo fg; touch "$d/fg"; wait; echo end
+==== STDOUT ====
+a1
+b1
+b2
+fg
+a2
+end
+
+==== STDERR ====
+

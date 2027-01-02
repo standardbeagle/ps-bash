@@ -1,0 +1,15 @@
+PSBASH-ORACLE-CASSETTE v1
+bash-version: 5.2.21(1)-release
+exit-code: 0
+script-length: 189
+stdout-length: 8
+stderr-length: 0
+==== SCRIPT ====
+d="$(mktemp -d)"; { polls=0; while [ ! -e "$d/listed" ] && [ $polls -lt 300 ]; do sleep 0.1; polls=$((polls+1)); done; echo j; } & jobs | grep -c Running; touch "$d/listed"; wait; echo w=$?
+==== STDOUT ====
+1
+j
+w=0
+
+==== STDERR ====
+

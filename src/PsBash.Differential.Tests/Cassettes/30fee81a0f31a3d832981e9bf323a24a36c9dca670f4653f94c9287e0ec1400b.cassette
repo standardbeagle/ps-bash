@@ -1,0 +1,17 @@
+PSBASH-ORACLE-CASSETTE v1
+bash-version: 5.2.21(1)-release
+exit-code: 0
+script-length: 345
+stdout-length: 30
+stderr-length: 0
+==== SCRIPT ====
+d="$(mktemp -d)"; for i in 1 2; do { polls=0; while [ ! -e "$d/go$i" ] && [ $polls -lt 300 ]; do sleep 0.1; polls=$((polls+1)); done; echo job$i; touch "$d/job$i"; } & done; echo started; touch "$d/go1"; polls=0; while [ ! -e "$d/job1" ] && [ $polls -lt 300 ]; do sleep 0.1; polls=$((polls+1)); done; echo between; touch "$d/go2"; wait; echo end
+==== STDOUT ====
+started
+job1
+between
+job2
+end
+
+==== STDERR ====
+
