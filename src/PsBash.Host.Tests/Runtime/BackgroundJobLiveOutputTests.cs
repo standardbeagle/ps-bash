@@ -55,7 +55,7 @@ public class BackgroundJobLiveOutputTests : IAsyncLifetime
     public async Task LiveJob_StreamsInProductionOrderWithTheForeground_AndWaitDoesNotReplayIt()
     {
         var run = await RunBashAsync(_fixture.CreateWorker(),
-            "{ echo bg1; sleep 2; echo bg2; } & sleep 1; echo fg; wait");
+            EventOrder.Script("{ echo bg1; mark bg1; await fg; echo bg2; } & await bg1; echo fg; mark fg; wait"));
         Assert.Equal(0, run.ExitCode);
         Assert.Equal("bg1\nfg\nbg2\n", run.Stdout);
     }
