@@ -5,14 +5,6 @@ namespace PsBash.Core.Runtime.Ipc;
 /// <summary>Which build a host is: what it says of itself, and what a launcher expects.</summary>
 public static partial class HostProtocol
 {
-    // Keep these two ABOVE BuildIdentity, in this file. Static initializers run in the order of the text, so BuildIdentity is
-    // still unset here and "build=" goes out empty. That is what hosts and launchers in use send and compare: to name the
-    // build changes what an older host is taken for, and is a change of its own.
-    public static string HealthPayload { get; } =
-        $"ps-bash-host protocol={ProtocolVersion} build={GetBuildIdentity()}";
-    public static string HealthStartingPayload { get; } =
-        $"ps-bash-host protocol={ProtocolVersion} status=starting build={GetBuildIdentity()}";
-
     /// <summary>
     /// Build-identity string the host advertises in its health payload and
     /// writes into its metadata sidecar. Stable for the lifetime of the
@@ -21,7 +13,11 @@ public static partial class HostProtocol
     /// </summary>
     public static string BuildIdentity { get; } = ResolveBuildIdentity();
 
-    private static string GetBuildIdentity() => BuildIdentity;
+    // Below BuildIdentity: static initializers run in the order of the text, and above it "build=" goes out empty.
+    public static string HealthPayload { get; } =
+        $"ps-bash-host protocol={ProtocolVersion} build={BuildIdentity}";
+    public static string HealthStartingPayload { get; } =
+        $"ps-bash-host protocol={ProtocolVersion} status=starting build={BuildIdentity}";
 
     private static string ResolveBuildIdentity()
     {
