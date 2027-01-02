@@ -451,7 +451,7 @@ until runspace init was observed to exceed that on a slow machine (OneDrive-sync
 
 **The startup timeout is a checkpoint, not a verdict** (`Ipc/HostStartupDeadline`). Every
 launcher wait on a starting host keeps its ONE clock there: the spawner waiting on its own host,
-a launcher waiting on the spawn-lock holder's host (named by `PendingHostSpawn`), and the wait on
+a launcher waiting on the spawn-lock holder's host (named by `PendingHostSpawn` until it listens, then by its sidecar), and the wait on
 a host that answered `starting`. When the timeout passes, a host that is alive and has used CPU
 since the last checkpoint is still starting and gets another full window, at most
 `HostStartupDeadline.MaxExtensions` (3) times. A host that is idle at a checkpoint is stuck and
@@ -460,7 +460,7 @@ fails there. Rationale: a cold start on a loaded machine is correct but slow. Wi
 accept connections within 15s", exit 125. `ContentionAwareWaitGuardTests` forbids a bare
 `UtcNow + _startupTimeout` in Core. `PendingHostSpawn.Judge` deliberately stays time-only. It
 anchors on the pending host's own start time, so every later launcher agrees when a host whose
-launcher died has had long enough.
+launcher died has had long enough. Past that, a host that did come up is not pending any more (see the next list).
 
 This gives single-host-per-**session** behavior: one daemon per `(user, session)`,
 where the session token is an explicit `PSBASH_SESSION` or, when unset, the
@@ -612,13 +612,24 @@ Steps 1-6 are implemented by `ExecutorSlots.EnsureHostReachableAsync` and `HostC
   waiting on a cold host, which takes 2-8 s). The lock goes with it while its host is
   still starting and not yet bound, so it is invisible. The spawner therefore records
   the host as `<endpoint>.spawning` (`PendingHostSpawn`, `pid:startTicks`) the moment it
-  starts, and clears the record once the host is up or killed. The next holder sees no
+  starts, and clears the record once the host is up or killed. The host also removes a record
+  that names itself once it listens and has written its sidecar. The next holder sees no
   host answering, finds the record, and waits for that process. The wait is measured
   from the host's own start time and is bounded by the startup timeout, after which
-  the host is killed so it cannot bind late and orphan its replacement. The holder
+  the host is killed so it cannot bind late and orphan its replacement. It is not killed if
+  the sidecar names it or it has removed its record (`PendingHostSpawn.HasComeUp`): then it did
+  come up, and only §When a host counts as stuck decides whether it may be ended. The holder
   also waits for a host answering **Starting** instead of killing it as wedged.
   Without this, each cancelled refresh left another ~150 MB host idling for 10 min.
   Regression coverage: `HostStartupStressTests.LauncherKilledMidSpawn_NextLauncher_WaitsForThatHost_SpawnsNone`.
+
+  REGRESSION: only the launcher cleared the record. If it was killed, the record stayed, and long after, one missed
+  health look of a launcher with the spawn lock was enough to kill the host, with somebody's command on it. Model:
+  `models/races/host-reuse.kdl`, variant `stale-spawn-record`. Test:
+  `IpcWorkerObsoleteRetireTests.BusyHost_WithTheSpawnRecordOfAKilledLauncher_MissingTheHealthLooks_KeepsItsCommand`.
+
+  Known gap: a launcher killed between the start of the host and the record of it leaves a host that the next
+  holder does not wait for. It starts a second one, and usually one of the two ends because the endpoint is in use.
 
 Without this, concurrent cold-start launchers each reached the spawn path and left
 N-1 orphan runspaces — `UnixSocketTransport.ListenAsync` unlinks-before-bind (each

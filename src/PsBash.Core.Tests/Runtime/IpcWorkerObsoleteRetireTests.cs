@@ -174,6 +174,18 @@ public sealed class IpcWorkerObsoleteRetireTests
 
     private static string MissingBinary => Path.Combine(Path.GetTempPath(), "ps-bash", "no-such-ps-bash-host");
 
+    /// <summary>A process for a sidecar or a spawn record to name: what the launcher would kill. Kill it in the end.</summary>
+    private static Process StartHostProcess() => Process.Start(OperatingSystem.IsWindows()
+        ? new ProcessStartInfo("ping", "-n 3600 127.0.0.1") { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, StandardOutputEncoding = Encoding.UTF8 }
+        : new ProcessStartInfo("sleep", "3600") { UseShellExecute = false })!;
+
+    private static void WriteSidecarNaming(Process hostProcess, ScriptedHost host)
+    {
+        // Windows names no main module for a process that has only just started; the sidecar would name another program.
+        Assert.True(SpinWait.SpinUntil(() => { hostProcess.Refresh(); return hostProcess.MainModule is not null; }, HangGuard.Limit));
+        host.WriteSidecar(hostProcess);
+    }
+
     private static async Task AssertFinishesUndisturbed(ScriptedHost host, Task<(int Exit, string Output)> longCommand)
     {
         Assert.False(host.ShutdownRequested, "the busy host was told to shut down");
@@ -259,14 +271,10 @@ public sealed class IpcWorkerObsoleteRetireTests
         await using var next = new ScriptedHost(Slot(baseEndpoint, 1), HostProtocol.HealthPayload);
         await old.StartAsync();
         await next.StartAsync();
-        using var hostProcess = Process.Start(OperatingSystem.IsWindows()
-            ? new ProcessStartInfo("ping", "-n 3600 127.0.0.1") { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, StandardOutputEncoding = Encoding.UTF8 }
-            : new ProcessStartInfo("sleep", "3600") { UseShellExecute = false })!;   // what the launcher would kill
+        using var hostProcess = StartHostProcess();
         try
         {
-            // Windows names no main module for a process that has only just started; the sidecar would name another program.
-            Assert.True(SpinWait.SpinUntil(() => { hostProcess.Refresh(); return hostProcess.MainModule is not null; }, HangGuard.Limit));
-            old.WriteSidecar(hostProcess);
+            WriteSidecarNaming(hostProcess, old);
             using var env = ProcessEnv.Set(IpcTransportFactory.EndpointEnvVar, "unix:" + baseEndpoint);
             using var cts = new CancellationTokenSource(HangGuard.Limit);
 
@@ -346,6 +354,62 @@ public sealed class IpcWorkerObsoleteRetireTests
             await AssertFinishesUndisturbed(old, longCommand);
         }
         finally { PendingHostSpawn.Clear(baseEndpoint); }
+    }
+
+    // REGRESSION: the launcher that started the host was killed, so its record of the pending spawn stayed. Long after, one
+    // missed look was enough to take the host for one that never came up, and it was killed under somebody's command.
+    [Fact]
+    public async Task BusyHost_WithTheSpawnRecordOfAKilledLauncher_MissingTheHealthLooks_KeepsItsCommand()
+    {
+        var baseEndpoint = NewBase();
+        await using var old = new ScriptedHost(baseEndpoint, PayloadOf(OtherBuild));
+        await using var next = new ScriptedHost(Slot(baseEndpoint, 1), HostProtocol.HealthPayload);
+        await old.StartAsync();
+        await next.StartAsync();
+        using var hostProcess = StartHostProcess();
+        try
+        {
+            WriteSidecarNaming(hostProcess, old);
+            PendingHostSpawn.Record(baseEndpoint, hostProcess);
+            var startupWindow = TimeSpan.FromMilliseconds(100);
+            var windowEnd = new DateTime(PendingHostSpawn.TryRead(baseEndpoint)!.Value.StartTimeUtcTicks, DateTimeKind.Utc) + startupWindow;
+            Assert.True(SpinWait.SpinUntil(() => DateTime.UtcNow > windowEnd, HangGuard.Limit));
+            var longCommand = await old.StartLongCommandAsync();
+            old.Unanswered = 3;   // the first look, and the two under the spawn lock
+            using var env = ProcessEnv.Set(IpcTransportFactory.EndpointEnvVar, "unix:" + baseEndpoint);
+            using var cts = new CancellationTokenSource(HangGuard.Limit);
+
+            await using var launcher = await IpcWorker.StartAsync(
+                MissingBinary, startupTimeout: startupWindow, lifetime: Lifetime.Daemon, ct: cts.Token);
+
+            Assert.False(hostProcess.HasExited, "the host was killed under somebody's command");
+            Assert.Equal(next.Endpoint, launcher.Endpoint);
+            Assert.Null(PendingHostSpawn.TryRead(baseEndpoint));
+            await AssertFinishesUndisturbed(old, longCommand);
+        }
+        finally
+        {
+            PendingHostSpawn.Clear(baseEndpoint);
+            try { hostProcess.Kill(); } catch (InvalidOperationException) { }
+        }
+    }
+
+    // A host removes its spawn record once it listens, and may still be warming up for long after that.
+    [Fact]
+    public async Task WaitingForTheLockHoldersHost_WithoutASpawnRecord_WatchesTheHostTheSidecarNames()
+    {
+        await using var host = new ScriptedHost(NewBase(), HostProtocol.HealthPayload);   // does not listen
+        Directory.CreateDirectory(Path.GetDirectoryName(host.Endpoint)!);
+        host.WriteSidecar();   // names this process, which uses CPU time
+        using var lockHolder = HostSpawnLock.TryAcquire("unix", host.Endpoint, out _);
+        Assert.NotNull(lockHolder);
+        using var env = ProcessEnv.Set(IpcTransportFactory.EndpointEnvVar, "unix:" + host.Endpoint);
+        using var cts = new CancellationTokenSource(HangGuard.Limit);
+
+        var ex = await Assert.ThrowsAsync<HostUnavailableException>(() => IpcWorker.StartAsync(
+            MissingBinary, startupTimeout: TimeSpan.FromMilliseconds(200), lifetime: Lifetime.Daemon, ct: cts.Token));
+
+        Assert.Contains("while the host was still starting", ex.Message);
     }
 
     // Our command's connection broke, and by now a host of another release answers at the endpoint: it is not wedged.

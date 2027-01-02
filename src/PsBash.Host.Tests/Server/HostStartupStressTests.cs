@@ -162,6 +162,9 @@ public sealed class HostStartupStressTests
             IpcWorker.SpawnCounts.TryGetValue(spawnKey, out var spawnCount);
             Assert.True(spawnCount == 0,
                 $"the next launcher must reuse the killed launcher's host, not spawn another; SpawnCounts={spawnCount}");
+            // Nobody else removes the record: left behind, it makes a host that is slow much later pass for one that never came up.
+            Assert.True(SpinWait.SpinUntil(() => PendingHostSpawn.TryRead(endpoint) is null, HangGuard.Limit),
+                "the host must remove its own spawn record once it listens");
         }
         finally
         {

@@ -8,6 +8,10 @@ https://github.com/standardbeagle/ps-bash/releases
 
 ## Unreleased
 
+**A busy host is not killed because the ps-bash that started it was.** If a `ps-bash` was killed while its host was starting, a later
+`ps-bash` of another version could take that host for one that never came up, when it was only slow to answer, and end it along with the
+command on it. ps-bash now sees that the host did start and uses another one while it is busy.
+
 **A command that times out no longer ends the host under another command.** With `PSBASH_TIMEOUT` set, a command that timed out on an
 overloaded machine could end the shared host, and a command that somebody else ran on it stopped with exit 125. ps-bash now ends a host
 only when it gives no answer for 10 seconds and does no work in that time. With a host that really hangs, the exit 124 comes 10 to 40

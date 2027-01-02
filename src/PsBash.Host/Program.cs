@@ -290,6 +290,8 @@ internal sealed class Program
         try { HostMetadataFor(scheme, endpoint, stateful, GetSessionAnchor(args)).Write(scheme, endpoint, out metadataError); }
         catch (Exception ex) { metadataError = $"{ex.GetType().Name}: {ex.Message}"; }
         if (metadataError is not null) HostLog.Write($"host metadata not written, serving without it: {metadataError}");
+        // This host is up. Its launcher may have been killed and cannot say so (PendingHostSpawn).
+        PendingHostSpawn.Clear(endpoint, ProcessIdentity.Of(Environment.ProcessId));
         try { await serverTask; }
         finally { HostMetadata.Remove(scheme, endpoint); }
 

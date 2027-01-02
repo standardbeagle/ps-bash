@@ -10,7 +10,9 @@ namespace PsBash.Core.Runtime.Ipc;
 /// command that has not finished, a cold host takes 2-8 s) released the lock with its host still
 /// starting, invisible: the next launcher saw no host and started another, and whichever bound
 /// last unlinked the other's socket, which then idled for ten minutes at ~150 MB. The next lock
-/// holder reads this record and waits for that host instead of starting a second one.
+/// holder reads this record and waits for that host instead of starting a second one. The host removes
+/// its own record once it listens: a launcher killed before it could do so left one that, long after,
+/// made a busy host that missed a health look pass for one that never came up.
 /// </summary>
 internal static class PendingHostSpawn
 {
@@ -18,7 +20,7 @@ internal static class PendingHostSpawn
 
     internal enum Verdict
     {
-        /// <summary>No record, or its process is gone: nothing to wait for.</summary>
+        /// <summary>No record, or its process is gone, or it came up long ago: nothing to wait for.</summary>
         None,
         /// <summary>The recorded host is running and still inside its startup window.</summary>
         WaitForIt,
@@ -55,17 +57,32 @@ internal static class PendingHostSpawn
         try { File.Delete(PathFor(endpoint)); } catch { /* best effort */ }
     }
 
+    /// <summary>Remove the record only if it names <paramref name="host"/>: another launcher may have recorded its own since.</summary>
+    public static void Clear(string endpoint, ProcessIdentity host)
+    {
+        if (TryRead(endpoint) == host) Clear(endpoint);
+    }
+
     /// <summary>
-    /// What a spawn-lock holder should do about a recorded pending host. Pure: liveness is injected.
+    /// Whether the recorded host <paramref name="id"/> has come up, however it answers now: the sidecar, which a host
+    /// writes once it listens, names it, or it has removed its record, which it does then even without a sidecar.
+    /// </summary>
+    public static bool HasComeUp(string scheme, string endpoint, ProcessIdentity id)
+        => HostMetadata.TryRead(scheme, endpoint)?.Pid == id.Pid || TryRead(endpoint) != id;
+
+    /// <summary>
+    /// What a spawn-lock holder should do about a recorded pending host. Pure: liveness and
+    /// <paramref name="hasComeUp"/> (read only past the window) are injected.
     /// The window is measured from the host's own start time, so every later launcher agrees on when
     /// the host has had long enough, however many launchers were killed in between.
     /// </summary>
     internal static Verdict Judge(ProcessIdentity? pending, DateTime nowUtc, TimeSpan startupTimeout,
-        Func<ProcessIdentity, bool> isRunning)
+        Func<ProcessIdentity, bool> isRunning, Func<ProcessIdentity, bool> hasComeUp)
     {
         if (pending is not { } id || !isRunning(id)) return Verdict.None;
         var started = new DateTime(id.StartTimeUtcTicks, DateTimeKind.Utc);
-        return nowUtc < started + startupTimeout ? Verdict.WaitForIt : Verdict.Abandon;
+        if (nowUtc < started + startupTimeout) return Verdict.WaitForIt;
+        return hasComeUp(id) ? Verdict.None : Verdict.Abandon;
     }
 
     /// <summary>

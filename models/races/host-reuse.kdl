@@ -8,7 +8,9 @@
 // next is ExecutorSlots.cs), one atomic step per action:
 //   - only the holder of the endpoint's spawn lock replaces or starts a host (`lock`), and it looks again once it has the
 //     lock (`reuseUnderLock`): the launcher before it may have brought one up;
-//   - a host still starting, whose launcher was killed, is waited for; only past its window it is ended (`abandonPending`);
+//   - a host still starting, whose launcher was killed, is waited for; only past its window it is ended (`abandonPending`),
+//     and only if it never came up: a host removes its spawn record once it listens, and its sidecar overrules a record
+//     that stayed (`PendingHostSpawn.HasComeUp`);
 //   - another build's host is ended only through its own lease (`claimOld`), and left alone while it is busy (`passOver`);
 //   - a launcher whose call got no answer retires the host only under the spawn lock, after a second look, and only if the
 //     host is stuck (`RetireIfUnresponsiveAsync`: `lockToRetire`, `retireWedged`, `recovered`);
@@ -21,8 +23,6 @@
 //   - a launcher ends the host it started itself when it saw no healthy answer within the startup window, even if somebody
 //     else's command runs on it by then (`giveUp` has no move for a slow one);
 //   - a host that uses CPU time but answers no claim for four windows (40 s) is taken for one that spins, and ended;
-//   - the record of a pending spawn outlives a launcher that was killed. Long after, a host that misses one look is taken for
-//     one that never came up, and ended without its lease;
 //   - a launcher killed between the start of a host and the record of it leaves a host that the next one does not wait for.
 //
 // Not in the model: the steps of the claim (host-retire-obsolete.kdl); a lock file that cannot be made, where a launcher
@@ -296,6 +296,18 @@ variant "pending-host-ignored" expect="one-host-per-endpoint" description="a hos
             move from="Locked" to="Clear"
             roles "launcher"
             requires "h is Starting" bound=#true
+        }
+    }
+}
+
+variant "stale-spawn-record" expect="nobodys-command-is-interrupted" description="the record of a killed launcher outlives the start: a slow host is taken for one that never came up" {
+    add "Launcher" {
+        action "abandonOneThatCameUp" environment=#true {
+            move from="Locked" to="Clear"
+            roles "launcher"
+            requires "h is SlowBusy" bound=#true
+            effect instance="h" from="SlowBusy" to="Absent"
+            effect instance="c" from="Running" to="Interrupted"
         }
     }
 }
