@@ -1,5 +1,4 @@
 using System;
-using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Threading;
@@ -175,47 +174,15 @@ public sealed class IpcWorkerExecutorSlotTests
         Assert.Equal(1, worker.SlotForTest);
     }
 
-    /// <summary>A live process a sidecar can name as its host: the launcher's "host program" is the program it runs.</summary>
-    private sealed class HostProcess : IDisposable
-    {
-        private readonly Process _process;
-        public int Pid => _process.Id;
-        public string Program { get; }
-
-        public HostProcess()
-        {
-            var psi = OperatingSystem.IsWindows()
-                ? new ProcessStartInfo("ping", "-n 3600 127.0.0.1") { CreateNoWindow = true, RedirectStandardOutput = true, StandardOutputEncoding = System.Text.Encoding.UTF8 }
-                : new ProcessStartInfo("sleep", "3600");
-            psi.UseShellExecute = false;
-            _process = Process.Start(psi)!;
-            // Windows names no main module for a process that has only just started.
-            Assert.True(HangGuard.SpinUntil(() => { _process.Refresh(); return _process.MainModule is not null; }));
-            Program = _process.MainModule!.FileName;
-        }
-
-        public void WriteSidecar(string endpoint) => Assert.True(new HostMetadata(
-            Pid: Pid,
-            ExecutablePath: Program,
-            ProtocolVersion: HostProtocol.ProtocolVersion,
-            BuildIdentity: HostProtocol.BuildIdentityFor(Program),
-            TransportScheme: "unix",
-            Endpoint: endpoint,
-            StartedAt: DateTimeOffset.UtcNow,
-            Owner: Environment.UserName).Write("unix", endpoint));
-
-        public void End()
-        {
-            _process.Kill();
-            Assert.True(_process.WaitForExit(HangGuard.LimitMs));
-        }
-
-        public void Dispose()
-        {
-            try { _process.Kill(); } catch (InvalidOperationException) { }
-            _process.Dispose();
-        }
-    }
+    private static void WriteSidecar(HostProcess process, string endpoint) => Assert.True(new HostMetadata(
+        Pid: process.Pid,
+        ExecutablePath: process.Program,
+        ProtocolVersion: HostProtocol.ProtocolVersion,
+        BuildIdentity: HostProtocol.BuildIdentityFor(process.Program),
+        TransportScheme: "unix",
+        Endpoint: endpoint,
+        StartedAt: DateTimeOffset.UtcNow,
+        Owner: Environment.UserName).Write("unix", endpoint));
 
     // REGRESSION: the launcher kept the pid of the slot it left, when it found the host at the next slot by a health
     // request. Its watchdog then watched the first slot's host, and that host's end was reported as the end of ours
@@ -231,7 +198,7 @@ public sealed class IpcWorkerExecutorSlotTests
             { MayFinish = mayFinish.Task };
         await busy.StartAsync();
         await free.StartAsync();
-        firstProcess.WriteSidecar(baseEndpoint);
+        WriteSidecar(firstProcess, baseEndpoint);
         try
         {
             using var cts = new CancellationTokenSource(HangGuard.Limit);
@@ -266,10 +233,10 @@ public sealed class IpcWorkerExecutorSlotTests
         var never = new TaskCompletionSource();
         await using var free = new SlotHost(IpcTransportFactory.ResolveSlotEndpoint("unix", baseEndpoint, 1).Endpoint, busy: false)
             { MayFinish = never.Task };
-        free.OnHealthRequest = () => secondProcess.WriteSidecar(free.Endpoint);
+        free.OnHealthRequest = () => WriteSidecar(secondProcess, free.Endpoint);
         await busy.StartAsync();
         await free.StartAsync();
-        firstProcess.WriteSidecar(baseEndpoint);
+        WriteSidecar(firstProcess, baseEndpoint);
         try
         {
             using var cts = new CancellationTokenSource(HangGuard.Limit);
