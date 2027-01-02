@@ -48,6 +48,12 @@ public sealed class IpcWorkerObsoleteRetireTests
         /// <summary>Connections closed without an answer before the host speaks, as while it is not up yet.</summary>
         public int Unanswered;
         public volatile bool ShutdownRequested;
+        /// <summary>It reads a shutdown request and neither answers it nor shuts down.</summary>
+        public bool NeverAnswersShutdown;
+        /// <summary>How often it was asked to shut down without answering.</summary>
+        public int UnansweredShutdowns;
+        /// <summary>The claim ended and the lease is free again.</summary>
+        public readonly TaskCompletionSource ClaimEnded = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         public async Task StartAsync()
         {
@@ -101,7 +107,15 @@ public sealed class IpcWorkerObsoleteRetireTests
                             return;
                         }
                         try { await RunAsync(c.Body, stream); }
-                        finally { Interlocked.Exchange(ref _leaseHeld, 0); }
+                        finally
+                        {
+                            Interlocked.Exchange(ref _leaseHeld, 0);
+                            if (c.Body == HostRetire.HoldBody) ClaimEnded.TrySetResult();
+                        }
+                        return;
+                    case Mode.Shutdown when NeverAnswersShutdown:
+                        Interlocked.Increment(ref UnansweredShutdowns);
+                        await Task.Delay(Timeout.Infinite, _cts.Token);
                         return;
                     case Mode.Shutdown:
                         ShutdownRequested = true;
@@ -132,9 +146,10 @@ public sealed class IpcWorkerObsoleteRetireTests
             await HostProtocol.WriteExitAsync(stream, 0, _cts.Token);
         }
 
-        public void WriteSidecar() => new HostMetadata(
-            Pid: Environment.ProcessId,   // ours: the kill step leaves it alone
-            ExecutablePath: Environment.ProcessPath ?? "<unknown>",
+        /// <summary>A sidecar that names <paramref name="process"/>, or this one, which the kill step leaves alone.</summary>
+        public void WriteSidecar(Process? process = null) => new HostMetadata(
+            Pid: process?.Id ?? Environment.ProcessId,
+            ExecutablePath: (process is null ? Environment.ProcessPath : process.MainModule?.FileName) ?? "<unknown>",
             ProtocolVersion: HostProtocol.ProtocolVersion - 1,
             BuildIdentity: "0.0.1+another",
             TransportScheme: "unix",
@@ -232,6 +247,47 @@ public sealed class IpcWorkerObsoleteRetireTests
         Assert.Contains("binary not found", ex.Message);
         Assert.True(old.ShutdownRequested);
         Assert.Equal([HostRetire.HoldBody], old.Commands);
+    }
+
+    // REGRESSION: the launcher took a shutdown that got no answer for a retired host. It waited 5 s for the listener to go,
+    // then killed the process, with the command somebody had started on it meanwhile.
+    [Fact]
+    public async Task IdleHostOfAnotherRelease_ThatNeverAnswersTheShutdown_KeepsTheCommandStartedSince()
+    {
+        var baseEndpoint = NewBase();
+        await using var old = new ScriptedHost(baseEndpoint, PayloadOf(OtherBuild)) { NeverAnswersShutdown = true };
+        await using var next = new ScriptedHost(Slot(baseEndpoint, 1), HostProtocol.HealthPayload);
+        await old.StartAsync();
+        await next.StartAsync();
+        using var hostProcess = Process.Start(OperatingSystem.IsWindows()
+            ? new ProcessStartInfo("ping", "-n 3600 127.0.0.1") { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, StandardOutputEncoding = Encoding.UTF8 }
+            : new ProcessStartInfo("sleep", "3600") { UseShellExecute = false })!;   // what the launcher would kill
+        try
+        {
+            // Windows names no main module for a process that has only just started; the sidecar would name another program.
+            Assert.True(SpinWait.SpinUntil(() => { hostProcess.Refresh(); return hostProcess.MainModule is not null; }, HangGuard.Limit));
+            old.WriteSidecar(hostProcess);
+            using var env = ProcessEnv.Set(IpcTransportFactory.EndpointEnvVar, "unix:" + baseEndpoint);
+            using var cts = new CancellationTokenSource(HangGuard.Limit);
+
+            var starting = IpcWorker.StartAsync(MissingBinary, lifetime: Lifetime.Daemon, ct: cts.Token);
+            if (await Task.WhenAny(starting, old.ClaimEnded.Task).WaitAsync(HangGuard.Limit) == starting) await starting;   // its error
+            await old.ClaimEnded.Task.WaitAsync(HangGuard.Limit);
+            var longCommand = await old.StartLongCommandAsync();
+            await using var launcher = await starting;
+
+            Assert.Equal(next.Endpoint, launcher.Endpoint);
+            Assert.Equal(1, old.UnansweredShutdowns);
+            Assert.False(hostProcess.HasExited, "the host was killed under somebody's command");
+            Assert.NotNull(HostMetadata.TryRead("unix", baseEndpoint));
+            await using (await new UnixSocketTransport(baseEndpoint).ConnectAsync(cts.Token)) { }   // still at its endpoint
+            old.FinishLongCommand();
+            Assert.Equal(0, (await longCommand.WaitAsync(HangGuard.Limit)).Exit);
+        }
+        finally
+        {
+            try { hostProcess.Kill(); } catch (InvalidOperationException) { }
+        }
     }
 
     // Slot 0 runs our build; every other slot, and the overflow slot of our ticket, a busy host of another release.

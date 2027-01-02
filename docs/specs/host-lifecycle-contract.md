@@ -347,19 +347,29 @@ of another build or another protocol (after an install or an update),
 (`Start-Sleep`, sent with an environment block so a busy host refuses it with
 exit 76 instead of queueing it). Only once the host has STARTED the claim is it
 told to shut down; the claim's connection then closes. The only command the
-shutdown can end is the claim. A busy host is left alone:
+shutdown can end is the claim.
+
+A host counts as retired when it gave its whole answer to the shutdown
+(`shutdown=accepted` and exit 0; it starts to shut down only after that), or when
+nothing listens at its endpoint any more. Any other result, such as no answer
+within 10 s or a connection that closes early, is `ShutdownUnconfirmed`: the host
+lives on, the claim has ended, and someone's command may already run there.
+
+A busy host, and one that did not confirm its shutdown, is left alone:
 
 - **Launcher.** Any host that answers `ps-bash-host ...` with another build
   identity or protocol is asked with the claim first (its body is one plain
   line, which every protocol with executor slots reads alike), and retired only
-  when the claim succeeds. So is a live host its sidecar names that answers no
+  when the claim succeeds and the host confirms the shutdown. So is a live host its sidecar names that answers no
   health request in time: a long command can keep the machine that busy. When it
-  is busy the launcher releases the spawn lock and goes to the next executor
+  is busy, or did not confirm the shutdown, the launcher releases the spawn lock and goes to the next executor
   slot at once; past the last slot to an overflow slot of its own ticket, and
   past that to a private host. Once it has seen that a host is of another
   release it never sends its command there, not even to be refused: the host
   could be idle by then, and protocol 3 runs a `BODY:` line as text. A later
-  launcher retires the host once it is idle. Not covered: launchers of two
+  launcher retires the host once it is idle. A host that never answers a shutdown
+  therefore keeps its slot, and each launcher that tries it waits about 10 s: a
+  spill never ends a process. Not covered: launchers of two
   releases that keep replacing each other's idle hosts in one session, where a
   host can change between the look and our command. A host that answers the
   health request but not the claim (nothing within 10 s, or from before executor
@@ -370,13 +380,15 @@ shutdown can end is the claim. A busy host is left alone:
 - **Install.** `install-local.ps1` records the old build's daemon hosts before
   it swaps the binaries, then runs `ps-bash host drain --host PID=ENDPOINT ...`,
   which retries each busy host every second until it is idle, up to
-  `PSBASH_INSTALL_DRAIN_MS` (default 10 minutes). A host whose process exited,
+  `PSBASH_INSTALL_DRAIN_MS` (default 10 minutes). A host that did not confirm its
+  shutdown is retried too, and reported `unresponsive` if that is still so at the
+  deadline. A host whose process exited,
   or whose endpoint another host now owns, is skipped. A host anchored on one
   being drained (`--session-anchor=<its pid>:...`) dies with it, so it is drained
   too, and the edge is passed as `--anchored PID=ANCHOR_PID`: the drain claims
   the anchor's lease while the dependent lives (no command starts there, and a
   launcher spills past it instead of retiring it) and shuts it down through that
-  claim once the dependent is gone. Hosts still busy at the
+  claim once the dependent is gone. Hosts still busy or unresponsive at the
   deadline are stopped, and the script names what each was running (its child
   processes). Interactive hosts and private `--launcher-pid` hosts are never
   touched.
@@ -386,6 +398,8 @@ other daemon host, and the first new-build launcher to reach each older-build
 slot host shut it down and killed it. Either way, agents' long commands ended
 with exit 125. After that was fixed, the launcher still did so to every host of
 another release, because only a rebuild of the same version answers our payload.
+Later still, a shutdown request that failed or timed out counted as a retired
+host: the launcher waited 5 s and killed it with the command started since.
 
 ## Concurrency
 
