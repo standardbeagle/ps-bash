@@ -117,7 +117,7 @@ internal sealed class HostConnector
         await SpawnAndWaitAsync(ct).ConfigureAwait(false);
     }
 
-    /// <summary>Reaches or starts a host of our build at the current endpoint; false when another build's busy host has it.</summary>
+    /// <summary>Reaches or starts a host of our build at the current endpoint; false when another build's host keeps it (SpawnOrReplaceHostAsync).</summary>
     public async Task<bool> TryReachHostAsync(CancellationToken ct)
     {
         // 0) OPTIMISTIC LOCAL REUSE (A). If the sidecar names a LIVE process
@@ -247,7 +247,8 @@ internal sealed class HostConnector
     /// cleans endpoint+sidecar artifacts, and spawns a fresh host. All the
     /// ownership-safety gates from docs/specs/host-lifecycle-contract.md are
     /// preserved — single-flight only ensures one launcher executes them at a time.
-    /// False when an obsolete host runs someone's command: it is left alone, and the caller goes elsewhere.
+    /// False when an obsolete host runs someone's command, or may by now because it did not confirm its shutdown: it is
+    /// left alone, and the caller goes elsewhere.
     /// </summary>
     private async Task<bool> SpawnOrReplaceHostAsync(CancellationToken ct)
     {
@@ -308,6 +309,7 @@ internal sealed class HostConnector
             switch (await HostRetire.TryRetireIdleAsync(NewTransport, HostProtocol.DefaultShutdownDeadlineMs, ct).ConfigureAwait(false))
             {
                 case HostRetire.Outcome.Busy:
+                case HostRetire.Outcome.ShutdownUnconfirmed:   // alive, and free for anyone's command again
                     return false;
                 case HostRetire.Outcome.Retired:
                     await WaitForListenerGoneAsync(GetShutdownDeadline(), ct).ConfigureAwait(false);
