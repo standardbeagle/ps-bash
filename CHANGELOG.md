@@ -24,6 +24,11 @@ when that host had no metadata file. After this update each host of an earlier b
 finishes it first. `ps-bash` and the `ps-bash-host` beside it must be of one build: a mixed pair no longer runs commands. With
 `PSBASH_PER_INVOCATION=1` the message says so at once; otherwise the start fails after the startup timeout.
 
+**An old host that does not answer a shutdown is left alone.** After an update, ps-bash asks an idle host of the old version to shut down.
+If that host did not answer, ps-bash killed it a few seconds later, along with any command that had started on it in the meantime (exit
+125). It now uses another host and leaves the old one running. `ps-bash host drain` tries such a host again until its deadline, then
+reports it as `unresponsive` and no longer as `retired`.
+
 ## v0.15.19
 
 **An install for all users on Windows.** `install.ps1 -AllUsers`, run as administrator, installs ps-bash under Program Files and adds it to

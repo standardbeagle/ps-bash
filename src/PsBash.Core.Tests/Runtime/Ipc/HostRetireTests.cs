@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Threading;
@@ -16,6 +17,9 @@ namespace PsBash.Core.Tests.Runtime.Ipc;
 /// </summary>
 public sealed class HostRetireTests
 {
+    /// <summary>What a host does with a shutdown request.</summary>
+    public enum OnShutdown { Accept, CloseWithoutAnswer, CloseAfterTheFirstLine, Refuse }
+
     private sealed class ScriptedHost : IAsyncDisposable
     {
         private readonly UnixSocketTransport _transport;
@@ -25,6 +29,9 @@ public sealed class HostRetireTests
         public readonly ConcurrentQueue<string> Events = new();
         public readonly TaskCompletionSource ClaimClosed = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public string Endpoint { get; }
+        public volatile OnShutdown ShutdownAnswer;
+        /// <summary>The host is gone as soon as the claim has started: its socket is closed and removed.</summary>
+        public bool GoneOnceClaimed;
 
         public ScriptedHost(bool busy)
         {
@@ -66,17 +73,23 @@ public sealed class HostRetireTests
                             return;
                         }
                         Events.Enqueue("started:" + c.Body);
+                        if (GoneOnceClaimed) await _transport.DisposeAsync();
                         await HostProtocol.WriteStartedAsync(stream, _cts.Token);
                         // Runs until the launcher disconnects, as the host's disconnect watchdog would end it.
                         var buf = new byte[1];
                         try { while (await stream.ReadAsync(buf, _cts.Token) > 0) { } } catch { }
+                        Interlocked.Exchange(ref _leaseHeld, 0);
                         Events.Enqueue("claim-closed");
                         ClaimClosed.TrySetResult();
                         return;
                     case Mode.Shutdown sd:
+                        var answer = ShutdownAnswer;
                         Events.Enqueue("shutdown");
-                        await HostProtocol.WriteResponseLineAsync(stream, HostProtocol.ShutdownAcceptedPayload, _cts.Token);
-                        await HostProtocol.WriteExitAsync(stream, 0, _cts.Token);
+                        if (answer == OnShutdown.CloseWithoutAnswer) return;
+                        if (answer != OnShutdown.Refuse)
+                            await HostProtocol.WriteResponseLineAsync(stream, HostProtocol.ShutdownAcceptedPayload, _cts.Token);
+                        if (answer == OnShutdown.CloseAfterTheFirstLine) return;
+                        await HostProtocol.WriteExitAsync(stream, answer == OnShutdown.Refuse ? 1 : 0, _cts.Token);
                         return;
                 }
             }
@@ -116,6 +129,82 @@ public sealed class HostRetireTests
 
         Assert.Equal(HostRetire.Outcome.Retired, outcome);
         Assert.Equal(["started:" + HostRetire.HoldBody, "shutdown", "claim-closed"], host.Events);
+    }
+
+    // REGRESSION: a shutdown request that failed counted as a retired host, though the host lived on and its lease was free.
+    [Theory]
+    [InlineData(OnShutdown.CloseWithoutAnswer)]
+    [InlineData(OnShutdown.CloseAfterTheFirstLine)]
+    [InlineData(OnShutdown.Refuse)]
+    public async Task IdleHostThatDoesNotConfirmTheShutdown_IsNotRetired_AndItsLeaseIsFreeAgain(OnShutdown answer)
+    {
+        await using var host = new ScriptedHost(busy: false) { ShutdownAnswer = answer };
+        await host.StartAsync();
+
+        var outcome = await HostRetire.TryRetireIdleAsync(() => new UnixSocketTransport(host.Endpoint), 5000, CancellationToken.None);
+        await host.ClaimClosed.Task.WaitAsync(HangGuard.Limit);
+
+        Assert.Equal(HostRetire.Outcome.ShutdownUnconfirmed, outcome);
+        Assert.Equal(["started:" + HostRetire.HoldBody, "shutdown", "claim-closed"], host.Events);
+    }
+
+    [Fact]
+    public async Task HostGoneBeforeTheShutdownRequest_IsRetired()
+    {
+        await using var host = new ScriptedHost(busy: false) { GoneOnceClaimed = true };
+        await host.StartAsync();
+
+        var outcome = await HostRetire.TryRetireIdleAsync(() => new UnixSocketTransport(host.Endpoint), 5000, CancellationToken.None);
+
+        Assert.Equal(HostRetire.Outcome.Retired, outcome);
+        Assert.False(Shut(host));
+    }
+
+    // Both ways the drain shuts a host down: at once, and through the claim it held while a dependent lived.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Drain_HostThatNeverConfirmsTheShutdown_IsTriedAgain_ThenReportedUnresponsive(bool heldForADependent)
+    {
+        await using var host = new ScriptedHost(busy: false) { ShutdownAnswer = OnShutdown.CloseWithoutAnswer };
+        await using var dependent = new ScriptedHost(busy: true);
+        await host.StartAsync();
+        await dependent.StartAsync();
+        var targets = new List<HostDrain.Target> { new(401, "unix", host.Endpoint) };
+        if (heldForADependent) targets.Add(new(402, "unix", dependent.Endpoint, AnchorPid: 401));
+        bool IsAlive(int pid)
+        {
+            if (pid == 402 && host.Events.Contains("started:" + HostRetire.HoldBody)) dependent.Release();   // held by now
+            return pid == 401 || !Shut(dependent);
+        }
+
+        // The deadline passes on an event: the host was asked twice.
+        var start = DateTime.UtcNow;
+        DateTime Clock() => host.Events.Count(e => e == "shutdown") >= 2 ? start + TimeSpan.FromDays(1) : start;
+        var results = await HostDrain.DrainAsync(targets, TimeSpan.FromSeconds(2), TimeSpan.FromMilliseconds(20),
+            IsAlive, t => t.Pid, report: null, CancellationToken.None, Clock).WaitAsync(HangGuard.Limit);
+
+        var byPid = results.ToDictionary(r => r.Target.Pid, r => r.State);
+        Assert.Equal(HostDrain.State.Unresponsive, byPid[401]);
+        if (heldForADependent) Assert.Equal(HostDrain.State.Retired, byPid[402]);
+    }
+
+    [Fact]
+    public async Task Drain_HostThatConfirmsOnlyALaterShutdown_IsRetired()
+    {
+        await using var host = new ScriptedHost(busy: false) { ShutdownAnswer = OnShutdown.CloseWithoutAnswer };
+        await host.StartAsync();
+        bool IsAlive(int pid)
+        {
+            if (Shut(host)) host.ShutdownAnswer = OnShutdown.Accept;
+            return true;
+        }
+
+        var results = await HostDrain.DrainAsync([new(501, "unix", host.Endpoint)], HangGuard.Limit, TimeSpan.FromMilliseconds(20),
+            IsAlive, t => t.Pid, report: null, CancellationToken.None).WaitAsync(HangGuard.Limit);
+
+        Assert.Equal(HostDrain.State.Retired, Assert.Single(results).State);
+        Assert.Equal(2, host.Events.Count(e => e == "shutdown"));
     }
 
     // The install's drain: each host is retired once it is idle; one still busy at the deadline is reported, never

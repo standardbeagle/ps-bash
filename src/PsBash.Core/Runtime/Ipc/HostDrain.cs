@@ -21,8 +21,9 @@ public static class HostDrain
     public sealed record Target(int Pid, string Scheme, string Endpoint, int? AnchorPid = null);
 
     /// <summary>
-    /// Retired: claimed while idle and told to shut down. Gone: the process had exited. Replaced: another host owns the
-    /// endpoint now. Busy: still running a command at the deadline. Unresponsive: alive but never answered a claim.
+    /// Retired: claimed while idle, and it accepted the shutdown. Gone: the process had exited. Replaced: another host owns the
+    /// endpoint now. Busy: still running a command at the deadline. Unresponsive: alive, but it did not
+    /// answer the last claim or did not confirm the last shutdown.
     /// </summary>
     public enum State { Retired, Gone, Replaced, Busy, Unresponsive }
 
@@ -71,19 +72,17 @@ public static class HostDrain
                             else unanswered.Remove(t);
                         }
                     }
-                    else if (held.Remove(t, out var claim))
-                    {
-                        await claim.RetireAsync(HostProtocol.DefaultShutdownDeadlineMs, ct).ConfigureAwait(false);
-                        done = State.Retired;
-                    }
                     else
                     {
-                        var outcome = await HostRetire.TryRetireIdleAsync(
-                            () => new UnixSocketTransport(t.Endpoint, controlOnly: true), HostProtocol.DefaultShutdownDeadlineMs, ct).ConfigureAwait(false);
+                        // A held host that does not confirm the shutdown is let go, and claimed afresh in the next round.
+                        var outcome = held.Remove(t, out var claim)
+                            ? await claim.RetireAsync(HostProtocol.DefaultShutdownDeadlineMs, ct).ConfigureAwait(false)
+                            : await HostRetire.TryRetireIdleAsync(
+                                () => new UnixSocketTransport(t.Endpoint, controlOnly: true), HostProtocol.DefaultShutdownDeadlineMs, ct).ConfigureAwait(false);
                         if (outcome == HostRetire.Outcome.Retired) done = State.Retired;
-                        else if (outcome == HostRetire.Outcome.Unreachable && !isAlive(t.Pid)) done = State.Gone;
-                        else if (outcome == HostRetire.Outcome.Unreachable) unanswered.Add(t);
-                        else unanswered.Remove(t);
+                        else if (outcome == HostRetire.Outcome.Busy) unanswered.Remove(t);
+                        else if (!isAlive(t.Pid)) done = State.Gone;
+                        else unanswered.Add(t);
                     }
                     if (done is { } state)
                     {
